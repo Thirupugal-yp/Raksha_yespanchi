@@ -43,14 +43,17 @@ import {
 	useGetAllKeysQuery,
 	useGetMCPClientsQuery,
 	useGetProvidersQuery,
+	useIsAuthEnabledQuery,
 	useRotateVirtualKeyMutation,
 	useUpdateVirtualKeyMutation,
 } from "@/lib/store";
+import { useListFeatureFlagsQuery } from "@/lib/store/apis/featureFlagsApi";
+import { isSectionFlagEnabled } from "@/lib/constants/sectionFlags";
 import { useGetSessionUsersQuery } from "@/lib/store/apis/sessionUsersApi";
 import { KnownProvider } from "@/lib/types/config";
 import { CreateVirtualKeyRequest, Customer, Team, UpdateVirtualKeyRequest, VirtualKey } from "@/lib/types/governance";
 import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useNavigate } from "@tanstack/react-router";
 import { formatDistanceToNow } from "date-fns";
@@ -252,12 +255,25 @@ export default function VirtualKeySheet({ virtualKey, teams, customers, defaultT
 	const canAssignUser = hasUpdateAccess && hasGovernanceUpdate;
 	const canSubmit = isEditing ? hasUpdateAccess : hasCreateAccess;
 
+	const { data: authStatus } = useIsAuthEnabledQuery();
+	const { data: featureFlags } = useListFeatureFlagsQuery();
+	const isModelsEnabled = isSectionFlagEnabled(featureFlags?.flags, "models");
+	const isMCPEnabled = isSectionFlagEnabled(featureFlags?.flags, "mcp-gateway");
+	const hasUsersAccess =
+		useRbac(RbacResource.Users, RbacOperation.View) &&
+		(!authStatus?.is_auth_enabled || authStatus?.role === "admin" || authStatus?.role === "sub_admin");
+	const hasMCPAccess = useRbacAny([RbacResource.MCPCatalog, RbacResource.MCPGateway], RbacOperation.View);
+	const canLoadMCPClients = hasMCPAccess && isMCPEnabled;
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+
 	// Detect AP-managed status via the managing profile's virtual_key_ids, not just by the presence
 	// of assignees — directly-attached users don't imply an access-profile relation.
 	// Only direct links belong to the form; team/customer members reach the key through those.
 	const { directUsers, isManagedByProfile: isManagedByProfileHook } = useVirtualKeyUsage(virtualKey);
 	const isManagedByProfile = isEditing && isManagedByProfileHook;
-	const { data: sessionUsers = [], isError: sessionUsersFailed, error: sessionUsersError } = useGetSessionUsersQuery();
+	const { data: sessionUsers = [], isError: sessionUsersFailed, error: sessionUsersError } = useGetSessionUsersQuery(undefined, {
+		skip: !hasUsersAccess,
+	});
 	// Team attachment: when creating from a team context (defaultTeamId provided), the entity
 	// assignment is pre-set and locked. When editing an existing VK the assignment can be changed.
 	const attachedTeamId = isEditing ? virtualKey?.team_id || "" : defaultTeamId || "";
@@ -272,16 +288,18 @@ export default function VirtualKeySheet({ virtualKey, teams, customers, defaultT
 	};
 
 	// RTK Query hooks
-	const { data: providersData, error: providersError } = useGetProvidersQuery();
+	const { data: providersData, error: providersError } = useGetProvidersQuery(undefined, { skip: !isModelsEnabled });
 	const { data: keysData, error: keysError } = useGetAllKeysQuery();
 	const [createVirtualKey, { isLoading: isCreating }] = useCreateVirtualKeyMutation();
 	const [updateVirtualKey, { isLoading: isUpdating }] = useUpdateVirtualKeyMutation();
 	const [rotateVirtualKey, { isLoading: isRotating }] = useRotateVirtualKeyMutation();
-	const { data: mcpClientsResponse, error: mcpClientsError } = useGetMCPClientsQuery();
+	const { data: mcpClientsResponse, error: mcpClientsError } = useGetMCPClientsQuery(undefined, { skip: !canLoadMCPClients });
 	const mcpClientsData = mcpClientsResponse?.clients || [];
 	const isLoading = isCreating || isUpdating || isRotating;
 
-	const { data: businessUnitsData, isError: businessUnitsFailed, error: businessUnitsError } = useGetBusinessUnitsQuery();
+	const { data: businessUnitsData, isError: businessUnitsFailed, error: businessUnitsError } = useGetBusinessUnitsQuery(undefined, {
+		skip: !hasBusinessUnitsAccess,
+	});
 	const businessUnits = businessUnitsData?.business_units || [];
 	const businessUnitOptions = businessUnits.map((unit) => ({
 		value: unit.id,
@@ -409,23 +427,23 @@ export default function VirtualKeySheet({ virtualKey, teams, customers, defaultT
 
 	// Handle providers loading error
 	useEffect(() => {
-		if (providersError) {
+		if (isModelsEnabled && providersError) {
 			toast.error(`Failed to load available providers: ${getErrorMessage(providersError)}`);
 		}
-	}, [providersError]);
+	}, [isModelsEnabled, providersError]);
 
 	// Handle mcp clients loading error
 	useEffect(() => {
-		if (mcpClientsError) {
+		if (canLoadMCPClients && mcpClientsError) {
 			toast.error(`Failed to load available MCP clients: ${getErrorMessage(mcpClientsError)}`);
 		}
-	}, [mcpClientsError]);
+	}, [canLoadMCPClients, mcpClientsError]);
 
 	useEffect(() => {
-		if (sessionUsersFailed) {
+		if (hasUsersAccess && sessionUsersFailed) {
 			toast.error(`Failed to load users: ${getErrorMessage(sessionUsersError)}`);
 		}
-	}, [sessionUsersFailed, sessionUsersError]);
+	}, [hasUsersAccess, sessionUsersFailed, sessionUsersError]);
 
 	// Sync direct users from hook when loaded for an existing virtual key if userIds empty
 	useEffect(() => {
@@ -2127,7 +2145,7 @@ export default function VirtualKeySheet({ virtualKey, teams, customers, defaultT
 																popoverClassName="w-[var(--radix-popover-trigger-width)]"
 																data-testid="vk-business-units-multiselect"
 															/>
-															{businessUnitsFailed ? (
+															{hasBusinessUnitsAccess && businessUnitsFailed ? (
 																<p className="text-destructive text-xs">{getErrorMessage(businessUnitsError) || "Failed to load business units."}</p>
 															) : null}
 															<FormMessage />

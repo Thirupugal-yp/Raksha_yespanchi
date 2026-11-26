@@ -1,11 +1,11 @@
 import { createFileRoute, Outlet, useChildMatches } from "@tanstack/react-router";
 import { NoPermissionView } from "@/components/noPermissionView";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
 import GuardrailsPage from "./page";
 
 function RouteComponent() {
-	// Sidebar allows Config OR Providers; parent layout must not block Providers-only users.
-	const hasGuardrailsConfigAccess = useRbac(RbacResource.GuardrailsConfig, RbacOperation.View);
+	// Sidebar allows Config/Rules OR Providers; parent layout must not block Providers-only or Rules-only users.
+	const hasGuardrailsConfigAccess = useRbacAny([RbacResource.GuardrailRules, RbacResource.GuardrailsConfig], RbacOperation.View);
 	const hasGuardrailsProvidersAccess = useRbac(RbacResource.GuardrailsProviders, RbacOperation.View);
 	const hasGuardrailsAccess = hasGuardrailsConfigAccess || hasGuardrailsProvidersAccess;
 	const childMatches = useChildMatches();

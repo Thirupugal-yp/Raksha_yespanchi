@@ -31,7 +31,7 @@ import {
 	useGetBusinessUnitsQuery,
 	useRemoveBusinessUnitTeamMutation,
 } from "@enterprise/lib/store/apis/businessUnitsApi";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { BusinessUnit } from "@enterprise/lib/types/workspace";
 import { Building2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -73,6 +73,7 @@ function CustomerSelect({
 	onChange: (value: string) => void;
 	customers: { id: string; name: string }[];
 }) {
+	const missingSelectedCustomer = Boolean(value && !customers.some((c) => c.id === value));
 	return (
 		<div className="space-y-1">
 			<Label>Customer</Label>
@@ -82,6 +83,7 @@ function CustomerSelect({
 				className="border-input bg-background h-9 w-full rounded-md border px-3 text-sm"
 			>
 				<option value="">No customer</option>
+				{missingSelectedCustomer ? <option value={value}>{value}</option> : null}
 				{customers.map((customer) => (
 					<option key={customer.id} value={customer.id}>
 						{customer.name}
@@ -215,14 +217,18 @@ export function BusinessUnitsView() {
 	const [editCustomerId, setEditCustomerId] = useState("");
 	const [offset, setOffset] = useState(0);
 	const [limit, setLimit] = useState(10);
-	const hasCreateAccess = useRbac(RbacResource.Teams, RbacOperation.Create);
-	const hasUpdateAccess = useRbac(RbacResource.Teams, RbacOperation.Update);
-	const hasDeleteAccess = useRbac(RbacResource.Teams, RbacOperation.Delete);
+	const hasCreateAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.Create);
+	const hasUpdateAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.Update);
+	const hasDeleteAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.Delete);
+	const hasTeamsAccess = useRbacAny([RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+	const hasCustomersAccess = useRbacAny([RbacResource.Customers, RbacResource.Governance], RbacOperation.View);
 	const { data: unitData, isError: unitsFailed, error: unitsError } = useGetBusinessUnitsQuery();
-	const { data: teamData, isError: teamsFailed, error: teamsError } = useGetTeamsQuery();
-	const { data: customersData, isError: customersFailed, error: customersError } = useGetCustomersQuery();
-	const listQueryFailed = unitsFailed || teamsFailed || customersFailed;
-	const listQueryError = unitsError || teamsError || customersError;
+	const { data: teamData, isError: teamsFailed, error: teamsError } = useGetTeamsQuery(undefined, { skip: !hasTeamsAccess });
+	const { data: customersData, isError: customersFailed, error: customersError } = useGetCustomersQuery(undefined, {
+		skip: !hasCustomersAccess,
+	});
+	const listQueryFailed = unitsFailed || (hasTeamsAccess && teamsFailed) || (hasCustomersAccess && customersFailed);
+	const listQueryError = unitsError || (hasTeamsAccess ? teamsError : undefined) || (hasCustomersAccess ? customersError : undefined);
 	const {
 		data: assignedData,
 		isError: assignedTeamsFailed,
@@ -372,23 +378,54 @@ export function BusinessUnitsView() {
 
 	const handleUpdate = async () => {
 		if (!unitToEdit || !editName.trim()) return;
+		const previousIds = unitToEdit.team_ids || [];
+		const previous = new Set(previousIds);
+		const next = new Set(editTeamIds);
+		const teamsToRemove = previousIds.filter((id) => !next.has(id));
+		const teamsToAdd = editTeamIds.filter((id) => !previous.has(id));
+		const customerChanged = (editCustomerId || "") !== (unitToEdit.customer_id || "");
+		const removedBeforeUpdate: string[] = [];
+
 		try {
-			const saved = await updateUnit({
-				id: unitToEdit.id,
-				name: editName.trim(),
-				customer_id: editCustomerId,
-				budget: budgetPayload(editBudgetLimit, editBudgetReset),
-				rate_limit: ratePayload(editTokenLimit, editTokenReset, editRequestLimit, editRequestReset),
-			}).unwrap();
+			// When changing customers, detach unchecked teams before PUT so backend conflict check
+			// does not block removing an old-customer team in the same edit operation.
+			if (customerChanged) {
+				for (const team of teamsToRemove) {
+					await removeTeam({ id: unitToEdit.id, team_id: team }).unwrap();
+					removedBeforeUpdate.push(team);
+				}
+			}
+
+			let saved;
+			try {
+				saved = await updateUnit({
+					id: unitToEdit.id,
+					name: editName.trim(),
+					customer_id: editCustomerId,
+					budget: budgetPayload(editBudgetLimit, editBudgetReset),
+					rate_limit: ratePayload(editTokenLimit, editTokenReset, editRequestLimit, editRequestReset),
+				}).unwrap();
+			} catch (err) {
+				for (const team of removedBeforeUpdate) {
+					try {
+						await assignTeam({ id: unitToEdit.id, team_id: team }).unwrap();
+					} catch {
+						// Ignore rollback errors so the original update error surfaces.
+					}
+				}
+				throw err;
+			}
+
+			for (const team of teamsToAdd) {
+				await assignTeam({ id: unitToEdit.id, team_id: team }).unwrap();
+			}
+			if (!customerChanged) {
+				for (const team of teamsToRemove) {
+					await removeTeam({ id: unitToEdit.id, team_id: team }).unwrap();
+				}
+			}
+
 			toast.success("Business unit updated");
-			const previous = new Set(unitToEdit.team_ids || []);
-			const next = new Set(editTeamIds);
-			for (const team of editTeamIds) {
-				if (!previous.has(team)) await assignTeam({ id: unitToEdit.id, team_id: team }).unwrap();
-			}
-			for (const team of previous) {
-				if (!next.has(team)) await removeTeam({ id: unitToEdit.id, team_id: team }).unwrap();
-			}
 			if (selected?.id === unitToEdit.id) {
 				setSelected({
 					...saved.business_unit,
@@ -562,7 +599,9 @@ export function BusinessUnitsView() {
 									<TableCell className="font-medium">{unit.name}</TableCell>
 									<TableCell>
 										{unit.customer_id ? (
-											<span className="text-sm">{customerNameById.get(unit.customer_id) || "-"}</span>
+											<span className="text-sm">
+												{customerNameById.get(unit.customer_id) || (hasCustomersAccess ? "-" : unit.customer_id)}
+											</span>
 										) : (
 											<span className="text-muted-foreground text-sm">-</span>
 										)}

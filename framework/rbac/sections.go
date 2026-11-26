@@ -37,7 +37,7 @@ func SectionRequirementFor(method, path string) []string {
 	case strings.HasPrefix(path, "/api/feature-flags"):
 		return []string{"settings/feature-flags"}
 	case strings.HasPrefix(path, "/api/pricing"):
-		return []string{"models/pricing-overrides"}
+		return []string{"models/pricing-overrides", "models/model-settings"}
 	case strings.HasPrefix(path, "/api/cluster"):
 		return []string{"guardrails/cluster-config"}
 	case path == "/api/guardrails/rules":
@@ -102,7 +102,7 @@ func SectionRequirementFor(method, path string) []string {
 	case strings.HasPrefix(path, "/api/feature-flags"):
 		return []string{"settings/feature-flags"}
 	case strings.HasPrefix(path, "/api/pricing"):
-		return []string{"models/pricing-overrides"}
+		return []string{"models/pricing-overrides", "models/model-settings"}
 	case strings.HasPrefix(path, "/api/cache/clear"):
 		return []string{"settings/caching"}
 	case strings.HasPrefix(path, "/api/cluster"):
@@ -140,7 +140,7 @@ func SectionRequirementFor(method, path string) []string {
 	case strings.HasPrefix(path, "/api/governance/billing-blocks"):
 		return []string{"models/budgets-limits"}
 	case strings.HasPrefix(path, "/api/governance/model-configs"):
-		return []string{"models/model-settings"}
+		return []string{"models/budgets-limits"}
 	case strings.HasPrefix(path, "/api/circuit-breaker"):
 		return []string{"models/circuit-breaker"}
 	case strings.HasPrefix(path, "/api/mcp/tool-groups"):

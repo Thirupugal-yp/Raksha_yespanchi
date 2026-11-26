@@ -8,7 +8,7 @@ import { RenderProviderIcon } from "@/lib/constants/icons";
 import { ProviderLabels, ProviderName } from "@/lib/constants/logs";
 import { getErrorMessage, ModelDetails, useUpsertModelCatalogEntriesMutation } from "@/lib/store";
 import { KnownProvider } from "@/lib/types/config";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { Link } from "@tanstack/react-router";
 import { Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -47,7 +47,7 @@ function rowsFromAttributes(attrs?: Record<string, string>): AttributeRow[] {
 
 export default function AttributeSheet({ model, onClose }: AttributeSheetProps) {
 	const [isOpen, setIsOpen] = useState(true);
-	const hasUpdateAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
+	const hasUpdateAccess = useRbacAny([RbacResource.ModelCatalog, RbacResource.ModelProvider], RbacOperation.Update);
 
 	const [upsertEntries, { isLoading }] = useUpsertModelCatalogEntriesMutation();
 

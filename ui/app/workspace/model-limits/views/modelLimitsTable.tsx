@@ -27,7 +27,7 @@ import { ModelConfig } from "@/lib/types/governance";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/utils/governance";
 import { getScopeLabel } from "@/lib/utils/labels";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Edit, MoreHorizontal, Plus, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -167,9 +167,9 @@ export default function ModelLimitsTable({
 		[deleteModelConfigId, modelConfigs],
 	);
 
-	const hasCreateAccess = useRbac(RbacResource.Governance, RbacOperation.Create);
-	const hasUpdateAccess = useRbac(RbacResource.Governance, RbacOperation.Update);
-	const hasDeleteAccess = useRbac(RbacResource.Governance, RbacOperation.Delete);
+	const hasCreateAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Create);
+	const hasUpdateAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Update);
+	const hasDeleteAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Delete);
 
 	const [deleteModelConfig, { isLoading: isDeleting }] = useDeleteModelConfigMutation();
 

@@ -7,8 +7,9 @@ import { getErrorMessage, useGetTeamMembersQuery, useGetTeamsQuery, useGetVirtua
 import { Customer, Team } from "@/lib/types/governance";
 import { BusinessUnit } from "@enterprise/lib/types/workspace";
 import { cn } from "@/lib/utils";
-import { virtualKeysForCustomer } from "@/lib/utils/governance";
+import { virtualKeysForCustomer, teamsForCustomer } from "@/lib/utils/governance";
 import { formatCompactNumber } from "@/lib/utils/numbers";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
 
 interface Props {
@@ -93,13 +94,15 @@ function EmptyLine({ children }: { children: React.ReactNode }) {
 	return <p className="text-muted-foreground py-1 text-center text-sm">{children}</p>;
 }
 
-function TeamWithUsers({ team }: { team: Pick<Team, "id" | "name"> }) {
-	const { data, isError } = useGetTeamMembersQuery(team.id);
+function TeamWithUsers({ team, hasMembersAccess }: { team: Pick<Team, "id" | "name">; hasMembersAccess: boolean }) {
+	const { data, isError } = useGetTeamMembersQuery(team.id, { skip: !hasMembersAccess });
 	const members = data?.members || [];
 	return (
 		<li className="space-y-1 rounded-md border px-3 py-2">
 			<span className="text-sm font-medium">{team.name}</span>
-			{isError ? (
+			{!hasMembersAccess ? (
+				<p className="text-muted-foreground ml-3 text-xs">Member list requires Teams or Users access.</p>
+			) : isError ? (
 				<p className="text-muted-foreground ml-3 text-xs">Could not load users.</p>
 			) : members.length === 0 ? (
 				<p className="text-muted-foreground ml-3 text-xs">No users</p>
@@ -116,7 +119,7 @@ function TeamWithUsers({ team }: { team: Pick<Team, "id" | "name"> }) {
 	);
 }
 
-function BusinessUnitBranch({ unit, teams }: { unit: BusinessUnit; teams: Team[] }) {
+function BusinessUnitBranch({ unit, teams, hasMembersAccess }: { unit: BusinessUnit; teams: Team[]; hasMembersAccess: boolean }) {
 	const ids = new Set(unit.team_ids || []);
 	const unitTeams = teams.filter((team) => ids.has(team.id));
 	return (
@@ -127,7 +130,7 @@ function BusinessUnitBranch({ unit, teams }: { unit: BusinessUnit; teams: Team[]
 			) : (
 				<ul className="ml-3 space-y-2">
 					{unitTeams.map((team) => (
-						<TeamWithUsers key={team.id} team={team} />
+						<TeamWithUsers key={team.id} team={team} hasMembersAccess={hasMembersAccess} />
 					))}
 				</ul>
 			)}
@@ -140,18 +143,38 @@ export function CustomerDetailSheet({ customer, open, onOpenChange }: Props) {
 	const rateLimit = customer?.rate_limit;
 	const hasRateLimit = rateLimit?.token_max_limit != null || rateLimit?.request_max_limit != null;
 
-	const { data: teamsData, isError: teamsFailed, error: teamsError } = useGetTeamsQuery(undefined, { skip: !open || !customer });
-	const { data: vksData, isError: vkFailed, error: vkError } = useGetVirtualKeysQuery(undefined, { skip: !open || !customer });
-	const { data: buData, isError: buFailed, error: buError } = useGetBusinessUnitsQuery(undefined, { skip: !open || !customer });
-	const helperQueryFailed = teamsFailed || vkFailed || buFailed;
-	const helperQueryError = teamsError || vkError || buError;
+	const hasTeamsAccess = useRbacAny([RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+	const hasVirtualKeysAccess = useRbacAny([RbacResource.VirtualKeys, RbacResource.Governance], RbacOperation.View);
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+	const hasMembersAccess = useRbacAny([RbacResource.Teams, RbacResource.Users, RbacResource.Governance], RbacOperation.View);
+
+	const { data: teamsData, isError: teamsFailed, error: teamsError } = useGetTeamsQuery(undefined, {
+		skip: !open || !customer || !hasTeamsAccess,
+	});
+	const { data: vksData, isError: vkFailed, error: vkError } = useGetVirtualKeysQuery(undefined, {
+		skip: !open || !customer || !hasVirtualKeysAccess,
+	});
+	const { data: buData, isError: buFailed, error: buError } = useGetBusinessUnitsQuery(undefined, {
+		skip: !open || !customer || !hasBusinessUnitsAccess,
+	});
+	const helperQueryFailed =
+		(hasTeamsAccess && teamsFailed) ||
+		(hasVirtualKeysAccess && vkFailed) ||
+		(hasBusinessUnitsAccess && buFailed);
+	const helperQueryError =
+		(hasTeamsAccess ? teamsError : undefined) ||
+		(hasVirtualKeysAccess ? vkError : undefined) ||
+		(hasBusinessUnitsAccess ? buError : undefined);
 
 	const allTeams = teamsData?.teams || [];
-	const customerTeams = allTeams.filter((t) => t.customer_id === customer?.id);
-	const customerVKs = customer ? virtualKeysForCustomer(vksData?.virtual_keys || [], customer.id, customerTeams) : [];
-	const customerBUs = (buData?.business_units || []).filter((bu) => bu.customer_id === customer?.id);
+	const allBusinessUnits = buData?.business_units || [];
+	const customerBUs = allBusinessUnits.filter((bu) => bu.customer_id === customer?.id);
+	const customerTeams = customer ? teamsForCustomer(allTeams, customer.id, allBusinessUnits) : [];
+	const customerVKs = customer
+		? virtualKeysForCustomer(vksData?.virtual_keys || [], customer.id, customerTeams, customerBUs)
+		: [];
 	const buTeamIds = new Set(customerBUs.flatMap((bu) => bu.team_ids || []));
-	const directTeams = customerTeams.filter((team) => !buTeamIds.has(team.id));
+	const directTeams = customerTeams.filter((team) => team.customer_id === customer?.id && !buTeamIds.has(team.id));
 
 	return (
 		<Sheet open={open} onOpenChange={onOpenChange}>
@@ -223,7 +246,7 @@ export function CustomerDetailSheet({ customer, open, onOpenChange }: Props) {
 							{customerBUs.length > 0 ? (
 								<ul className="space-y-2">
 									{customerBUs.map((unit) => (
-										<BusinessUnitBranch key={unit.id} unit={unit} teams={allTeams} />
+										<BusinessUnitBranch key={unit.id} unit={unit} teams={allTeams} hasMembersAccess={hasMembersAccess} />
 									))}
 								</ul>
 							) : (
@@ -235,7 +258,7 @@ export function CustomerDetailSheet({ customer, open, onOpenChange }: Props) {
 							{directTeams.length > 0 ? (
 								<ul className="space-y-2">
 									{directTeams.map((team) => (
-										<TeamWithUsers key={team.id} team={team} />
+										<TeamWithUsers key={team.id} team={team} hasMembersAccess={hasMembersAccess} />
 									))}
 								</ul>
 							) : (

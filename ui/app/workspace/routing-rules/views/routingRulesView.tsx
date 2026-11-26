@@ -8,7 +8,7 @@ import { useDebouncedValue } from "@/hooks/useDebounce";
 import { getErrorMessage } from "@/lib/store";
 import { useGetRoutingRulesQuery } from "@/lib/store/apis/routingRulesApi";
 import { RoutingRule } from "@/lib/types/routingRules";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { Link } from "@tanstack/react-router";
 import { GitBranch, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -37,9 +37,9 @@ export function RoutingRulesView() {
 	}, [debouncedSearch]);
 
 	// Permissions
-	const canCreate = useRbac(RbacResource.RoutingRules, RbacOperation.Create);
-	const canDelete = useRbac(RbacResource.RoutingRules, RbacOperation.Delete);
-	const canUpdate = useRbac(RbacResource.RoutingRules, RbacOperation.Update);
+	const canCreate = useRbacAny([RbacResource.RoutingRules, RbacResource.Governance], RbacOperation.Create);
+	const canDelete = useRbacAny([RbacResource.RoutingRules, RbacResource.Governance], RbacOperation.Delete);
+	const canUpdate = useRbacAny([RbacResource.RoutingRules, RbacResource.Governance], RbacOperation.Update);
 
 	const [rulesPollMs, setRulesPollMs] = useState(POLLING_INTERVAL);
 	// API

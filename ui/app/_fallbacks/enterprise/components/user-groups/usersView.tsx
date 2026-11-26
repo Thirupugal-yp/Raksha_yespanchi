@@ -64,7 +64,8 @@ import {
 	useGetVirtualKeysQuery,
 	type SessionUser,
 } from "@/lib/store";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
+import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
 import { useGetRolesQuery } from "@enterprise/lib/store/apis/rbacApi";
 import {
 	useDeleteVirtualKeyUserMutation,
@@ -72,7 +73,7 @@ import {
 	useSetVirtualKeyUserMutation,
 } from "@enterprise/lib/store/apis/virtualKeyUsersApi";
 import { cn } from "@/lib/utils";
-import { describeTeamVirtualKey, virtualKeysForTeam } from "@/lib/utils/governance";
+import { describeTeamVirtualKey, mapBusinessUnitIdsByTeam, virtualKeysForTeam } from "@/lib/utils/governance";
 import {
 	useGetBrowserAiAgentsQuery,
 	useUpdateBrowserAiAgentContactEmailMutation,
@@ -241,14 +242,32 @@ export default function UsersView() {
 	useEffect(() => {
 		setUsersPollMs(usersError ? 0 : 15_000);
 	}, [usersError]);
-	const { data: promptsData, isError: promptsFailed, error: promptsError } = useGetPromptsQuery();
-	const { data: teamsData, isError: teamsFailed, error: teamsError } = useGetTeamsQuery({ limit: 500, offset: 0 });
+	const hasPromptRepoAccess = useRbac(RbacResource.PromptRepository, RbacOperation.View);
+	const hasTeamsAccess = useRbacAny([RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+	const canFetchTeams = hasTeamsAccess || authStatus?.role === "sub_admin";
+	const { data: promptsData, isError: promptsFailed, error: promptsError } = useGetPromptsQuery(undefined, {
+		skip: !hasPromptRepoAccess,
+	});
+	const { data: teamsData, isError: teamsFailed, error: teamsError } = useGetTeamsQuery(
+		{ limit: 500, offset: 0 },
+		{ skip: !canFetchTeams },
+	);
 	const teams = teamsData?.teams || [];
+	const { data: businessUnitsData } = useGetBusinessUnitsQuery(undefined, {
+		skip: !hasBusinessUnitsAccess,
+	});
+	const buIdsByTeam = useMemo(() => mapBusinessUnitIdsByTeam(businessUnitsData?.business_units), [businessUnitsData]);
 	const { data: virtualKeysData, isError: vkFailed, error: vkError } = useGetVirtualKeysQuery({ limit: 500, offset: 0 });
 	const virtualKeys = (virtualKeysData?.virtual_keys || []).filter((vk) => vk.is_active !== false);
 	const { data: rolesData, isError: rolesFailed, error: rolesError } = useGetRolesQuery();
-	const helperQueryFailed = teamsFailed || vkFailed || rolesFailed || promptsFailed;
-	const helperQueryError = teamsError || vkError || rolesError || promptsError;
+	const helperQueryFailed =
+		(canFetchTeams && teamsFailed) || vkFailed || rolesFailed || (hasPromptRepoAccess && promptsFailed);
+	const helperQueryError =
+		(canFetchTeams ? teamsError : undefined) ||
+		vkError ||
+		rolesError ||
+		(hasPromptRepoAccess ? promptsError : undefined);
 	const roleOptions = (rolesData?.roles || []).slice().sort((a, b) => {
 		const rank = (name: string) => (name === "admin" ? 0 : name === "user" ? 1 : 2);
 		const diff = rank(a.name) - rank(b.name);
@@ -363,7 +382,9 @@ export default function UsersView() {
 		: [];
 
 	const selectedTeam = teams.find((t) => t.id === teamId);
-	const inheritedVirtualKeys = selectedTeam ? virtualKeysForTeam(virtualKeys, selectedTeam) : [];
+	const inheritedVirtualKeys = selectedTeam
+		? virtualKeysForTeam(virtualKeys, selectedTeam, buIdsByTeam.get(selectedTeam.id))
+		: [];
 
 	const toggleExpanded = (key: WorkspaceSectionKey) => {
 		setExpandedSections((prev) => {
@@ -547,7 +568,7 @@ export default function UsersView() {
 				</label>
 				{inheritedVirtualKeys.length > 0 ? (
 					<p className="text-xs text-teal-500" data-testid="user-inherited-virtual-keys">
-						Access via team/customer: {inheritedVirtualKeys.map(describeTeamVirtualKey).join(", ")}. No direct key needed.
+						Access via team/business unit/customer: {inheritedVirtualKeys.map(describeTeamVirtualKey).join(", ")}. No direct key needed.
 					</p>
 				) : (
 					<p className="text-muted-foreground text-xs">
@@ -714,37 +735,43 @@ export default function UsersView() {
 				<p className="text-muted-foreground text-xs">
 					Optional: Pick which prompt repositories this member may access. Leave unselected if not needed.
 				</p>
-				<div className="border-border/50 bg-muted/10 max-h-40 space-y-2 overflow-y-auto rounded-lg border p-3">
-					{allPrompts.map((p) => {
-						const isChecked = allowedPromptRepos
-							.split(",")
-							.map((id) => id.trim())
-							.includes(p.id);
-						return (
-							<label key={p.id} className="text-foreground flex cursor-pointer items-center gap-2 text-sm select-none">
-								<input
-									type="checkbox"
-									checked={isChecked}
-									onChange={(e) => {
-										let ids = allowedPromptRepos
-											.split(",")
-											.map((id) => id.trim())
-											.filter(Boolean);
-										if (e.target.checked) {
-											ids.push(p.id);
-										} else {
-											ids = ids.filter((id) => id !== p.id);
-										}
-										setAllowedPromptRepos(ids.join(","));
-									}}
-									className="border-border mr-1 rounded text-teal-500 focus:ring-teal-500/50"
-								/>
-								{p.name}
-							</label>
-						);
-					})}
-					{allPrompts.length === 0 && <p className="text-muted-foreground text-xs">No prompt repositories found</p>}
-				</div>
+				{!hasPromptRepoAccess ? (
+					<p className="text-muted-foreground border-border/50 bg-muted/10 rounded-lg border p-3 text-xs">
+						Prompt Repository view permission is required to modify prompt selections. Any existing assignments are preserved.
+					</p>
+				) : (
+					<div className="border-border/50 bg-muted/10 max-h-40 space-y-2 overflow-y-auto rounded-lg border p-3">
+						{allPrompts.map((p) => {
+							const isChecked = allowedPromptRepos
+								.split(",")
+								.map((id) => id.trim())
+								.includes(p.id);
+							return (
+								<label key={p.id} className="text-foreground flex cursor-pointer items-center gap-2 text-sm select-none">
+									<input
+										type="checkbox"
+										checked={isChecked}
+										onChange={(e) => {
+											let ids = allowedPromptRepos
+												.split(",")
+												.map((id) => id.trim())
+												.filter(Boolean);
+											if (e.target.checked) {
+												ids.push(p.id);
+											} else {
+												ids = ids.filter((id) => id !== p.id);
+											}
+											setAllowedPromptRepos(ids.join(","));
+										}}
+										className="border-border mr-1 rounded text-teal-500 focus:ring-teal-500/50"
+									/>
+									{p.name}
+								</label>
+							);
+						})}
+						{allPrompts.length === 0 && <p className="text-muted-foreground text-xs">No prompt repositories found</p>}
+					</div>
+				)}
 			</div>
 		) : null;
 
@@ -753,6 +780,7 @@ export default function UsersView() {
 			.split(",")
 			.map((id) => id.trim())
 			.filter(Boolean);
+		if (!promptsData && ids.length > 0) return ids.join(", ");
 		const names = ids
 			.map((id) => allPrompts.find((p) => p.id === id)?.name)
 			.filter((name): name is string => Boolean(name));

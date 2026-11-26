@@ -22,10 +22,10 @@ import { resetDurationLabels } from "@/lib/constants/governance";
 import { getErrorMessage, useDeleteCustomerMutation } from "@/lib/store";
 import { Customer, Team, VirtualKey } from "@/lib/types/governance";
 import { cn } from "@/lib/utils";
-import { describeCustomerVirtualKey, formatCurrency, virtualKeysForCustomer } from "@/lib/utils/governance";
+import { describeCustomerVirtualKey, formatCurrency, groupTeamsByCustomer, virtualKeysForCustomer } from "@/lib/utils/governance";
 import { CustomerDetailSheet } from "@enterprise/components/user-groups/sheets/customerDetailSheet";
 import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, Edit, MoreHorizontal, Plus, ScrollText, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -218,9 +218,10 @@ export default function CustomersTable({
 	const hasCreateAccess = useRbac(RbacResource.Customers, RbacOperation.Create);
 	const hasUpdateAccess = useRbac(RbacResource.Customers, RbacOperation.Update);
 	const hasDeleteAccess = useRbac(RbacResource.Customers, RbacOperation.Delete);
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
 
 	const [deleteCustomer, { isLoading: isDeleting }] = useDeleteCustomerMutation();
-	const { data: businessUnitData } = useGetBusinessUnitsQuery();
+	const { data: businessUnitData } = useGetBusinessUnitsQuery(undefined, { skip: !hasBusinessUnitsAccess });
 	const businessUnitsByCustomer = useMemo(() => {
 		const grouped = new Map<string, { id: string; name: string }[]>();
 		for (const unit of businessUnitData?.business_units || []) {
@@ -231,26 +232,7 @@ export default function CustomersTable({
 		}
 		return grouped;
 	}, [businessUnitData]);
-	const teamsByCustomer = useMemo(() => {
-		const teamById = new Map(teams.map((team) => [team.id, team]));
-		const grouped = new Map<string, Team[]>();
-		const add = (customerId: string, team: Team) => {
-			const list = grouped.get(customerId) || [];
-			if (!list.some((item) => item.id === team.id)) list.push(team);
-			grouped.set(customerId, list);
-		};
-		for (const team of teams) {
-			if (team.customer_id) add(team.customer_id, team);
-		}
-		for (const unit of businessUnitData?.business_units || []) {
-			if (!unit.customer_id) continue;
-			for (const teamId of unit.team_ids || []) {
-				const team = teamById.get(teamId);
-				if (team) add(unit.customer_id, team);
-			}
-		}
-		return grouped;
-	}, [teams, businessUnitData]);
+	const teamsByCustomer = useMemo(() => groupTeamsByCustomer(teams, businessUnitData?.business_units), [teams, businessUnitData]);
 
 	const handleBulkDelete = async () => {
 		if (selectedCount === 0) return;
@@ -311,7 +293,7 @@ export default function CustomersTable({
 	const getTeamsForCustomer = (customerId: string) => teamsByCustomer.get(customerId) || [];
 
 	const getVirtualKeysForCustomer = (customerId: string) =>
-		virtualKeysForCustomer(virtualKeys, customerId, getTeamsForCustomer(customerId));
+		virtualKeysForCustomer(virtualKeys, customerId, getTeamsForCustomer(customerId), businessUnitData?.business_units);
 
 	const hasActiveFilters = debouncedSearch;
 

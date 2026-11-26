@@ -95,7 +95,7 @@ func isSectionGrantedForPath(granted, path string) bool {
 		return hasGrant("models/budgets-limits")
 
 	case strings.HasPrefix(path, "/api/governance/model-configs"):
-		return hasGrant("models/model-settings")
+		return hasGrant("models/budgets-limits")
 
 	case strings.HasPrefix(path, "/api/models"),
 		strings.HasPrefix(path, "/api/providers"),
@@ -119,7 +119,7 @@ func isSectionGrantedForPath(granted, path string) bool {
 		return hasGrant("settings/feature-flags")
 
 	case strings.HasPrefix(path, "/api/pricing"):
-		return hasGrant("models/pricing-overrides")
+		return hasGrant("models/pricing-overrides", "models/model-settings")
 
 	case strings.HasPrefix(path, "/api/cache/clear"):
 		return hasGrant("settings/caching")

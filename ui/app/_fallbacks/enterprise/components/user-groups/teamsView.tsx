@@ -4,7 +4,8 @@ import { QueryErrorBanner } from "@/components/queryErrorBanner";
 import { useDebouncedValue } from "@/hooks/useDebounce";
 import { parseAsSafeString } from "@/lib/queryParamsParser";
 import { getErrorMessage, useGetCustomersQuery, useGetTeamsQuery, useGetVirtualKeysQuery } from "@/lib/store";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
+import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
 import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -16,6 +17,7 @@ export function TeamsView() {
 	const hasVirtualKeysAccess = useRbac(RbacResource.VirtualKeys, RbacOperation.View);
 	const hasCustomersAccess = useRbac(RbacResource.Customers, RbacOperation.View);
 	const hasTeamsAccess = useRbac(RbacResource.Teams, RbacOperation.View);
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
 	const shownErrorsRef = useRef(new Set<string>());
 
 	const [urlState, setUrlState] = useQueryStates(
@@ -46,6 +48,10 @@ export function TeamsView() {
 		isError: customersIsError,
 	} = useGetCustomersQuery(undefined, {
 		skip: !hasCustomersAccess,
+		pollingInterval: pollMs,
+	});
+	const { data: businessUnitsData } = useGetBusinessUnitsQuery(undefined, {
+		skip: !hasBusinessUnitsAccess,
 		pollingInterval: pollMs,
 	});
 	const {
@@ -118,6 +124,7 @@ export function TeamsView() {
 			totalCount={teamsData?.total_count || 0}
 			customers={customersData?.customers || []}
 			virtualKeys={virtualKeysData?.virtual_keys || []}
+			businessUnits={businessUnitsData?.business_units || []}
 			search={urlState.search}
 			debouncedSearch={debouncedSearch}
 			onSearchChange={(val) => setUrlState({ search: val || null, offset: 0 }, { history: "replace" })}

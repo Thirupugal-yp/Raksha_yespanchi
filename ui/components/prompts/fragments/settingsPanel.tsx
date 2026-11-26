@@ -27,6 +27,9 @@ import { ApiKeySelectorView } from "../components/apiKeySelectorView";
 import { VariablesTableView } from "../components/variablesTableView";
 import { usePromptContext } from "../context";
 import { useIsAuthEnabledQuery } from "@/lib/store";
+import { useListFeatureFlagsQuery } from "@/lib/store/apis/featureFlagsApi";
+import { isSectionFlagEnabled } from "@/lib/constants/sectionFlags";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { isPromptMemberRole } from "../utils/memberRole";
 import type { VirtualKey } from "@/lib/types/governance";
 
@@ -233,11 +236,26 @@ export function SettingsPanel() {
 		setVkPollMs(vkFailed ? 0 : POLL_MS);
 	}, [vkFailed]);
 
+	const hasMCPAccess = useRbacAny([RbacResource.MCPGateway, RbacResource.MCPCatalog], RbacOperation.View);
+	const hasSkillsAccess = useRbacAny([RbacResource.SkillsRepository, RbacResource.PromptRepository], RbacOperation.View);
+	const { data: featureFlags } = useListFeatureFlagsQuery();
+	const isMCPEnabled = isSectionFlagEnabled(featureFlags?.flags, "mcp-gateway");
+	const isSkillsEnabled = isSectionFlagEnabled(featureFlags?.flags, "skills-repository");
+	const canLoadMCPClients = hasMCPAccess && isMCPEnabled;
+	const canLoadSkills = hasSkillsAccess && isSkillsEnabled;
+
 	const { data: providers, isLoading: isLoadingProviders, isError: providersFailed, error: providersError } = useGetProvidersQuery();
 	const { data: allKeys, isSuccess: hasLoadedAllKeys, isError: keysFailed, error: keysError } = useGetAllKeysQuery();
-	const { data: skillsData, isError: skillsFailed, error: skillsError } = useListSkillsQuery({ limit: 100, offset: 0 });
-	const { data: mcpClientsData, isError: mcpFailed, error: mcpError } = useGetMCPClientsQuery();
-	const settingsQueryFailed = providersFailed || keysFailed || skillsFailed || mcpFailed || vkFailed;
+	const { data: skillsData, isError: skillsFailed, error: skillsError } = useListSkillsQuery(
+		{ limit: 100, offset: 0 },
+		{ skip: !canLoadSkills },
+	);
+	const { data: mcpClientsData, isError: mcpFailed, error: mcpError } = useGetMCPClientsQuery(undefined, {
+		skip: !canLoadMCPClients,
+	});
+	const settingsQueryFailed = providersFailed || keysFailed || (canLoadSkills && skillsFailed) || (canLoadMCPClients && mcpFailed) || vkFailed;
+	const settingsQueryError =
+		providersError || keysError || (canLoadSkills ? skillsError : undefined) || (canLoadMCPClients ? mcpError : undefined) || vkError;
 
 	const onProviderChange = useCallback(
 		(p: string) => {
@@ -1110,10 +1128,7 @@ export function SettingsPanel() {
 					<div className="mb-3">
 						<QueryErrorBanner
 							testId="prompts-settings-query-error"
-							message={
-								getErrorMessage(providersError || keysError || skillsError || mcpError || vkError) ||
-									"Failed to load prompt settings data."
-							}
+							message={getErrorMessage(settingsQueryError) || "Failed to load prompt settings data."}
 						/>
 					</div>
 				) : null}

@@ -27,7 +27,7 @@ export const businessUnitsApi = baseApi.injectEndpoints({
 		}),
 		createBusinessUnit: builder.mutation<{ business_unit: BusinessUnit }, BusinessUnitWrite>({
 			query: (body) => ({ url: "/governance/business-units", method: "POST", body }),
-			invalidatesTags: ["BusinessUnits"],
+			invalidatesTags: ["BusinessUnits", "Teams", "Customers", "VirtualKeys"],
 		}),
 		updateBusinessUnit: builder.mutation<{ business_unit: BusinessUnit }, BusinessUnitWrite & { id: string }>({
 			query: ({ id, name, customer_id, budget, rate_limit }) => ({
@@ -35,11 +35,11 @@ export const businessUnitsApi = baseApi.injectEndpoints({
 				method: "PUT",
 				body: { name, customer_id, budget, rate_limit },
 			}),
-			invalidatesTags: ["BusinessUnits"],
+			invalidatesTags: ["BusinessUnits", "Teams", "Customers", "VirtualKeys"],
 		}),
 		deleteBusinessUnit: builder.mutation<void, string>({
 			query: (id) => ({ url: `/governance/business-units/${id}`, method: "DELETE" }),
-			invalidatesTags: ["BusinessUnits"],
+			invalidatesTags: ["BusinessUnits", "Teams", "Customers", "VirtualKeys"],
 		}),
 		getBusinessUnitTeams: builder.query<{ teams: BusinessUnitTeam[]; total: number }, string>({
 			query: (id) => ({ url: `/governance/business-units/${id}/teams` }),
@@ -51,14 +51,26 @@ export const businessUnitsApi = baseApi.injectEndpoints({
 				method: "POST",
 				body: { team_id },
 			}),
-			invalidatesTags: ["BusinessUnits"],
+			invalidatesTags: (_result, _error, { id }) => [
+				"BusinessUnits",
+				{ type: "BusinessUnits", id },
+				"Teams",
+				"Customers",
+				"VirtualKeys",
+			],
 		}),
 		removeBusinessUnitTeam: builder.mutation<void, { id: string; team_id: string }>({
 			query: ({ id, team_id }) => ({
 				url: `/governance/business-units/${id}/teams/${team_id}`,
 				method: "DELETE",
 			}),
-			invalidatesTags: ["BusinessUnits"],
+			invalidatesTags: (_result, _error, { id }) => [
+				"BusinessUnits",
+				{ type: "BusinessUnits", id },
+				"Teams",
+				"Customers",
+				"VirtualKeys",
+			],
 		}),
 	}),
 });

@@ -27,10 +27,14 @@ type PromptCacheReloader interface {
 	Reload(ctx context.Context) error
 }
 
-// teamMoveSync refreshes in-memory governance after a team folder is dragged to a new parent.
+// teamMoveSync refreshes in-memory governance after prompt folder <-> governance mutations.
 type teamMoveSync interface {
 	ReloadTeam(ctx context.Context, id string) (*tables.TableTeam, error)
 	ReloadBusinessUnitTeamIndex(ctx context.Context)
+}
+
+type customerReloadSync interface {
+	ReloadCustomer(ctx context.Context, id string) (*tables.TableCustomer, error)
 }
 
 // PromptsHandler handles prompt repository endpoints
@@ -72,6 +76,23 @@ func (h *PromptsHandler) reloadCache(ctx context.Context) {
 	}
 	if err := h.reloader.Reload(ctx); err != nil {
 		logger.Error("failed to reload prompt cache: %v", err)
+	}
+}
+
+func (h *PromptsHandler) syncGovernanceEntity(ctx context.Context, entityType, entityID string) {
+	if h == nil || h.moveSync == nil || entityID == "" {
+		return
+	}
+	switch entityType {
+	case "team":
+		_, _ = h.moveSync.ReloadTeam(ctx, entityID)
+		h.moveSync.ReloadBusinessUnitTeamIndex(ctx)
+	case "customer":
+		if custSync, ok := h.moveSync.(customerReloadSync); ok {
+			_, _ = custSync.ReloadCustomer(ctx, entityID)
+		}
+	case "business_unit":
+		h.moveSync.ReloadBusinessUnitTeamIndex(ctx)
 	}
 }
 
@@ -358,6 +379,7 @@ func (h *PromptsHandler) createFolder(ctx *fasthttp.RequestCtx) {
 					SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 					return
 				}
+				h.syncGovernanceEntity(ctx, "team", team.ID)
 				folderPersisted = true
 			} else if parent.Type == "customer" && parent.EntityID != nil {
 				// Team created under a Customer
@@ -374,6 +396,7 @@ func (h *PromptsHandler) createFolder(ctx *fasthttp.RequestCtx) {
 					SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 					return
 				}
+				h.syncGovernanceEntity(ctx, "team", team.ID)
 				folderPersisted = true
 			} else if parent.Type == "business_unit" && parent.EntityID != nil {
 				// Team created under a Business Unit
@@ -390,6 +413,7 @@ func (h *PromptsHandler) createFolder(ctx *fasthttp.RequestCtx) {
 					SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 					return
 				}
+				h.syncGovernanceEntity(ctx, "team", team.ID)
 				folderPersisted = true
 			} else if isCustomersRoot {
 				// Customer created under Customers/
@@ -415,6 +439,7 @@ func (h *PromptsHandler) createFolder(ctx *fasthttp.RequestCtx) {
 					SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 					return
 				}
+				h.syncGovernanceEntity(ctx, "customer", custID)
 				folderPersisted = true
 			} else if isBURoot {
 				// Business Unit created under Business Units/
@@ -444,6 +469,7 @@ func (h *PromptsHandler) createFolder(ctx *fasthttp.RequestCtx) {
 					SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 					return
 				}
+				h.syncGovernanceEntity(ctx, "business_unit", buID)
 				folderPersisted = true
 			}
 		}
@@ -687,6 +713,9 @@ func (h *PromptsHandler) updateFolder(ctx *fasthttp.RequestCtx) {
 		logger.Error("failed to update folder: %v", updateErr)
 		SendError(ctx, fasthttp.StatusInternalServerError, updateErr.Error())
 		return
+	}
+	if renameEntity != nil && folder.EntityID != nil && *folder.EntityID != "" {
+		h.syncGovernanceEntity(ctx, folder.Type, *folder.EntityID)
 	}
 	if parentChanged && h.lifecycle != nil {
 		// The folder has already moved, so finish the placement sync below before reporting this.

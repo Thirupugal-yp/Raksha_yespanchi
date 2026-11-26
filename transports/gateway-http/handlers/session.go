@@ -2938,6 +2938,7 @@ func (h *SessionHandler) approveUser(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "User was approved, but team assignment failed: "+err.Error())
 		return
 	}
+	h.syncUserGovernanceMemory(ctx, user)
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnUserCreated(ctx, user, true); err != nil {
 			logger.Error("failed to sync Prompt Repository for approved user=%s: %v", user.ID, err)

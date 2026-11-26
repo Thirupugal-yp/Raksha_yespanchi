@@ -21,7 +21,7 @@ import { resetDurationLabels } from "@/lib/constants/governance";
 import { getErrorMessage, useDeleteTeamMutation } from "@/lib/store";
 import { Customer, Team, VirtualKey } from "@/lib/types/governance";
 import { cn } from "@/lib/utils";
-import { describeTeamVirtualKey, formatCurrency, virtualKeysForTeam } from "@/lib/utils/governance";
+import { BusinessUnitRelation, describeTeamVirtualKey, formatCurrency, mapBusinessUnitIdsByTeam, virtualKeysForTeam } from "@/lib/utils/governance";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, Edit, MoreHorizontal, Plus, ScrollText, Search, Trash2 } from "lucide-react";
@@ -132,6 +132,7 @@ interface TeamsTableProps {
 	totalCount: number;
 	customers: Customer[];
 	virtualKeys: VirtualKey[];
+	businessUnits?: BusinessUnitRelation[];
 	search: string;
 	debouncedSearch: string;
 	onSearchChange: (value: string) => void;
@@ -151,6 +152,7 @@ export default function TeamsTable({
 	totalCount,
 	customers,
 	virtualKeys,
+	businessUnits,
 	search,
 	debouncedSearch,
 	onSearchChange,
@@ -268,7 +270,8 @@ export default function TeamsTable({
 		onDialogClose();
 	};
 
-	const getVirtualKeysForTeam = (team: Team) => virtualKeysForTeam(virtualKeys, team);
+	const buIdsByTeam = useMemo(() => mapBusinessUnitIdsByTeam(businessUnits), [businessUnits]);
+	const getVirtualKeysForTeam = (team: Team) => virtualKeysForTeam(virtualKeys, team, buIdsByTeam.get(team.id));
 
 	const getCustomerName = (customerId?: string) => {
 		if (!customerId) return "-";

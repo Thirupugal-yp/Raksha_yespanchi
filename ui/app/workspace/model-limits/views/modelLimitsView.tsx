@@ -1,6 +1,6 @@
 import { useDebouncedValue } from "@/hooks/useDebounce";
 import { getErrorMessage, useGetModelConfigsQuery, useGetProvidersQuery } from "@/lib/store";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import ModelLimitsTable from "./modelLimitsTable";
@@ -9,7 +9,7 @@ const POLLING_INTERVAL = 5000;
 const PAGE_SIZE = 25;
 
 export default function ModelLimitsView() {
-	const hasGovernanceAccess = useRbac(RbacResource.Governance, RbacOperation.View);
+	const hasGovernanceAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.View);
 
 	const [search, setSearch] = useState("");
 	const [scope, setScope] = useState("");
@@ -23,7 +23,9 @@ export default function ModelLimitsView() {
 		setOffset(0);
 	}, [debouncedSearch, scope, provider]);
 
-	const { data: providers, isError: providersFailed, error: providersError } = useGetProvidersQuery();
+	const { data: providers, isError: providersFailed, error: providersError } = useGetProvidersQuery(undefined, {
+		skip: !hasGovernanceAccess,
+	});
 	const [configsPollMs, setConfigsPollMs] = useState(POLLING_INTERVAL);
 
 	const {

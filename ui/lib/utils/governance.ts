@@ -43,51 +43,132 @@ export function vkCustomerIds(vk: VirtualKey): string[] {
 	return [...ids];
 }
 
+/** Business unit ids a VK is assigned to directly. */
+export function vkBusinessUnitIds(vk: VirtualKey): string[] {
+	const ids = new Set<string>(vk.business_unit_ids ?? []);
+	for (const bu of vk.business_units ?? []) ids.add(bu.id);
+	return [...ids];
+}
+
+export interface BusinessUnitRelation {
+	id: string;
+	name: string;
+	customer_id?: string | null;
+	team_ids?: string[];
+}
+
+/** Group teams by owning customer ID, including standalone teams attached via a customer's business unit. */
+export function groupTeamsByCustomer(teams: Team[], businessUnits?: BusinessUnitRelation[]): Map<string, Team[]> {
+	const teamById = new Map(teams.map((team) => [team.id, team]));
+	const grouped = new Map<string, Team[]>();
+	const add = (customerId: string, team: Team) => {
+		const list = grouped.get(customerId) || [];
+		if (!list.some((item) => item.id === team.id)) list.push(team);
+		grouped.set(customerId, list);
+	};
+	for (const team of teams) {
+		if (team.customer_id) add(team.customer_id, team);
+	}
+	for (const unit of businessUnits || []) {
+		if (!unit.customer_id) continue;
+		for (const teamId of unit.team_ids || []) {
+			const team = teamById.get(teamId);
+			if (team) add(unit.customer_id, team);
+		}
+	}
+	return grouped;
+}
+
+/** Return all teams belonging to customerId directly or through one of its business units. */
+export function teamsForCustomer(teams: Team[], customerId: string, businessUnits?: BusinessUnitRelation[]): Team[] {
+	return groupTeamsByCustomer(teams, businessUnits).get(customerId) || [];
+}
+
 export type CustomerVirtualKey = {
 	vk: VirtualKey;
-	/** "customer": every team and user under the customer; "team": only the listed teams. */
+	/** "customer": every team and user under the customer; "team": only the listed teams/units. */
 	scope: "customer" | "team";
 	teamNames: string[];
 };
 
 /**
  * Keys visible under a customer: keys assigned to the customer itself, plus keys assigned only to
- * some of its teams (reported with those team names — they are NOT shared with the other teams).
+ * some of its teams or business units (reported with those names — they are NOT shared with other teams).
  */
-export function virtualKeysForCustomer(virtualKeys: VirtualKey[], customerId: string, customerTeams: Team[]): CustomerVirtualKey[] {
+export function virtualKeysForCustomer(
+	virtualKeys: VirtualKey[],
+	customerId: string,
+	customerTeams: Team[],
+	customerBusinessUnits?: BusinessUnitRelation[],
+): CustomerVirtualKey[] {
 	const teamNameById = new Map(customerTeams.map((t) => [t.id, t.name]));
+	const buById = new Map((customerBusinessUnits || []).filter((bu) => bu.customer_id === customerId).map((bu) => [bu.id, bu]));
 	const result: CustomerVirtualKey[] = [];
 	for (const vk of virtualKeys) {
 		if (vkCustomerIds(vk).includes(customerId)) {
 			result.push({ vk, scope: "customer", teamNames: [] });
 			continue;
 		}
-		const teamNames = vkTeamIds(vk)
-			.map((id) => teamNameById.get(id))
-			.filter((n): n is string => !!n);
-		if (teamNames.length > 0) result.push({ vk, scope: "team", teamNames });
+		const scopeLabels = new Set<string>();
+		for (const tid of vkTeamIds(vk)) {
+			const name = teamNameById.get(tid);
+			if (name) scopeLabels.add(name);
+		}
+		for (const buId of vkBusinessUnitIds(vk)) {
+			const bu = buById.get(buId);
+			if (!bu) continue;
+			const buTeamNames = (bu.team_ids || []).map((tid) => teamNameById.get(tid)).filter((n): n is string => !!n);
+			if (buTeamNames.length > 0) {
+				for (const n of buTeamNames) scopeLabels.add(n);
+			} else {
+				scopeLabels.add(bu.name);
+			}
+		}
+		if (scopeLabels.size > 0) result.push({ vk, scope: "team", teamNames: [...scopeLabels] });
 	}
 	return result;
 }
 
 export type TeamVirtualKey = {
 	vk: VirtualKey;
-	/** "team": assigned to this team; "customer": inherited from the team's customer. */
-	via: "team" | "customer";
+	/** "team": assigned to this team; "business_unit": inherited from a business unit; "customer": inherited from the team's customer. */
+	via: "team" | "business_unit" | "customer";
 };
 
-/** Keys a team's members get: keys linked to the team, plus keys assigned to the team's customer. */
-export function virtualKeysForTeam(virtualKeys: VirtualKey[], team: Pick<Team, "id" | "customer_id">): TeamVirtualKey[] {
+/** Build a map from team_id to business_unit_ids containing that team. */
+export function mapBusinessUnitIdsByTeam(businessUnits?: BusinessUnitRelation[]): Map<string, string[]> {
+	const byTeam = new Map<string, string[]>();
+	for (const unit of businessUnits || []) {
+		for (const tid of unit.team_ids || []) {
+			const list = byTeam.get(tid) || [];
+			if (!list.includes(unit.id)) list.push(unit.id);
+			byTeam.set(tid, list);
+		}
+	}
+	return byTeam;
+}
+
+/** Keys a team's members get: keys linked to the team, plus keys assigned to its business units or customer. */
+export function virtualKeysForTeam(
+	virtualKeys: VirtualKey[],
+	team: Pick<Team, "id" | "customer_id" | "business_unit_id">,
+	teamBusinessUnitIds?: string[],
+): TeamVirtualKey[] {
+	const buIds = new Set<string>(teamBusinessUnitIds ?? []);
+	if (team.business_unit_id) buIds.add(team.business_unit_id);
 	const result: TeamVirtualKey[] = [];
 	for (const vk of virtualKeys) {
 		if (vkTeamIds(vk).includes(team.id)) result.push({ vk, via: "team" });
+		else if ([...buIds].some((id) => vkBusinessUnitIds(vk).includes(id))) result.push({ vk, via: "business_unit" });
 		else if (team.customer_id && vkCustomerIds(vk).includes(team.customer_id)) result.push({ vk, via: "customer" });
 	}
 	return result;
 }
 
 export function describeTeamVirtualKey(entry: TeamVirtualKey): string {
-	return entry.via === "team" ? entry.vk.name : `${entry.vk.name} (from customer)`;
+	if (entry.via === "team") return entry.vk.name;
+	if (entry.via === "business_unit") return `${entry.vk.name} (from business unit)`;
+	return `${entry.vk.name} (from customer)`;
 }
 
 export function describeCustomerVirtualKey(entry: CustomerVirtualKey): string {

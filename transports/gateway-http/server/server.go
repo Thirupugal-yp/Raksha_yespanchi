@@ -849,6 +849,17 @@ func (s *GatewayHTTPServer) ReloadBusinessUnitTeamIndex(ctx context.Context) {
 	}
 }
 
+// DeleteBusinessUnitInMemory removes cached budgets and rate limits for a deleted business unit.
+func (s *GatewayHTTPServer) DeleteBusinessUnitInMemory(ctx context.Context, buID string) {
+	governancePlugin, err := s.getGovernancePlugin()
+	if err != nil {
+		return
+	}
+	if local, ok := governancePlugin.GetGovernanceStore().(*governance.LocalGovernanceStore); ok {
+		local.DeleteBusinessUnitInMemory(ctx, buID)
+	}
+}
+
 // ExhaustedBilledEntity reports the team or customer whose used-up budget blocks a member of
 // userTeamIDs from calling the virtual key vkID.
 func (s *GatewayHTTPServer) ExhaustedBilledEntity(ctx context.Context, vkID string, userTeamIDs []string) (string, string) {

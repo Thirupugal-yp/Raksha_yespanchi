@@ -38,6 +38,57 @@ func (h *WorkspaceHandler) configStoreOrNil() configstore.ConfigStore {
 	return h.store.ConfigStore
 }
 
+func cloneStringAnyMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func (h *WorkspaceHandler) overlayLiveBusinessUnits(ctx *fasthttp.RequestCtx, rows []tables.TableBusinessUnit) {
+	if h == nil || h.governanceManager == nil || len(rows) == 0 {
+		return
+	}
+	data := h.governanceManager.GetGovernanceData(ctx)
+	if data == nil {
+		return
+	}
+	for i := range rows {
+		if rows[i].ParsedBudget != nil && len(data.Budgets) > 0 {
+			if live, ok := data.Budgets["bu_"+rows[i].ID]; ok && live != nil {
+				cloned := cloneStringAnyMap(rows[i].ParsedBudget)
+				cloned["current_usage"] = live.CurrentUsage
+				if !live.LastReset.IsZero() {
+					cloned["last_reset"] = live.LastReset.UTC().Format(time.RFC3339)
+				}
+				rows[i].ParsedBudget = cloned
+			}
+		}
+		if rows[i].ParsedRateLimit != nil && len(data.RateLimits) > 0 {
+			if live, ok := data.RateLimits["bu_rl_"+rows[i].ID]; ok && live != nil {
+				cloned := cloneStringAnyMap(rows[i].ParsedRateLimit)
+				if live.TokenMaxLimit != nil {
+					cloned["token_current_usage"] = live.TokenCurrentUsage
+					if !live.TokenLastReset.IsZero() {
+						cloned["token_last_reset"] = live.TokenLastReset.UTC().Format(time.RFC3339)
+					}
+				}
+				if live.RequestMaxLimit != nil {
+					cloned["request_current_usage"] = live.RequestCurrentUsage
+					if !live.RequestLastReset.IsZero() {
+						cloned["request_last_reset"] = live.RequestLastReset.UTC().Format(time.RFC3339)
+					}
+				}
+				rows[i].ParsedRateLimit = cloned
+			}
+		}
+	}
+}
+
 func (h *WorkspaceHandler) reloadBusinessUnitIndex(ctx *fasthttp.RequestCtx) {
 	if h == nil || h.governanceManager == nil {
 		return
@@ -46,6 +97,17 @@ func (h *WorkspaceHandler) reloadBusinessUnitIndex(ctx *fasthttp.RequestCtx) {
 		ReloadBusinessUnitTeamIndex(ctx context.Context)
 	}); ok {
 		reloader.ReloadBusinessUnitTeamIndex(ctx)
+	}
+}
+
+func (h *WorkspaceHandler) deleteBusinessUnitMemory(ctx *fasthttp.RequestCtx, id string) {
+	if h == nil || h.governanceManager == nil || id == "" {
+		return
+	}
+	if evicter, ok := h.governanceManager.(interface {
+		DeleteBusinessUnitInMemory(ctx context.Context, buID string)
+	}); ok {
+		evicter.DeleteBusinessUnitInMemory(ctx, id)
 	}
 }
 
@@ -59,6 +121,7 @@ func (h *WorkspaceHandler) listBusinessUnits(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to list business units")
 		return
 	}
+	h.overlayLiveBusinessUnits(ctx, rows)
 	search := strings.ToLower(string(ctx.QueryArgs().Peek("search")))
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
@@ -274,7 +337,9 @@ func (h *WorkspaceHandler) updateBusinessUnit(ctx *fasthttp.RequestCtx) {
 	if h.promptLifecycle != nil {
 		_ = h.promptLifecycle.OnBusinessUnitUpdated(ctx, row, oldName, oldCustomerID)
 	}
-	SendJSON(ctx, map[string]any{"business_unit": businessUnitFromRow(*row)})
+	updatedRows := []tables.TableBusinessUnit{*row}
+	h.overlayLiveBusinessUnits(ctx, updatedRows)
+	SendJSON(ctx, map[string]any{"business_unit": businessUnitFromRow(updatedRows[0])})
 }
 
 func (h *WorkspaceHandler) getBusinessUnit(ctx *fasthttp.RequestCtx) {
@@ -291,11 +356,14 @@ func (h *WorkspaceHandler) getBusinessUnit(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to load business unit")
 		return
 	}
+	rows := []tables.TableBusinessUnit{*row}
+	h.overlayLiveBusinessUnits(ctx, rows)
+	live := rows[0]
 	SendJSON(ctx, map[string]any{
-		"id": row.ID, "name": row.Name, "customer_id": row.CustomerID, "team_count": len(row.ParsedTeamIDs),
-		"team_ids": row.ParsedTeamIDs,
-		"budget":   row.ParsedBudget, "rate_limit": row.ParsedRateLimit,
-		"created_at": row.CreatedAt, "updated_at": row.UpdatedAt,
+		"id": live.ID, "name": live.Name, "customer_id": live.CustomerID, "team_count": len(live.ParsedTeamIDs),
+		"team_ids": live.ParsedTeamIDs,
+		"budget":   live.ParsedBudget, "rate_limit": live.ParsedRateLimit,
+		"created_at": live.CreatedAt, "updated_at": live.UpdatedAt,
 	})
 }
 
@@ -313,6 +381,7 @@ func (h *WorkspaceHandler) deleteBusinessUnit(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to delete business unit")
 		return
 	}
+	h.deleteBusinessUnitMemory(ctx, id)
 	h.reloadBusinessUnitIndex(ctx)
 	if h.promptLifecycle != nil && row != nil {
 		_ = h.promptLifecycle.OnBusinessUnitDeleted(ctx, row)
@@ -504,7 +573,9 @@ func (h *WorkspaceHandler) updateBusinessUnitGovernance(ctx *fasthttp.RequestCtx
 		return
 	}
 	h.reloadBusinessUnitIndex(ctx)
-	SendJSON(ctx, map[string]any{"business_unit": businessUnitFromRow(*row)})
+	updatedRows := []tables.TableBusinessUnit{*row}
+	h.overlayLiveBusinessUnits(ctx, updatedRows)
+	SendJSON(ctx, map[string]any{"business_unit": businessUnitFromRow(updatedRows[0])})
 }
 
 func applyBusinessUnitBudget(row *tables.TableBusinessUnit, budget map[string]any) {

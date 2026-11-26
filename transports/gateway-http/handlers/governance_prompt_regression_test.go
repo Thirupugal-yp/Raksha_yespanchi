@@ -24,7 +24,10 @@ type regressionGovMgr struct {
 	budgetUsage       map[string]float64
 	deletedGovUsers   []string
 	deletedModelUsers []string
+	deletedBUs        []string
+	reloadedBUIndex   int
 	syncedUsers       map[string]*tables.TableBudget
+	govData           *governance.GovernanceData
 }
 
 func newRegressionGovMgr() *regressionGovMgr {
@@ -35,7 +38,15 @@ func newRegressionGovMgr() *regressionGovMgr {
 }
 
 func (m *regressionGovMgr) GetGovernanceData(_ context.Context) *governance.GovernanceData {
-	return nil
+	return m.govData
+}
+
+func (m *regressionGovMgr) ReloadBusinessUnitTeamIndex(_ context.Context) {
+	m.reloadedBUIndex++
+}
+
+func (m *regressionGovMgr) DeleteBusinessUnitInMemory(_ context.Context, buID string) {
+	m.deletedBUs = append(m.deletedBUs, buID)
 }
 
 func (m *regressionGovMgr) ReloadTeam(_ context.Context, _ string) (*tables.TableTeam, error) {
@@ -636,4 +647,184 @@ func findEntityFolderByType(db *gorm.DB, folderType string) (*tables.TableFolder
 		return nil, err
 	}
 	return &f, nil
+}
+
+func TestApproveUserSyncsGovernanceAndTeamMemberStatusGuard(t *testing.T) {
+	store := newRegressionSQLiteStore(t)
+	ctx := context.Background()
+	govMgr := newRegressionGovMgr()
+
+	sh := NewSessionHandler(store, nil, govMgr)
+	gh, err := NewGovernanceHandler(govMgr, store, nil)
+	if err != nil {
+		t.Fatalf("NewGovernanceHandler: %v", err)
+	}
+	_, adminTok := seedApprovedUserAndSession(t, store, "gov_admin", "admin", "")
+
+	now := time.Now().UTC()
+	team := &tables.TableTeam{ID: "team-status-guard", Name: "Status Guard Team", CreatedAt: now, UpdatedAt: now}
+	if err := store.CreateTeam(ctx, team); err != nil {
+		t.Fatalf("CreateTeam: %v", err)
+	}
+
+	budget := &tables.TableBudget{
+		ID:            "bud-reapprove",
+		MaxLimit:      50,
+		CurrentUsage:  12,
+		ResetDuration: "1M",
+		LastReset:     now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	if err := store.CreateBudget(ctx, budget); err != nil {
+		t.Fatalf("CreateBudget: %v", err)
+	}
+	rejectedUser := &tables.TableUser{
+		ID:        "u-rejected-" + uuid.NewString()[:8],
+		Username:  "reapprove_user",
+		Email:     "reapprove@example.com",
+		Password:  "hash",
+		Role:      "user",
+		Status:    tables.UserStatusRejected,
+		Budget:    50,
+		BudgetID:  &budget.ID,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := store.CreateUser(ctx, rejectedUser); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	// Non-approved user cannot be added to a team.
+	memberBody, _ := json.Marshal(map[string]string{"user_id": rejectedUser.ID})
+	addRejectedCtx := newRegHTTPCtx("POST", "/api/governance/teams/"+team.ID+"/members", memberBody)
+	addRejectedCtx.SetUserValue("team_id", team.ID)
+	gh.addTeamMember(addRejectedCtx)
+	if addRejectedCtx.Response.StatusCode() != fasthttp.StatusConflict {
+		t.Fatalf("expected 409 adding rejected user to team, got %d (%s)", addRejectedCtx.Response.StatusCode(), addRejectedCtx.Response.Body())
+	}
+
+	// Approving the user syncs their governance memory and allows team membership.
+	approveCtx := newRegHTTPCtx("POST", "/api/session/users/"+rejectedUser.ID+"/approve", nil)
+	approveCtx.SetUserValue("id", rejectedUser.ID)
+	approveCtx.Request.Header.Set("Authorization", "Bearer "+adminTok)
+	sh.approveUser(approveCtx)
+	if approveCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("approveUser failed: %d (%s)", approveCtx.Response.StatusCode(), approveCtx.Response.Body())
+	}
+	if govMgr.syncedUsers[rejectedUser.ID] == nil || govMgr.syncedUsers[rejectedUser.ID].ID != budget.ID {
+		t.Fatalf("expected approveUser to sync user budget %s into memory, got %+v", budget.ID, govMgr.syncedUsers[rejectedUser.ID])
+	}
+
+	addApprovedCtx := newRegHTTPCtx("POST", "/api/governance/teams/"+team.ID+"/members", memberBody)
+	addApprovedCtx.SetUserValue("team_id", team.ID)
+	gh.addTeamMember(addApprovedCtx)
+	if addApprovedCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("expected approved user to join team cleanly, got %d (%s)", addApprovedCtx.Response.StatusCode(), addApprovedCtx.Response.Body())
+	}
+}
+
+func TestBusinessUnitLiveUsageOverlayAndDeleteEviction(t *testing.T) {
+	store := newRegressionSQLiteStore(t)
+	ctx := context.Background()
+	ws, ok := configstore.AsWorkspaceStore(store)
+	if !ok || ws == nil {
+		t.Fatalf("WorkspaceStore unavailable")
+	}
+
+	buID := "bu-live-" + uuid.NewString()[:8]
+	tokLimit := int64(1000)
+	reqLimit := int64(50)
+	govMgr := newRegressionGovMgr()
+	govMgr.govData = &governance.GovernanceData{
+		Budgets: map[string]*tables.TableBudget{
+			"bu_" + buID: {
+				ID:           "bu_" + buID,
+				MaxLimit:     100,
+				CurrentUsage: 42.5,
+			},
+		},
+		RateLimits: map[string]*tables.TableRateLimit{
+			"bu_rl_" + buID: {
+				ID:                  "bu_rl_" + buID,
+				TokenMaxLimit:       &tokLimit,
+				TokenCurrentUsage:   321,
+				RequestMaxLimit:     &reqLimit,
+				RequestCurrentUsage: 7,
+			},
+		},
+	}
+
+	wh := NewWorkspaceHandler(&lib.Config{ConfigStore: store}, govMgr)
+	now := time.Now().UTC()
+	bu := &tables.TableBusinessUnit{
+		ID:   buID,
+		Name: "Platform Unit",
+		ParsedBudget: map[string]any{
+			"max_limit":      100.0,
+			"current_usage":  0.0,
+			"reset_duration": "1M",
+		},
+		ParsedRateLimit: map[string]any{
+			"token_max_limit":        1000.0,
+			"token_current_usage":    0.0,
+			"token_reset_duration":   "1h",
+			"request_max_limit":      50.0,
+			"request_current_usage":  0.0,
+			"request_reset_duration": "1h",
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := ws.CreateBusinessUnit(ctx, bu); err != nil {
+		t.Fatalf("CreateBusinessUnit: %v", err)
+	}
+
+	listCtx := newRegHTTPCtx("GET", "/api/governance/business-units?all=true", nil)
+	wh.listBusinessUnits(listCtx)
+	if listCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("listBusinessUnits failed: %d (%s)", listCtx.Response.StatusCode(), listCtx.Response.Body())
+	}
+	var listResp struct {
+		BusinessUnits []struct {
+			ID     string         `json:"id"`
+			Budget map[string]any `json:"budget"`
+			Rate   map[string]any `json:"rate_limit"`
+		} `json:"business_units"`
+	}
+	if err := json.Unmarshal(listCtx.Response.Body(), &listResp); err != nil {
+		t.Fatalf("unmarshal listBusinessUnits: %v", err)
+	}
+	if len(listResp.BusinessUnits) != 1 || listResp.BusinessUnits[0].Budget["current_usage"] != 42.5 {
+		t.Fatalf("expected live budget current_usage 42.5 on listBusinessUnits, got %+v", listResp.BusinessUnits)
+	}
+	if listResp.BusinessUnits[0].Rate["token_current_usage"] != float64(321) || listResp.BusinessUnits[0].Rate["request_current_usage"] != float64(7) {
+		t.Fatalf("expected live rate usage on listBusinessUnits, got %+v", listResp.BusinessUnits[0].Rate)
+	}
+
+	getCtx := newRegHTTPCtx("GET", "/api/governance/business-units/"+buID, nil)
+	getCtx.SetUserValue("id", buID)
+	wh.getBusinessUnit(getCtx)
+	if getCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("getBusinessUnit failed: %d (%s)", getCtx.Response.StatusCode(), getCtx.Response.Body())
+	}
+	var getResp struct {
+		Budget map[string]any `json:"budget"`
+	}
+	if err := json.Unmarshal(getCtx.Response.Body(), &getResp); err != nil {
+		t.Fatalf("unmarshal getBusinessUnit: %v", err)
+	}
+	if getResp.Budget["current_usage"] != 42.5 {
+		t.Fatalf("expected live budget current_usage 42.5 on getBusinessUnit, got %+v", getResp.Budget)
+	}
+
+	delCtx := newRegHTTPCtx("DELETE", "/api/governance/business-units/"+buID, nil)
+	delCtx.SetUserValue("id", buID)
+	wh.deleteBusinessUnit(delCtx)
+	if delCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("deleteBusinessUnit failed: %d (%s)", delCtx.Response.StatusCode(), delCtx.Response.Body())
+	}
+	if len(govMgr.deletedBUs) != 1 || govMgr.deletedBUs[0] != buID || govMgr.reloadedBUIndex == 0 {
+		t.Fatalf("expected deleteBusinessUnit to evict BU %s and reload index, got deleted=%+v reloads=%d", buID, govMgr.deletedBUs, govMgr.reloadedBUIndex)
+	}
 }

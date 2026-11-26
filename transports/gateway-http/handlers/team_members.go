@@ -105,8 +105,13 @@ func (h *GovernanceHandler) addTeamMember(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusNotFound, "team not found")
 		return
 	}
-	if user, err := h.configStore.GetUserByID(ctx, body.UserID); err != nil || user == nil {
+	user, err := h.configStore.GetUserByID(ctx, body.UserID)
+	if err != nil || user == nil {
 		SendError(ctx, fasthttp.StatusNotFound, "user not found")
+		return
+	}
+	if !user.IsApproved() {
+		SendError(ctx, fasthttp.StatusConflict, "Only approved users can be added to a team")
 		return
 	}
 	// Strict Rule: A user can belong to only ONE team across the organization.

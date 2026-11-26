@@ -43,7 +43,7 @@ import {
 	useUpdateFeatureFlagMutation,
 } from "@/lib/store/apis/featureFlagsApi";
 import type { FeatureFlagStatus } from "@/lib/types/featureFlag";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { AlertTriangle, Crown, Loader2, Lock, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -113,7 +113,7 @@ const PLATFORM_PRESETS: FeatureFlagPreset[] = [
 const FEATURE_FLAG_PRESETS: FeatureFlagPreset[] = [...DYNAMIC_SECTION_PRESETS, ...PLATFORM_PRESETS];
 
 export default function FeatureFlagsView() {
-	const hasUpdateAccess = useRbac(RbacResource.FeatureFlags, RbacOperation.Update);
+	const hasUpdateAccess = useRbacAny([RbacResource.FeatureFlags, RbacResource.Settings], RbacOperation.Update);
 	const { data, isLoading, isError, error, refetch } = useListFeatureFlagsQuery();
 	const [updateFeatureFlag] = useUpdateFeatureFlagMutation();
 	const [createFeatureFlag, { isLoading: isCreating }] = useCreateFeatureFlagMutation();

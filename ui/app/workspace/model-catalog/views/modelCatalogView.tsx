@@ -1,11 +1,11 @@
 import { NoPermissionView } from "@/components/noPermissionView";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import AttributesTab from "./attributesTab";
 import OverviewTab from "./overviewTab";
 
 export default function ModelCatalogView() {
-	const hasAccess = useRbac(RbacResource.ModelProvider, RbacOperation.View);
+	const hasAccess = useRbacAny([RbacResource.ModelCatalog, RbacResource.ModelProvider], RbacOperation.View);
 
 	if (!hasAccess) {
 		return <NoPermissionView entity="model catalog" />;

@@ -241,6 +241,7 @@ func (h *SessionHandler) reviewRegistrationByToken(ctx *fasthttp.RequestCtx) {
 			h.writeReviewHTML(ctx, fasthttp.StatusInternalServerError, "Team assignment failed", "The user was approved, but their requested team could not be assigned. Try again from Governance → Users.")
 			return
 		}
+		h.syncUserGovernanceMemory(ctx, user)
 		if h.promptLifecycle != nil {
 			if err := h.promptLifecycle.OnUserCreated(ctx, user, true); err != nil {
 				logger.Error("registration review could not sync Prompt Repository for user %s: %v", user.ID, err)

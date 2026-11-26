@@ -149,46 +149,6 @@ Hope this helps!`
 	})
 }
 
-func TestParseAIBotDecision(t *testing.T) {
-	positives := []string{
-		`{"violation": true}`,
-		`{"violation": 1}`,
-		`{"violated": true}`,
-		`{"is_violation": true}`,
-		`{"blocked": true}`,
-		`violation: true`,
-		`true`,
-		`violation`,
-		`blocked`,
-		"After analyzing the prompt, here is my decision:\n{\"violation\": true}",
-	}
-	for _, p := range positives {
-		v, ok := parseAIBotDecision(p)
-		if !ok || !v {
-			t.Errorf("expected positive violation for %q, got ok=%v, v=%v", p, ok, v)
-		}
-	}
-
-	negatives := []string{
-		`{"violation": false}`,
-		`{"violation": 0}`,
-		`{"violated": false}`,
-		`{"is_violation": false}`,
-		`violation: false`,
-		`false`,
-		`clear`,
-		`safe`,
-		`allowed`,
-		"The text is completely safe and does not break policy.\n{\"violation\": false}",
-	}
-	for _, n := range negatives {
-		v, ok := parseAIBotDecision(n)
-		if !ok || v {
-			t.Errorf("expected safe decision (false) for %q, got ok=%v, v=%v", n, ok, v)
-		}
-	}
-}
-
 func TestGeneratedPatternIsKeywordEcho(t *testing.T) {
 	if !generatedPatternIsKeywordEcho(`\b(?:pin|code)\b`, "pin code") {
 		t.Fatal("expected pin|code to be treated as an echo of the description")

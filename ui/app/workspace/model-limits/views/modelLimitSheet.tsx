@@ -25,7 +25,7 @@ import {
 } from "@/lib/store";
 import { KnownProvider } from "@/lib/types/config";
 import { ModelConfig } from "@/lib/types/governance";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -69,8 +69,8 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 	const [isOpen, setIsOpen] = useState(true);
 	const isEditing = !!modelConfig;
 
-	const hasCreateAccess = useRbac(RbacResource.Governance, RbacOperation.Create);
-	const hasUpdateAccess = useRbac(RbacResource.Governance, RbacOperation.Update);
+	const hasCreateAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Create);
+	const hasUpdateAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Update);
 	const canSubmit = isEditing ? hasUpdateAccess : hasCreateAccess;
 
 	const handleClose = () => {

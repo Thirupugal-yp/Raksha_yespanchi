@@ -1,10 +1,10 @@
 import { NoPermissionView } from "@/components/noPermissionView";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { createFileRoute } from "@tanstack/react-router";
 import ComplexityRouterPage from "./page";
 
 function RouteComponent() {
-	const hasRoutingRulesAccess = useRbac(RbacResource.ComplexityRouter, RbacOperation.View);
+	const hasRoutingRulesAccess = useRbacAny([RbacResource.ComplexityRouter, RbacResource.Governance], RbacOperation.View);
 	if (!hasRoutingRulesAccess) {
 		return <NoPermissionView entity="complexity router" />;
 	}

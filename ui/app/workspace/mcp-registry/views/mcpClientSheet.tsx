@@ -34,7 +34,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useDebouncedValue } from "@/hooks/useDebounce";
 import { useSheetNavigation } from "@/hooks/useSheetNavigation";
 import { MCP_STATUS_COLORS } from "@/lib/constants/config";
+import { isSectionFlagEnabled } from "@/lib/constants/sectionFlags";
 import { getErrorMessage, useGetCoreConfigQuery, useGetVirtualKeysQuery, useUpdateMCPClientMutation } from "@/lib/store";
+import { useListFeatureFlagsQuery } from "@/lib/store/apis/featureFlagsApi";
 import { MCPClient, MCPVKConfig } from "@/lib/types/mcp";
 import { mcpClientUpdateSchema, type MCPClientUpdateSchema } from "@/lib/types/schemas";
 import { parseArrayFromText } from "@/lib/utils/array";
@@ -104,14 +106,20 @@ export default function MCPClientSheet({
 	const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
 
 	// VK access management — search-based dropdown (limit 20), no pagination issue
+	const hasVKAccess = useRbacAny([RbacResource.VirtualKeys, RbacResource.MCPCatalog, RbacResource.MCPGateway], RbacOperation.View);
+	const { data: featureFlags } = useListFeatureFlagsQuery();
+	const canLoadVKs = hasVKAccess && isSectionFlagEnabled(featureFlags?.flags, "governance");
 	const [vkSearch, setVKSearch] = useState("");
 	const [vkPopoverOpen, setVKPopoverOpen] = useState(false);
 	const debouncedVkSearch = useDebouncedValue(vkSearch, 300);
-	const { data: vksData, isError: vkLookupFailed, error: vkLookupError } = useGetVirtualKeysQuery({
-		limit: 20,
-		search: debouncedVkSearch || undefined,
-	});
-	const helperQueryFailed = coreConfigFailed || vkLookupFailed;
+	const { data: vksData, isError: vkLookupFailed, error: vkLookupError } = useGetVirtualKeysQuery(
+		{
+			limit: 20,
+			search: debouncedVkSearch || undefined,
+		},
+		{ skip: !canLoadVKs },
+	);
+	const helperQueryFailed = coreConfigFailed || (canLoadVKs && vkLookupFailed);
 	const allToolNames = useMemo(() => mcpClient.tools?.map((t) => t.name) ?? [], [mcpClient.tools]);
 
 	// Initial VK configs come directly from the MCP client response — always complete, no pagination issue.
@@ -490,7 +498,7 @@ export default function MCPClientSheet({
 									<QueryErrorBanner
 										testId="mcp-client-sheet-query-error"
 										message={
-											getErrorMessage(coreConfigError || vkLookupError) ||
+											getErrorMessage(coreConfigError || (canLoadVKs ? vkLookupError : undefined)) ||
 											"Failed to load gateway config or virtual keys for this form."
 										}
 									/>

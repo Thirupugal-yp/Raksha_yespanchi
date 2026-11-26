@@ -31,13 +31,14 @@ import {
 	useBulkRotateVirtualKeysMutation,
 	useDeleteVirtualKeyMutation,
 	useGetVirtualKeyQuery,
+	useIsAuthEnabledQuery,
 	useLazyGetVirtualKeysQuery,
 	useUpdateVirtualKeyMutation,
 } from "@/lib/store";
 import { Customer, Team, VirtualKey } from "@/lib/types/governance";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/utils/governance";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
 import { Link } from "@tanstack/react-router";
 import {
 	ArrowDown,
@@ -387,12 +388,18 @@ export default function VirtualKeysTable({
 				: null,
 		[editingVirtualKeyId, editingVirtualKeySnapshot, virtualKeys],
 	);
-	const { data: sessionUsersData, isError: sessionUsersFailed, error: sessionUsersError } = useGetSessionUsersQuery();
+	const { data: authStatus } = useIsAuthEnabledQuery();
+	const hasUsersAccess =
+		useRbac(RbacResource.Users, RbacOperation.View) &&
+		(!authStatus?.is_auth_enabled || authStatus?.role === "admin" || authStatus?.role === "sub_admin");
+	const { data: sessionUsersData, isError: sessionUsersFailed, error: sessionUsersError } = useGetSessionUsersQuery(undefined, {
+		skip: !hasUsersAccess,
+	});
 	useEffect(() => {
-		if (sessionUsersFailed) {
+		if (hasUsersAccess && sessionUsersFailed) {
 			toast.error(`Failed to load users: ${getErrorMessage(sessionUsersError)}`);
 		}
-	}, [sessionUsersFailed, sessionUsersError]);
+	}, [hasUsersAccess, sessionUsersFailed, sessionUsersError]);
 	const userNames = useMemo(() => {
 		const names = new Map<string, string>();
 		for (const u of sessionUsersData ?? []) {

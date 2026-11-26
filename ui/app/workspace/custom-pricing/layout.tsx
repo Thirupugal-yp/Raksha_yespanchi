@@ -1,12 +1,19 @@
-import { createFileRoute, Outlet, useChildMatches } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useChildMatches, useLocation } from "@tanstack/react-router";
 import { NoPermissionView } from "@/components/noPermissionView";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import CustomPricingPage from "./page";
 
 function CustomPricingLayout({ children }: { children: React.ReactNode }) {
-	const hasSettingsAccess = useRbac(RbacResource.Settings, RbacOperation.View);
-	if (!hasSettingsAccess) {
-		return <NoPermissionView entity="model settings" />;
+	const pathname = useLocation({ select: (l) => l.pathname });
+	const isOverrides = pathname.startsWith("/workspace/custom-pricing/overrides");
+	const hasAccess = useRbacAny(
+		isOverrides
+			? [RbacResource.PricingOverrides, RbacResource.Settings, RbacResource.Governance]
+			: [RbacResource.ModelSettings, RbacResource.Settings, RbacResource.Governance],
+		RbacOperation.View,
+	);
+	if (!hasAccess) {
+		return <NoPermissionView entity={isOverrides ? "pricing overrides" : "model settings"} />;
 	}
 	return <>{children}</>;
 }

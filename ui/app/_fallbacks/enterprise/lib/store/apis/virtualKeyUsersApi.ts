@@ -1,9 +1,9 @@
 import { User } from "@enterprise/lib/types/user";
 import { baseApi } from "@/lib/store/apis/baseApi";
 
-/** A user who can use the key: assigned directly, or a member of an assigned team/customer. */
+/** A user who can use the key: assigned directly, or a member of an assigned team/business unit/customer. */
 export type VirtualKeyUser = User & {
-	origin?: "direct" | "team" | "customer";
+	origin?: "direct" | "team" | "business_unit" | "customer";
 	origin_name?: string;
 };
 
@@ -17,7 +17,7 @@ export interface GetUserVirtualKeysResponse {
 		name: string;
 		is_active?: boolean;
 		created_at?: string;
-		origin?: "direct" | "team" | "customer";
+		origin?: "direct" | "team" | "business_unit" | "customer";
 		origin_name?: string;
 	}>;
 }

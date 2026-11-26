@@ -166,7 +166,7 @@ export const governanceApi = baseApi.injectEndpoints({
 				method: "POST",
 				body: data,
 			}),
-			invalidatesTags: ["Teams", "Folders", "Prompts"],
+			invalidatesTags: ["Teams", "Customers", "BusinessUnits", "Folders", "Prompts"],
 			async onQueryStarted(arg, { dispatch, getState, queryFulfilled }) {
 				try {
 					const { data } = await queryFulfilled;
@@ -202,6 +202,7 @@ export const governanceApi = baseApi.injectEndpoints({
 				"Teams",
 				{ type: "Teams", id: teamId },
 				"Customers",
+				"BusinessUnits",
 				"VirtualKeys",
 				"Folders",
 				"Prompts",
@@ -371,11 +372,12 @@ export const governanceApi = baseApi.injectEndpoints({
 				method: "PUT",
 				body: data,
 			}),
-			// Teams and VKs embed the customer (name, budgets), so they go stale on rename too.
+			// Teams, business units, and VKs embed the customer (name, budgets), so they go stale on rename too.
 			invalidatesTags: (result, error, { customerId }) => [
 				"Customers",
 				{ type: "Customers", id: customerId },
 				"Teams",
+				"BusinessUnits",
 				"VirtualKeys",
 				"Folders",
 				"Prompts",
@@ -416,6 +418,7 @@ export const governanceApi = baseApi.injectEndpoints({
 				"Customers",
 				{ type: "Customers", id: customerId },
 				"Teams",
+				"BusinessUnits",
 				"VirtualKeys",
 				"RBACScopeGrants",
 				"Folders",

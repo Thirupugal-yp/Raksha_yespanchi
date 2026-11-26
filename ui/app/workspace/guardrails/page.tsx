@@ -1,11 +1,11 @@
 import { NoPermissionView } from "@/components/noPermissionView";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 export default function GuardrailsPage() {
 	const navigate = useNavigate();
-	const hasConfig = useRbac(RbacResource.GuardrailsConfig, RbacOperation.View);
+	const hasConfig = useRbacAny([RbacResource.GuardrailRules, RbacResource.GuardrailsConfig], RbacOperation.View);
 	const hasProviders = useRbac(RbacResource.GuardrailsProviders, RbacOperation.View);
 
 	const firstAllowed =

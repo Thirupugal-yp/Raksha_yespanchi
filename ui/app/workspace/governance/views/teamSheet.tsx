@@ -134,7 +134,9 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 	const [memberToAdd, setMemberToAdd] = useState("");
 
 	const memberIds = new Set((membersData?.members || []).map((m) => m.user_id || m.id));
-	const availableUsers = (sessionUsers || []).filter((u) => u.role !== "admin" && !memberIds.has(u.id));
+	const availableUsers = (sessionUsers || []).filter(
+		(u) => u.role !== "admin" && (!u.status || u.status === "approved") && !memberIds.has(u.id),
+	);
 
 	const handleAddMember = async () => {
 		if (!team?.id || !memberToAdd) return;

@@ -4583,6 +4583,15 @@ func (gs *LocalGovernanceStore) ReloadBusinessUnitTeamIndex(ctx context.Context)
 	gs.reloadBusinessUnitTeamIndex(ctx)
 }
 
+// DeleteBusinessUnitInMemory removes in-memory budget and rate-limit entries for a deleted business unit.
+func (gs *LocalGovernanceStore) DeleteBusinessUnitInMemory(_ context.Context, buID string) {
+	if gs == nil || buID == "" {
+		return
+	}
+	gs.budgets.Delete("bu_" + buID)
+	gs.rateLimits.Delete("bu_rl_" + buID)
+}
+
 func (gs *LocalGovernanceStore) reloadBusinessUnitTeamIndex(ctx context.Context) {
 	index := map[string][]buStamp{}
 	defer func() { gs.businessUnitsByTeam.Store(&index) }()
@@ -4604,8 +4613,10 @@ func (gs *LocalGovernanceStore) reloadBusinessUnitTeamIndex(ctx context.Context)
 		}
 		return
 	}
+	liveBUIDs := make(map[string]struct{}, len(rows))
 	for i := range rows {
 		row := rows[i]
+		liveBUIDs[row.ID] = struct{}{}
 		stamp := buStamp{ID: row.ID, Name: row.Name, CustomerID: row.CustomerID}
 		for _, teamID := range row.ParsedTeamIDs {
 			if teamID == "" {
@@ -4658,6 +4669,30 @@ func (gs *LocalGovernanceStore) reloadBusinessUnitTeamIndex(ctx context.Context)
 		}
 		gs.indexBusinessUnitRateLimit(row)
 	}
+
+	// Evict budgets and rate limits belonging to deleted business units.
+	gs.budgets.Range(func(key, _ any) bool {
+		k, ok := key.(string)
+		if !ok || !strings.HasPrefix(k, "bu_") {
+			return true
+		}
+		buID := strings.TrimPrefix(k, "bu_")
+		if _, exists := liveBUIDs[buID]; !exists {
+			gs.budgets.Delete(k)
+		}
+		return true
+	})
+	gs.rateLimits.Range(func(key, _ any) bool {
+		k, ok := key.(string)
+		if !ok || !strings.HasPrefix(k, "bu_rl_") {
+			return true
+		}
+		buID := strings.TrimPrefix(k, "bu_rl_")
+		if _, exists := liveBUIDs[buID]; !exists {
+			gs.rateLimits.Delete(k)
+		}
+		return true
+	})
 }
 
 func buJSONInt(values map[string]any, key string) int64 {

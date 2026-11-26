@@ -719,3 +719,28 @@ func TestBusinessUnitBudgetEnforcement(t *testing.T) {
 	}
 }
 
+func TestDeleteBusinessUnitInMemoryEvictsBudgetsAndRateLimits(t *testing.T) {
+	gs := &LocalGovernanceStore{logger: NewMockLogger()}
+	now := time.Now()
+	gs.budgets.Store("bu_bu-del", &configstoreTables.TableBudget{
+		ID:            "bu_bu-del",
+		MaxLimit:      25,
+		CurrentUsage:  25,
+		ResetDuration: "1M",
+		LastReset:     now,
+	})
+	tokenMax := int64(100)
+	gs.rateLimits.Store("bu_rl_bu-del", &configstoreTables.TableRateLimit{
+		ID:            "bu_rl_bu-del",
+		TokenMaxLimit: &tokenMax,
+	})
+
+	gs.DeleteBusinessUnitInMemory(nil, "bu-del")
+
+	if _, exists := gs.budgets.Load("bu_bu-del"); exists {
+		t.Fatalf("expected deleted BU budget bu_bu-del to be evicted from memory")
+	}
+	if _, exists := gs.rateLimits.Load("bu_rl_bu-del"); exists {
+		t.Fatalf("expected deleted BU rate limit bu_rl_bu-del to be evicted from memory")
+	}
+}

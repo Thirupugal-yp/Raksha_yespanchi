@@ -1333,7 +1333,20 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 	const handleExecuteToolCall = useCallback(
 		async (afterIndex: number, toolCall: ToolCall) => {
 			try {
-				const content = await executeToolCall(toolCall, { apiKeyId, virtualKeyId, customHeaders });
+				let execApiKeyId = apiKeyId;
+				if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
+					execApiKeyId = allowedApiKeys[0];
+				}
+				const execVkId = resolveExecVirtualKey({
+					virtualKeyId,
+					allowedVirtualKeys,
+					virtualKeys: virtualKeysData?.virtual_keys,
+					isUserRole,
+					assignedMemberVkValue,
+					assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
+					apiKeyId: execApiKeyId,
+				});
+				const content = await executeToolCall(toolCall, { apiKeyId: execApiKeyId, virtualKeyId: execVkId, customHeaders });
 				await handleSubmitToolResult(afterIndex, toolCall.id, content);
 			} catch (err) {
 				if (err instanceof MCPAuthRequiredError) throw err;
@@ -1342,7 +1355,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				});
 			}
 		},
-		[apiKeyId, virtualKeyId, customHeaders, handleSubmitToolResult],
+		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, customHeaders, handleSubmitToolResult],
 	);
 
 	const handleSubmitAllToolResults = useCallback(

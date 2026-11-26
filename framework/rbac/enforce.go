@@ -337,7 +337,7 @@ func governanceRequirement(path, op string) *PathRequirement {
 	case strings.HasPrefix(path, "/api/governance/billing-blocks"):
 		dedicated = "BudgetsLimits"
 	case strings.HasPrefix(path, "/api/governance/model-configs"):
-		dedicated = "ModelSettings"
+		dedicated = "BudgetsLimits"
 	}
 	if dedicated == "" {
 		return &PathRequirement{Resource: "Governance", Operation: op}
@@ -525,7 +525,7 @@ func writeRequirement(method, path string) *PathRequirement {
 	case strings.HasPrefix(path, "/api/smtp-config"):
 		return &PathRequirement{Resource: "Security", Operation: "Update", AnyOfResources: []string{"Security", "Settings"}}
 	case strings.HasPrefix(path, "/api/pricing"):
-		return &PathRequirement{Resource: "PricingOverrides", Operation: "Update", AnyOfResources: []string{"PricingOverrides", "Settings"}}
+		return &PathRequirement{Resource: "PricingOverrides", Operation: "Update", AnyOfResources: []string{"PricingOverrides", "ModelSettings", "Settings"}}
 	case strings.HasPrefix(path, "/api/cache/clear"):
 		return &PathRequirement{Resource: "Caching", Operation: "Delete", AnyOfResources: []string{"Caching", "Settings"}}
 	case strings.HasPrefix(path, "/api/cluster"):

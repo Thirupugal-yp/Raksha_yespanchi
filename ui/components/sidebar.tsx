@@ -92,7 +92,7 @@ import {
 } from "@/lib/constants/workspaceSections";
 import { isSectionFlagEnabled } from "@/lib/constants/sectionFlags";
 import { useListFeatureFlagsQuery } from "@/lib/store/apis/featureFlagsApi";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
 import type { UserInfo } from "@enterprise/lib/store/utils/tokenManager";
 import { getUserInfo } from "@enterprise/lib/store/utils/tokenManager";
 import { BooksIcon, DiscordLogoIcon, GithubLogoIcon } from "@phosphor-icons/react";
@@ -526,8 +526,16 @@ export default function AppSidebar() {
 	const hasObservabilityAccess = useRbac(RbacResource.Observability, RbacOperation.View);
 	const hasDashboardAccess = useRbac(RbacResource.Dashboard, RbacOperation.View);
 	const hasModelProvidersAccess = useRbac(RbacResource.ModelProvider, RbacOperation.View);
+	const hasModelCatalogAccess = useRbacAny([RbacResource.ModelCatalog, RbacResource.ModelProvider], RbacOperation.View);
+	const hasBudgetsLimitsAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.View);
+	const hasComplexityRouterAccess = useRbacAny([RbacResource.ComplexityRouter, RbacResource.Governance], RbacOperation.View);
 	const hasMCPGatewayAccess = useRbac(RbacResource.MCPGateway, RbacOperation.View);
-	const hasMCPToolGroupsAccess = useRbac(RbacResource.MCPToolGroups, RbacOperation.View);
+	const hasMCPCatalogAccess = useRbacAny([RbacResource.MCPCatalog, RbacResource.MCPGateway], RbacOperation.View);
+	const hasMCPLibraryAccess = useRbacAny([RbacResource.MCPLibrary, RbacResource.MCPGateway], RbacOperation.View);
+	const hasMCPToolGroupsAccess = useRbacAny([RbacResource.MCPToolGroups, RbacResource.MCPGateway], RbacOperation.View);
+	const hasMCPAuthSessionsAccess = useRbacAny([RbacResource.MCPAuthSessions, RbacResource.MCPGateway], RbacOperation.View);
+	const hasMCPOAuthGrantsAccess = useRbacAny([RbacResource.MCPOAuthGrants, RbacResource.MCPGateway], RbacOperation.View);
+	const hasMCPSettingsAccess = useRbacAny([RbacResource.MCPSettings, RbacResource.MCPGateway], RbacOperation.View);
 	const hasMCPLogsAccess = useRbac(RbacResource.MCPLogs, RbacOperation.View);
 	const hasPluginsAccess = useRbac(RbacResource.Plugins, RbacOperation.View);
 	// /api/session/users is admin/sub_admin only on the backend, so custom roles cannot load this page.
@@ -537,20 +545,31 @@ export default function AppSidebar() {
 	const hasAuditLogsAccess = useRbac(RbacResource.AuditLogs, RbacOperation.View);
 	const hasCustomersAccess = useRbac(RbacResource.Customers, RbacOperation.View);
 	const hasTeamsAccess = useRbac(RbacResource.Teams, RbacOperation.View);
-	// Align with backend PathRequirement: business-units APIs use Governance resource.
-	const hasBusinessUnitsAccess = useRbac(RbacResource.Governance, RbacOperation.View);
+	// Align with backend PathRequirement: business-units APIs use BusinessUnits | Teams | Governance.
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
 	const hasRbacAccess = useRbac(RbacResource.RBAC, RbacOperation.View);
 	const hasVirtualKeysAccess = useRbac(RbacResource.VirtualKeys, RbacOperation.View);
 	const hasGovernanceLegacyAccess = useRbac(RbacResource.Governance, RbacOperation.View);
-	const hasRoutingRulesAccess = useRbac(RbacResource.RoutingRules, RbacOperation.View);
+	const hasRoutingRulesAccess = useRbacAny([RbacResource.RoutingRules, RbacResource.Governance], RbacOperation.View);
+	const hasPricingOverridesAccess = useRbacAny([RbacResource.PricingOverrides, RbacResource.Settings, RbacResource.Governance], RbacOperation.View);
+	const hasModelSettingsAccess = useRbacAny([RbacResource.ModelSettings, RbacResource.Settings, RbacResource.Governance], RbacOperation.View);
 	const hasGuardrailsProvidersAccess = useRbac(RbacResource.GuardrailsProviders, RbacOperation.View);
 	const hasGuardrailsConfigAccess = useRbac(RbacResource.GuardrailsConfig, RbacOperation.View);
+	const hasGuardrailsRulesAccess = useRbacAny([RbacResource.GuardrailRules, RbacResource.GuardrailsConfig], RbacOperation.View);
 	const hasCircuitBreakerAccess = useRbac(RbacResource.CircuitBreaker, RbacOperation.View);
 	const hasClusterConfigAccess = useRbac(RbacResource.Cluster, RbacOperation.View);
-	const isAdaptiveRoutingAllowed = useRbac(RbacResource.AdaptiveRouter, RbacOperation.View);
+	const hasAdaptiveRoutingDashboardAccess = useRbacAny([RbacResource.AdaptiveRoutingDashboard, RbacResource.AdaptiveRouter], RbacOperation.View);
+	const hasAdaptiveRoutingSettingsAccess = useRbacAny([RbacResource.AdaptiveRoutingSettings, RbacResource.AdaptiveRouter], RbacOperation.View);
 	const hasSettingsAccess = useRbac(RbacResource.Settings, RbacOperation.View);
-	const hasFeatureFlagsAccess = useRbac(RbacResource.FeatureFlags, RbacOperation.View);
-	const hasAPIKeyAccess = useRbac(RbacResource.APIKeys, RbacOperation.View);
+	const hasLogsSettingsAccess = useRbacAny([RbacResource.LogsSettings, RbacResource.Settings], RbacOperation.View);
+	const hasClientSettingsAccess = useRbacAny([RbacResource.ClientSettings, RbacResource.Settings], RbacOperation.View);
+	const hasCompatibilityAccess = useRbacAny([RbacResource.Compatibility, RbacResource.Settings], RbacOperation.View);
+	const hasCachingAccess = useRbacAny([RbacResource.Caching, RbacResource.Settings], RbacOperation.View);
+	const hasSecurityAccess = useRbacAny([RbacResource.Security, RbacResource.Settings], RbacOperation.View);
+	const hasProxyAccess = useRbacAny([RbacResource.Proxy, RbacResource.Settings], RbacOperation.View);
+	const hasPerformanceTuningAccess = useRbacAny([RbacResource.PerformanceTuning, RbacResource.Settings], RbacOperation.View);
+	const hasFeatureFlagsAccess = useRbacAny([RbacResource.FeatureFlags, RbacResource.Settings], RbacOperation.View);
+	const hasAPIKeyAccess = useRbacAny([RbacResource.APIKeys, RbacResource.Settings], RbacOperation.View);
 	const hasPromptRepositoryAccess = useRbac(RbacResource.PromptRepository, RbacOperation.View);
 	const hasSkillsRepositoryAccess = useRbac(RbacResource.SkillsRepository, RbacOperation.View);
 	const hasAccessProfilesAccess = useRbac(RbacResource.AccessProfiles, RbacOperation.View);
@@ -623,7 +642,7 @@ export default function AppSidebar() {
 						url: "/workspace/config/logging",
 						icon: Settings,
 						description: "Logs configuration",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasLogsSettingsAccess,
 					},
 				],
 			},
@@ -713,7 +732,15 @@ export default function AppSidebar() {
 				url: "/workspace/providers",
 				icon: BoxIcon,
 				description: "Configure models",
-				hasAccess: true,
+				hasAccess:
+					hasModelProvidersAccess ||
+					hasModelCatalogAccess ||
+					hasBudgetsLimitsAccess ||
+					hasComplexityRouterAccess ||
+					hasRoutingRulesAccess ||
+					hasCircuitBreakerAccess ||
+					hasPricingOverridesAccess ||
+					hasModelSettingsAccess,
 				subItems: [
 					{
 						title: "Model Providers",
@@ -727,21 +754,21 @@ export default function AppSidebar() {
 						url: "/workspace/model-catalog",
 						icon: LayoutGrid,
 						description: "Providers, usage overview, and model attributes",
-						hasAccess: hasModelProvidersAccess,
+						hasAccess: hasModelCatalogAccess,
 					},
 					{
 						title: "Budgets & Limits",
 						url: "/workspace/model-limits",
 						icon: Wallet,
 						description: "Per-model budgets and rate limits",
-						hasAccess: hasGovernanceLegacyAccess,
+						hasAccess: hasBudgetsLimitsAccess,
 					},
 					{
 						title: "Complexity Router",
 						url: "/workspace/complexity-router",
 						icon: GitCompareArrows,
 						description: "Sets complexity_tier for Routing Rules",
-						hasAccess: hasRoutingRulesAccess,
+						hasAccess: hasComplexityRouterAccess,
 					},
 					{
 						title: "Routing Rules",
@@ -762,14 +789,14 @@ export default function AppSidebar() {
 						url: "/workspace/custom-pricing/overrides",
 						icon: SlidersHorizontal,
 						description: "Scoped pricing overrides",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasPricingOverridesAccess,
 					},
 					{
 						title: "Model Settings",
 						url: "/workspace/custom-pricing",
 						icon: Settings,
 						description: "Model and routing configuration",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasModelSettingsAccess,
 					},
 				],
 			},
@@ -778,21 +805,28 @@ export default function AppSidebar() {
 				icon: MCPIcon,
 				description: "MCP configuration",
 				url: "/workspace/mcp-registry",
-				hasAccess: hasMCPGatewayAccess || hasMCPToolGroupsAccess,
+				hasAccess:
+					hasMCPGatewayAccess ||
+					hasMCPCatalogAccess ||
+					hasMCPLibraryAccess ||
+					hasMCPToolGroupsAccess ||
+					hasMCPAuthSessionsAccess ||
+					hasMCPOAuthGrantsAccess ||
+					hasMCPSettingsAccess,
 				subItems: [
 					{
 						title: "MCP Catalog",
 						url: "/workspace/mcp-registry",
 						icon: LayoutGrid,
 						description: "MCP tool catalog",
-						hasAccess: hasMCPGatewayAccess,
+						hasAccess: hasMCPCatalogAccess,
 					},
 					{
 						title: "MCP Library",
 						url: "/workspace/mcp-registry/library",
 						icon: Boxes,
 						description: "Install curated MCP servers",
-						hasAccess: hasMCPGatewayAccess,
+						hasAccess: hasMCPLibraryAccess,
 					},
 					{
 						title: "Tool Groups",
@@ -806,21 +840,21 @@ export default function AppSidebar() {
 						url: "/workspace/mcp-sessions",
 						icon: KeyRound,
 						description: "Per-user OAuth sessions",
-						hasAccess: hasMCPGatewayAccess,
+						hasAccess: hasMCPAuthSessionsAccess,
 					},
 					{
 						title: "OAuth Grants",
 						url: "/workspace/oauth-grants",
 						icon: ShieldCheck,
 						description: "Downstream OAuth grants",
-						hasAccess: hasMCPGatewayAccess,
+						hasAccess: hasMCPOAuthGrantsAccess,
 					},
 					{
 						title: "MCP Settings",
 						url: "/workspace/mcp-settings",
 						icon: Settings,
 						description: "MCP configuration",
-						hasAccess: hasMCPGatewayAccess,
+						hasAccess: hasMCPSettingsAccess,
 					},
 				],
 			},
@@ -908,14 +942,14 @@ export default function AppSidebar() {
 				url: "/workspace/guardrails",
 				icon: Construction,
 				description: "Guardrails configuration",
-				hasAccess: hasGuardrailsConfigAccess || hasGuardrailsProvidersAccess || hasClusterConfigAccess,
+				hasAccess: hasGuardrailsRulesAccess || hasGuardrailsProvidersAccess || hasClusterConfigAccess,
 				subItems: [
 					{
 						title: "Rules",
 						url: "/workspace/guardrails/configuration",
 						icon: SearchCheck,
 						description: "Guardrail rules",
-						hasAccess: hasGuardrailsConfigAccess,
+						hasAccess: hasGuardrailsRulesAccess,
 					},
 					{
 						title: "Rule Providers",
@@ -938,21 +972,21 @@ export default function AppSidebar() {
 				url: "/workspace/adaptive-routing",
 				icon: Shuffle,
 				description: "Manage adaptive routing",
-				hasAccess: isAdaptiveRoutingAllowed,
+				hasAccess: hasAdaptiveRoutingDashboardAccess || hasAdaptiveRoutingSettingsAccess,
 				subItems: [
 					{
 						title: "Dashboard",
 						url: "/workspace/adaptive-routing",
 						icon: ChartColumnBig,
 						description: "Adaptive routing metrics",
-						hasAccess: isAdaptiveRoutingAllowed,
+						hasAccess: hasAdaptiveRoutingDashboardAccess,
 					},
 					{
 						title: "Settings",
 						url: "/workspace/adaptive-routing/settings",
 						icon: Settings,
 						description: "Adaptive routing settings",
-						hasAccess: isAdaptiveRoutingAllowed,
+						hasAccess: hasAdaptiveRoutingSettingsAccess,
 					},
 				],
 			},
@@ -980,35 +1014,46 @@ export default function AppSidebar() {
 				url: "/workspace/config",
 				icon: Settings2Icon,
 				description: "Settings",
-				hasAccess: hasSettingsAccess || hasAuditLogsAccess || hasUserProvisioningAccess,
+				hasAccess:
+					hasSettingsAccess ||
+					hasClientSettingsAccess ||
+					hasCompatibilityAccess ||
+					hasCachingAccess ||
+					hasSecurityAccess ||
+					hasProxyAccess ||
+					hasAPIKeyAccess ||
+					hasPerformanceTuningAccess ||
+					hasFeatureFlagsAccess ||
+					hasAuditLogsAccess ||
+					hasUserProvisioningAccess,
 				subItems: [
 					{
 						title: "Client Settings",
 						url: "/workspace/config/client-settings",
 						icon: Settings,
 						description: "Client configuration settings",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasClientSettingsAccess,
 					},
 					{
 						title: "Compatibility",
 						url: "/workspace/config/compatibility",
 						icon: Plug,
 						description: "Compatibility conversion settings",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasCompatibilityAccess,
 					},
 					{
 						title: "Caching",
 						url: "/workspace/config/caching",
 						icon: DatabaseZap,
 						description: "Caching configuration",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasCachingAccess,
 					},
 					{
 						title: "Security",
 						url: "/workspace/config/security",
 						icon: ShieldCheck,
 						description: "Security settings",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasSecurityAccess,
 					},
 					...(IS_ENTERPRISE
 						? [
@@ -1017,7 +1062,7 @@ export default function AppSidebar() {
 								url: "/workspace/config/proxy",
 								icon: Globe,
 								description: "Proxy configuration",
-								hasAccess: hasSettingsAccess,
+								hasAccess: hasProxyAccess,
 							},
 						]
 						: []),
@@ -1033,7 +1078,7 @@ export default function AppSidebar() {
 						url: "/workspace/config/performance-tuning",
 						icon: TrendingUp,
 						description: "Performance tuning settings",
-						hasAccess: hasSettingsAccess,
+						hasAccess: hasPerformanceTuningAccess,
 					},
 					{
 						title: "Feature Flags",
@@ -1078,13 +1123,22 @@ export default function AppSidebar() {
 		return applySectionFlags(allItems);
 	}, [
 		hasLogsAccess,
+		hasLogsSettingsAccess,
 		hasBrowserAiAccess,
 		hasAPIKeyAccess,
 		hasObservabilityAccess,
 		hasDashboardAccess,
 		hasModelProvidersAccess,
+		hasModelCatalogAccess,
+		hasBudgetsLimitsAccess,
+		hasComplexityRouterAccess,
 		hasMCPGatewayAccess,
+		hasMCPCatalogAccess,
+		hasMCPLibraryAccess,
 		hasMCPToolGroupsAccess,
+		hasMCPAuthSessionsAccess,
+		hasMCPOAuthGrantsAccess,
+		hasMCPSettingsAccess,
 		hasMCPLogsAccess,
 		hasPluginsAccess,
 		hasUsersAccess,
@@ -1098,12 +1152,21 @@ export default function AppSidebar() {
 		hasGovernanceLegacyAccess,
 		hasAnyGovernanceAccess,
 		hasRoutingRulesAccess,
+		hasPricingOverridesAccess,
+		hasModelSettingsAccess,
 		hasGuardrailsProvidersAccess,
-		hasGuardrailsConfigAccess,
+		hasGuardrailsRulesAccess,
 		hasCircuitBreakerAccess,
 		hasClusterConfigAccess,
-		isAdaptiveRoutingAllowed,
+		hasAdaptiveRoutingDashboardAccess,
+		hasAdaptiveRoutingSettingsAccess,
 		hasSettingsAccess,
+		hasClientSettingsAccess,
+		hasCompatibilityAccess,
+		hasCachingAccess,
+		hasSecurityAccess,
+		hasProxyAccess,
+		hasPerformanceTuningAccess,
 		hasFeatureFlagsAccess,
 		hasPromptRepositoryAccess,
 		hasSkillsRepositoryAccess,
