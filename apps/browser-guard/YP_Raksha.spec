@@ -6,7 +6,9 @@ from PyInstaller.utils.hooks import collect_all
 
 ROOT = Path(SPECPATH).resolve()
 AGENT = ROOT / "agent" / "guard_bootstrap.py"
-PROXY_PARTS = ROOT / "proxy" / "gateway_proxy_parts" / "gateway_proxy_parts"
+PROXY_PARTS = ROOT / "proxy" / "gateway_proxy_parts"
+if (PROXY_PARTS / "gateway_proxy_parts").is_dir():
+    PROXY_PARTS = PROXY_PARTS / "gateway_proxy_parts"
 CONFIG = ROOT / "config" / "gateway_guard_config.json"
 CODE_ENC = ROOT / "proxy" / "gateway_guard_code.enc"
 STUB_DIR = ROOT / "installer" / "frozen_stub"
