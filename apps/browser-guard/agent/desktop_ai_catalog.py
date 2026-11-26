@@ -133,6 +133,32 @@ DESKTOP_AI_WIN_WALK_ROOTS: tuple[tuple[str, str], ...] = (
 )
 
 
+# IDE / Code Assist shells: Apps Monitor (predict/Send) YES, direct-443 firewall NO.
+# Blocking their 443 breaks OAuth + product APIs (Antigravity Code Assist, Cursor,
+# Claude Code) with dial tcp …:443 i/o timeout / UNABLE_TO_VERIFY_LEAF_SIGNATURE.
+# Chat desktops (ChatGPT/Claude/Gemini/…) still get the Windows 443 force-through-proxy.
+DESKTOP_AI_IDE_EXES: frozenset[str] = frozenset(
+    {
+        "cursor.exe",
+        "antigravity.exe",
+        "antigravity ide.exe",
+        "claude-code.exe",
+        "claudecode.exe",
+    }
+)
+
+
 def desktop_ai_firewall_basenames() -> tuple[str, ...]:
-    """All Windows EXE basenames that may receive YP-Raksha desktop *443 rules."""
-    return tuple(sorted(DESKTOP_AI_WIN_EXES.keys()))
+    """Windows EXE basenames that receive YP-Raksha desktop *443 block rules.
+
+    Excludes IDE shells — those keep DIRECT 443 for OAuth/API; prompts still go
+    through Desktop Apps Monitor.
+    """
+    return tuple(
+        sorted(name for name in DESKTOP_AI_WIN_EXES if name.lower() not in DESKTOP_AI_IDE_EXES)
+    )
+
+
+def desktop_ai_ide_basenames() -> tuple[str, ...]:
+    """IDE EXEs that must never keep a leftover YP-Raksha *443 firewall rule."""
+    return tuple(sorted(DESKTOP_AI_IDE_EXES))

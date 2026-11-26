@@ -482,6 +482,20 @@ class BrowserAIInterceptor:
             if blocked:
                 flow.request.stream = False
                 return
+            # Copilot Midgard serverFn + Gemini Ask control-plane: always stream via
+            # Guard (no body buffer / no DLP mutate) — buffering caused HTTP 502.
+            path_l = (flow.request.path or "").lower()
+            host_l = (flow.request.pretty_host or "").lower()
+            if (
+                "/_serverfn" in path_l
+                or "/serverfn" in path_l
+                or "/hwav2" in path_l
+                or "loadcodeassist" in path_l
+                or host_l.endswith(".svc.cloud.microsoft")
+                or host_l.endswith("onecdn.static.microsoft")
+            ):
+                flow.request.stream = True
+                return
             if _should_stream_without_inspection(flow):
                 flow.request.stream = True
         except Exception:

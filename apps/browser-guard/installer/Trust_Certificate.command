@@ -83,6 +83,37 @@ if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
 fi
 
 echo "Trusting CA: $CERT"
+# Purge stale mitmproxy / Guard CAs first (wrong CA → Chrome privacy / leaf errors).
+_purge_stale_cas() {
+  local keep=""
+  if command -v openssl >/dev/null 2>&1 && [[ -f "$CERT" ]]; then
+    keep="$(openssl x509 -in "$CERT" -outform DER 2>/dev/null | openssl dgst -sha1 -hex 2>/dev/null | awk '{print toupper($NF)}' | tr -d ':')"
+  fi
+  local kc
+  for kc in "$HOME/Library/Keychains/login.keychain-db" "$HOME/Library/Keychains/login.keychain" "/Library/Keychains/System.keychain" ""; do
+    for cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
+      local hashes
+      if [[ -n "$kc" ]]; then
+        hashes="$(security find-certificate -a -c "$cn" -Z "$kc" 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' ')"
+      else
+        hashes="$(security find-certificate -a -c "$cn" -Z 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' ')"
+      fi
+      while IFS= read -r h; do
+        [[ -z "$h" ]] && continue
+        [[ -n "$keep" && "$h" == "$keep" ]] && continue
+        if [[ -n "$kc" && "$kc" == /Library/Keychains/System.keychain ]]; then
+          osascript -e "do shell script \"security delete-certificate -Z $h -k /Library/Keychains/System.keychain\" with administrator privileges" >/dev/null 2>&1 || true
+        elif [[ -n "$kc" ]]; then
+          security delete-certificate -Z "$h" -k "$kc" >/dev/null 2>&1 || true
+        else
+          security delete-certificate -Z "$h" >/dev/null 2>&1 || true
+        fi
+      done <<< "$hashes"
+    done
+  done
+}
+_purge_stale_cas || true
+
 osascript <<EOF
 do shell script "security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain $(printf %q "$CERT")" with administrator privileges
 EOF

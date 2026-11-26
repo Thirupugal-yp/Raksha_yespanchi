@@ -41,4 +41,11 @@ Uninstall:
   Double-click Uninstall_YP_Raksha.command + company/Guard key
   (same keys as Windows / website remote uninstall)
 
+After this Mac parity update (cert purge + ChatGPT/Claude/Gemini predict/Send/redact):
+  1) Sync latest agent/ from Windows (or git pull)
+  2) Rebuild on Mac with ./build_macos.sh
+  3) Install ZIP → Trust_Certificate.command if browsers still warn
+  4) System Settings → Privacy → enable Accessibility + Input Monitoring for YP Raksha
+  5) Fully Quit (Cmd+Q) ChatGPT / Claude / Gemini / Cursor, then reopen
+
 Paste any Mac Terminal error here if build fails.

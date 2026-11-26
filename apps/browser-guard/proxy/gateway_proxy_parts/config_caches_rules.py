@@ -393,6 +393,12 @@ IGNORE_PATH_PATTERNS = [
     # Google WebChannel / Gemini session keepalive & transport pings (never user prompts)
     "/processSession", "/processsession", "/v1/processSession", "/v1/processsession",
     "/webchannel", "/channel/bind", "/channel/test",
+    # Microsoft Copilot M365 App Actions / Midgard serverFn (GET/POST control plane).
+    # Must pass through Guard MitM untouched — mutating → AppActionClientError HTTP 502.
+    "/_serverfn", "/serverfn", "/hwav2", "/hwav2/",
+    "/midgard/", "/appaction", "/app-action",
+    # Antigravity / Gemini Code Assist bootstrap (not chat sends)
+    "/v1internal:loadcodeassist", "/loadcodeassist",
 ]
 
 # Only these path markers are treated as real submitted chat prompts
@@ -741,6 +747,44 @@ def _apply_targets_from_data(data: dict) -> None:
             new_roles[domain] = role
         if domain and block_site:
             new_blocked[domain] = platform
+    # Companion API hosts stay on Guard MitM for Copilot/Gemini Ask (no DIRECT).
+    # Monitor map only — never inherit full-site Block (would lock login.microsoftonline etc.).
+    _COPILOT_COMPANIONS = (
+        "sydney.bing.com", "edgeservices.bing.com", "substrate.office.com",
+        "copilot.cloud.microsoft", "cloud.microsoft", "svc.cloud.microsoft",
+        "cr.m365copilotapp.svc.cloud.microsoft", "m365copilotapp.svc.cloud.microsoft",
+        "res.public.onecdn.static.microsoft", "onecdn.static.microsoft",
+        "login.microsoftonline.com", "graph.microsoft.com",
+    )
+    _GEMINI_COMPANIONS = (
+        "generativelanguage.googleapis.com", "www.googleapis.com", "googleapis.com",
+        "clients6.google.com", "alkalimakersuite-pa.clients6.google.com",
+        "content-alkalicore-pa.googleapis.com", "aitk.googleapis.com",
+    )
+    def _target_hit(needles: tuple[str, ...]) -> str:
+        for d, plat in new_map.items():
+            dl = (d or "").lower()
+            for n in needles:
+                if dl == n or dl.endswith("." + n):
+                    return plat or d
+        return ""
+    copilot_plat = _target_hit(("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"))
+    if copilot_plat:
+        for h in _COPILOT_COMPANIONS:
+            new_map.setdefault(h, copilot_plat)
+            new_roles.setdefault(h, "ui")
+    gemini_plat = _target_hit(("gemini.google.com", "bard.google.com", "antigravity.google"))
+    if gemini_plat:
+        for h in _GEMINI_COMPANIONS:
+            new_map.setdefault(h, gemini_plat)
+            new_roles.setdefault(h, "ui")
+        for h in (
+            "oauth2.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "cloudcode-pa.googleapis.com",
+        ):
+            new_map.setdefault(h, gemini_plat)
+            new_roles.setdefault(h, "ui")
     with _cache_lock:
         _cached_domains = new_map
         _cached_blocked = new_blocked
@@ -1418,6 +1462,12 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
                     "substrate.office.com",
                     "edgeservices.bing.com",
                     "bing.com",
+                    # M365 Copilot Midgard / serverFn hosts (must MitM-pass, not break → 502)
+                    "cloud.microsoft",
+                    "svc.cloud.microsoft",
+                    "onecdn.static.microsoft",
+                    "login.microsoftonline.com",
+                    "graph.microsoft.com",
                 )
                 cd_is_copilot = any(clean_d == cf or clean_d.endswith("." + cf) for cf in copilot_family)
                 ih_is_copilot = any(item_host == cf or item_host.endswith("." + cf) for cf in copilot_family)

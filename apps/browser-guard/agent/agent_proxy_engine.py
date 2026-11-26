@@ -142,6 +142,9 @@ def _run_mitmdump_inline(addon_script: str, listen_host: str, port: int) -> None
         # Eager early-connect caused TLS verify noise + HTTP/2 PING-on-CLOSED spam
         # when the client aborted or the upstream cert failed. Lazy = connect on demand.
         "--set", "connection_strategy=lazy",
+        # Stream Copilot serverFn / Gemini Ask bodies — buffering large Midgard
+        # responses caused upstream stalls that surface as HTTP 502 in the app.
+        "--set", "stream_large_bodies=1m",
     ]
     # mitmdump registers signal handlers; worker may be a child process (ok on main thread).
     _orig_signal = signal.signal

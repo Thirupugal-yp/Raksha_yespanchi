@@ -24,12 +24,14 @@ import threading
 import time
 
 from desktop_ai_catalog import (
+    DESKTOP_AI_IDE_EXES,
     DESKTOP_AI_MAC_APPS,
     DESKTOP_AI_MAC_BUNDLE_IDS,
     DESKTOP_AI_WIN_EXES,
     DESKTOP_AI_WIN_PATH_SEEDS,
     DESKTOP_AI_WIN_WALK_ROOTS,
     desktop_ai_firewall_basenames,
+    desktop_ai_ide_basenames,
 )
 from guard_platform import IS_MAC, IS_WIN
 
@@ -121,18 +123,22 @@ _state_lock = threading.Lock()
 _send_rects: list[tuple[int, int, int, int]] = []
 _composer_cache = ""
 _send_busy = False
-# Visual Send OFF for ChatGPT / Claude desktop (browser parity). Other apps keep
-# intercept-only until UIA/AX overlay proves stable there too.
+# Visual Send OFF for ChatGPT / Claude / Gemini desktop (Windows overlay parity).
 _VISUAL_SEND_LOCK_HOSTS = frozenset({
     "chatgpt.com",
     "chat.openai.com",
     "claude.ai",
+    "gemini.google.com",
+    "copilot.microsoft.com",
+    "chat.deepseek.com",
 })
 _send_visual_lock_state: dict[str, dict] = {}  # host -> {locked, reason, ts}
 _send_visual_lock_mu = threading.Lock()
 _win_send_overlays: list[int] = []
 _mac_send_overlay = None  # AppKit NSWindow (lazy)
 _mac_send_overlay_ready = False
+_mac_injecting = False
+_mac_pending_block_enter = False
 
 _kb_callback = None
 _mouse_callback = None
@@ -5639,24 +5645,31 @@ _applied_paths: dict[str, str] = {}
 
 
 def _installed_mac_desktop_apps() -> dict[str, str]:
-    """Map friendly name → MacOS binary path for known AI desktop apps."""
+    """Map friendly name → MacOS binary path for known AI desktop apps (catalog parity)."""
     home = os.path.expanduser("~")
     seeds: list[tuple[str, str]] = [
         ("ChatGPT", "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"),
         ("ChatGPT", os.path.join(home, "Applications/ChatGPT.app/Contents/MacOS/ChatGPT")),
+        ("Codex", "/Applications/Codex.app/Contents/MacOS/Codex"),
+        ("Codex", os.path.join(home, "Applications/Codex.app/Contents/MacOS/Codex")),
         ("Claude", "/Applications/Claude.app/Contents/MacOS/Claude"),
         ("Claude", os.path.join(home, "Applications/Claude.app/Contents/MacOS/Claude")),
         ("Claude Code", os.path.join(home, ".local/share/claude/ClaudeCode.app/Contents/MacOS/claude")),
         ("Claude Code", os.path.join(home, ".local/bin/claude")),
         ("Gemini", "/Applications/Gemini.app/Contents/MacOS/Gemini"),
         ("Gemini", "/Applications/Google Gemini.app/Contents/MacOS/Google Gemini"),
+        ("Gemini", os.path.join(home, "Applications/Gemini.app/Contents/MacOS/Gemini")),
+        ("Google Ask", "/Applications/Google Ask.app/Contents/MacOS/Google Ask"),
         ("Copilot", "/Applications/Copilot.app/Contents/MacOS/Copilot"),
         ("Copilot", "/Applications/Microsoft Copilot.app/Contents/MacOS/Microsoft Copilot"),
         ("DeepSeek", "/Applications/DeepSeek.app/Contents/MacOS/DeepSeek"),
+        ("DeepSeek Harness", "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"),
         ("Perplexity", "/Applications/Perplexity.app/Contents/MacOS/Perplexity"),
         ("Cursor", "/Applications/Cursor.app/Contents/MacOS/Cursor"),
         ("Antigravity", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
         ("Antigravity", "/Applications/Antigravity IDE.app/Contents/MacOS/Antigravity IDE"),
+        ("Chatbox", "/Applications/Chatbox.app/Contents/MacOS/Chatbox"),
+        ("Jan", "/Applications/Jan.app/Contents/MacOS/Jan"),
     ]
     found: dict[str, str] = {}
     for name, path in seeds:
@@ -5667,11 +5680,30 @@ def _installed_mac_desktop_apps() -> dict[str, str]:
     return found
 
 
+def _strip_ide_firewall_rules() -> None:
+    """Remove leftover *443 blocks on Cursor/Antigravity/Claude Code (older Guard builds).
+
+    Those IDE EXEs must keep DIRECT 443 for OAuth/Code Assist — otherwise:
+    dial tcp …:443 i/o timeout on oauth2.googleapis.com / cloudcode APIs.
+    """
+    if not IS_WIN:
+        return
+    for basename in desktop_ai_ide_basenames():
+        for protocol in ("TCP", "UDP"):
+            name = _rule_name(basename, protocol)
+            _netsh(["advfirewall", "firewall", "delete", "rule", f"name={name}"])
+            _active_rule_names.discard(name)
+        _applied_paths.pop(basename, None)
+
+
 def enforce_desktop_proxy_path() -> None:
-    """Block direct port-443 egress for guarded AI desktop apps (Windows firewall / macOS best-effort).
+    """Block direct port-443 egress for guarded AI chat apps (Windows firewall / macOS best-effort).
 
     Connections to the local Guard proxy use port 18103, so they stay open.
     The proxy process itself is a different program and can still reach the sites.
+
+    IDE shells (Antigravity / Cursor / Claude Code) are NEVER 443-blocked — their
+    OAuth + product APIs must stay DIRECT; prompts still use Desktop Apps Monitor.
     """
     global _firewall_denied
     if _firewall_denied:
@@ -5681,7 +5713,17 @@ def enforce_desktop_proxy_path() -> None:
         return
     if not IS_WIN:
         return
-    paths = _installed_desktop_exes()
+    # Always drop IDE 443 rules first (fixes Antigravity Code Assist timeout from old builds).
+    try:
+        _strip_ide_firewall_rules()
+    except Exception:
+        pass
+    allowed = {b.lower() for b in desktop_ai_firewall_basenames()}
+    paths = {
+        basename: path
+        for basename, path in _installed_desktop_exes().items()
+        if basename.lower() in allowed and basename.lower() not in DESKTOP_AI_IDE_EXES
+    }
     if not paths:
         return
     changed = False
@@ -5720,18 +5762,23 @@ def enforce_desktop_proxy_path() -> None:
         changed = True
     if changed:
         print(
-            "[Gateway Guard] Desktop apps forced through Guard proxy (direct 443 blocked): "
+            "[Gateway Guard] Desktop chat apps forced through Guard proxy (direct 443 blocked): "
             + ", ".join(sorted(paths))
+            + " | IDE shells (Antigravity/Cursor/Claude Code) keep DIRECT 443 for OAuth/API"
         )
 
 
-def _enforce_mac_desktop_proxy_path() -> None:
-    """macOS: keep system PAC armed + remind apps to use it (pf path-block needs root/NExt).
+_mac_ca_env_armed_at = 0.0
 
-    Enter/Send + predict still work via CGEventTap regardless. Direct-443 pf per-binary
-    is not available without a Network Extension; we mirror Windows intent via PAC + CA.
+
+def _enforce_mac_desktop_proxy_path() -> None:
+    """macOS: keep system PAC armed + CA env sticky (Windows firewall 443 parity best-effort).
+
+    Enter/Send + predict work via CGEventTap regardless. True per-binary 443 block needs
+    a Network Extension; until then we re-arm fail-closed PAC + desktop CA env so
+    ChatGPT/Claude/Gemini Electron stay on Guard MitM after relaunch.
     """
-    global _firewall_denied
+    global _firewall_denied, _mac_ca_env_armed_at
     apps = _installed_mac_desktop_apps()
     if not apps:
         return
@@ -5745,6 +5792,23 @@ def _enforce_mac_desktop_proxy_path() -> None:
         set_system_proxy_pac(True, pac_url, silent=True)
     except Exception:
         pass
+    # Re-arm NODE_EXTRA_CA_CERTS at most every 5 min (avoid launchctl spam every 20s).
+    now = time.monotonic()
+    if now - float(_mac_ca_env_armed_at or 0) >= 300.0:
+        _mac_ca_env_armed_at = now
+        try:
+            from guard_platform import set_desktop_ai_environment
+
+            pem = os.path.expanduser("~/.mitmproxy/mitmproxy-ca-cert.pem")
+            support = os.path.join(
+                os.path.expanduser("~/Library/Application Support/Gateway/Guard"),
+                "mitmproxy-ca-cert.pem",
+            )
+            cert = support if os.path.isfile(support) else pem
+            if os.path.isfile(cert):
+                set_desktop_ai_environment(cert)
+        except Exception:
+            pass
     # Track discovered apps so Turn Off / clear can log them
     changed = False
     for name, path in apps.items():
@@ -5753,9 +5817,9 @@ def _enforce_mac_desktop_proxy_path() -> None:
             changed = True
     if changed:
         print(
-            "[Gateway Guard] macOS desktop AI apps under PAC + Enter/Send guard: "
+            "[Gateway Guard] macOS desktop AI apps under PAC + CA env + Enter/Send guard: "
             + ", ".join(sorted(apps))
-            + " (direct-443 firewall needs admin Network Extension; system Auto Proxy applies)."
+            + " (fail-closed PAC; quit+reopen apps after first trust)."
         )
 
 
@@ -5766,7 +5830,7 @@ def clear_desktop_proxy_path() -> None:
     if not IS_WIN:
         return
     names = set(_active_rule_names)
-    for basename in desktop_ai_firewall_basenames():
+    for basename in (*desktop_ai_firewall_basenames(), *desktop_ai_ide_basenames()):
         names.add(_rule_name(basename, "TCP"))
         names.add(_rule_name(basename, "UDP"))
     for name in names:
@@ -7754,13 +7818,16 @@ def _mac_frontmost_app_state() -> tuple[str, str, int]:
 
 _mac_a11y_armed_at: dict[int, float] = {}
 _MAC_A11Y_ARM_TTL = 20.0
-_mac_claude_tree_at = 0.0
-_mac_claude_tree_cache = ""
-_MAC_CLAUDE_TREE_TTL = 1.2
+_mac_tree_at = 0.0
+_mac_tree_cache = ""
+_mac_tree_cache_host = ""
+_MAC_TREE_TTL = 1.2
+_mac_send_rects_at = 0.0
+_MAC_SEND_RECTS_TTL = 1.2
 
 
 def _mac_arm_electron_a11y(pid: int) -> None:
-    """Wake Claude Desktop Electron AX tree (AXManualAccessibility). Never raises."""
+    """Wake Electron/Chromium AX tree (AXManualAccessibility) for ChatGPT/Claude/Gemini/…. Never raises."""
     if not pid:
         return
     try:
@@ -7782,6 +7849,25 @@ def _mac_arm_electron_a11y(pid: int) -> None:
             _mac_a11y_armed_at[int(pid)] = now
     except Exception:
         pass
+
+
+def _mac_composer_title_tokens(host: str) -> tuple[str, ...]:
+    """AX title tokens that boost composer score for a Target host."""
+    h = (host or "").lower()
+    base = ("message", "prompt", "composer", "chat", "reply", "ask", "type")
+    if "claude" in h:
+        return base + ("claude",)
+    if "chatgpt" in h or "openai" in h:
+        return base + ("chatgpt", "openai", "gpt")
+    if "gemini" in h or "google" in h:
+        return base + ("gemini", "google", "bard")
+    if "copilot" in h or "microsoft" in h:
+        return base + ("copilot", "microsoft")
+    if "deepseek" in h:
+        return base + ("deepseek",)
+    if "perplexity" in h:
+        return base + ("perplexity", "ask")
+    return base
 
 
 def _mac_clipboard_text() -> str:
@@ -7943,15 +8029,20 @@ def _mac_ax_focused_text(pid: int = 0) -> str:
         return ""
 
 
-def _mac_claude_tree_composer(pid: int) -> str:
-    """Throttled Claude window composer scan after AX wake. Never raises."""
-    global _mac_claude_tree_at, _mac_claude_tree_cache
+def _mac_tree_composer(pid: int, host: str = "") -> str:
+    """Throttled window composer scan after AX wake (ChatGPT/Claude/Gemini/…). Never raises."""
+    global _mac_tree_at, _mac_tree_cache, _mac_tree_cache_host
     if not pid:
         return ""
     now = time.monotonic()
-    if now - float(_mac_claude_tree_at or 0) < _MAC_CLAUDE_TREE_TTL:
-        return _mac_claude_tree_cache or ""
-    _mac_claude_tree_at = now
+    host_key = (host or "").strip().lower()
+    if (
+        now - float(_mac_tree_at or 0) < _MAC_TREE_TTL
+        and _mac_tree_cache_host == host_key
+    ):
+        return _mac_tree_cache or ""
+    _mac_tree_at = now
+    _mac_tree_cache_host = host_key
     try:
         _mac_arm_electron_a11y(pid)
         from ApplicationServices import (  # type: ignore
@@ -7966,13 +8057,14 @@ def _mac_claude_tree_composer(pid: int) -> str:
             AXUIElementCreateApplication(int(pid)), kAXWindowsAttribute, None
         )
         if err != 0 or not windows:
-            _mac_claude_tree_cache = ""
+            _mac_tree_cache = ""
             return ""
+        tokens = _mac_composer_title_tokens(host)
         best = ""
         best_score = -1
         stack: list[tuple[object, int]] = [(w, 0) for w in list(windows)[:3]]
         seen = 0
-        while stack and seen < 350:
+        while stack and seen < 400:
             node, depth = stack.pop()
             seen += 1
             try:
@@ -7980,7 +8072,7 @@ def _mac_claude_tree_composer(pid: int) -> str:
                 role_s = str(role or "")
             except Exception:
                 role_s = ""
-            if role_s in ("AXTextArea", "AXTextField"):
+            if role_s in ("AXTextArea", "AXTextField", "AXComboBox"):
                 text = _mac_ax_element_text(node)
                 if text and _usable_prompt(text) and not _is_placeholder_prompt(text):
                     score = len(text)
@@ -7989,7 +8081,7 @@ def _mac_claude_tree_composer(pid: int) -> str:
                         low = str(title or "").lower()
                     except Exception:
                         low = ""
-                    if any(tok in low for tok in ("message", "prompt", "composer", "claude", "chat", "reply")):
+                    if any(tok in low for tok in tokens):
                         score += 400
                     if text.count("\n") > 30 or len(text) > 8000:
                         score -= 1000
@@ -8003,11 +8095,108 @@ def _mac_claude_tree_composer(pid: int) -> str:
                             stack.append((kid, depth + 1))
                 except Exception:
                     pass
-        _mac_claude_tree_cache = best or ""
-        return _mac_claude_tree_cache
+        _mac_tree_cache = best or ""
+        return _mac_tree_cache
     except Exception:
-        _mac_claude_tree_cache = ""
+        _mac_tree_cache = ""
         return ""
+
+
+def _mac_claude_tree_composer(pid: int) -> str:
+    """Back-compat wrapper — prefer `_mac_tree_composer(pid, host)`."""
+    return _mac_tree_composer(pid, "claude.ai")
+
+
+def _mac_refresh_send_rects(pid: int = 0) -> list[tuple[int, int, int, int]]:
+    """Cache Send button screen rects via AX (Windows find_send_rects parity). Never raises."""
+    global _send_rects, _mac_send_rects_at
+    now = time.monotonic()
+    if now - float(_mac_send_rects_at or 0) < _MAC_SEND_RECTS_TTL and _send_rects:
+        return list(_send_rects)
+    _mac_send_rects_at = now
+    rects: list[tuple[int, int, int, int]] = []
+    if not pid:
+        try:
+            _n, _b, pid = _mac_frontmost_app_state()
+        except Exception:
+            pid = 0
+    if not pid:
+        with _state_lock:
+            _send_rects = []
+        return []
+    try:
+        _mac_arm_electron_a11y(pid)
+        from ApplicationServices import (  # type: ignore
+            AXUIElementCopyAttributeValue,
+            AXUIElementCreateApplication,
+            kAXRoleAttribute,
+            kAXSizeAttribute,
+            kAXTitleAttribute,
+            kAXWindowsAttribute,
+            kAXPositionAttribute,
+        )
+
+        err, windows = AXUIElementCopyAttributeValue(
+            AXUIElementCreateApplication(int(pid)), kAXWindowsAttribute, None
+        )
+        if err != 0 or not windows:
+            with _state_lock:
+                _send_rects = []
+            return []
+        stack: list[tuple[object, int]] = [(w, 0) for w in list(windows)[:2]]
+        seen = 0
+        while stack and seen < 280 and len(rects) < 8:
+            node, depth = stack.pop()
+            seen += 1
+            try:
+                _er, role = AXUIElementCopyAttributeValue(node, kAXRoleAttribute, None)
+                role_s = str(role or "")
+            except Exception:
+                role_s = ""
+            name = ""
+            desc = ""
+            try:
+                _et, title = AXUIElementCopyAttributeValue(node, kAXTitleAttribute, None)
+                name = str(title or "")
+            except Exception:
+                pass
+            try:
+                _ed, d = AXUIElementCopyAttributeValue(node, "AXDescription", None)
+                if _ed == 0 and d is not None:
+                    desc = str(d)
+            except Exception:
+                pass
+            looks_send = is_send_button_name(name) or is_send_button_name(desc)
+            if not looks_send and role_s in ("AXButton", "AXLink", "AXGroup", "AXImage"):
+                hay = f"{name} {desc}".lower()
+                looks_send = any(tok in hay for tok in ("send", "submit", "ask", "arrow up"))
+            if looks_send and role_s in ("AXButton", "AXLink", "AXGroup", "AXImage", "AXUnknown"):
+                try:
+                    _ep, pos = AXUIElementCopyAttributeValue(node, kAXPositionAttribute, None)
+                    _es, size = AXUIElementCopyAttributeValue(node, kAXSizeAttribute, None)
+                    if _ep == 0 and _es == 0 and pos is not None and size is not None:
+                        # AXValue CGPoint / CGSize via pyobjc
+                        x = int(getattr(pos, "x", pos[0] if hasattr(pos, "__getitem__") else 0))
+                        y = int(getattr(pos, "y", pos[1] if hasattr(pos, "__getitem__") else 0))
+                        w = int(getattr(size, "width", size[0] if hasattr(size, "__getitem__") else 0))
+                        h = int(getattr(size, "height", size[1] if hasattr(size, "__getitem__") else 0))
+                        if w > 4 and h > 4:
+                            rects.append((x, y, w, h))
+                except Exception:
+                    pass
+            if depth < 10:
+                try:
+                    _ec, kids = AXUIElementCopyAttributeValue(node, "AXChildren", None)
+                    if _ec == 0 and kids:
+                        for kid in list(kids)[:24]:
+                            stack.append((kid, depth + 1))
+                except Exception:
+                    pass
+    except Exception:
+        rects = []
+    with _state_lock:
+        _send_rects = list(rects)
+    return list(rects)
 
 
 def _mac_focused_text(pid: int = 0) -> str:
@@ -8019,7 +8208,7 @@ def _mac_focused_text(pid: int = 0) -> str:
 
 
 def _mac_composer_text(host: str) -> str:
-    """Prefer typed key buffer; Claude also wakes AX + tree-scans when buffer empty.
+    """Prefer typed key buffer; AX wake + tree-scan for all desktop AI hosts when empty.
 
     IMPORTANT: `_usable_prompt` returns bool — never assign it as the prompt string.
     Never raises.
@@ -8033,17 +8222,21 @@ def _mac_composer_text(host: str) -> str:
             _n, _b, pid = _mac_frontmost_app_state()
         except Exception:
             pid = 0
+        if pid:
+            try:
+                _mac_arm_electron_a11y(pid)
+            except Exception:
+                pass
         ax = (_mac_focused_text(pid=pid) or "").strip()
-        if (not ax or not _usable_prompt(ax) or _is_placeholder_prompt(ax)) and _is_claude_desktop_host(host):
-            ax = (_mac_claude_tree_composer(pid) or "").strip()
+        if not ax or not _usable_prompt(ax) or _is_placeholder_prompt(ax):
+            ax = (_mac_tree_composer(pid, host) or "").strip()
         if ax and _usable_prompt(ax) and not _is_placeholder_prompt(ax):
-            if _is_claude_desktop_host(host):
-                try:
-                    with _typed_lock:
-                        if not (_typed.get(host) or "").strip():
-                            _store_typed(host, ax, False)
-                except Exception:
-                    pass
+            try:
+                with _typed_lock:
+                    if not (_typed.get(host) or "").strip():
+                        _store_typed(host, ax, False)
+            except Exception:
+                pass
             return ax
         return ""
     except Exception:
@@ -8327,8 +8520,75 @@ def _mac_clear_composer() -> None:
         pass
 
 
+def _mac_replace_composer_text(text: str) -> bool:
+    """Replace composer via clipboard Cmd+A/V (Windows _replace_composer_text parity)."""
+    body = text or ""
+    global _mac_injecting
+    for _attempt in range(3):
+        try:
+            prev = _mac_injecting
+            _mac_injecting = True
+            # Write clipboard
+            p = subprocess.run(
+                ["pbcopy"],
+                input=body.encode("utf-8"),
+                capture_output=True,
+                timeout=2,
+                check=False,
+            )
+            if p.returncode != 0:
+                _mac_injecting = prev
+                continue
+            time.sleep(0.06 + (0.04 * _attempt))
+            subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    'tell application "System Events" to keystroke "a" using command down',
+                    "-e",
+                    "delay 0.08",
+                    "-e",
+                    'tell application "System Events" to keystroke "v" using command down',
+                ],
+                capture_output=True,
+                timeout=3,
+                check=False,
+            )
+            time.sleep(0.12)
+            _mac_injecting = prev
+            clipped = (_mac_clipboard_text() or "").strip()
+            if clipped == body.strip() or (body and body.strip() in clipped):
+                return True
+        except Exception:
+            _mac_injecting = False
+    return False
+
+
 def _mac_click_is_send() -> bool:
-    """True when the UI element under the mouse looks like a Send button."""
+    """True when click is on a Send control (AX rect cache first, Hover AppleScript fallback)."""
+    # Fast path: cached Send rects + current mouse (Windows _point_in_rects parity).
+    try:
+        import Quartz  # type: ignore
+
+        loc = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+        x, y = int(loc.x), int(loc.y)
+        with _state_lock:
+            rects = list(_send_rects)
+        if rects and _point_in_rects(x, y, rects):
+            return True
+        # Bottom-right composer zone fallback when AX misses Send (Electron).
+        try:
+            main = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
+            w = int(main.size.width)
+            h = int(main.size.height)
+            zone = [(int(w * 0.72), int(h * 0.78), int(w * 0.28), int(h * 0.22))]
+            if _point_in_rects(x, y, zone) and rects:
+                # Only zone-hit when we recently saw a Send control in this app.
+                return True
+        except Exception:
+            pass
+    except Exception:
+        pass
     script = r'''
     tell application "System Events"
       set frontApp to first application process whose frontmost is true
@@ -8445,6 +8705,7 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         except Exception:
             pass
 
+    act_l = action.lower()
     if _is_block_decision(decision):
         msg = str(decision.get("message") or "This prompt was blocked before send.")
         try:
@@ -8461,7 +8722,63 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         print(f"[Gateway Guard] macOS {kind} BLOCKED | {host}", flush=True)
         return False
 
-    if action.lower() in ("warned", "warn", "alert"):
+    if act_l in ("redacted", "redact"):
+        masked = str(decision.get("redacted_prompt") or "").strip()
+        if not masked or masked == (prompt or "").strip():
+            try:
+                from agent_extension import redact_prompt_text
+
+                masked = (redact_prompt_text(prompt, str(decision.get("rule") or "")) or "").strip()
+            except Exception:
+                masked = ""
+        if not masked or masked == (prompt or "").strip():
+            try:
+                clear_typed(host)
+            except Exception:
+                pass
+            _mac_clear_composer()
+            _notify(
+                "YP-Raksha - Blocked",
+                str(decision.get("message") or "Sensitive text could not be redacted. Prompt blocked."),
+                modal=True,
+                timeout_ms=8000,
+            )
+            print(f"[Gateway Guard] macOS {kind} REDACT FAIL → BLOCK | {host}", flush=True)
+            return False
+        if not _mac_replace_composer_text(masked):
+            try:
+                clear_typed(host)
+            except Exception:
+                pass
+            _mac_clear_composer()
+            _notify(
+                "YP-Raksha - Redaction Failed",
+                "Could not apply redaction in the app composer. Prompt was not sent.",
+                modal=True,
+                timeout_ms=8000,
+            )
+            print(f"[Gateway Guard] macOS {kind} REDACT APPLY FAIL | {host}", flush=True)
+            return False
+        try:
+            with _typed_lock:
+                _store_typed(host, masked, False)
+        except Exception:
+            pass
+        _notify(
+            str(decision.get("rule") or "Data Redaction"),
+            str(decision.get("message") or "Sensitive details were hidden before sending."),
+            modal=False,
+            timeout_ms=5000,
+        )
+        print(f"[Gateway Guard] macOS {kind} redacted in-app | {host} | chars={len(masked)}", flush=True)
+        # Allow native Enter/click so the redacted text sends (Windows replay parity).
+        try:
+            clear_typed(host)
+        except Exception:
+            pass
+        return True
+
+    if act_l in ("warned", "warn", "alert"):
         _notify(
             str(decision.get("rule") or "Security Warning"),
             str(decision.get("message") or "Warning: restricted content."),
@@ -8536,26 +8853,6 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
         if key.lower() == low or key.lower() in low or low in key.lower():
             return _require_apps_monitor(pair)
     return _require_apps_monitor(_apps_monitor_match_text(raw))
-
-
-_mac_injecting = False
-_mac_pending_block_enter = False
-
-
-def _mac_open_privacy_panes() -> None:
-    """Open Accessibility + Input Monitoring so employee can enable YP_Raksha. Never raises."""
-    for url in (
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
-    ):
-        try:
-            subprocess.Popen(
-                ["open", url],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
 
 
 _mac_privacy_panes_opened_at = 0.0
@@ -9081,12 +9378,12 @@ def _mac_worker(stop_event: threading.Event) -> None:
             if not _desktop_target_active(host):
                 stop_event.wait(0.45)
                 continue
-            if _is_claude_desktop_host(host):
-                try:
-                    _n, _b, pid = _mac_frontmost_app_state()
-                    _mac_arm_electron_a11y(pid)
-                except Exception:
-                    pass
+            # Wake Electron AX for every desktop AI host (ChatGPT/Claude/Gemini/…).
+            try:
+                _mac_arm_electron_a11y(fg_pid)
+                _mac_refresh_send_rects(fg_pid)
+            except Exception:
+                pass
             try:
                 text = _mac_composer_text(host) or ""
             except Exception:
@@ -9101,8 +9398,16 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 last["text"] = text
                 last["since"] = now
                 last["app"] = app_name
-            # Prompt predict (debounced) — Claude settle matches Windows (0.28s).
-            predict_settle = 0.28 if _is_claude_desktop_host(host) else 0.40
+            # Prompt predict (debounced) — Claude/ChatGPT settle matches Windows (0.28s).
+            predict_settle = (
+                0.28
+                if (
+                    _is_claude_desktop_host(host)
+                    or "chatgpt" in (host or "").lower()
+                    or "openai" in (host or "").lower()
+                )
+                else 0.40
+            )
             if (
                 text
                 and text != last.get("predicted")

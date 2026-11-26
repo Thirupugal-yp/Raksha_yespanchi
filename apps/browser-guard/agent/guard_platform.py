@@ -498,6 +498,87 @@ def _win_purge_stale_mitmproxy_cas(keep_thumb: str = "") -> None:
     _ = keep_thumb
 
 
+def _mac_keychain_sha1_hashes_for_cn(cn: str, keychain: str = "") -> list[str]:
+    """SHA-1 hashes for certificates matching common name in a keychain (or default search)."""
+    hashes: list[str] = []
+    if not cn:
+        return hashes
+    cmd = ["security", "find-certificate", "-a", "-c", cn, "-Z"]
+    if keychain:
+        cmd.append(keychain)
+    try:
+        completed = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        for line in (completed.stdout or "").splitlines():
+            if "SHA-1 hash:" in line:
+                h = line.split(":", 1)[-1].strip().replace(" ", "").upper()
+                if h and h not in hashes:
+                    hashes.append(h)
+    except Exception:
+        pass
+    return hashes
+
+
+def _mac_has_ca_thumbprint(thumb: str) -> bool:
+    """True when the current Guard CA SHA-1 is present in login or System keychain."""
+    if not thumb:
+        return False
+    needle = thumb.replace(" ", "").upper()
+    login = os.path.expanduser("~/Library/Keychains/login.keychain-db")
+    if not os.path.exists(login):
+        login = os.path.expanduser("~/Library/Keychains/login.keychain")
+    system_kc = "/Library/Keychains/System.keychain"
+    for cn in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
+        for kc in ("", login, system_kc):
+            for h in _mac_keychain_sha1_hashes_for_cn(cn, kc):
+                if h == needle:
+                    return True
+    return False
+
+
+def _mac_purge_stale_mitmproxy_cas(keep_thumb: str = "") -> None:
+    """Remove old mitmproxy / Guard CAs from login + System keychains (Windows Root purge parity).
+
+    Keeps the active Guard CA when keep_thumb matches. Stale CAs cause Chrome/Safari
+    privacy errors while MitM signs with the new CA.
+    """
+    keep = (keep_thumb or "").replace(" ", "").upper()
+    login = os.path.expanduser("~/Library/Keychains/login.keychain-db")
+    if not os.path.exists(login):
+        login = os.path.expanduser("~/Library/Keychains/login.keychain")
+    system_kc = "/Library/Keychains/System.keychain"
+    seen: set[str] = set()
+    for cn in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
+        for kc in ("", login, system_kc):
+            for h in _mac_keychain_sha1_hashes_for_cn(cn, kc):
+                if not h or h in seen:
+                    continue
+                seen.add(h)
+                if keep and h == keep:
+                    continue
+                try:
+                    # Prefer keychain-scoped delete when we know the store.
+                    cmd = ["security", "delete-certificate", "-Z", h]
+                    if kc:
+                        cmd.extend(["-k", kc])
+                    subprocess.run(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        timeout=15,
+                        check=False,
+                    )
+                except Exception:
+                    pass
+
+
 def ca_trusted(status_path: str) -> bool:
     """True only when the *current* mitmproxy CA is trusted for SSL (thumbprint match)."""
     mitm_dir, pem, _ = _mitm_ca_paths()
@@ -518,30 +599,35 @@ def ca_trusted(status_path: str) -> bool:
         return False
 
     if IS_MAC:
-        # Prefer real SSL trust verification — "cert exists" alone is NOT enough
-        # (Keychain can hold mitmproxy with Use System Defaults → HTTPS MITM fails).
-        if os.path.isfile(pem):
-            try:
-                completed = subprocess.run(
-                    ["security", "verify-cert", "-c", pem, "-p", "ssl"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=12,
-                    check=False,
-                )
-                if completed.returncode == 0:
-                    return True
-            except Exception:
-                pass
-        # Stale OK status without verify must NOT skip reinstall.
+        # Same contract as Windows: SSL verify AND current CA thumbprint in keychain.
+        # A different trusted mitmproxy must NOT count (wrong CA → privacy / leaf errors).
+        thumb = _mitm_ca_sha1_thumbprint()
+        if not thumb or not os.path.isfile(pem):
+            return False
+        ssl_ok = False
+        try:
+            completed = subprocess.run(
+                ["security", "verify-cert", "-c", pem, "-p", "ssl"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=12,
+                check=False,
+            )
+            ssl_ok = completed.returncode == 0
+        except Exception:
+            ssl_ok = False
+        if ssl_ok and _mac_has_ca_thumbprint(thumb):
+            return True
         try:
             if os.path.isfile(status_path):
                 with open(status_path, "r", encoding="utf-8", errors="replace") as f:
                     if f.read().strip().upper().startswith("OK"):
-                        # Downgrade stale status so next install_ca runs again.
                         with open(status_path, "w", encoding="utf-8") as wf:
-                            wf.write("STALE: cert present but SSL trust not verified\n")
+                            if not ssl_ok:
+                                wf.write("STALE: cert present but SSL trust not verified\n")
+                            else:
+                                wf.write("STALE: trusted store missing current CA thumbprint\n")
         except Exception:
             pass
         return False
@@ -641,6 +727,7 @@ def install_ca_certificate(status_path: str) -> bool:
             if not os.path.exists(keychain):
                 keychain = os.path.expanduser("~/Library/Keychains/login.keychain")
             system_keychain = "/Library/Keychains/System.keychain"
+            thumb = _mitm_ca_sha1_thumbprint()
             is_root = False
             try:
                 is_root = os.geteuid() == 0
@@ -658,9 +745,14 @@ def install_ca_certificate(status_path: str) -> bool:
                         timeout=12,
                         check=False,
                     )
-                    return v.returncode == 0
+                    if v.returncode != 0:
+                        return False
                 except Exception:
                     return False
+                # Thumbprint match required (stale mitmproxy must not count as trusted).
+                if thumb and not _mac_has_ca_thumbprint(thumb):
+                    return False
+                return True
 
             def _add_trusted(with_admin_flag: bool, *, system: bool = False) -> tuple[int, str]:
                 kc = system_keychain if system else keychain
@@ -710,13 +802,17 @@ def install_ca_certificate(status_path: str) -> bool:
                 )
                 return completed.returncode, ((completed.stdout or "") + (completed.stderr or "")).strip()
 
-            # Already SSL-trusted → never re-prompt.
+            # Already SSL-trusted with current thumb → never re-prompt.
             if _ssl_ok():
-                print("[Gateway Guard] CA already SSL-trusted.")
+                print(f"[Gateway Guard] CA already SSL-trusted (thumb={thumb[:12] if thumb else '?'}…).")
                 with open(status_path, "w", encoding="utf-8") as f:
-                    f.write("OK\n")
+                    f.write(f"OK thumb={thumb}\n" if thumb else "OK\n")
                 set_desktop_ai_environment(target_cert)
                 return True
+
+            # Purge stale mitmproxy CAs before install (Windows Root purge parity).
+            print("[Gateway Guard] Replacing macOS Keychain mitmproxy CA with current Guard CA...")
+            _mac_purge_stale_mitmproxy_cas(keep_thumb=thumb)
 
             # Root (pkg postinstall): write straight into System keychain — no password UI.
             if is_root:
@@ -727,19 +823,18 @@ def install_ca_certificate(status_path: str) -> bool:
                         f.write(f"FAILED root\n{out}\n")
                     return False
             else:
-                # Login keychain first (silent), then System keychain (admin once) —
+                # System keychain first when possible (browser SSL), then login fallback.
                 # modern macOS needs System trust for browsers to accept MITM SSL.
-                code, out = _add_trusted(False)
+                print("[Gateway Guard] Elevating to System keychain (SSL trust)...")
+                code3, out3 = _add_trusted_system_via_osascript()
                 if not _ssl_ok():
-                    print("[Gateway Guard] Elevating to System keychain (SSL trust)...")
-                    code3, out3 = _add_trusted_system_via_osascript()
-                    if code3 != 0 and "already" not in out3.lower() and "exists" not in out3.lower():
-                        # Last resort: admin flag on login keychain
+                    code, out = _add_trusted(False)
+                    if not _ssl_ok():
                         _add_trusted(True)
                         if not _ssl_ok():
-                            print(f"[Gateway Guard ERROR] CA install failed: {out or out3}")
+                            print(f"[Gateway Guard ERROR] CA install failed: {out3 or out}")
                             with open(status_path, "w", encoding="utf-8") as f:
-                                f.write(f"FAILED\n{out}\n{out3}\n")
+                                f.write(f"FAILED\n{out3}\n{out}\n")
                             return False
 
             if not _ssl_ok():
@@ -747,6 +842,11 @@ def install_ca_certificate(status_path: str) -> bool:
                     "[Gateway Guard WARNING] CA added but SSL trust not verified yet — "
                     "run Trust_Certificate.command once (admin password)."
                 )
+                # Still arm Node/Electron CA env so relaunch can work after Trust_Certificate.
+                try:
+                    set_desktop_ai_environment(target_cert)
+                except Exception:
+                    pass
                 # Install-time / silent: never pop Keychain Access instructions mid-flight.
                 if not silent_ca and not is_root:
                     try:
@@ -759,7 +859,8 @@ def install_ca_certificate(status_path: str) -> bool:
                                 "One admin approval is needed so browsers trust YP Raksha HTTPS.\n\n"
                                 "Run Trust_Certificate.command from the install package "
                                 "(enter your Mac password when asked).\n\n"
-                                "After that, fully quit and reopen Safari/Chrome/Edge.",
+                                "After that, fully quit and reopen Safari/Chrome/Edge "
+                                "and ChatGPT / Claude / Cursor.",
                             ),
                             kwargs={"error": True},
                             name="ca-trust-msg",
@@ -770,6 +871,11 @@ def install_ca_certificate(status_path: str) -> bool:
                 with open(status_path, "w", encoding="utf-8") as f:
                     f.write("PARTIAL: installed but SSL trust not verified\n")
                 return False
+            print(f"[Gateway Guard] Certificate trust step completed (thumb={thumb[:12] if thumb else '?'}…).")
+            set_desktop_ai_environment(target_cert)
+            with open(status_path, "w", encoding="utf-8") as f:
+                f.write(f"OK thumb={thumb}\n" if thumb else "OK\n")
+            return True
         else:
             print("[Gateway Guard WARNING] Auto CA install not supported on this OS — trust mitmproxy CA manually.")
             with open(status_path, "w", encoding="utf-8") as f:
@@ -821,32 +927,12 @@ def remove_ca_certificate() -> None:
                 except Exception:
                     pass
         elif IS_MAC:
-            # Find cert hashes then delete; also try common common-names.
+            # Purge login + System keychain (Windows -delstore Root parity).
             try:
-                find = subprocess.run(
-                    ["security", "find-certificate", "-a", "-c", "mitmproxy", "-Z"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=20,
-                    check=False,
-                )
-                out = find.stdout or ""
-                for line in out.splitlines():
-                    if "SHA-1 hash:" in line or "SHA-256 hash:" in line:
-                        h = line.split(":", 1)[-1].strip()
-                        if h:
-                            subprocess.run(
-                                ["security", "delete-certificate", "-Z", h],
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE,
-                                text=True,
-                                timeout=15,
-                                check=False,
-                            )
+                _mac_purge_stale_mitmproxy_cas(keep_thumb="")
             except Exception:
                 pass
-            for cn in ("mitmproxy", "Gateway Guard", "YP Raksha"):
+            for cn in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
                 try:
                     subprocess.run(
                         ["security", "delete-certificate", "-c", cn],
@@ -858,6 +944,26 @@ def remove_ca_certificate() -> None:
                     )
                 except Exception:
                     pass
+            # Best-effort System.keychain wipe (may need admin; ignore failures).
+            try:
+                system_kc = "/Library/Keychains/System.keychain"
+                for cn in ("mitmproxy", "Gateway Guard", "YP Raksha"):
+                    for h in _mac_keychain_sha1_hashes_for_cn(cn, system_kc):
+                        subprocess.run(
+                            [
+                                "osascript",
+                                "-e",
+                                f'do shell script "security delete-certificate -Z {h} -k {system_kc}" '
+                                "with administrator privileges",
+                            ],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            timeout=60,
+                            check=False,
+                        )
+            except Exception:
+                pass
         # Local mitmproxy store (private key + cert) — safe to drop after uninstall.
         if os.path.isdir(mitm_dir):
             import shutil
@@ -1003,20 +1109,34 @@ def set_desktop_ai_environment(cert_path: str) -> None:
             print(f"[Gateway Guard WARNING] Failed to set Desktop AI environment: {e}")
     elif IS_MAC:
         try:
+            # Stable path under Application Support — ~/.mitmproxy can rotate; Node/Electron
+            # need a durable PEM that survives login LaunchAgent re-setenv.
+            stable_cert = norm_cert
+            try:
+                import shutil
+
+                support = os.path.join(data_dir(), "mitmproxy-ca-cert.pem")
+                os.makedirs(os.path.dirname(support), exist_ok=True)
+                if os.path.normpath(norm_cert) != os.path.normpath(support):
+                    shutil.copy2(norm_cert, support)
+                if os.path.isfile(support):
+                    stable_cert = os.path.normpath(os.path.abspath(support))
+            except Exception as ce:
+                print(f"[Gateway Guard WARNING] Could not mirror CA to Application Support: {ce}")
             for name in _DESKTOP_CA_ENV_VARS:
-                os.environ[name] = norm_cert
-                subprocess.run(["launchctl", "setenv", name, norm_cert], check=False)
+                os.environ[name] = stable_cert
+                subprocess.run(["launchctl", "setenv", name, stable_cert], check=False)
             for name in _DESKTOP_PROXY_ENV_VARS:
                 os.environ.pop(name, None)
                 subprocess.run(["launchctl", "unsetenv", name], check=False)
             try:
-                _persist_mac_ca_env_launchagent(norm_cert)
+                _persist_mac_ca_env_launchagent(stable_cert)
             except Exception as pe:
                 print(f"[Gateway Guard WARNING] CA env LaunchAgent persist failed: {pe}")
             print(
                 "[Gateway Guard] macOS Desktop AI CA environment configured via launchctl + "
-                f"login LaunchAgent (NODE_EXTRA_CA_CERTS -> {norm_cert}). "
-                "Fully Quit Claude Code / Claude.app / Cursor then reopen so Node picks up the CA."
+                f"login LaunchAgent (NODE_EXTRA_CA_CERTS -> {stable_cert}). "
+                "Fully Quit Claude Code / Claude.app / Cursor / ChatGPT then reopen so Node picks up the CA."
             )
         except Exception as e:
             print(f"[Gateway Guard WARNING] Failed to set macOS Desktop AI environment: {e}")

@@ -159,7 +159,80 @@ def _local_bypass_pac_lines() -> list[str]:
         '        return "DIRECT";',
         "    }",
         "",
+        # NOTE: Copilot M365 (*.svc.cloud.microsoft) + Gemini Ask (googleapis) are NOT
+        # DIRECT — they must stay on Guard PROXY (see _expand_ai_companion_hosts).
+        # Desktop EXE 443 firewall + DIRECT = timeout/502. Control-plane paths are
+        # ignore-listed in the MitM addon so they pass through without DLP mutation.
     ]
+
+
+def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
+    """When a Target AI chat host is monitored, also PROXY its product API siblings.
+
+    Copilot.exe / Gemini.exe have Windows direct-443 firewall → PAC DIRECT to
+    API hosts fails (timeout / MitM 502). Companions stay on Guard path; prompt
+    DLP still only inspects real chat sends (ignore patterns for serverFn etc.).
+    """
+    seen = {h.lower().strip(".") for h in hosts if h}
+    out = list(hosts)
+    def _add(h: str) -> None:
+        d = (h or "").lower().strip(".")
+        if not d or d in seen:
+            return
+        seen.add(d)
+        out.append(d)
+
+    def _has(*needles: str) -> bool:
+        for h in list(seen):
+            for n in needles:
+                if h == n or h.endswith("." + n) or n.endswith("." + h):
+                    return True
+        return False
+
+    if _has("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"):
+        for h in (
+            "copilot.microsoft.com",
+            "copilot.cloud.microsoft",
+            "copilot.com",
+            "sydney.bing.com",
+            "edgeservices.bing.com",
+            "substrate.office.com",
+            "www.bing.com",
+            "bing.com",
+            # M365 Copilot app actions / serverFn (HTTP 502 when not on Guard path)
+            "cr.m365copilotapp.svc.cloud.microsoft",
+            "m365copilotapp.svc.cloud.microsoft",
+            "svc.cloud.microsoft",
+            "cloud.microsoft",
+            "res.public.onecdn.static.microsoft",
+            "onecdn.static.microsoft",
+            "login.microsoftonline.com",
+            "login.live.com",
+            "graph.microsoft.com",
+        ):
+            _add(h)
+
+    # Gemini Ask desktop + Antigravity Code Assist share Google API hosts — keep on Guard.
+    if _has("gemini.google.com", "bard.google.com", "antigravity.google"):
+        for h in (
+            "gemini.google.com",
+            "bard.google.com",
+            "generativelanguage.googleapis.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "content-alkalicore-pa.googleapis.com",
+            "aitk.googleapis.com",
+            "www.googleapis.com",
+            "googleapis.com",
+            "clients6.google.com",
+            "ogads-pa.clients6.google.com",
+            "oauth2.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "cloudcode-pa.googleapis.com",
+        ):
+            _add(h)
+
+    out.sort()
+    return out
 
 
 def _search_engine_pac_lines(proxy_addr: str) -> list[str]:
@@ -282,6 +355,9 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         if not covered:
             minimized.append(d)
     hosts = minimized
+    # Copilot / Gemini Ask API siblings must stay on Guard PROXY (not DIRECT) so
+    # desktop EXE 443 firewall + MitM path works without 502/timeout.
+    hosts = _expand_ai_companion_hosts(hosts)
 
     mode = _pac_route_mode()
     lines = [

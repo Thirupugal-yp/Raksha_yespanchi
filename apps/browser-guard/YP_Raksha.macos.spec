@@ -44,7 +44,18 @@ hiddenimports = [
     "concurrent.futures", "fcntl",
 ]
 
-for pkg in ("pypdf", "PIL", "mitmproxy", "mitmproxy_macos", "Quartz", "Cocoa", "CoreFoundation", "Foundation"):
+for pkg in (
+    "pypdf",
+    "PIL",
+    "mitmproxy",
+    "mitmproxy_macos",
+    "Quartz",
+    "Cocoa",
+    "CoreFoundation",
+    "Foundation",
+    "AppKit",
+    "ApplicationServices",
+):
     try:
         tmp_ret = collect_all(pkg)
     except Exception:
@@ -56,6 +67,8 @@ hiddenimports += [
     "Quartz",
     "Quartz.CoreGraphics",
     "Cocoa",
+    "AppKit",
+    "ApplicationServices",
     "objc",
 ]
 
@@ -116,5 +129,13 @@ app = BUNDLE(
         "CFBundleVersion": "1.5.6",
         "LSBackgroundOnly": False,
         "NSHighResolutionCapable": True,
+        "NSAppleEventsUsageDescription": (
+            "YP Raksha needs Apple Events to guard ChatGPT, Claude, and other AI apps "
+            "before prompts are sent."
+        ),
+        "NSAccessibilityUsageDescription": (
+            "YP Raksha needs Accessibility to read AI app composers and block restricted "
+            "prompts before send (same role as Windows UI Automation)."
+        ),
     },
 )
