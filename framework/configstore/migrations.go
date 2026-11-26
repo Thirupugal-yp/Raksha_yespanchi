@@ -469,6 +469,7 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"add_business_unit_id_to_governance_teams"}, run: migrationAddBusinessUnitIDToGovernanceTeams},
 	{IDs: []string{"add_rbac_permission_ids_to_governance_users"}, run: migrationAddRbacPermissionIDsToGovernanceUsers},
 	{IDs: []string{"add_outlook_fields_to_config_smtp"}, run: migrationAddOutlookFieldsToConfigSMTP},
+	{IDs: []string{"ensure_workspace_and_governance_tables_v1"}, run: migrationEnsureWorkspaceAndGovernanceTables},
 }
 
 // migrationWidenPromptMessageJSONMySQL turns prompt message_json columns into LONGTEXT on MySQL,
@@ -4830,9 +4831,10 @@ func migrationDropDeploymentColumnsAndAddAliases(ctx context.Context, db *gorm.D
 			// would silently lose the ability to recover those values.
 			// This case will ideally never happen
 			var encryptedAliasCount int64
+			aliasCond := dbdialect.NonEmptyJSONObject(tx.Dialector.Name(), "aliases_json")
 			if err := tx.Table("config_keys").
 				Where(
-					"encryption_status = ? AND aliases_json IS NOT NULL AND aliases_json != '' AND aliases_json != '{}'",
+					"encryption_status = ? AND "+aliasCond,
 					tables.EncryptionStatusEncrypted,
 				).
 				Count(&encryptedAliasCount).Error; err != nil {
@@ -4855,7 +4857,7 @@ func migrationDropDeploymentColumnsAndAddAliases(ctx context.Context, db *gorm.D
 				}
 				var plainRows []aliasRow
 				if err := tx.Raw(
-					"SELECT id, aliases_json FROM config_keys WHERE encryption_status = ? AND aliases_json IS NOT NULL AND aliases_json != '' AND aliases_json != '{}'",
+					"SELECT id, aliases_json FROM config_keys WHERE encryption_status = ? AND "+aliasCond,
 					tables.EncryptionStatusEncrypted,
 				).Scan(&plainRows).Error; err != nil {
 					return fmt.Errorf("failed to fetch aliases for encryption fixup: %w", err)
@@ -10918,6 +10920,81 @@ func migrationAddWorkspaceFeatureTables(ctx context.Context, db *gorm.DB, logger
 				}
 			}
 			return backfillWorkspaceFeatureTables(tx, logger)
+		},
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error running %s migration: %w", migrationName, err)
+	}
+	return nil
+}
+
+// migrationEnsureWorkspaceAndGovernanceTables ensures every workspace and
+// governance table and late column (including business unit VK mappings, team
+// members, feature flags, alert channel encryption_status, and SQL Server
+// filtered unique indexes for nullable columns) exists even on DBs upgraded
+// across partial workspace rollouts.
+func migrationEnsureWorkspaceAndGovernanceTables(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "ensure_workspace_and_governance_tables_v1"
+	logger.Info("[configstore] starting migration %s", migrationName)
+	defer logger.Info("[configstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			mg := tx.Migrator()
+			models := append([]any{}, tables.WorkspaceModels()...)
+			models = append(models, &tables.TableTeamMember{}, &tables.TableFeatureFlag{})
+			for _, model := range models {
+				if !mg.HasTable(model) {
+					logger.Info("[configstore] %s: creating missing table %T", migrationName, model)
+					if err := mg.CreateTable(model); err != nil {
+						return fmt.Errorf("create table %T: %w", model, err)
+					}
+				}
+			}
+			if mg.HasTable(&tables.TableAlertChannel{}) {
+				if err := addColumnIfNotExists(tx, logger, &tables.TableAlertChannel{}, "EncryptionStatus"); err != nil {
+					return fmt.Errorf("ensure alert_channels.encryption_status: %w", err)
+				}
+			}
+			if mg.HasTable(&tables.TableVirtualKeyUser{}) {
+				for _, idx := range []string{
+					"virtual_key_id",
+					"idx_governance_virtual_key_users_virtual_key_id",
+					"uix_governance_virtual_key_users_virtual_key_id",
+				} {
+					if mg.HasIndex(&tables.TableVirtualKeyUser{}, idx) {
+						if err := mg.DropIndex(&tables.TableVirtualKeyUser{}, idx); err != nil {
+							return fmt.Errorf("drop obsolete vk user index %s: %w", idx, err)
+						}
+					}
+				}
+			}
+			// SQL Server treats NULL = NULL inside non-filtered UNIQUE indexes.
+			// Replace nullable unique indexes on governance_teams.source_id and
+			// oauth2_authorize_requests.code_hash with filtered unique indexes.
+			if tx.Dialector.Name() == "sqlserver" {
+				for _, spec := range []struct {
+					model any
+					table string
+					col   string
+					idx   string
+				}{
+					{&tables.TableTeam{}, "governance_teams", "source_id", "idx_governance_teams_source_id"},
+					{&tables.TableOAuth2AuthorizeRequest{}, "oauth2_authorize_requests", "code_hash", "idx_oauth2_authorize_requests_code_hash"},
+				} {
+					if !mg.HasTable(spec.model) {
+						continue
+					}
+					if mg.HasIndex(spec.model, spec.idx) {
+						_ = dbdialect.SafeExec(tx, fmt.Sprintf("DROP INDEX %s ON %s", spec.idx, spec.table))
+					}
+					if err := dbdialect.SafeExec(tx, fmt.Sprintf("CREATE UNIQUE INDEX %s ON %s(%s) WHERE %s IS NOT NULL", spec.idx, spec.table, spec.col, spec.col)).Error; err != nil {
+						return fmt.Errorf("create sqlserver filtered unique index %s: %w", spec.idx, err)
+					}
+				}
+			}
+			return nil
 		},
 	}})
 	if err := m.Migrate(); err != nil {

@@ -87,6 +87,15 @@ def detect_mac_and_transport() -> tuple[str, str]:
         except Exception:
             pass
     elif IS_MAC:
+        # Prefer networksetup: ifconfig often redacts to 02:00:00:00:00:00 under
+        # macOS Local Network / privacy restrictions, which collapses every laptop
+        # onto one fake MAC and breaks agent identity / seat matching.
+        try:
+            mac, transport = _mac_hardware_port_mac()
+            if mac:
+                return mac, transport
+        except Exception:
+            pass
         try:
             completed = subprocess.run(
                 ["ifconfig"],
@@ -99,7 +108,7 @@ def detect_mac_and_transport() -> tuple[str, str]:
             import re
 
             # Internal Apple interfaces to skip (not real network adapters)
-            _SKIP_IFACE_PREFIXES = ("anpi", "bridge", "llw", "awdl", "utun", "lo", "gif", "stf", "ap1")
+            _SKIP_IFACE_PREFIXES = ("anpi", "bridge", "llw", "awdl", "utun", "lo", "gif", "stf", "ap1", "nan")
 
             lines = (completed.stdout or "").splitlines()
             current_iface = ""
@@ -113,6 +122,8 @@ def detect_mac_and_transport() -> tuple[str, str]:
                     if any(current_iface.startswith(p) for p in _SKIP_IFACE_PREFIXES):
                         continue
                     mac = m.group(1).upper().replace(":", "-")
+                    if not _mac_is_usable(mac):
+                        continue
                     transport = _mac_iface_to_service_name(current_iface) or current_iface
                     candidates.append((mac, transport, current_iface))
 
@@ -131,17 +142,69 @@ def detect_mac_and_transport() -> tuple[str, str]:
                         return mac, transport
                 # Fallback: first candidate
                 return candidates[0][0], candidates[0][1]
-
-            for m in re.finditer(r"ether\s+([0-9a-f:]{17})", completed.stdout or "", re.I):
-                return m.group(1).upper().replace(":", "-"), ""
         except Exception:
             pass
     try:
         node = uuid.getnode()
         mac = "-".join(f"{(node >> ele) & 0xFF:02X}" for ele in range(40, -1, -8))
-        return mac, ""
+        if _mac_is_usable(mac):
+            return mac, ""
     except Exception:
+        pass
+    return "", ""
+
+
+def _mac_is_usable(mac: str) -> bool:
+    """Reject empty, all-zero, and macOS privacy placeholders (02:00:00:00:00:00)."""
+    m = (mac or "").strip().upper().replace(":", "-")
+    if not m or m.count("-") != 5:
+        return False
+    if m in ("00-00-00-00-00-00", "02-00-00-00-00-00", "FF-FF-FF-FF-FF-FF"):
+        return False
+    if m.startswith("00-00") or m.startswith("02-00-00"):
+        return False
+    return True
+
+
+def _mac_hardware_port_mac() -> tuple[str, str]:
+    """Read stable MACs from `networksetup -listallhardwareports` (not privacy-redacted)."""
+    import re
+
+    completed = subprocess.run(
+        ["networksetup", "-listallhardwareports"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=8,
+        check=False,
+    )
+    port = ""
+    device = ""
+    rows: list[tuple[str, str, str]] = []
+    for line in (completed.stdout or "").splitlines():
+        low = line.strip()
+        if low.startswith("Hardware Port:"):
+            port = low.split(":", 1)[1].strip()
+            device = ""
+        elif low.startswith("Device:"):
+            device = low.split(":", 1)[1].strip()
+        elif low.startswith("Ethernet Address:"):
+            raw = low.split(":", 1)[1].strip()
+            mac = raw.upper().replace(":", "-")
+            if _mac_is_usable(mac) and port:
+                rows.append((mac, port, device))
+    if not rows:
         return "", ""
+    for mac, transport, _dev in rows:
+        if transport.lower() == "wi-fi" or "wi-fi" in transport.lower():
+            return mac, transport
+    for mac, transport, _dev in rows:
+        if transport.lower() == "ethernet":
+            return mac, transport
+    for mac, transport, _dev in rows:
+        if "ethernet" in transport.lower() and "thunderbolt" not in transport.lower():
+            return mac, transport
+    return rows[0][0], rows[0][1]
 
 
 def _mac_iface_to_service_name(iface: str) -> str:

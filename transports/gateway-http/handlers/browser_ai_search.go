@@ -9,6 +9,7 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
+	"github.com/gateway/gateway/framework/dbdialect"
 	"github.com/gateway/gateway/framework/logstore"
 	"github.com/valyala/fasthttp"
 )
@@ -442,10 +443,11 @@ func (h *BrowserAIHandler) recordSearchLog(ctx *fasthttp.RequestCtx) {
 				dbQuery = dbQuery.Where("agent_hostname = ?", body.AgentHostname)
 			}
 
+			dial := db.Dialector.Name()
 			if cleanBodyQuery != "" {
-				dbQuery = dbQuery.Where("LOWER(query) = ?", cleanBodyQuery)
+				dbQuery = dbQuery.Where(dbdialect.LowerTextEqualsCondition(dial, "query"), cleanBodyQuery)
 			} else {
-				dbQuery = dbQuery.Where("query IS NOT NULL AND query != '' AND (clicked_url = '' OR clicked_url IS NULL)")
+				dbQuery = dbQuery.Where(dbdialect.NonEmptyColumn(dial, "query")+" AND "+dbdialect.EmptyOrNullColumn(dial, "clicked_url"))
 			}
 
 			if err := dbQuery.Order("created_at DESC").First(&dbParent).Error; err == nil && dbParent.ID != "" {

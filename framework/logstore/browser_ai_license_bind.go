@@ -25,8 +25,8 @@ const BrowserAIInstallRowID = "primary"
 // BrowserAIInstallRecord is the one database identity. A dump keeps this id.
 // A second database gets a different id, so the same license file cannot activate there.
 type BrowserAIInstallRecord struct {
-	ID                string `gorm:"primaryKey"`
-	InstallID         string `gorm:"uniqueIndex"`
+	ID                string `gorm:"primaryKey;type:varchar(64)"`
+	InstallID         string `gorm:"type:varchar(128);uniqueIndex"`
 	AcceptedLicenseID string
 	AcceptedRevision  int
 	LastAuthorityOK   *time.Time

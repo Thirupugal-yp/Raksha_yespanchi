@@ -2343,7 +2343,15 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
                     if response.status == 200:
                         res_data = json.loads(response.read().decode("utf-8"))
                         break
-            except Exception:
+                    print(
+                        f"[Gateway Proxy] Prompt Log POST status={response.status} url={base}/api/browser-ai/intercept",
+                        flush=True,
+                    )
+            except Exception as exc:
+                print(
+                    f"[Gateway Proxy] Prompt Log POST failed ({type(exc).__name__}: {exc}) → {base}/api/browser-ai/intercept",
+                    flush=True,
+                )
                 continue
 
         if isinstance(res_data, dict):

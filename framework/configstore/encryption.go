@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/dbdialect"
 	"github.com/gateway/gateway/framework/encrypt"
 	"gorm.io/gorm"
 )
@@ -142,11 +143,13 @@ func (s *RDBConfigStore) encryptPlaintextKeys(ctx context.Context) (int, error) 
 // encryptPlaintextVirtualKeys finds all governance_virtual_keys rows with plaintext encryption
 // status and re-saves them in batches. The TableVirtualKey.BeforeSave hook handles encryption.
 func (s *RDBConfigStore) encryptPlaintextVirtualKeys(ctx context.Context) (int, error) {
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var vks []tables.TableVirtualKey
 		if err := s.DB().WithContext(ctx).
-			Where("(encryption_status = ? OR encryption_status IS NULL OR encryption_status = '') AND value != ''", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
+			Where(dbdialect.NonEmptyColumn(dial, "value")).
 			Limit(encryptionBatchSize).
 			Find(&vks).Error; err != nil {
 			return count, err
@@ -172,11 +175,13 @@ func (s *RDBConfigStore) encryptPlaintextVirtualKeys(ctx context.Context) (int, 
 // encryptPlaintextSessions finds all sessions rows with plaintext encryption status and
 // re-saves them in batches. The SessionsTable.BeforeSave hook handles encryption.
 func (s *RDBConfigStore) encryptPlaintextSessions(ctx context.Context) (int, error) {
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var sessions []tables.SessionsTable
 		if err := s.DB().WithContext(ctx).
-			Where("(encryption_status = ? OR encryption_status IS NULL OR encryption_status = '') AND token != ''", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
+			Where(dbdialect.NonEmptyColumn(dial, "token")).
 			Limit(encryptionBatchSize).
 			Find(&sessions).Error; err != nil {
 			return count, err
@@ -202,11 +207,13 @@ func (s *RDBConfigStore) encryptPlaintextSessions(ctx context.Context) (int, err
 // encryptPlaintextTempTokens finds all temp_tokens rows with plaintext encryption status
 // and re-saves them in batches. The TempToken.BeforeSave hook handles encryption.
 func (s *RDBConfigStore) encryptPlaintextTempTokens(ctx context.Context) (int, error) {
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var tokens []tables.TempToken
 		if err := s.DB().WithContext(ctx).
-			Where("(encryption_status = ? OR encryption_status IS NULL OR encryption_status = '') AND token != ''", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
+			Where(dbdialect.NonEmptyColumn(dial, "token")).
 			Limit(encryptionBatchSize).
 			Find(&tokens).Error; err != nil {
 			return count, err
@@ -262,11 +269,13 @@ func (s *RDBConfigStore) encryptPlaintextOAuthTokens(ctx context.Context) (int, 
 // encryptPlaintextOAuthConfigs finds all oauth_configs rows with plaintext encryption status
 // and re-saves them in batches. The TableOauthConfig.BeforeSave hook handles encryption.
 func (s *RDBConfigStore) encryptPlaintextOAuthConfigs(ctx context.Context) (int, error) {
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var configs []tables.TableOauthConfig
 		if err := s.DB().WithContext(ctx).
-			Where("(encryption_status = ? OR encryption_status IS NULL OR encryption_status = '') AND (client_secret != '' OR code_verifier != '')", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
+			Where(dbdialect.NonEmptyColumn(dial, "client_secret")+" OR "+dbdialect.NonEmptyColumn(dial, "code_verifier")).
 			Limit(encryptionBatchSize).
 			Find(&configs).Error; err != nil {
 			return count, err
@@ -323,11 +332,13 @@ func (s *RDBConfigStore) encryptPlaintextMCPClients(ctx context.Context) (int, e
 // proxy config with plaintext encryption status and re-saves them in batches. The
 // TableProvider.BeforeSave hook handles encryption.
 func (s *RDBConfigStore) encryptPlaintextProviderProxies(ctx context.Context) (int, error) {
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var providers []tables.TableProvider
 		if err := s.DB().WithContext(ctx).
-			Where("(encryption_status = ? OR encryption_status IS NULL OR encryption_status = '') AND proxy_config_json != '' AND proxy_config_json IS NOT NULL", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
+			Where(dbdialect.NonEmptyColumn(dial, "proxy_config_json")).
 			Limit(encryptionBatchSize).
 			Find(&providers).Error; err != nil {
 			return count, err
@@ -354,11 +365,13 @@ func (s *RDBConfigStore) encryptPlaintextProviderProxies(ctx context.Context) (i
 // config with plaintext encryption status and re-saves them in batches. The
 // TableVectorStoreConfig.BeforeSave hook handles encryption.
 func (s *RDBConfigStore) encryptPlaintextVectorStoreConfigs(ctx context.Context) (int, error) {
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var configs []tables.TableVectorStoreConfig
 		if err := s.DB().WithContext(ctx).
-			Where("(encryption_status = ? OR encryption_status IS NULL OR encryption_status = '') AND config IS NOT NULL AND config != ''", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
+			Where(dbdialect.NonEmptyColumn(dial, "config")).
 			Limit(encryptionBatchSize).
 			Find(&configs).Error; err != nil {
 			return count, err
@@ -385,11 +398,13 @@ func (s *RDBConfigStore) encryptPlaintextVectorStoreConfigs(ctx context.Context)
 // plaintext encryption status and re-saves them in batches. The TablePlugin.BeforeSave hook
 // handles encryption.
 func (s *RDBConfigStore) encryptPlaintextPlugins(ctx context.Context) (int, error) {
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var plugins []tables.TablePlugin
 		if err := s.DB().WithContext(ctx).
-			Where("(encryption_status = ? OR encryption_status IS NULL OR encryption_status = '') AND config_json != '' AND config_json != '{}'", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
+			Where(dbdialect.NonEmptyJSONObject(dial, "config_json")).
 			Limit(encryptionBatchSize).
 			Find(&plugins).Error; err != nil {
 			return count, err
@@ -420,11 +435,12 @@ func (s *RDBConfigStore) encryptPlaintextAlertChannels(ctx context.Context) (int
 			return 0, nil
 		}
 	}
+	dial := s.DB().Dialector.Name()
 	var count int
 	for {
 		var rows []tables.TableAlertChannel
 		if err := s.DB().WithContext(ctx).
-			Where("encryption_status = ? OR encryption_status IS NULL OR encryption_status = ''", encryptionStatusPlainText).
+			Where("encryption_status = ? OR "+dbdialect.EmptyOrNullColumn(dial, "encryption_status"), encryptionStatusPlainText).
 			Limit(encryptionBatchSize).
 			Find(&rows).Error; err != nil {
 			return count, err

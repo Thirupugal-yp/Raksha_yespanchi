@@ -2620,9 +2620,30 @@ def _path_has_chat_marker(path: str) -> bool:
     p = (path or "").lower().split("?", 1)[0]
     if not p:
         return False
+    # Sentinel / prepare / init are not user Sends — never treat as chat markers.
+    if "/sentinel/" in p or p.endswith("/prepare") or "/prepare/" in p or p.endswith("/init"):
+        return False
+    # Short markers like "/chat" must not match inside "chat-requirements".
+    _boundary_markers = {
+        "/chat", "/query", "/ask", "/stream", "/submit", "/reply", "/predict",
+        "/respond", "/inference", "/assistant", "/prompt", "/generate",
+    }
     for marker in CHAT_PATH_MARKERS:
-        if marker.lower() in p:
-            return True
+        m = marker.lower()
+        if m not in p:
+            continue
+        if m in _boundary_markers:
+            idx = 0
+            while True:
+                idx = p.find(m, idx)
+                if idx < 0:
+                    break
+                end = idx + len(m)
+                if end == len(p) or p[end] in "/?#":
+                    return True
+                idx = end
+            continue
+        return True
     return False
 
 

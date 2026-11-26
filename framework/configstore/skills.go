@@ -17,6 +17,7 @@ import (
 
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/dbdialect"
 	"github.com/gateway/gateway/framework/objectstore"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -893,7 +894,7 @@ func (s *RDBConfigStore) DeleteSkill(ctx context.Context, id string, objectStore
 				Where("skill_version_id IN (?)",
 					tx.Model(&tables.TableSkillVersion{}).Select("id").Where("skill_id = ?", id),
 				).
-				Where("storage_key IS NOT NULL AND storage_key != ''").
+				Where(dbdialect.NonEmptyColumn(tx.Dialector.Name(), "storage_key")).
 				Distinct("storage_key").
 				Pluck("storage_key", &keys).Error; err != nil {
 				return err

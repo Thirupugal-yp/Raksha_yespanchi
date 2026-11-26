@@ -86,8 +86,8 @@ type TableSkill struct {
 	Description      string         `gorm:"type:varchar(1024);not null" json:"description"`
 	License          *string        `gorm:"type:text" json:"license,omitempty"`
 	Compatibility    *string        `gorm:"type:varchar(500)" json:"compatibility,omitempty"`
-	Metadata         SkillStringMap `gorm:"type:json" json:"metadata,omitempty"`
-	ExtraFrontmatter SkillJSONMap   `gorm:"type:json;column:extra_frontmatter" json:"extra_frontmatter,omitempty"`
+	Metadata         SkillStringMap `gorm:"type:text" json:"metadata,omitempty"`
+	ExtraFrontmatter SkillJSONMap   `gorm:"type:text;column:extra_frontmatter" json:"extra_frontmatter,omitempty"`
 	AllowedTools     *string        `gorm:"type:text;column:allowed_tools" json:"allowed_tools,omitempty"`
 	SkillMDBody      string         `gorm:"type:text;not null;column:skill_md_body" json:"skill_md_body"`
 	LatestVersion    string         `gorm:"type:varchar(100);not null;column:latest_version" json:"latest_version"`
@@ -121,7 +121,7 @@ type TableSkillVersion struct {
 	SkillID             string       `gorm:"type:varchar(36);not null;index;uniqueIndex:idx_skill_version" json:"skill_id"`
 	Version             string       `gorm:"type:varchar(100);not null;uniqueIndex:idx_skill_version" json:"version"`
 	SkillMDBody         string       `gorm:"type:text;not null;column:skill_md_body" json:"skill_md_body,omitempty"`
-	FrontmatterSnapshot SkillJSONMap `gorm:"type:json;column:frontmatter_snapshot" json:"frontmatter_snapshot,omitempty"`
+	FrontmatterSnapshot SkillJSONMap `gorm:"type:text;column:frontmatter_snapshot" json:"frontmatter_snapshot,omitempty"`
 	CreatedBy           *string      `gorm:"type:varchar(255);column:created_by" json:"created_by,omitempty"`
 	CreatedAt           time.Time    `gorm:"not null" json:"created_at"`
 
@@ -139,7 +139,7 @@ func (TableSkillVersion) TableName() string { return "skill_versions" }
 type TableSkillFile struct {
 	ID             string    `gorm:"type:varchar(36);primaryKey" json:"id"`
 	SkillVersionID string    `gorm:"type:varchar(36);not null;index;uniqueIndex:idx_skill_file_path;column:skill_version_id" json:"skill_version_id"`
-	Path           string    `gorm:"type:varchar(1024);not null;uniqueIndex:idx_skill_file_path" json:"path"`
+	Path           string    `gorm:"type:varchar(700);not null;uniqueIndex:idx_skill_file_path" json:"path"`
 	SourceType     string    `gorm:"type:varchar(32);not null;column:source_type" json:"source_type"`
 	SourceURL      *string   `gorm:"type:text;column:source_url" json:"source_url,omitempty"`
 	StorageKey     *string   `gorm:"type:text;column:storage_key" json:"storage_key,omitempty"`

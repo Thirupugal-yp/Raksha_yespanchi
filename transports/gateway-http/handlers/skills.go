@@ -18,6 +18,7 @@ import (
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/dbdialect"
 	"github.com/gateway/gateway/framework/objectstore"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/valyala/fasthttp"
@@ -293,7 +294,7 @@ func CleanupOrphanSkillFiles(ctx context.Context, store configstore.ConfigStore,
 	var referencedKeys []string
 	if err := store.DB().WithContext(ctx).
 		Model(&tables.TableSkillFile{}).
-		Where("storage_key IS NOT NULL AND storage_key != ''").
+		Where(dbdialect.NonEmptyColumn(store.DB().Dialector.Name(), "storage_key")).
 		Distinct("storage_key").
 		Pluck("storage_key", &referencedKeys).Error; err != nil {
 		return result, fmt.Errorf("list referenced skill file storage keys: %w", err)

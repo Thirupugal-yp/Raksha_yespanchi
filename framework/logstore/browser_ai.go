@@ -23,6 +23,7 @@ import (
 
 	"unicode/utf8"
 
+	"github.com/gateway/gateway/framework/dbdialect"
 	"github.com/gateway/gateway/framework/encrypt"
 	"github.com/gateway/gateway/framework/envutil"
 	"github.com/google/uuid"
@@ -396,11 +397,11 @@ func CompileGuardRegex(pattern string) (*regexp.Regexp, error) {
 }
 
 type BrowserAILog struct {
-	ID        string    `gorm:"primaryKey" json:"id"`
+	ID        string    `gorm:"primaryKey;type:varchar(128)" json:"id"`
 	Timestamp time.Time `gorm:"index" json:"timestamp"`
-	Platform  string    `gorm:"index" json:"platform"`
+	Platform  string    `gorm:"type:varchar(128);index" json:"platform"`
 	// Domain: monitored target host (indexed) — also kept in Metadata for legacy readers.
-	Domain            string  `gorm:"index" json:"domain"`
+	Domain            string  `gorm:"type:varchar(255);index" json:"domain"`
 	UserPromptPreview string  `json:"user_prompt_preview"`
 	UserPromptFull    string  `gorm:"type:text" json:"user_prompt_full"`
 	EstTokens         int     `json:"est_tokens"`
@@ -410,9 +411,9 @@ type BrowserAILog struct {
 	AudioDurationSec  float64 `json:"audio_duration_sec"`
 	Cost              float64 `json:"cost"`
 	ClientIP          string  `json:"client_ip"`
-	AgentID           string  `gorm:"index" json:"agent_id"`
+	AgentID           string  `gorm:"type:varchar(191);index" json:"agent_id"`
 	AgentHostname     string  `json:"agent_hostname"`
-	Status            string  `gorm:"index" json:"status"`
+	Status            string  `gorm:"type:varchar(64);index" json:"status"`
 	Action            string  `json:"action"`
 	RuleTriggered     string  `json:"rule_triggered"`
 	RiskScore         int     `json:"risk_score"`
@@ -429,8 +430,8 @@ type BrowserAILog struct {
 	AttachmentPath        string     `json:"attachment_path,omitempty"` // relative path under APP_DIR
 	AttachmentExpiresAt   *time.Time `json:"attachment_expires_at,omitempty"`
 	// Active Directory Domain & Corporate User Identity
-	ADDomain   string    `gorm:"index" json:"ad_domain"`
-	ADUpn      string    `gorm:"index" json:"ad_upn"`
+	ADDomain   string    `gorm:"type:varchar(255);index" json:"ad_domain"`
+	ADUpn      string    `gorm:"type:varchar(255);index" json:"ad_upn"`
 	DomainUser string    `json:"domain_user"`
 	Metadata   string    `gorm:"type:text" json:"metadata"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -442,21 +443,21 @@ type BrowserAILog struct {
 
 // BrowserAISearchLog represents an enterprise search event stored in Postgres (visible in pgAdmin).
 type BrowserAISearchLog struct {
-	ID             string    `gorm:"primaryKey" json:"id"`
+	ID             string    `gorm:"primaryKey;type:varchar(128)" json:"id"`
 	Timestamp      time.Time `gorm:"index" json:"timestamp"`
-	Engine         string    `gorm:"index" json:"engine"`          // "Google", "Bing", "Safari / Apple", "DuckDuckGo", "Yahoo"
-	Browser        string    `gorm:"index" json:"browser"`         // "Edge", "Chrome", "Safari", "Firefox", "Brave"
-	IsIncognito    bool      `gorm:"index" json:"is_incognito"`    // true if incognito / private mode
-	Query          string    `gorm:"type:text" json:"query"`       // Searched keywords
-	ClickedURL     string    `gorm:"type:text" json:"clicked_url"` // URL of search result link clicked
+	Engine         string    `gorm:"type:varchar(64);index" json:"engine"`   // "Google", "Bing", "Safari / Apple", "DuckDuckGo", "Yahoo"
+	Browser        string    `gorm:"type:varchar(64);index" json:"browser"`  // "Edge", "Chrome", "Safari", "Firefox", "Brave"
+	IsIncognito    bool      `gorm:"index" json:"is_incognito"`              // true if incognito / private mode
+	Query          string    `gorm:"type:text" json:"query"`                 // Searched keywords
+	ClickedURL     string    `gorm:"type:text" json:"clicked_url"`           // URL of search result link clicked
 	ClickedTitle   string    `gorm:"type:text" json:"clicked_title"`
-	URL            string    `gorm:"type:text" json:"url"` // Raw search URL
-	Host           string    `gorm:"index" json:"host"`    // Search engine host
+	URL            string    `gorm:"type:text" json:"url"`                   // Raw search URL
+	Host           string    `gorm:"type:varchar(255);index" json:"host"`    // Search engine host
 	ClientIP       string    `json:"client_ip"`
 	AgentHostname  string    `json:"agent_hostname"`
-	AgentID        string    `gorm:"index" json:"agent_id"`
+	AgentID        string    `gorm:"type:varchar(191);index" json:"agent_id"`
 	RiskScore      int       `json:"risk_score"`
-	PredictiveRisk string    `gorm:"index" json:"predictive_risk"` // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+	PredictiveRisk string    `gorm:"type:varchar(32);index" json:"predictive_risk"` // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
 	RiskCategory   string    `json:"risk_category"`
 	CreatedAt      time.Time `json:"created_at"`
 	// UserEmail: read-only, filled from the Guard agent (contact email → AD UPN → username) when listing.
@@ -473,7 +474,7 @@ const BrowserGuardFleetConfigID = "browser-guard-fleet-default"
 // BrowserGuardFleetConfig stores company-wide Guard defaults in the same Postgres DB
 // (laptop + network modes). Agents pull this on heartbeat; local JSON is install override only.
 type BrowserGuardFleetConfig struct {
-	ID               string    `gorm:"primaryKey" json:"id"`
+	ID               string    `gorm:"primaryKey;type:varchar(128)" json:"id"`
 	DefaultProxyAddr string    `json:"default_proxy_addr"`
 	PacAdvertiseAddr string    `json:"pac_advertise_addr"`
 	ServerModePolicy string    `json:"server_mode_policy"` // endpoint_default | network_allowed | network_preferred
@@ -490,8 +491,8 @@ func (BrowserGuardFleetConfig) TableName() string { return "browser_guard_fleet_
 
 // BrowserGuardRebuildLog is one row per admin "Rebuild" press (success or failure).
 type BrowserGuardRebuildLog struct {
-	ID            string    `gorm:"primaryKey" json:"id"`
-	Status        string    `gorm:"index" json:"status"` // success | failed
+	ID            string    `gorm:"primaryKey;type:varchar(128)" json:"id"`
+	Status        string    `gorm:"type:varchar(32);index" json:"status"` // success | failed
 	Mode          string    `json:"mode"`                // prebuilt (code hot-update only) | rebuilt (installers rebuilt)
 	Version       string    `json:"version"`
 	MacVersion    string    `json:"mac_version"`
@@ -540,8 +541,8 @@ func (m *BrowserAIManager) ListGuardRebuilds(ctx context.Context, limit int) ([]
 
 // BrowserAIAgent tracks every installed Guard EXE (unlimited scale in gateway_new).
 type BrowserAIAgent struct {
-	ID       string `gorm:"primaryKey" json:"id"`
-	Hostname string `gorm:"index" json:"hostname"`
+	ID       string `gorm:"primaryKey;type:varchar(191)" json:"id"`
+	Hostname string `gorm:"type:varchar(255);index" json:"hostname"`
 	Username string `json:"username"`
 	// ContactEmail: preferred address for Guard Insights warning mail (optional).
 	ContactEmail string `json:"contact_email"`
@@ -553,11 +554,11 @@ type BrowserAIAgent struct {
 	OSVersion          string `json:"os_version"`
 	AgentVersion       string `json:"agent_version"`
 	// AgentType: endpoint (laptop Guard) | network (shared/server proxy). Same dashboard.
-	AgentType string `gorm:"index" json:"agent_type"`
+	AgentType string `gorm:"type:varchar(32);index" json:"agent_type"`
 	// HealthStatus: ok | degraded | error — reported by Guard EXE health loop.
 	HealthStatus       string `json:"health_status"`
 	HealthDetail       string `gorm:"type:text" json:"health_detail"`
-	Status             string `gorm:"index" json:"status"` // active | uninstall_pending | uninstalled
+	Status             string `gorm:"type:varchar(64);index" json:"status"` // active | uninstall_pending | uninstalled
 	UninstallRequested bool   `json:"uninstall_requested"`
 	// ExtensionStatus: connected | off | installed | not_installed | uninstalled
 	ExtensionStatus          string     `gorm:"type:varchar(32);default:'not_installed'" json:"extension_status"`
@@ -582,8 +583,8 @@ type BrowserAIAgent struct {
 	ProxyBundleUpdatedAt *time.Time `json:"proxy_bundle_updated_at,omitempty"`
 	UninstalledAt        *time.Time `json:"uninstalled_at,omitempty"`
 	// Active Directory Domain & Identity (Enterprise AD / Entra ID)
-	ADDomain       string    `gorm:"index" json:"ad_domain"`
-	ADUpn          string    `gorm:"index" json:"ad_upn"`
+	ADDomain       string    `gorm:"type:varchar(255);index" json:"ad_domain"`
+	ADUpn          string    `gorm:"type:varchar(255);index" json:"ad_upn"`
 	ADGroups       string    `gorm:"type:text" json:"ad_groups"`
 	DomainUser     string    `json:"domain_user"`
 	IsDomainJoined bool      `gorm:"default:false" json:"is_domain_joined"`
@@ -741,8 +742,8 @@ func promptLogAge(created time.Time) time.Duration {
 // BrowserAIAgentExtensionStatusEvent records one continuous, server-observed
 // browser extension state for an agent. The open row is the latest known state.
 type BrowserAIAgentExtensionStatusEvent struct {
-	ID        string     `gorm:"primaryKey" json:"id"`
-	AgentID   string     `gorm:"index;not null" json:"agent_id"`
+	ID        string     `gorm:"primaryKey;type:varchar(128)" json:"id"`
+	AgentID   string     `gorm:"type:varchar(191);index;not null" json:"agent_id"`
 	Status    string     `gorm:"type:varchar(32);index;not null" json:"status"`
 	StartedAt time.Time  `gorm:"index;not null" json:"started_at"`
 	EndedAt   *time.Time `gorm:"index" json:"ended_at,omitempty"`
@@ -751,12 +752,12 @@ type BrowserAIAgentExtensionStatusEvent struct {
 
 // BrowserAIWarningEmailLog audits Guard Insights / Agents security warning emails.
 type BrowserAIWarningEmailLog struct {
-	ID            string    `gorm:"primaryKey" json:"id"`
+	ID            string    `gorm:"primaryKey;type:varchar(128)" json:"id"`
 	SentAt        time.Time `gorm:"index" json:"sent_at"`
-	ToEmail       string    `gorm:"index" json:"to_email"`
+	ToEmail       string    `gorm:"type:varchar(255);index" json:"to_email"`
 	Subject       string    `json:"subject"`
 	Message       string    `gorm:"type:text" json:"message"`
-	AgentID       string    `gorm:"index" json:"agent_id"`
+	AgentID       string    `gorm:"type:varchar(191);index" json:"agent_id"`
 	AgentHostname string    `json:"agent_hostname"`
 	SentBy        string    `json:"sent_by"`
 	Status        string    `json:"status"` // sent | failed
@@ -788,7 +789,7 @@ func NormalizeBrowserAIAgentType(raw string) string {
 
 // BrowserAIAgentSettings stores company uninstall-key policy (single row).
 type BrowserAIAgentSettings struct {
-	ID                  string    `gorm:"primaryKey" json:"id"`
+	ID                  string    `gorm:"primaryKey;type:varchar(128)" json:"id"`
 	UninstallKeyHash    string    `json:"-"`
 	UninstallKeyEnc     string    `gorm:"type:text" json:"-"`
 	RequireUninstallKey bool      `json:"require_uninstall_key"`
@@ -901,7 +902,7 @@ func hostReachabilityPortsFromEnv() []string {
 }
 
 type BrowserGuardRule struct {
-	ID                    string `gorm:"primaryKey" json:"id"`
+	ID                    string `gorm:"primaryKey;type:varchar(128)" json:"id"`
 	Name                  string `json:"name"`
 	RuleType              string `json:"rule_type"`                                      // "regex" (default) or "ai_bot"
 	BotProvider           string `json:"bot_provider"`                                   // e.g. "openai", "anthropic", "gemini"
@@ -916,21 +917,21 @@ type BrowserGuardRule struct {
 	Description           string `json:"description"`
 	WarningMessage        string `json:"warning_message"` // shown in-chat when this rule blocks
 	// ScopeType/ScopeID: common = everyone; customer|business_unit|team|user = assigned only.
-	ScopeType  string    `gorm:"index;default:common" json:"scope_type"`
-	ScopeID    string    `gorm:"index" json:"scope_id"`
+	ScopeType  string    `gorm:"type:varchar(32);index;default:common" json:"scope_type"`
+	ScopeID    string    `gorm:"type:varchar(191);index" json:"scope_id"`
 	ScopeLabel string    `json:"scope_label"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
 // BrowserControlSettings is a single-row policy for browser AI interaction controls.
 type BrowserControlSettings struct {
-	ID            string `gorm:"primaryKey" json:"id"`
+	ID            string `gorm:"primaryKey;type:varchar(191)" json:"id"`
 	Enabled       bool   `gorm:"default:true" json:"enabled"`     // master switch for upload control
 	BlockUpload   bool   `json:"block_upload"`                    // block file uploads to AI sites
 	UploadWarning string `gorm:"type:text" json:"upload_warning"` // shown when this upload policy blocks; empty = no message
 	// ScopeType/ScopeID: common default row id=browser-controls-default; others are per-assignment copies.
-	ScopeType  string `gorm:"index;default:common" json:"scope_type"`
-	ScopeID    string `gorm:"index" json:"scope_id"`
+	ScopeType  string `gorm:"type:varchar(32);index;default:common" json:"scope_type"`
+	ScopeID    string `gorm:"type:varchar(191);index" json:"scope_id"`
 	ScopeLabel string `json:"scope_label"`
 	// OverriddenFields: comma-separated JSON field names this scoped row explicitly
 	// overrides. Every other field is inherited live from Common (and from broader
@@ -1010,8 +1011,8 @@ type AuthorizeAISessionResponse struct {
 }
 
 type BrowserTargetWebsite struct {
-	ID           string `gorm:"primaryKey" json:"id"`
-	Domain       string `gorm:"index" json:"domain"` // uniqueness is (domain, scope_type, scope_id) in CreateTarget
+	ID           string `gorm:"primaryKey;type:varchar(128)" json:"id"`
+	Domain       string `gorm:"type:varchar(255);index" json:"domain"` // uniqueness is (domain, scope_type, scope_id) in CreateTarget
 	PlatformName string `json:"platform_name"`
 	Monitored    bool   `json:"monitored"`
 	// BlockSite: when true, Guard blocks opening the whole website (not only prompts).
@@ -1028,12 +1029,12 @@ type BrowserTargetWebsite struct {
 	// "all" = answer every intercepted prompt via Reply Bot (never forward to the site AI).
 	ReplyBotMode string `json:"reply_bot_mode"`
 	// ParentID: related host nested under another Target Website. Empty = top-level domain.
-	ParentID string `gorm:"index" json:"parent_id"`
+	ParentID string `gorm:"type:varchar(128);index" json:"parent_id"`
 	// HostRole: admin label — "ui" | "chat" | "file" | "" (auto). Drives proxy intercept path.
 	HostRole string `json:"host_role"`
 	// ScopeType/ScopeID: common = everyone; otherwise assigned to that governance entity only.
-	ScopeType  string    `gorm:"index;default:common" json:"scope_type"`
-	ScopeID    string    `gorm:"index" json:"scope_id"`
+	ScopeType  string    `gorm:"type:varchar(32);index;default:common" json:"scope_type"`
+	ScopeID    string    `gorm:"type:varchar(191);index" json:"scope_id"`
 	ScopeLabel string    `json:"scope_label"`
 	CreatedAt  time.Time `json:"created_at"`
 }
@@ -1299,23 +1300,53 @@ func (m *BrowserAIManager) ensureGovernanceScopeColumns(ctx context.Context) {
 		Update("scope_label", "Common").Error
 	_ = dbi.Model(&BrowserGuardRule{}).Where("scope_type = ? AND (scope_label = '' OR scope_label IS NULL)", ScopeCommon).
 		Update("scope_label", "Common").Error
-	// Drop legacy global unique on domain when possible (Postgres / SQLite).
+	// Drop legacy global unique on domain across all DB dialects (Postgres/SQLite/MySQL/Oracle/SQLServer).
 	// Same domain must be storeable once per scope (common vs user X).
-	for _, stmt := range []string{
-		`DROP INDEX IF EXISTS idx_browser_target_websites_domain`,
-		`DROP INDEX IF EXISTS uni_browser_target_websites_domain`,
+	mg := dbi.Migrator()
+	for _, oldIdx := range []string{
+		"idx_browser_target_websites_domain",
+		"uni_browser_target_websites_domain",
 	} {
-		_ = dbi.Exec(stmt).Error
+		if mg.HasIndex(&BrowserTargetWebsite{}, oldIdx) {
+			_ = mg.DropIndex(&BrowserTargetWebsite{}, oldIdx)
+		}
 	}
-	for _, stmt := range []string{
-		`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_domain_nonunique ON browser_target_websites(domain)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS uq_browser_target_websites_domain_scope ON browser_target_websites(domain, scope_type, scope_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_scope ON browser_target_websites(scope_type, scope_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_browser_guard_rules_scope ON browser_guard_rules(scope_type, scope_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_browser_control_settings_scope ON browser_control_settings(scope_type, scope_id)`,
+	for _, idx := range []struct {
+		model any
+		name  string
+		ddl   string
+	}{
+		{
+			&BrowserTargetWebsite{},
+			"idx_browser_target_websites_domain_nonunique",
+			`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_domain_nonunique ON browser_target_websites(domain)`,
+		},
+		{
+			&BrowserTargetWebsite{},
+			"uq_browser_target_websites_domain_scope",
+			`CREATE UNIQUE INDEX IF NOT EXISTS uq_browser_target_websites_domain_scope ON browser_target_websites(domain, scope_type, scope_id)`,
+		},
+		{
+			&BrowserTargetWebsite{},
+			"idx_browser_target_websites_scope",
+			`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_scope ON browser_target_websites(scope_type, scope_id)`,
+		},
+		{
+			&BrowserGuardRule{},
+			"idx_browser_guard_rules_scope",
+			`CREATE INDEX IF NOT EXISTS idx_browser_guard_rules_scope ON browser_guard_rules(scope_type, scope_id)`,
+		},
+		{
+			&BrowserControlSettings{},
+			"idx_browser_control_settings_scope",
+			`CREATE INDEX IF NOT EXISTS idx_browser_control_settings_scope ON browser_control_settings(scope_type, scope_id)`,
+		},
 	} {
-		if err := dbi.Exec(stmt).Error; err != nil {
-			log.Printf("[BrowserAI] ensure governance scope index: %v", err)
+		if mg.HasIndex(idx.model, idx.name) {
+			continue
+		}
+		if err := dbdialect.SafeExec(dbi, idx.ddl).Error; err != nil {
+			log.Printf("[BrowserAI] ensure governance scope index %s: %v", idx.name, err)
 		}
 	}
 }
@@ -2460,11 +2491,12 @@ func (m *BrowserAIManager) RecordSearchLog(ctx context.Context, entry *BrowserAI
 		} else if entry.AgentHostname != "" {
 			q = q.Where("agent_hostname = ?", entry.AgentHostname)
 		}
+		dial := db.Dialector.Name()
 		cleanQ := strings.ToLower(strings.TrimSpace(entry.Query))
 		if cleanQ != "" {
-			q = q.Where("LOWER(query) = ?", cleanQ)
+			q = q.Where(dbdialect.LowerTextEqualsCondition(dial, "query"), cleanQ)
 		} else {
-			q = q.Where("query IS NOT NULL AND query != ''")
+			q = q.Where(dbdialect.NonEmptyColumn(dial, "query"))
 		}
 		if err := q.Order("created_at DESC").First(&parent).Error; err == nil && parent.ID != "" {
 			parent.ClickedURL = entry.ClickedURL
@@ -3936,9 +3968,14 @@ func (m *BrowserAIManager) CreateTarget(ctx context.Context, target *BrowserTarg
 		target.ScopeLabel = target.ScopeID
 	}
 	var dup int64
-	if err := db.WithContext(ctx).Model(&BrowserTargetWebsite{}).
-		Where("domain = ? AND scope_type = ? AND scope_id = ?", target.Domain, target.ScopeType, target.ScopeID).
-		Count(&dup).Error; err == nil && dup > 0 {
+	dupQ := db.WithContext(ctx).Model(&BrowserTargetWebsite{}).
+		Where("domain = ? AND scope_type = ?", target.Domain, target.ScopeType)
+	if target.ScopeID == "" {
+		dupQ = dupQ.Where(dbdialect.EmptyOrNullColumn(db.Dialector.Name(), "scope_id"))
+	} else {
+		dupQ = dupQ.Where("scope_id = ?", target.ScopeID)
+	}
+	if err := dupQ.Count(&dup).Error; err == nil && dup > 0 {
 		return fmt.Errorf("target domain %q already exists for scope %s/%s", target.Domain, target.ScopeType, target.ScopeID)
 	}
 	target.HostRole = NormalizeHostRole(target.HostRole)
@@ -6124,7 +6161,10 @@ func (m *BrowserAIManager) purgeHostDuplicates(ctx context.Context, keepID, host
 	}
 	hostLower := strings.ToLower(strings.TrimSpace(hostname))
 	macClean := strings.ToLower(strings.TrimSpace(macAddress))
-	if macClean == "" || macClean == "—" || macClean == "00:00:00:00:00:00" || strings.HasPrefix(macClean, "00:00") {
+	// Also reject macOS privacy placeholders (02:00:00:00:00:00 / 02-00-…).
+	macNorm := strings.ReplaceAll(macClean, "-", ":")
+	if macClean == "" || macClean == "—" || macNorm == "00:00:00:00:00:00" || macNorm == "02:00:00:00:00:00" ||
+		strings.HasPrefix(macNorm, "00:00") || strings.HasPrefix(macNorm, "02:00:00") {
 		return
 	}
 

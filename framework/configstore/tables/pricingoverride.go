@@ -13,9 +13,9 @@ type TablePricingOverride struct {
 	ID               string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
 	Name             string    `gorm:"type:varchar(255);not null" json:"name"`
 	ScopeKind        string    `gorm:"type:varchar(50);index:idx_pricing_override_scope;not null" json:"scope_kind"`
-	VirtualKeyID     *string   `gorm:"type:varchar(255);index:idx_pricing_override_scope" json:"virtual_key_id,omitempty"`
-	ProviderID       *string   `gorm:"type:varchar(255);index:idx_pricing_override_scope" json:"provider_id,omitempty"`
-	ProviderKeyID    *string   `gorm:"type:varchar(255);index:idx_pricing_override_scope" json:"provider_key_id,omitempty"`
+	VirtualKeyID     *string   `gorm:"type:varchar(191);index:idx_pricing_override_scope" json:"virtual_key_id,omitempty"`
+	ProviderID       *string   `gorm:"type:varchar(191);index:idx_pricing_override_scope" json:"provider_id,omitempty"`
+	ProviderKeyID    *string   `gorm:"type:varchar(191);index:idx_pricing_override_scope" json:"provider_key_id,omitempty"`
 	ProviderKeyName  *string   `gorm:"-" json:"provider_key_name,omitempty"` // config-only alias; resolved to provider_key_id during load
 	MatchType        string    `gorm:"type:varchar(20);index:idx_pricing_override_match;not null" json:"match_type"`
 	Pattern          string    `gorm:"type:varchar(255);not null" json:"pattern"`

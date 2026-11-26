@@ -3,6 +3,7 @@
 package dbdialect
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -22,15 +23,21 @@ var (
 	reBareFalse         = regexp.MustCompile(`(?i)\bFALSE\b`)
 	reBareTrue          = regexp.MustCompile(`(?i)\bTRUE\b`)
 	reConcurrently      = regexp.MustCompile(`(?i)\s+CONCURRENTLY\b`)
+	reAddColumn         = regexp.MustCompile(`(?i)\bADD\s+COLUMN\b`)
 	reAlterSetNotNull   = regexp.MustCompile(`(?i)ALTER\s+TABLE\s+(\S+)\s+ALTER\s+COLUMN\s+(\S+)\s+SET\s+NOT\s+NULL`)
 	reAlterDropNotNull  = regexp.MustCompile(`(?i)ALTER\s+TABLE\s+(\S+)\s+ALTER\s+COLUMN\s+(\S+)\s+DROP\s+NOT\s+NULL`)
 	reAlterSetDefault   = regexp.MustCompile(`(?i)ALTER\s+TABLE\s+(\S+)\s+ALTER\s+COLUMN\s+(\S+)\s+SET\s+DEFAULT\s+(.+)$`)
 	reAlterType         = regexp.MustCompile(`(?i)ALTER\s+TABLE\s+(\S+)\s+ALTER\s+COLUMN\s+(\S+)\s+TYPE\s+(\w+)`)
+	reRenameColumn      = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+(\S+)\s+RENAME\s+COLUMN\s+(\S+)\s+TO\s+(\S+)\s*;?$`)
 	reDropIndexIFExists = regexp.MustCompile(`(?i)^DROP\s+INDEX\s+IF\s+EXISTS\s+`)
 	reCurrentTS         = regexp.MustCompile(`(?i)DEFAULT\s+CURRENT_TIMESTAMP`)
+	reNotEmptyIdent     = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_.]*)\s*(?:!=|<>)\s*''`)
+	reEqEmptyCondIdent  = regexp.MustCompile(`(?i)(\b(?:WHERE|AND|OR|WHEN)\s+|\(\s*)([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*''`)
+	reSQLServerTextType = regexp.MustCompile(`(?i)\bTEXT\b`)
+	reSQLServerTSType   = regexp.MustCompile(`(?i)([A-Za-z_][A-Za-z0-9_]*\s+)TIMESTAMP\b`)
 )
 
-// SafeExec runs SQL with dialect rewrites for Oracle/SQL Server.
+// SafeExec runs SQL with dialect rewrites for Oracle/SQL Server/MySQL.
 // Postgres-only features (GIN, jsonb casts, matviews, custom functions) are
 // skipped. "Already exists" / "does not exist" DDL races are treated as success.
 func SafeExec(db *gorm.DB, sql string, values ...interface{}) *gorm.DB {
@@ -42,7 +49,7 @@ func SafeExec(db *gorm.DB, sql string, values ...interface{}) *gorm.DB {
 		dial = db.Dialector.Name()
 	}
 	switch dial {
-	case "oracle", "sqlserver":
+	case "oracle", "sqlserver", "mysql":
 		adapted, skip := AdaptSQL(dial, sql)
 		if skip {
 			return clearError(db)
@@ -100,19 +107,19 @@ func AdaptSQL(dialect, sql string) (string, bool) {
 	out = reConcurrently.ReplaceAllString(out, "")
 
 	// Postgres-style ALTER COLUMN … SET NOT NULL / TYPE without full type info
-	// is unsafe on SQL Server — skip (GORM AutoMigrate covers schema drift).
-	if dialect == "sqlserver" && (reAlterSetNotNull.MatchString(out) || reAlterDropNotNull.MatchString(out) || reAlterType.MatchString(out) || reAlterSetDefault.MatchString(out)) {
+	// is unsafe on SQL Server and MySQL — skip (GORM AutoMigrate covers schema drift).
+	if (dialect == "sqlserver" || dialect == "mysql") && (reAlterSetNotNull.MatchString(out) || reAlterDropNotNull.MatchString(out) || reAlterType.MatchString(out) || reAlterSetDefault.MatchString(out)) {
 		return "", true
 	}
 
-	// Oracle 19c has no partial indexes (CREATE INDEX … WHERE …).
-	if dialect == "oracle" && strings.Contains(upper, "INDEX") && strings.Contains(upper, " WHERE ") &&
+	// Oracle 19c and MySQL have no partial indexes (CREATE INDEX … WHERE …).
+	if (dialect == "oracle" || dialect == "mysql") && strings.Contains(upper, "INDEX") && strings.Contains(upper, " WHERE ") &&
 		(strings.Contains(upper, "CREATE INDEX") || strings.Contains(upper, "CREATE UNIQUE INDEX")) {
 		return "", true
 	}
 
-	// SQL Server: Postgres-style DROP INDEX name (no ON <table>) cannot run.
-	if dialect == "sqlserver" {
+	// SQL Server & MySQL: Postgres-style DROP INDEX name (no ON <table>) cannot run.
+	if dialect == "sqlserver" || dialect == "mysql" {
 		u2 := strings.ToUpper(strings.TrimSpace(out))
 		if strings.HasPrefix(u2, "DROP INDEX") && !strings.Contains(u2, " ON ") {
 			return "", true
@@ -124,6 +131,8 @@ func AdaptSQL(dialect, sql string) (string, bool) {
 		out = adaptOracle(out)
 	case "sqlserver":
 		out = adaptSQLServer(out)
+	case "mysql":
+		out = adaptMySQL(out)
 	}
 	return out, false
 }
@@ -160,13 +169,21 @@ func adaptOracle(sql string) string {
 	out = reIFNotExists.ReplaceAllString(out, "")
 	out = reIFExists.ReplaceAllString(out, "")
 
+	// Oracle rejects ADD COLUMN keyword: ALTER TABLE t ADD col type.
+	if strings.HasPrefix(upper, "ALTER TABLE") {
+		out = reAddColumn.ReplaceAllString(out, "ADD")
+	}
+
+	// In Oracle '' IS NULL, so col != '' is always FALSE and col = '' in predicates is always FALSE.
+	out = reNotEmptyIdent.ReplaceAllString(out, "LENGTH($1) > 0")
+	out = reEqEmptyCondIdent.ReplaceAllString(out, "${1}${2} IS NULL")
+
 	// BOOLEAN → NUMBER(1); unbounded TEXT → CLOB
 	out = reBooleanType.ReplaceAllString(out, "NUMBER(1)")
 	out = regexp.MustCompile(`(?i)\bTEXT\b`).ReplaceAllString(out, "CLOB")
 	out = rewriteBoolLiterals(out)
 
 	// CURRENT_TIMESTAMP is fine; keep it.
-	_ = upper
 	_ = reCurrentTS
 	return out
 }
@@ -175,21 +192,80 @@ func adaptSQLServer(sql string) string {
 	out := sql
 	upper := strings.ToUpper(strings.TrimSpace(out))
 
-	// Postgres-style "DROP INDEX IF EXISTS name" (no ON table) is invalid on SQL Server.
-	// Call sites already guard creates with HasIndex; treat bare drops as no-ops via skip
-	// by returning empty CREATE-equivalent — handled below as empty → skip in caller? 
-	// Instead rewrite is not possible without table name; mark via a sentinel skip in AdaptSQL.
-	_ = upper
+	if m := reRenameColumn.FindStringSubmatch(out); len(m) == 4 {
+		return fmt.Sprintf("EXEC sp_rename '%s.%s', '%s', 'COLUMN'", m[1], m[2], m[3])
+	}
 
 	if reDropIndexIFExists.MatchString(out) && !strings.Contains(upper, " ON ") {
-		// Leave as-is; IsIgnorableDDLError will clear the failure. Prefer stripping IF EXISTS.
 		out = reDropIndexIFExists.ReplaceAllString(out, "DROP INDEX ")
 	}
 	out = reIFNotExists.ReplaceAllString(out, "")
 	out = reIFExists.ReplaceAllString(out, "")
+	if strings.HasPrefix(upper, "ALTER TABLE") {
+		out = reAddColumn.ReplaceAllString(out, "ADD")
+	}
+	if !strings.Contains(upper, " INDEX ") && (strings.HasPrefix(upper, "CREATE TABLE") || strings.Contains(upper, " ADD ")) {
+		out = reSQLServerTextType.ReplaceAllString(out, "NVARCHAR(MAX)")
+		out = reSQLServerTSType.ReplaceAllString(out, "${1}DATETIME2")
+	}
 	out = reBooleanType.ReplaceAllString(out, "BIT")
 	out = rewriteBoolLiterals(out)
 	return out
+}
+
+func adaptMySQL(sql string) string {
+	out := sql
+	upper := strings.ToUpper(strings.TrimSpace(out))
+	// MySQL 8 supports IF [NOT] EXISTS on CREATE/DROP TABLE, NOT on CREATE/DROP INDEX or ALTER TABLE ADD COLUMN.
+	if strings.HasPrefix(upper, "CREATE INDEX") || strings.HasPrefix(upper, "CREATE UNIQUE INDEX") || strings.HasPrefix(upper, "DROP INDEX") || strings.HasPrefix(upper, "ALTER TABLE") {
+		out = reIFNotExists.ReplaceAllString(out, "")
+		out = reIFExists.ReplaceAllString(out, "")
+	}
+	return out
+}
+
+// NonEmptyColumn returns a portable SQL predicate matching non-NULL, non-empty
+// values across SQLite, PostgreSQL, MySQL, SQL Server, and Oracle (where '' IS NULL).
+func NonEmptyColumn(dialect, col string) string {
+	if dialect == "oracle" {
+		return fmt.Sprintf("(%s IS NOT NULL AND LENGTH(%s) > 0)", col, col)
+	}
+	return fmt.Sprintf("(%s IS NOT NULL AND %s != '')", col, col)
+}
+
+// EmptyOrNullColumn returns a portable SQL predicate matching NULL or empty strings.
+func EmptyOrNullColumn(dialect, col string) string {
+	if dialect == "oracle" {
+		return fmt.Sprintf("(%s IS NULL OR LENGTH(%s) = 0)", col, col)
+	}
+	return fmt.Sprintf("(%s IS NULL OR %s = '')", col, col)
+}
+
+// NonEmptyJSONObject returns a portable SQL predicate excluding NULL, empty string,
+// and '{}' even when col is CLOB on Oracle (avoids ORA-00932).
+func NonEmptyJSONObject(dialect, col string) string {
+	if dialect == "oracle" {
+		return fmt.Sprintf("(%s IS NOT NULL AND LENGTH(%s) > 0 AND DBMS_LOB.COMPARE(%s, TO_CLOB('{}')) != 0)", col, col, col)
+	}
+	return fmt.Sprintf("(%s IS NOT NULL AND %s != '' AND %s != '{}')", col, col, col)
+}
+
+// TextEqualsCondition returns a portable parameterized equality predicate for
+// TEXT/CLOB columns (`DBMS_LOB.COMPARE(col, TO_CLOB(?)) = 0` on Oracle).
+func TextEqualsCondition(dialect, col string) string {
+	if dialect == "oracle" {
+		return fmt.Sprintf("DBMS_LOB.COMPARE(%s, TO_CLOB(?)) = 0", col)
+	}
+	return fmt.Sprintf("%s = ?", col)
+}
+
+// LowerTextEqualsCondition returns a portable case-insensitive parameterized equality
+// predicate safe for TEXT/CLOB columns on Oracle.
+func LowerTextEqualsCondition(dialect, col string) string {
+	if dialect == "oracle" {
+		return fmt.Sprintf("LOWER(DBMS_LOB.SUBSTR(%s, 2000, 1)) = ?", col)
+	}
+	return fmt.Sprintf("LOWER(%s) = ?", col)
 }
 
 func rewriteBoolLiterals(sql string) string {

@@ -104,3 +104,40 @@ func TestAdaptSQLServerDropsBareIndex(t *testing.T) {
 		t.Fatal("bare DROP INDEX must skip on sqlserver")
 	}
 }
+
+func TestAdaptSQLAddColumnAndMySQLAndOracleEmptyChecks(t *testing.T) {
+	for _, dial := range []string{"oracle", "sqlserver"} {
+		out, skip := AdaptSQL(dial, "ALTER TABLE config_client ADD COLUMN allow_direct_keys BOOLEAN DEFAULT FALSE")
+		if skip {
+			t.Fatalf("%s should not skip ADD COLUMN", dial)
+		}
+		if strings.Contains(strings.ToUpper(out), "ADD COLUMN") {
+			t.Fatalf("%s left ADD COLUMN keyword: %s", dial, out)
+		}
+	}
+
+	out, skip := AdaptSQL("mysql", "CREATE INDEX IF NOT EXISTS idx_logs_status ON logs(status)")
+	if skip || strings.Contains(strings.ToUpper(out), "IF NOT EXISTS") {
+		t.Fatalf("mysql CREATE INDEX rewrite invalid: skip=%v out=%s", skip, out)
+	}
+	if _, skip := AdaptSQL("mysql", "CREATE UNIQUE INDEX IF NOT EXISTS idx_u ON governance_users (LOWER(email)) WHERE email IS NOT NULL"); !skip {
+		t.Fatal("mysql must skip partial unique indexes")
+	}
+	if _, skip := AdaptSQL("mysql", "DROP INDEX IF EXISTS idx_logs_status"); !skip {
+		t.Fatal("mysql must skip bare DROP INDEX without ON")
+	}
+
+	out, skip = AdaptSQL("sqlserver", "ALTER TABLE oauth2_refresh_tokens RENAME COLUMN bf_mode TO uf_mode")
+	if skip || !strings.Contains(out, "sp_rename 'oauth2_refresh_tokens.bf_mode', 'uf_mode', 'COLUMN'") {
+		t.Fatalf("unexpected sqlserver rename rewrite: skip=%v out=%s", skip, out)
+	}
+
+	out, skip = AdaptSQL("oracle", "SELECT id FROM governance_virtual_keys WHERE team_id != '' OR status = ''")
+	if skip || strings.Contains(out, "!= ''") || strings.Contains(out, "= ''") {
+		t.Fatalf("oracle empty string comparison not rewritten: %s", out)
+	}
+	setOut, _ := AdaptSQL("oracle", "UPDATE browser_control_settings SET scope_id = '' WHERE scope_id = ''")
+	if !strings.Contains(setOut, "SET scope_id = ''") || !strings.Contains(setOut, "WHERE scope_id IS NULL") {
+		t.Fatalf("oracle SET should remain untouched while WHERE rewritten: %s", setOut)
+	}
+}

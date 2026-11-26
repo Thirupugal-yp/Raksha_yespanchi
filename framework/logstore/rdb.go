@@ -16,6 +16,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/dbdialect"
 	"github.com/gateway/gateway/framework/queryscope"
 	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
@@ -1070,22 +1071,9 @@ func (s *RDBLogStore) aggregateCacheHits(ctx context.Context, base *gorm.DB, fil
 		SemanticHits sql.NullInt64 `gorm:"column:semantic_hits"`
 	}
 	q := s.applyFilters(base, filters)
-	if s.db.Dialector.Name() == "postgres" {
-		q = q.Where("cache_debug IS NOT NULL AND cache_debug <> '' AND cache_debug ~ '^\\s*\\{.*\\}\\s*$'")
-		if err := q.Select(
-			`SUM(CASE WHEN substring(cache_debug from '"hit_type"[[:space:]]*:[[:space:]]*"([^"]+)"') = 'direct'   THEN 1 ELSE 0 END) AS direct_hits, ` +
-				`SUM(CASE WHEN substring(cache_debug from '"hit_type"[[:space:]]*:[[:space:]]*"([^"]+)"') = 'semantic' THEN 1 ELSE 0 END) AS semantic_hits`,
-		).Scan(&result).Error; err != nil {
-			return nil, nil, fmt.Errorf("failed to aggregate cache-hit stats: %w", err)
-		}
-	} else {
-		q = q.Where("cache_debug IS NOT NULL AND cache_debug != '' AND json_valid(cache_debug)")
-		if err := q.Select(
-			`SUM(CASE WHEN json_extract(cache_debug, '$.hit_type') = 'direct'   THEN 1 ELSE 0 END) AS direct_hits, ` +
-				`SUM(CASE WHEN json_extract(cache_debug, '$.hit_type') = 'semantic' THEN 1 ELSE 0 END) AS semantic_hits`,
-		).Scan(&result).Error; err != nil {
-			return nil, nil, fmt.Errorf("failed to aggregate cache-hit stats: %w", err)
-		}
+	whereClause, selectClause := cacheHitStatsQueryParts(s.db.Dialector.Name())
+	if err := q.Where(whereClause).Select(selectClause).Scan(&result).Error; err != nil {
+		return nil, nil, fmt.Errorf("failed to aggregate cache-hit stats: %w", err)
 	}
 	if !result.DirectHits.Valid && !result.SemanticHits.Valid {
 		return nil, nil, nil
@@ -1861,7 +1849,7 @@ func (s *RDBLogStore) GetModelRankings(ctx context.Context, filters SearchFilter
 	currentQuery := s.ScopedDB(ctx).Model(&Log{})
 	currentQuery = s.applyFilters(currentQuery, filters)
 	currentQuery = currentQuery.Where("status IN ?", []string{"success", "error"})
-	currentQuery = currentQuery.Where("model IS NOT NULL AND model != ''")
+	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "model"))
 
 	var currentResults []struct {
 		Model         string          `gorm:"column:model"`
@@ -1900,7 +1888,7 @@ func (s *RDBLogStore) GetModelRankings(ctx context.Context, filters SearchFilter
 		prevQuery := s.ScopedDB(ctx).Model(&Log{})
 		prevQuery = s.applyFilters(prevQuery, prevFilters)
 		prevQuery = prevQuery.Where("status IN ?", []string{"success", "error"})
-		prevQuery = prevQuery.Where("model IS NOT NULL AND model != ''")
+		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "model"))
 
 		// Only fetch previous-period data for (model, provider) pairs that
 		// appear in the current ranking so trend computation is accurate even
@@ -2002,7 +1990,7 @@ func (s *RDBLogStore) GetUserRankings(ctx context.Context, filters SearchFilters
 	currentQuery := s.ScopedDB(ctx).Model(&Log{})
 	currentQuery = s.applyFilters(currentQuery, filters)
 	currentQuery = currentQuery.Where("status IN ?", []string{"success", "error"})
-	currentQuery = currentQuery.Where("user_id IS NOT NULL AND user_id != ''")
+	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "user_id"))
 
 	var currentResults []struct {
 		UserID        string          `gorm:"column:user_id"`
@@ -2034,7 +2022,7 @@ func (s *RDBLogStore) GetUserRankings(ctx context.Context, filters SearchFilters
 		prevQuery := s.ScopedDB(ctx).Model(&Log{})
 		prevQuery = s.applyFilters(prevQuery, prevFilters)
 		prevQuery = prevQuery.Where("status IN ?", []string{"success", "error"})
-		prevQuery = prevQuery.Where("user_id IS NOT NULL AND user_id != ''")
+		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "user_id"))
 
 		if len(currentResults) > 0 {
 			userIDs := make([]string, len(currentResults))
@@ -2146,7 +2134,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 	currentQuery := baseTable(s.ScopedDB(ctx))
 	currentQuery = s.applyFilters(currentQuery, filters)
 	currentQuery = currentQuery.Where("status IN ?", []string{"success", "error"})
-	currentQuery = currentQuery.Where(fmt.Sprintf("%s IS NOT NULL AND %s != ''", idCol, idCol))
+	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), idCol))
 
 	var currentResults []struct {
 		ID            string          `gorm:"column:id"`
@@ -2185,7 +2173,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 		requestsCountsQuery := baseTable(s.ScopedDB(ctx))
 		requestsCountsQuery = s.applyFilters(requestsCountsQuery, filters)
 		requestsCountsQuery = requestsCountsQuery.Where("status IN ?", []string{"success", "error"})
-		requestsCountsQuery = requestsCountsQuery.Where(fmt.Sprintf("%s IS NOT NULL AND %s != ''", idCol, idCol))
+		requestsCountsQuery = requestsCountsQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), idCol))
 		if err := requestsCountsQuery.
 			Select("COUNT(DISTINCT id) as actual_requests, COUNT(*) as attributed_requests").
 			Scan(&requestCounts).Error; err != nil {
@@ -2206,7 +2194,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 		prevQuery := baseTable(s.ScopedDB(ctx))
 		prevQuery = s.applyFilters(prevQuery, prevFilters)
 		prevQuery = prevQuery.Where("status IN ?", []string{"success", "error"})
-		prevQuery = prevQuery.Where(fmt.Sprintf("%s IS NOT NULL AND %s != ''", idCol, idCol))
+		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), idCol))
 
 		if len(currentResults) > 0 {
 			ids := make([]string, len(currentResults))
@@ -3183,10 +3171,14 @@ func (s *RDBLogStore) Flush(ctx context.Context, since time.Time) error {
 
 func (s *RDBLogStore) applyLikeFilter(q *gorm.DB, column, search string) *gorm.DB {
 	pattern := "%" + search + "%"
-	if s.db.Dialector.Name() == "postgres" {
+	switch s.db.Dialector.Name() {
+	case "postgres":
 		return q.Where(fmt.Sprintf("%s ILIKE ?", column), pattern)
+	case "oracle":
+		return q.Where(fmt.Sprintf("LOWER(%s) LIKE LOWER(?)", column), pattern)
+	default:
+		return q.Where(fmt.Sprintf("%s LIKE ?", column), pattern)
 	}
-	return q.Where(fmt.Sprintf("%s LIKE ?", column), pattern)
 }
 
 // GetDistinctModels returns all unique non-empty model values using SELECT DISTINCT.
@@ -3198,7 +3190,7 @@ func (s *RDBLogStore) GetDistinctModels(ctx context.Context, limit int, query st
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var models []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where("model IS NOT NULL AND model != '' AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "model")+" AND timestamp >= ?", cutoff).
 		Distinct("model")
 	if query != "" {
 		q = s.applyLikeFilter(q, "model", query)
@@ -3220,7 +3212,7 @@ func (s *RDBLogStore) GetDistinctAliases(ctx context.Context, limit int, query s
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var aliases []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where("alias IS NOT NULL AND alias != '' AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "alias")+" AND timestamp >= ?", cutoff).
 		Distinct("alias")
 	if query != "" {
 		q = s.applyLikeFilter(q, "alias", query)
@@ -3273,9 +3265,10 @@ func (s *RDBLogStore) GetDistinctKeyPairs(ctx context.Context, idCol, nameCol st
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var results []KeyPairResult
+	dial := s.db.Dialector.Name()
 	q := s.ScopedDB(ctx).Model(&Log{}).
 		Select(fmt.Sprintf("DISTINCT %s as id, %s as name", idCol, nameCol)).
-		Where(fmt.Sprintf("%s IS NOT NULL AND %s != '' AND %s IS NOT NULL AND %s != '' AND timestamp >= ?", idCol, idCol, nameCol, nameCol), cutoff)
+		Where(dbdialect.NonEmptyColumn(dial, idCol)+" AND "+dbdialect.NonEmptyColumn(dial, nameCol)+" AND timestamp >= ?", cutoff)
 	if query != "" {
 		q = s.applyLikeFilter(q, nameCol, query)
 	}
@@ -3296,7 +3289,7 @@ func (s *RDBLogStore) GetDistinctRoutingEngines(ctx context.Context, limit int, 
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var rawValues []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where("routing_engines_used IS NOT NULL AND routing_engines_used != '' AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "routing_engines_used")+" AND timestamp >= ?", cutoff).
 		Distinct("routing_engines_used")
 	if query != "" {
 		q = s.applyLikeFilter(q, "routing_engines_used", query)
@@ -3336,7 +3329,7 @@ func (s *RDBLogStore) GetDistinctStopReasons(ctx context.Context, limit int, que
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var stopReasons []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where("stop_reason IS NOT NULL AND stop_reason != '' AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "stop_reason")+" AND timestamp >= ?", cutoff).
 		Distinct("stop_reason")
 	if query != "" {
 		q = s.applyLikeFilter(q, "stop_reason", query)
@@ -3364,13 +3357,9 @@ const (
 func (s *RDBLogStore) GetDistinctMetadataKeys(ctx context.Context, limit int, query string) (map[string][]string, error) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var metadataStrings []string
-	// Guard must match the partial-index predicate so the planner uses the GIN index.
-	var metadataGuard string
-	if s.db.Dialector.Name() == "postgres" {
-		metadataGuard = "metadata IS NOT NULL AND metadata IS JSON OBJECT AND metadata != '{}' AND timestamp >= ?"
-	} else {
-		metadataGuard = "metadata IS NOT NULL AND json_valid(metadata) AND json_type(metadata) = 'object' AND metadata != '{}' AND timestamp >= ?"
-	}
+	// Guard matches the Postgres partial GIN index predicate when on Postgres,
+	// and uses dialect-safe JSON checks on SQLite/MySQL/Oracle/SQL Server.
+	metadataGuard := metadataObjectGuard(s.db.Dialector.Name())
 	err := s.ScopedDB(ctx).Model(&Log{}).
 		Where(metadataGuard, cutoff).
 		Order("timestamp DESC").
@@ -3888,7 +3877,7 @@ func (s *RDBLogStore) GetAvailableToolNames(ctx context.Context, limit int, quer
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var toolNames []string
 	q := s.ScopedDB(ctx).Model(&MCPToolLog{}).
-		Where("tool_name IS NOT NULL AND tool_name != '' AND timestamp >= ?", cutoff)
+		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "tool_name")+" AND timestamp >= ?", cutoff)
 	if query != "" {
 		q = s.applyLikeFilter(q, "tool_name", query)
 	}
@@ -3903,7 +3892,7 @@ func (s *RDBLogStore) GetAvailableServerLabels(ctx context.Context, limit int, q
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var serverLabels []string
 	q := s.ScopedDB(ctx).Model(&MCPToolLog{}).
-		Where("server_label IS NOT NULL AND server_label != '' AND timestamp >= ?", cutoff)
+		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "server_label")+" AND timestamp >= ?", cutoff)
 	if query != "" {
 		q = s.applyLikeFilter(q, "server_label", query)
 	}
@@ -3917,10 +3906,11 @@ func (s *RDBLogStore) GetAvailableServerLabels(ctx context.Context, limit int, q
 func (s *RDBLogStore) GetAvailableMCPVirtualKeys(ctx context.Context, limit int, query string) ([]MCPToolLog, error) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var logs []MCPToolLog
+	dial := s.db.Dialector.Name()
 	q := s.ScopedDB(ctx).
 		Model(&MCPToolLog{}).
 		Select("DISTINCT virtual_key_id, virtual_key_name").
-		Where("virtual_key_id IS NOT NULL AND virtual_key_id != '' AND virtual_key_name IS NOT NULL AND virtual_key_name != '' AND timestamp >= ?", cutoff)
+		Where(dbdialect.NonEmptyColumn(dial, "virtual_key_id")+" AND "+dbdialect.NonEmptyColumn(dial, "virtual_key_name")+" AND timestamp >= ?", cutoff)
 	if query != "" {
 		q = s.applyLikeFilter(q, "virtual_key_name", query)
 	}

@@ -20,6 +20,7 @@ import (
 	providerUtils "github.com/gateway/gateway/core/providers/utils"
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/dbdialect"
 	"github.com/gateway/gateway/framework/encrypt"
 	"github.com/gateway/gateway/framework/logstore"
 	"github.com/gateway/gateway/framework/queryscope"
@@ -504,7 +505,13 @@ func (s *RDBConfigStore) GetFrameworkConfig(ctx context.Context) (*tables.TableF
 // ListFeatureFlags returns every persisted feature-flag override. Flags at
 // their code default are absent from this table by design.
 func (s *RDBConfigStore) ensureFeatureFlagsTable(ctx context.Context) {
-	_ = s.DB().WithContext(ctx).AutoMigrate(&tables.TableFeatureFlag{})
+	_ = s.ensureTableOnce("feature_flags", func() error {
+		db := s.DB().WithContext(ctx)
+		if db.Migrator().HasTable(&tables.TableFeatureFlag{}) {
+			return nil
+		}
+		return db.Migrator().CreateTable(&tables.TableFeatureFlag{})
+	})
 }
 
 func (s *RDBConfigStore) ListFeatureFlags(ctx context.Context) ([]tables.TableFeatureFlag, error) {
@@ -3721,7 +3728,7 @@ func (s *RDBConfigStore) GetVirtualKeyByValue(ctx context.Context, value string)
 	if err := query.Where("value_hash = ?", valueHash).First(&virtualKey).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// Fallback: try plaintext lookup for rows not yet migrated
-			if err := query.Where("value = ?", value).First(&virtualKey).Error; err != nil {
+			if err := query.Where(dbdialect.TextEqualsCondition(s.DB().Dialector.Name(), "value"), value).First(&virtualKey).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, ErrNotFound
 				}
@@ -3748,7 +3755,7 @@ func (s *RDBConfigStore) GetVirtualKeyQuotaByValue(ctx context.Context, value st
 	if err := baseQuery.Session(&gorm.Session{}).Where("value_hash = ?", valueHash).First(&virtualKey).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// Fallback: try plaintext lookup for rows not yet migrated
-			if err := baseQuery.Session(&gorm.Session{}).Where("value = ?", value).First(&virtualKey).Error; err != nil {
+			if err := baseQuery.Session(&gorm.Session{}).Where(dbdialect.TextEqualsCondition(s.DB().Dialector.Name(), "value"), value).First(&virtualKey).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, ErrNotFound
 				}
@@ -6227,7 +6234,7 @@ func (s *RDBConfigStore) GetSession(ctx context.Context, token string) (*tables.
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// Fall back to plaintext lookup for backward compatibility
-			if err := s.DB().WithContext(ctx).First(&session, "token = ?", token).Error; err != nil {
+			if err := s.DB().WithContext(ctx).First(&session, dbdialect.TextEqualsCondition(s.DB().Dialector.Name(), "token"), token).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, nil
 				}
@@ -6256,7 +6263,7 @@ func (s *RDBConfigStore) DeleteSession(ctx context.Context, token string) error 
 	if err := s.DB().WithContext(ctx).First(&session, "token_hash = ?", tokenHash).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// Fall back to plaintext lookup for backward compatibility
-			return s.DB().WithContext(ctx).Delete(&tables.SessionsTable{}, "token = ?", token).Error // vault token is saved via tokenHash, so this case will not hit the vault scenario, but we keep it for backward compatibility with any existing plaintext tokens
+			return s.DB().WithContext(ctx).Delete(&tables.SessionsTable{}, dbdialect.TextEqualsCondition(s.DB().Dialector.Name(), "token"), token).Error // vault token is saved via tokenHash, so this case will not hit the vault scenario, but we keep it for backward compatibility with any existing plaintext tokens
 		}
 		return err
 	}

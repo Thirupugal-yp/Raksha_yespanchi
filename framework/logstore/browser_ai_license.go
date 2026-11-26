@@ -62,7 +62,7 @@ var (
 
 // BrowserAILicenseRecord persists active license details in DB.
 type BrowserAILicenseRecord struct {
-	ID               string    `gorm:"primaryKey" json:"id"`
+	ID               string    `gorm:"primaryKey;type:varchar(128)" json:"id"`
 	LicenseID        string    `json:"license_id"`
 	Issuer           string    `json:"issuer"`
 	Product          string    `json:"product"`
