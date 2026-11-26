@@ -94,16 +94,17 @@ if not skip_prep:
         if os.path.isfile(path):
             subprocess.run([sys.executable, path], check=True)
 
-# Required on full (Windows) builds. On Darwin / --allow-partial, Windows EXE is optional.
+# Required on full (Windows) builds. On Darwin / --allow-partial, cross-OS artifacts optional.
 required = {
     f"{EXTENSION}/Chromium_Extension_Chrome_Edge_Brave_Opera.crx": "yp-raksha.crx",
-    f"{MACOS}/YP_Raksha_macOS.zip": "YP_Raksha_macOS.zip",
 }
 if not allow_partial:
     required.update({
         f"{WINDOWS}/YP_Raksha_Setup.exe": "YP_Raksha_Setup.exe",
         f"{WINDOWS}/YP_Raksha.exe": "YP_Raksha.exe",
         f"{WINDOWS}/gateway_guard_config.json": "gateway_guard_config.json",
+        # Full suite needs Mac ZIP; Windows-only hosts use --allow-partial.
+        f"{MACOS}/YP_Raksha_macOS.zip": "YP_Raksha_macOS.zip",
     })
 optional = {
     f"{WINDOWS}/YP_Raksha_Setup.exe": "YP_Raksha_Setup.exe",
@@ -117,6 +118,7 @@ optional = {
     f"{EXTENSION}/yp-raksha.crx": "yp-raksha.crx",
     f"{EXTENSION}/Whitelist_Extension_In_Browsers.bat": "Whitelist_Extension_In_Browsers.bat",
     f"{EXTENSION}/Safari_Extension_README.txt": "Safari_Extension_README.txt",
+    f"{MACOS}/YP_Raksha_macOS.zip": "YP_Raksha_macOS.zip",
     f"{MACOS}/Install_YP_Raksha.command": "Install_YP_Raksha.command",
     f"{MACOS}/Uninstall_YP_Raksha.command": "Uninstall_YP_Raksha.command",
     f"{MACOS}/INSTALL_MACOS.txt": "INSTALL_MACOS.txt",

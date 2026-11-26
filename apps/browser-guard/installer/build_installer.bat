@@ -211,7 +211,8 @@ echo ============================================================
 echo  5) Building the website download (UnifAI_Guard_Suite.zip)
 echo ============================================================
 rem Browser AI -^> Setup serves this one ZIP: 1_Windows, 2_Browser_Extension, 3_macOS.
-python scripts\build_master_suite.py --skip-prep
+rem --allow-partial: Windows host can finish suite without YP_Raksha_macOS.zip (build that on a Mac).
+python scripts\build_master_suite.py --skip-prep --allow-partial
 if errorlevel 1 (
   echo ERROR: suite ZIP build failed.
   exit /b 1

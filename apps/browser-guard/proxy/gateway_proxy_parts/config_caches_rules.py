@@ -579,6 +579,7 @@ COMPOSER_PREFIX_WINDOW = 0.7
 _cached_domains: dict = DEFAULT_TARGET_DOMAINS.copy()
 _cached_blocked: dict = {}  # domain -> platform_name (full site lock)
 _cached_roles: dict[str, str] = {}  # domain -> host_role (ui|chat|file|"")
+_cached_apps_monitor: set[str] = set()  # domains with Apps Monitor ON (desktop gate)
 # Target groups share file-upload cache.
 _cached_families: dict[str, frozenset[str]] = {}
 _cached_rules: list = []   # regex rules: {"name", "pattern", "regex", "action", "warning_message"}
@@ -730,11 +731,12 @@ def _build_target_families(targets: list) -> dict[str, frozenset[str]]:
 
 def _apply_targets_from_data(data: dict) -> None:
     """Update in-memory target maps from a successful backend payload."""
-    global _cached_domains, _cached_blocked, _cached_roles, _cached_families, _domains_fetched_at
+    global _cached_domains, _cached_blocked, _cached_roles, _cached_apps_monitor, _cached_families, _domains_fetched_at
     targets = data.get("targets", []) if isinstance(data, dict) else []
     new_map = {}
     new_blocked = {}
     new_roles = {}
+    new_apps: set[str] = set()
     for t in targets:
         domain = _normalize_domain(t.get("domain", ""))
         monitored = bool(t.get("monitored")) or str(t.get("status") or "").upper() in ("MONITORED", "BLOCKED") or str(t.get("action") or "").lower() in ("monitor", "monitored", "block")
@@ -753,6 +755,8 @@ def _apply_targets_from_data(data: dict) -> None:
             new_roles[domain] = role
         if domain and block_site:
             new_blocked[domain] = platform
+        if domain and apps_on:
+            new_apps.add(domain)
     # Companion API hosts stay on Guard MitM for Copilot/Gemini Ask (no DIRECT).
     # Monitor map only — never inherit full-site Block (would lock login.microsoftonline etc.).
     _COPILOT_COMPANIONS = (
@@ -767,40 +771,82 @@ def _apply_targets_from_data(data: dict) -> None:
         "clients6.google.com", "alkalimakersuite-pa.clients6.google.com",
         "content-alkalicore-pa.googleapis.com", "aitk.googleapis.com",
     )
-    def _target_hit(needles: tuple[str, ...]) -> str:
+    def _target_hit(needles: tuple[str, ...], *, apps_only: bool = False) -> str:
+        """Match Target host. apps_only=True → only domains with Apps Monitor ON."""
         for d, plat in new_map.items():
             dl = (d or "").lower()
+            if apps_only and dl not in new_apps and not any(
+                dl == a or dl.endswith("." + a) or a.endswith("." + dl) for a in new_apps
+            ):
+                continue
             for n in needles:
                 if dl == n or dl.endswith("." + n):
                     return plat or d
         return ""
+    # Copilot companions only when Copilot Target has Apps Monitor OR Browser Monitor
+    # (browser Copilot tabs need sydney/substrate; desktop gated separately in evaluate).
     copilot_plat = _target_hit(("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"))
     if copilot_plat:
         for h in _COPILOT_COMPANIONS:
             new_map.setdefault(h, copilot_plat)
             new_roles.setdefault(h, "ui")
-    gemini_plat = _target_hit(("gemini.google.com", "bard.google.com", "antigravity.google"))
+    # Gemini Ask chat APIs + oauth2 — NEVER pull Antigravity cloudcode hosts here.
+    gemini_plat = _target_hit(("gemini.google.com", "bard.google.com"))
     if gemini_plat:
         for h in _GEMINI_COMPANIONS:
             new_map.setdefault(h, gemini_plat)
             new_roles.setdefault(h, "ui")
+        # oauth2 needed for Gemini Ask EXE 443 path; cloudcode stays AG-only (below).
+        new_map.setdefault("oauth2.googleapis.com", gemini_plat)
+        new_roles.setdefault("oauth2.googleapis.com", "ui")
+    # Antigravity Code Assist APIs only (no oauth2 — PAC parity; avoid Gemini↔AG bleed).
+    ag_plat = _target_hit(("antigravity.google",))
+    if ag_plat:
         for h in (
-            "oauth2.googleapis.com",
             "daily-cloudcode-pa.googleapis.com",
             "cloudcode-pa.googleapis.com",
+            "generativelanguage.googleapis.com",
+            "aitk.googleapis.com",
         ):
-            new_map.setdefault(h, gemini_plat)
+            new_map.setdefault(h, ag_plat)
             new_roles.setdefault(h, "ui")
     with _cache_lock:
         _cached_domains = new_map
         _cached_blocked = new_blocked
         _cached_roles = new_roles
+        _cached_apps_monitor = set(new_apps)
         _cached_families = _build_target_families(targets)
         _domains_fetched_at = time.time()
     print(
         f"[Gateway Proxy] Refreshed {len(new_map)} target domains "
-        f"({len(new_blocked)} full-site locks, {len(_cached_families)} upload families) from backend."
+        f"({len(new_blocked)} full-site locks, {len(new_apps)} apps-monitor, "
+        f"{len(_cached_families)} upload families) from backend."
     )
+
+
+def is_apps_monitor_enabled(host: str) -> bool:
+    """True when Target → Apps Monitor is ON for this host (desktop DLP gate)."""
+    get_target_domains()
+    h = _normalize_domain(host)
+    if not h:
+        return False
+    aliases = {h}
+    if h.startswith("www."):
+        aliases.add(h[4:])
+    else:
+        aliases.add("www." + h)
+    # Cursor catalog ↔ Target
+    if h in ("cursor.com", "api2.cursor.sh", "cursor.sh") or h.endswith(".cursor.com") or h.endswith(".cursor.sh"):
+        aliases.update({"cursor.com", "www.cursor.com", "api2.cursor.sh", "cursor.sh"})
+    with _cache_lock:
+        apps = set(_cached_apps_monitor)
+    for a in apps:
+        an = _normalize_domain(a)
+        if not an:
+            continue
+        if an in aliases or any(c == an or c.endswith("." + an) or an.endswith("." + c) for c in aliases):
+            return True
+    return False
 
 
 def _refresh_targets_from_backend() -> None:
@@ -811,8 +857,8 @@ def _refresh_targets_from_backend() -> None:
             data = _fetch_json(f"{GATEWAY_BACKEND_URL}/api/browser-ai/targets")
     if data is not None:
         _apply_targets_from_data(data)
-    elif not _cached_domains:
-        # Offline fallback: load targets from targets_cache.json or chrome_storage_cache.json
+    elif not _cached_domains or not _cached_apps_monitor:
+        # Offline fallback — also when browser map exists but Apps Monitor set is empty.
         from guard_platform import data_dir
         for cf in ("targets_cache.json", "chrome_storage_cache.json"):
             fp = os.path.join(data_dir(), cf)
@@ -821,13 +867,68 @@ def _refresh_targets_from_backend() -> None:
                     with open(fp, "r", encoding="utf-8") as f:
                         c_data = json.load(f)
                     if cf == "targets_cache.json" and isinstance(c_data, dict):
-                        b_set = set(c_data.get("blocked_hosts", []))
-                        _apply_targets_from_data({"targets": [{"domain": h, "monitored": True, "block_site": h in b_set} for h in c_data.get("hosts", [])]})
-                        break
-                    elif cf == "chrome_storage_cache.json" and isinstance(c_data, dict) and c_data.get("cached_sites"):
-                        b_set = set(c_data.get("cached_blocked_sites", []))
-                        _apply_targets_from_data({"targets": [{"domain": h, "monitored": True, "block_site": h in b_set} for h in c_data.get("cached_sites", [])]})
-                        break
+                        b_set = set(c_data.get("blocked_hosts", []) or [])
+                        a_set = set(c_data.get("apps_monitor_hosts", []) or [])
+                        host_list = list(c_data.get("hosts", []) or [])
+                        seen_h: set[str] = set()
+                        targets_fb: list[dict] = []
+                        for h in host_list:
+                            if not h or h in seen_h:
+                                continue
+                            seen_h.add(h)
+                            targets_fb.append({
+                                "domain": h,
+                                "monitored": True,
+                                "block_site": h in b_set,
+                                "apps_monitor_enabled": h in a_set,
+                            })
+                        for h in a_set:
+                            if not h or h in seen_h:
+                                continue
+                            seen_h.add(h)
+                            targets_fb.append({
+                                "domain": h,
+                                "monitored": False,
+                                "block_site": h in b_set,
+                                "apps_monitor_enabled": True,
+                            })
+                        if targets_fb:
+                            _apply_targets_from_data({"targets": targets_fb})
+                            break
+                    elif cf == "chrome_storage_cache.json" and isinstance(c_data, dict) and (
+                        c_data.get("cached_sites") or c_data.get("apps_monitor_hosts") or c_data.get("cached_apps_monitor_sites")
+                    ):
+                        b_set = set(c_data.get("cached_blocked_sites", []) or [])
+                        a_set = set(
+                            (c_data.get("apps_monitor_hosts") or [])
+                            + (c_data.get("cached_apps_monitor_sites") or [])
+                        )
+                        host_list = list(c_data.get("cached_sites") or [])
+                        seen_h = set()
+                        targets_fb = []
+                        for h in host_list:
+                            if not h or h in seen_h:
+                                continue
+                            seen_h.add(h)
+                            targets_fb.append({
+                                "domain": h,
+                                "monitored": True,
+                                "block_site": h in b_set,
+                                "apps_monitor_enabled": h in a_set,
+                            })
+                        for h in a_set:
+                            if not h or h in seen_h:
+                                continue
+                            seen_h.add(h)
+                            targets_fb.append({
+                                "domain": h,
+                                "monitored": False,
+                                "block_site": h in b_set,
+                                "apps_monitor_enabled": True,
+                            })
+                        if targets_fb:
+                            _apply_targets_from_data({"targets": targets_fb})
+                            break
                 except Exception:
                     pass
         if not _cached_domains:
@@ -838,7 +939,7 @@ def _ensure_background_config_refresh() -> None:
     """Poll targets/rules/controls in a daemon thread — never block HTTPS request path.
 
     1594 targets × sync GET on every request made Monitor/Block feel broken and slow.
-    Background 1s refresh = admin toggle applies within ~1s while proxy stays fast.
+    Background ~8s refresh keeps CPU light; /extension/wait still wakes within ~1s on admin edit.
     """
     global _bg_config_refresh_started
     if _bg_config_refresh_started:
@@ -861,7 +962,8 @@ def _ensure_background_config_refresh() -> None:
                 get_control_settings(force_network=True)
             except Exception as e:
                 print(f"[Gateway Proxy] bg controls refresh: {e}")
-            wake.wait(5.0)
+            # 8s idle poll — wake.set() from policy watch still refreshes immediately.
+            wake.wait(8.0)
             wake.clear()
 
     def _watch_local_policy() -> None:
@@ -1636,25 +1738,41 @@ def evaluate_prompt_coalesced(
     platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str,
 ) -> tuple[bool, str, str, str, str]:
     """One evaluate per domain+prompt; parallel ChatGPT retries reuse the same decision."""
+    # Desktop app traffic: Apps Monitor OFF → no DLP / no Prompt Log (Browser Monitor must not
+    # pull Electron apps into MitM policy). Browser tabs still evaluate normally.
+    try:
+        from extract_office_backend import classify_client_monitor
+        if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
+            return True, "", "Allowed", prompt, ""
+    except Exception:
+        pass
+
     ollama_on = is_ollama_inspection_enabled(domain)
-    # 1. ALWAYS evaluate local regex rules FIRST (0.05ms) if Ollama is not active.
-    # When Ollama inspection is ON, Ollama verifies regex matches to clear false positives.
+    # Always compute local rules (needed for Redact/Warn even when extension already Allowed).
+    local = decide_prompt_locally(prompt)
+    # 1. Instant BLOCK when Ollama is off — no LLM wait.
     if not ollama_on:
-        local = decide_prompt_locally(prompt)
         if not local[0] or (local[2] or "").lower() == "blocked":
             _log_proxy_block_once(platform, domain, prompt, client_ip, url, method)
             remember_guard_decision(domain, prompt, local)
             return local
 
-    # 2. Check if the browser extension / desktop app evaluated this prompt
+    # 2. Extension / desktop already evaluated (same eval_id / preview) → reuse, no 2nd Prompt Log.
+    # Brief retry covers disk write race (agent wrote eval; proxy read a tick early).
     eval_rec = get_extension_eval_record(domain, prompt)
+    if eval_rec is None:
+        try:
+            time.sleep(0.05)
+        except Exception:
+            pass
+        eval_rec = get_extension_eval_record(domain, prompt)
     if eval_rec is not None:
         ev_act = str(eval_rec.get("action") or "").strip().lower()
         b_rule = str(eval_rec.get("rule") or "Client Security Rule")
         b_msg = str(eval_rec.get("message") or _security_reply_text(b_rule, ""))
         if eval_rec.get("is_blocked") or ev_act in ("blocked", "block"):
+            # Extension/desktop already logged Block — enforce only, never 2nd Prompt Log.
             dec = (False, b_rule, "Blocked", prompt, b_msg)
-            _log_proxy_block_once(platform, domain, prompt, client_ip, url, method)
             remember_guard_decision(domain, prompt, dec)
             return dec
         if local[2] in ("Redacted", "Warned"):
@@ -1745,8 +1863,7 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
         b_rule = str(eval_rec.get("rule") or "Client Security Rule")
         b_msg = str(eval_rec.get("message") or _security_reply_text(b_rule, ""))
         if eval_rec.get("is_blocked") or ev_act in ("blocked", "block"):
-            # The request reached the network, so the extension did not stop (or log) it.
-            _log_proxy_block_once(platform, domain, prompt, client_ip, url, method)
+            # Extension/desktop already logged — enforce Block without a second Prompt Log row.
             return False, b_rule, "Blocked", prompt, b_msg
         if local[2] in ("Redacted", "Warned"):
             return local
@@ -2590,6 +2707,19 @@ def _warning_forward(prompt: str, warning_message: str = "") -> str:
 def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> None:
     if is_already_handled_by_extension(domain, prompt):
         return
+    # Disk race: extension just wrote eval — one short retry before posting a 2nd row.
+    try:
+        time.sleep(0.04)
+        if is_already_handled_by_extension(domain, prompt):
+            return
+    except Exception:
+        pass
+    try:
+        from extract_office_backend import classify_client_monitor
+        if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
+            return
+    except Exception:
+        pass
 
     def _run() -> None:
         try:

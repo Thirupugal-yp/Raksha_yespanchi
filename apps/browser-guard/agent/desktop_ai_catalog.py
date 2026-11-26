@@ -33,7 +33,8 @@ DESKTOP_AI_WIN_EXES: dict[str, tuple[str, str]] = {
     # Perplexity
     "perplexity.exe": ("www.perplexity.ai", "https://www.perplexity.ai/"),
     # Extra AI shells often used beside the big six
-    "cursor.exe": ("api2.cursor.sh", "https://cursor.com/"),
+    # Primary host = Target URL admins add (cursor.com). api2.cursor.sh is API sibling alias.
+    "cursor.exe": ("cursor.com", "https://cursor.com/"),
     # Google Antigravity IDE (Electron) — product host antigravity.google
     "antigravity.exe": ("antigravity.google", "https://antigravity.google/"),
     "antigravity ide.exe": ("antigravity.google", "https://antigravity.google/"),
@@ -61,7 +62,7 @@ DESKTOP_AI_MAC_APPS: dict[str, tuple[str, str]] = {
     "DeepSeek": ("chat.deepseek.com", "https://chat.deepseek.com/"),
     "DeepSeek Harness": ("chat.deepseek.com", "https://chat.deepseek.com/"),
     "Perplexity": ("www.perplexity.ai", "https://www.perplexity.ai/"),
-    "Cursor": ("api2.cursor.sh", "https://cursor.com/"),
+    "Cursor": ("cursor.com", "https://cursor.com/"),
     "Antigravity": ("antigravity.google", "https://antigravity.google/"),
     "Antigravity IDE": ("antigravity.google", "https://antigravity.google/"),
     "Chatbox": ("chatboxai.app", "https://chatboxai.app/"),
@@ -95,7 +96,7 @@ DESKTOP_AI_MAC_BUNDLE_IDS: dict[str, tuple[str, str]] = {
     "com.deepseek.chat": ("chat.deepseek.com", "https://chat.deepseek.com/"),
     "ai.perplexity.mac": ("www.perplexity.ai", "https://www.perplexity.ai/"),
     "com.perplexity.app": ("www.perplexity.ai", "https://www.perplexity.ai/"),
-    "com.todesktop.230313mzl4w4u92": ("api2.cursor.sh", "https://cursor.com/"),  # Cursor
+    "com.todesktop.230313mzl4w4u92": ("cursor.com", "https://cursor.com/"),  # Cursor
 }
 
 # Known install path seeds under %LOCALAPPDATA% / %APPDATA% (Windows).

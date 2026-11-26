@@ -297,31 +297,35 @@ def show_message(title: str, text: str, error: bool = False) -> None:
             print(f"[Gateway Guard] Message: {title}: {text} ({e})")
             return
     if IS_MAC:
-        icon = "stop" if error else "note"
+        # Same timed-dialog model as Windows MessageBox (install/lifecycle notices).
+        icon = "stop" if error else "caution"
         safe_title = (
-            (title or "")
+            (title or "YP-Raksha")
             .replace("\\", "\\\\")
             .replace('"', '\\"')
             .replace("\r", " ")
             .replace("\n", " ")
-        )
-        safe_text = (
-            (text or "")
-            .replace("\\", "\\\\")
-            .replace('"', '\\"')
-            .replace("\r", " ")
-            .replace("\n", " ")
-        )
+        )[:200]
+        raw = (text or "")[:1800].replace("\r\n", "\n").replace("\r", "\n")
+        parts = []
+        for line in raw.split("\n")[:40]:
+            esc = line.replace("\\", "\\\\").replace('"', '\\"').replace("\t", " ")
+            parts.append(f'"{esc}"')
+        body_expr = parts[0] if len(parts) == 1 else " & return & ".join(parts or ['""'])
         try:
+            script = (
+                'tell application "System Events"\n'
+                "    try\n"
+                "        set frontmost of first process whose frontmost is true to true\n"
+                "    end try\n"
+                "    activate\n"
+                f'    display dialog {body_expr} with title "{safe_title}" '
+                f'buttons {{"OK"}} default button 1 with icon {icon} '
+                f"giving up after 12\n"
+                "end tell"
+            )
             subprocess.run(
-                [
-                    "osascript",
-                    "-e",
-                    'tell application "System Events" to activate',
-                    "-e",
-                    f'display dialog "{safe_text}" with title "{safe_title}" with icon {icon} '
-                    f'buttons {{"OK"}} default button 1 giving up after 12',
-                ],
+                ["osascript", "-e", script],
                 check=False,
                 timeout=30,
                 capture_output=True,

@@ -123,7 +123,7 @@ _state_lock = threading.Lock()
 _send_rects: list[tuple[int, int, int, int]] = []
 _composer_cache = ""
 _send_busy = False
-# Visual Send OFF for ChatGPT / Claude / Gemini desktop (Windows overlay parity).
+# Visual Send OFF overlay for desktop AI chat apps (Apps Monitor ON + Block).
 _VISUAL_SEND_LOCK_HOSTS = frozenset({
     "chatgpt.com",
     "chat.openai.com",
@@ -131,7 +131,22 @@ _VISUAL_SEND_LOCK_HOSTS = frozenset({
     "gemini.google.com",
     "copilot.microsoft.com",
     "chat.deepseek.com",
+    "www.perplexity.ai",
+    "perplexity.ai",
+    "cursor.com",
+    "api2.cursor.sh",
+    "antigravity.google",
 })
+
+# Catalog host ↔ admin Target URL aliases (Cursor API host vs cursor.com, etc.).
+_DESKTOP_HOST_ALIAS_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"cursor.com", "www.cursor.com", "api2.cursor.sh", "cursor.sh"}),
+    frozenset({"antigravity.google", "www.antigravity.google"}),
+    frozenset({"chatgpt.com", "chat.openai.com", "openai.com"}),
+    frozenset({"gemini.google.com", "bard.google.com"}),
+    frozenset({"copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com"}),
+    frozenset({"www.perplexity.ai", "perplexity.ai"}),
+)
 _send_visual_lock_state: dict[str, dict] = {}  # host -> {locked, reason, ts}
 _send_visual_lock_mu = threading.Lock()
 _win_send_overlays: list[int] = []
@@ -139,6 +154,9 @@ _mac_send_overlay = None  # AppKit NSWindow (lazy)
 _mac_send_overlay_ready = False
 _mac_injecting = False
 _mac_pending_block_enter = False
+# Windows-parity: Enter/Send policy runs on worker — never osascript/_check inside CGEventTap.
+_mac_jobs: queue.Queue = queue.Queue()
+_mac_send_busy = False
 
 _kb_callback = None
 _mouse_callback = None
@@ -361,6 +379,24 @@ def _domain_match_labels(host: str) -> list[str]:
     return labels
 
 
+def _desktop_host_candidates(host: str) -> set[str]:
+    """Expand catalog/API hosts to admin Target aliases (cursor.com ↔ api2.cursor.sh)."""
+    primary = _normalize_dom(host)
+    out: set[str] = set()
+    if primary:
+        out.add(primary)
+        if primary.startswith("www."):
+            out.add(primary[4:])
+        else:
+            out.add("www." + primary)
+    for group in _DESKTOP_HOST_ALIAS_GROUPS:
+        if primary in group or any(
+            primary.endswith("." + g) or g.endswith("." + primary) for g in group if primary
+        ):
+            out |= set(group)
+    return out
+
+
 def _require_apps_monitor(pair: tuple[str, str] | None) -> tuple[str, str] | None:
     """Desktop app identity is returned ONLY when Target → Apps Monitor is ON for that host.
 
@@ -373,6 +409,15 @@ def _require_apps_monitor(pair: tuple[str, str] | None) -> tuple[str, str] | Non
     if not host:
         return None
     if _desktop_target_active(host):
+        # Prefer the admin Target host when catalog used an API sibling (api2.cursor.sh → cursor.com).
+        try:
+            from agent_extension import apps_monitor_hosts, host_monitored
+            for cand in _desktop_host_candidates(host):
+                if host_monitored(cand, list(apps_monitor_hosts() or [])):
+                    url = pair[1] if cand == _normalize_dom(host) else f"https://{cand}/"
+                    return (cand, url or pair[1])
+        except Exception:
+            pass
         return pair
     return None
 
@@ -438,10 +483,6 @@ def desktop_app_for_process(basename: str, hwnd: int = 0) -> tuple[str, str] | N
     base = (basename or "").strip().lower()
     if not base:
         return None
-    # 1. Exact map in _DESKTOP_APPS (still requires Apps Monitor ON for that host)
-    if base in _DESKTOP_APPS:
-        return _require_apps_monitor(_DESKTOP_APPS[base])
-
     h = 0
     title = ""
     try:
@@ -449,6 +490,21 @@ def desktop_app_for_process(basename: str, hwnd: int = 0) -> tuple[str, str] | N
         title = _window_title(h) if h else ""
     except Exception:
         title = ""
+
+    # 1. Exact map in _DESKTOP_APPS (still requires Apps Monitor ON for that host).
+    # If catalog host ≠ Target URL (legacy api2.cursor.sh), fall through to title/stem match.
+    if base in _DESKTOP_APPS:
+        hit = _require_apps_monitor(_DESKTOP_APPS[base])
+        if hit:
+            return hit
+        stem = base.replace(".exe", "").replace(".", " ")
+        hit = _require_apps_monitor(_apps_monitor_match_text(f"{stem} {title}"))
+        if hit:
+            return hit
+        hit = _require_apps_monitor(_apps_monitor_match_text(stem))
+        if hit:
+            return hit
+        return None
 
     # 1b. WebView2 / ApplicationFrameHost / RuntimeBroker — match title to Targets
     if base in ("msedgewebview2.exe", "applicationframehost.exe", "runtimebroker.exe"):
@@ -1165,15 +1221,41 @@ def _win_show_send_overlays(rects: list[tuple[int, int, int, int]]) -> None:
             pass
 
 
+_MAC_SEND_APP_TOKENS = (
+    "chatgpt",
+    "codex",
+    "claude",
+    "gemini",
+    "copilot",
+    "deepseek",
+    "perplexity",
+    "cursor",
+    "antigravity",
+    "chatbox",
+    "jan",
+)
+
+
+def _mac_front_is_desktop_ai_applescript() -> str:
+    """AppleScript snippet: return \"\" unless frontmost looks like a desktop AI app."""
+    checks = " and ".join(
+        f'lowName does not contain "{tok}"' for tok in _MAC_SEND_APP_TOKENS
+    )
+    return (
+        "set frontApp to first application process whose frontmost is true\n"
+        "      set appName to name of frontApp as text\n"
+        "      set lowName to my toLower(appName)\n"
+        f"      if {checks} then return \"\"\n"
+    )
+
+
 def _mac_find_send_rects() -> list[tuple[int, int, int, int]]:
-    """Screen rects (x, y, w, h) for ChatGPT/Claude Send via System Events (top-left origin)."""
-    script = r'''
+    """Send button rects as (left, top, right, bottom) — Windows `_send_rects` parity."""
+    gate = _mac_front_is_desktop_ai_applescript()
+    script = f'''
     tell application "System Events"
-      set frontApp to first application process whose frontmost is true
-      set appName to name of frontApp as text
-      set lowName to my toLower(appName)
-      if lowName does not contain "chatgpt" and lowName does not contain "claude" then return ""
-      set outList to {}
+      {gate}
+      set outList to {{}}
       try
         set btns to every button of frontApp
         repeat with b in btns
@@ -1190,7 +1272,7 @@ def _mac_find_send_rects() -> list[tuple[int, int, int, int]]:
             set d to ""
           end try
           set hay to my toLower(n & " " & d)
-          if hay contains "send" or hay contains "submit" then
+          if hay contains "send" or hay contains "submit" or hay contains "ask" then
             if hay does not contain "feedback" then
               try
                 set p to position of b
@@ -1240,25 +1322,29 @@ def _mac_find_send_rects() -> list[tuple[int, int, int, int]]:
             if len(nums) != 4:
                 continue
             try:
-                x, y, w, h = (int(float(nums[0])), int(float(nums[1])), int(float(nums[2])), int(float(nums[3])))
+                x, y, w, h = (
+                    int(float(nums[0])),
+                    int(float(nums[1])),
+                    int(float(nums[2])),
+                    int(float(nums[3])),
+                )
             except Exception:
                 continue
             if w >= 8 and h >= 8:
-                rects.append((x, y, w, h))
+                # Store LTRB so `_point_in_rects` / click intercept match Windows.
+                rects.append((x, y, x + w, y + h))
         return rects[:4]
     except Exception:
         return []
 
 
 def _mac_try_ax_disable_send(enabled: bool) -> bool:
-    """Best-effort AXEnabled flip on ChatGPT/Claude Send (greys the control when supported)."""
+    """Best-effort AXEnabled flip on desktop-AI Send (greys the control when supported)."""
     flag = "true" if enabled else "false"
+    gate = _mac_front_is_desktop_ai_applescript().replace('return ""', 'return "skip"')
     script = f'''
     tell application "System Events"
-      set frontApp to first application process whose frontmost is true
-      set appName to name of frontApp as text
-      set lowName to my toLower(appName)
-      if lowName does not contain "chatgpt" and lowName does not contain "claude" then return "skip"
+      {gate}
       set changed to 0
       try
         set btns to every button of frontApp
@@ -1276,7 +1362,7 @@ def _mac_try_ax_disable_send(enabled: bool) -> bool:
             set d to ""
           end try
           set hay to my toLower(n & " " & d)
-          if (hay contains "send" or hay contains "submit") and hay does not contain "feedback" then
+          if (hay contains "send" or hay contains "submit" or hay contains "ask") and hay does not contain "feedback" then
             try
               set enabled of b to {flag}
               set changed to changed + 1
@@ -1329,7 +1415,7 @@ def _mac_clear_send_overlay() -> None:
 
 
 def _mac_show_send_overlay(rects: list[tuple[int, int, int, int]]) -> None:
-    """Semi-transparent click-blocking panel over Send (ChatGPT/Claude Mac)."""
+    """Semi-transparent click-blocking panel over Send (all desktop AI apps on Mac)."""
     global _mac_send_overlay, _mac_send_overlay_ready
     if not IS_MAC or not rects:
         _mac_clear_send_overlay()
@@ -1352,12 +1438,16 @@ def _mac_show_send_overlay(rects: list[tuple[int, int, int, int]]) -> None:
             except Exception:
                 pass
             _mac_send_overlay_ready = True
-        x, y, w, h = rects[0]
-        # System Events Y is from top; Cocoa window origin is from bottom.
+        left, top, right, bottom = rects[0]
+        x = float(left)
+        y = float(top)
+        w = float(max(8, int(right) - int(left)))
+        h = float(max(8, int(bottom) - int(top)))
+        # Screen Y is from top; Cocoa window origin is from bottom.
         screen = NSScreen.mainScreen()
         screen_h = float(screen.frame().size.height) if screen is not None else 900.0
-        cocoa_y = screen_h - float(y) - float(h)
-        frame = NSMakeRect(float(x), cocoa_y, float(max(8, w)), float(max(8, h)))
+        cocoa_y = screen_h - y - h
+        frame = NSMakeRect(x, cocoa_y, w, h)
         if _mac_send_overlay is None:
             win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
                 frame,
@@ -1380,7 +1470,7 @@ def _mac_show_send_overlay(rects: list[tuple[int, int, int, int]]) -> None:
 
 
 def set_desktop_send_visual_locked(host: str, locked: bool, reason: str = "") -> None:
-    """Visually disable ChatGPT/Claude Send (overlay + best-effort AX/UIA)."""
+    """Visually disable desktop-AI Send (overlay + best-effort AX/UIA) on Win + Mac."""
     if not _visual_send_lock_host(host):
         return
     h = _normalize_dom(host)
@@ -1415,7 +1505,19 @@ def set_desktop_send_visual_locked(host: str, locked: bool, reason: str = "") ->
             _win_show_send_overlays(rects)
         elif IS_MAC:
             _mac_try_ax_disable_send(False)
-            rects_m = _mac_find_send_rects()
+            rects_m: list[tuple[int, int, int, int]] = []
+            try:
+                with _state_lock:
+                    rects_m = list(_send_rects)
+            except Exception:
+                rects_m = []
+            if not rects_m:
+                try:
+                    rects_m = _mac_refresh_send_rects()
+                except Exception:
+                    rects_m = []
+            if not rects_m:
+                rects_m = _mac_find_send_rects()
             _mac_show_send_overlay(rects_m)
     else:
         print(f"[Gateway Guard] Desktop Send visual UNLOCK | {h}", flush=True)
@@ -2466,7 +2568,7 @@ def _detailed_notice(kind: str, host: str = "", rule: str = "", reason: str = ""
 
 
 def _mac_applescript_str(s: str, limit: int = 500) -> str:
-    """Escape text for AppleScript double-quoted strings (newlines break osascript)."""
+    """Escape text for AppleScript double-quoted strings (single-line / notification)."""
     t = (s or "")[: max(1, int(limit))]
     return (
         t.replace("\\", "\\\\")
@@ -2477,6 +2579,25 @@ def _mac_applescript_str(s: str, limit: int = 500) -> str:
     )
 
 
+def _mac_dialog_body_expr(text: str, limit: int = 1800) -> str:
+    """AppleScript expression for multiline dialog body (Windows MessageBox newline parity)."""
+    raw = (text or "")[: max(1, int(limit))]
+    lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines:
+        lines = [""]
+    parts: list[str] = []
+    for line in lines[:40]:
+        esc = (
+            line.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\t", " ")
+        )
+        parts.append(f'"{esc}"')
+    if len(parts) == 1:
+        return parts[0]
+    return " & return & ".join(parts)
+
+
 def _notify(
     title: str,
     text: str,
@@ -2484,12 +2605,11 @@ def _notify(
     timeout_ms: int = 0,
     owner_hwnd: int = 0,
 ) -> None:
-    """Native alert: Windows MessageBox (app-owned) or macOS on-screen dialog.
+    """Native alert — same model on Windows and macOS.
 
-    owner_hwnd (Windows): ChatGPT/Claude/… HWND so the dialog stays with THAT app.
-    macOS: Notification Center from LaunchAgent/osascript is often silent (Focus /
-    no permission). Always show an on-screen dialog (auto-dismiss) so Block/Warn/
-    Redact is visible while ChatGPT/Claude/Gemini Ask is focused.
+    Windows: MessageBoxTimeoutW (icon + timeout + optional owner HWND).
+    macOS: timed display dialog (same title/body/timeout/icon rules). Notification
+    Center is optional only — dialog is the real UX so Focus cannot hide Block/Warn.
     """
     message = (text or "Blocked by company security policy.").strip()[:1800]
     safe_title = (title or "YP-Raksha").strip()
@@ -2497,73 +2617,83 @@ def _notify(
 
     now = time.monotonic()
     key = f"{safe_title}|{message[:50]}"
-    if not modal and now - _last_notify_time.get(key, 0) < 2.0:
+    # Short dedupe so predict Block/Warn tips stay snappy when the prompt changes.
+    if not modal and now - _last_notify_time.get(key, 0) < 0.8:
         return
     _last_notify_time[key] = now
     if len(_last_notify_time) > 64:
         _last_notify_time.clear()
 
+    # Same icon keywords on Win + Mac (MessageBox 0x10 vs 0x30 parity).
+    is_block = any(
+        k in safe_title.lower() or k in message.lower()
+        for k in ("block", "violation", "restricted", "fail")
+    )
+    try:
+        t_ms = int(timeout_ms) if timeout_ms and int(timeout_ms) > 0 else (12000 if modal else 7000)
+    except Exception:
+        t_ms = 12000 if modal else 7000
+
     if IS_MAC:
         def _show_mac() -> None:
             try:
-                is_block = any(
-                    k in safe_title.lower() or k in message.lower()
-                    for k in ("block", "violation", "restricted", "fail", "unauthorized", "redact")
-                )
-                is_warn = any(
-                    k in safe_title.lower() or k in message.lower()
-                    for k in ("warn", "warning", "caution", "alert", "notice", "sensitive")
-                )
-                ttl = _mac_applescript_str(safe_title, 80)
-                body = _mac_applescript_str(message, 450)
+                ttl = _mac_applescript_str(safe_title, 200)
+                flat = _mac_applescript_str(message, 450)
                 sub = _mac_applescript_str(
                     (message.splitlines()[0] if message else "Security notice"), 120
                 )
-                # Best-effort Notification Center (may be suppressed — dialog is the real UX).
+                # Non-modal (predict Warn/Block tip): Notification Center only —
+                # do NOT activate System Events (steals ChatGPT/Claude composer focus).
+                if not modal:
+                    try:
+                        subprocess.run(
+                            [
+                                "osascript",
+                                "-e",
+                                f'display notification "{flat}" with title "{ttl}" '
+                                f'subtitle "{sub}" sound name "Sosumi"',
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=2,
+                            check=False,
+                        )
+                    except Exception as exc:
+                        print(f"[Gateway Guard] macOS banner failed: {exc}", flush=True)
+                    return
+                body_expr = _mac_dialog_body_expr(message, 1800)
+                give_up = max(3, min(20, int(round(t_ms / 1000.0))))
+                icon_name = "stop" if is_block else "caution"
+                # Banner first (fast), then timed dialog — matches Windows MessageBox feel.
                 try:
-                    n = subprocess.run(
+                    subprocess.run(
                         [
                             "osascript",
                             "-e",
-                            f'display notification "{body}" with title "{ttl}" '
+                            f'display notification "{flat}" with title "{ttl}" '
                             f'subtitle "{sub}" sound name "Sosumi"',
                         ],
                         capture_output=True,
                         text=True,
-                        timeout=4,
+                        timeout=2,
                         check=False,
                     )
-                    if n.returncode != 0 and (n.stderr or "").strip():
-                        print(
-                            f"[Gateway Guard] macOS notification rc={n.returncode}: "
-                            f"{(n.stderr or '')[:200]}",
-                            flush=True,
-                        )
-                except Exception as exc:
-                    print(f"[Gateway Guard] macOS notification skipped: {exc}", flush=True)
-
-                # Always show on-screen dialog for policy events (Windows MessageBox parity).
-                # giving up after N ≈ MessageBoxTimeout — employee sees it even under Focus.
-                give_up = 8
-                try:
-                    if timeout_ms and int(timeout_ms) > 0:
-                        give_up = max(3, min(20, int(round(int(timeout_ms) / 1000.0))))
                 except Exception:
-                    give_up = 8
-                if not modal and not is_block and not is_warn:
-                    give_up = min(give_up, 5)
-                icon_name = "stop" if is_block else ("caution" if is_warn else "note")
-                # Activate System Events first so dialog is not buried under Electron apps.
+                    pass
+                # Modal send Block = Windows MessageBoxTimeout analogue.
+                script = (
+                    'tell application "System Events"\n'
+                    "    try\n"
+                    "        set frontmost of first process whose frontmost is true to true\n"
+                    "    end try\n"
+                    "    activate\n"
+                    f"    display dialog {body_expr} with title \"{ttl}\" "
+                    f'buttons {{"OK"}} default button 1 with icon {icon_name} '
+                    f"giving up after {int(give_up)}\n"
+                    "end tell"
+                )
                 d = subprocess.run(
-                    [
-                        "osascript",
-                        "-e",
-                        'tell application "System Events" to activate',
-                        "-e",
-                        f'display dialog "{body}" with title "{ttl}" '
-                        f'buttons {{"OK"}} default button 1 with icon {icon_name} '
-                        f"giving up after {int(give_up)}",
-                    ],
+                    ["osascript", "-e", script],
                     capture_output=True,
                     text=True,
                     timeout=max(14, give_up + 6),
@@ -2575,7 +2705,6 @@ def _notify(
                         f"{(d.stderr or '')[:240]}",
                         flush=True,
                     )
-                    # Last resort: System Events alert (some LaunchAgent sessions).
                     try:
                         subprocess.run(
                             [
@@ -2583,7 +2712,7 @@ def _notify(
                                 "-e",
                                 'tell application "System Events" to activate',
                                 "-e",
-                                f'display dialog "{body}" with title "{ttl}" '
+                                f"display dialog {body_expr} with title \"{ttl}\" "
                                 f'buttons {{"OK"}} default button 1 '
                                 f"giving up after {int(give_up)}",
                             ],
@@ -2603,7 +2732,6 @@ def _notify(
         return
 
     # 0x10 = MB_ICONERROR, 0x30 = MB_ICONWARNING
-    is_block = any(k in safe_title.lower() or k in message.lower() for k in ("block", "violation", "restricted", "fail"))
     icon_flag = 0x10 if is_block else 0x30
     hwnd = int(owner_hwnd or 0)
     try:
@@ -2618,7 +2746,6 @@ def _notify(
 
     def _show_native() -> None:
         try:
-            t_ms = int(timeout_ms) if timeout_ms and timeout_ms > 0 else (12000 if modal else 7000)
             if hasattr(windll.user32, "MessageBoxTimeoutW"):
                 windll.user32.MessageBoxTimeoutW(hwnd or None, message, safe_title, u_type, 0, t_ms)
             else:
@@ -2751,7 +2878,7 @@ def _publish_prompt_predict_log(host: str, url: str, text: str, action: str = ""
             meta["is_warned"] = True
         elif act.lower().startswith("redact"):
             meta["is_redacted"] = True
-        plat = "Claude" if _is_claude_desktop_host(host) else "Desktop App"
+        plat = _desktop_platform_label(host)
         payload = {
             "platform": plat,
             "prompt": prompt[:40_000],
@@ -2775,6 +2902,35 @@ def _publish_prompt_predict_log(host: str, url: str, text: str, action: str = ""
         threading.Thread(target=_run, name="desktop-prompt-predict-log", daemon=True).start()
     except Exception as exc:
         print(f"[Gateway Guard] PROMPT PREDICT Admin log setup failed: {exc}", flush=True)
+
+
+def _desktop_platform_label(host: str) -> str:
+    """Admin Prompt Log platform name for desktop apps (not generic 'Desktop App')."""
+    h = _normalize_dom(host)
+    if not h:
+        return "Desktop App"
+    pairs = (
+        (("chatgpt.com", "chat.openai.com", "openai.com"), "ChatGPT"),
+        (("claude.ai",), "Claude"),
+        (("gemini.google.com", "bard.google.com"), "Gemini"),
+        (("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com"), "Copilot"),
+        (("chat.deepseek.com", "deepseek.com"), "DeepSeek"),
+        (("perplexity.ai",), "Perplexity"),
+        (("cursor.com", "api2.cursor.sh", "cursor.sh"), "Cursor"),
+        (("antigravity.google",), "Antigravity"),
+        (("mistral.ai", "chat.mistral.ai"), "Mistral"),
+    )
+    for needles, label in pairs:
+        for n in needles:
+            if h == n or h.endswith("." + n) or n.endswith("." + h):
+                return label
+    if _is_claude_desktop_host(host):
+        return "Claude"
+    parts = h.split(".")
+    main = parts[0] if parts and parts[0] not in ("www", "chat", "app", "api", "m") else (
+        parts[1] if len(parts) > 1 else h
+    )
+    return main.title() if main else "Desktop App"
 
 
 _FILENAME_STAMP_RES = [
@@ -2935,6 +3091,7 @@ def _check(
         is_text_redactable_file,
         _compile_rule_pattern,
         _collect_rule_match_words,
+        _record_extension_eval,
     )
     from agent_http import _http_json
     from agent_config import GATEWAY_BACKEND_URL
@@ -2947,9 +3104,24 @@ def _check(
     else:
         prompt = raw_prompt
 
+    # Desktop Apps: Apps Monitor ON only — never predict/control when 3rd toggle is OFF.
+    mon = (monitor or "app").strip().lower() or "app"
+    if mon == "app" and not (
+        _desktop_target_active(clean_host) or _desktop_target_active(host)
+    ):
+        return {
+            "blocked": False,
+            "action": "Allowed",
+            "message": "",
+            "rule": "",
+            "violating_files": [],
+            "redacted_prompt": "",
+            "matched_words": [],
+            "rule_matched_words": "",
+            "file_verdicts": {},
+        }
+
     # 1. Target Website monitoring check
-    target_hosts = monitored_hosts()
-    is_target_host = host_monitored(clean_host, target_hosts) or host_monitored(host, target_hosts)
     b_hosts = blocked_hosts()
     if host_monitored(clean_host, b_hosts) or host_monitored(host, b_hosts):
         return {
@@ -3237,6 +3409,29 @@ def _check(
     decision["matched_words"] = _mw
     decision["rule_matched_words"] = ", ".join(_mw)
 
+    # Tell MitM proxy this prompt was already handled by desktop Guard → no duplicate Prompt Log.
+    try:
+        _fn_list = []
+        for f in (files or []) or []:
+            if isinstance(f, dict):
+                n = str(f.get("name") or "").strip()
+                if n:
+                    _fn_list.append({"name": n})
+            elif f:
+                _fn_list.append({"name": str(f)})
+        _record_extension_eval(
+            host=clean_host or host,
+            prompt=raw_prompt or prompt or "",
+            files=_fn_list or None,
+            eval_id=f"desk_{int(time.time() * 1000)}_{abs(hash((raw_prompt or '')[:80])) % 10_000_000}",
+            is_blocked=bool(decision.get("blocked")),
+            action=str(decision.get("action") or "Allowed"),
+            rule=str(decision.get("rule") or ""),
+            message=str(decision.get("message") or ""),
+        )
+    except Exception:
+        pass
+
     # 5. Post to Gateway Intercept (Audit Logging for Desktop Apps) — same Prompt Log as browser.
     if not eval_only and GATEWAY_BACKEND_URL:
         agent_hostname = os.environ.get("GATEWAY_AGENT_HOSTNAME") or os.environ.get("COMPUTERNAME") or ""
@@ -3246,9 +3441,7 @@ def _check(
         except Exception:
             agent_id = os.environ.get("GATEWAY_AGENT_ID") or ""
 
-        parts = clean_host.split(".")
-        main_part = parts[0] if parts and parts[0] not in ("www", "chat", "app", "api", "m") else (parts[1] if len(parts) > 1 else clean_host)
-        plat_label = main_part.title() if main_part else "Desktop App"
+        plat_label = _desktop_platform_label(clean_host or host)
 
         meta = {
             "domain": host,
@@ -3471,6 +3664,7 @@ def _desktop_target_active(host: str) -> bool:
 
     3rd Target toggle (apps_monitor_enabled): OFF → desktop apps not monitored for that domain.
     Browser Monitoring / Block Website stay independent.
+    Includes catalog↔Target aliases (api2.cursor.sh ↔ cursor.com).
     """
     try:
         from agent_extension import apps_monitor_hosts, host_monitored
@@ -3482,7 +3676,7 @@ def _desktop_target_active(host: str) -> bool:
     targets = list(apps_monitor_hosts() or [])
     if not targets:
         return False
-    candidates = {primary}
+    candidates = _desktop_host_candidates(primary)
     for cand in candidates:
         if host_monitored(cand, targets):
             return True
@@ -3494,6 +3688,9 @@ def _desktop_target_active(host: str) -> bool:
             return True
         # App host subdomain of Target only (never reverse — gemini ≠ google.com).
         if any(c.endswith("." + tn) for c in candidates):
+            return True
+        # Target is an alias of the catalog host.
+        if any(tn in _desktop_host_candidates(c) for c in candidates):
             return True
     return False
 
@@ -5456,11 +5653,20 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
 def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
     basename, hwnd = _foreground()
     app = desktop_app_for_process(basename, hwnd)
+    mode_b = False  # Extension OFF browser Target — Guard typed predict via UIA
+    if not app and not _extension_live() and _is_browser_exe(basename):
+        try:
+            app = _browser_target_for(basename, hwnd)
+            mode_b = bool(app)
+        except Exception:
+            app = None
+            mode_b = False
     if not app:
         with _state_lock:
             _composer_cache_set("")
         return
     _last_app_hwnd[app[0]] = hwnd
+    predict_monitor = "browser" if mode_b else "app"
 
     # Immediate proactive alert if this desktop app's domain is marked Block Entire Website
     try:
@@ -5480,20 +5686,28 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
                 )
     except Exception:
         pass
-    # Target-la illana predict/side-effects summa nadakka koodathu.
-    if not _desktop_target_active(app[0]):
+    # Desktop → Apps Monitor ON; Mode B browser → Browser Target ON (extension offline).
+    if mode_b:
+        if not _browser_site_in_targets(app[0]):
+            with _state_lock:
+                _composer_cache_set("")
+            last["text"] = ""
+            last["predicted"] = ""
+            return
+    elif not _desktop_target_active(app[0]):
         with _state_lock:
             _composer_cache_set("")
         last["text"] = ""
         last["predicted"] = ""
         return
-    # Keep Monitor=App sticky while desktop AI app is in the foreground.
-    try:
-        from guard_platform import mark_desktop_monitor_active
+    # Keep Monitor=App sticky while desktop AI app is in the foreground (not Mode B browser).
+    if not mode_b:
+        try:
+            from guard_platform import mark_desktop_monitor_active
 
-        mark_desktop_monitor_active(app[0])
-    except Exception:
-        pass
+            mark_desktop_monitor_active(app[0])
+        except Exception:
+            pass
     _element, text = _prompt_text(uia, app[0], hwnd=int(hwnd or 0))
     if _element:
         _release(_element)
@@ -5511,7 +5725,7 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
             last["predicted"] = ""
             return
 
-    if uia is not None and hwnd and now - float(last.get("rects_at") or 0) > 1.2:
+    if (not mode_b) and uia is not None and hwnd and now - float(last.get("rects_at") or 0) > 1.2:
         last["rects_at"] = now
         rects = find_send_rects(uia, hwnd)
         with _state_lock:
@@ -5542,8 +5756,8 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
         last["text"] = text
         last["since"] = now
         return
-    # Fast predict (~0.22s) so Prompt Log + Block/Warn card land within ~1s of typing pause.
-    if not text or now - float(last.get("since") or now) < 0.22:
+    # Fast predict (~0.12s pause) so Prompt Log + Block/Warn notify within ~1s.
+    if not text or now - float(last.get("since") or now) < 0.12:
         return
     if text == last.get("predicted"):
         return
@@ -5562,31 +5776,26 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
             elif text.startswith(cur) and len(text) - len(cur) <= 120:
                 # UIA caught characters the key hook missed — extend buffer for accurate redact.
                 _store_typed(host, text, False)
-    # Predict → local Guard log + Admin Prompt Log (evaluation_only).
+    # Predict → local Guard log, then notify immediately (Admin publish after — never delay UX).
     write_prompt_log("PROMPT PREDICT", url, text)
     try:
-        decision = _check(host, url, text, eval_only=True) or {}
+        decision = _check(host, url, text, eval_only=True, monitor=predict_monitor) or {}
     except Exception as exc:
         print(f"[Gateway Guard] Desktop predict failed ({host}): {exc}", flush=True)
         return
     action = str(decision.get("action") or "Allowed")
     write_prompt_log("PROMPT PREDICT", url, text, action=action)
-    try:
-        _publish_prompt_predict_log(
-            host, url, text, action=action, rule=str(decision.get("rule") or "")
-        )
-    except Exception:
-        pass
     _remember_pending_decision(host, text, decision)
-    # Surface Block/Warn/Redact early so apps feel the same as browser (before Enter).
+    # Surface Block/Warn/Redact early so apps feel the same as browser (before Enter/Send).
     if _is_block_decision(decision):
         msg = str(decision.get("message") or "This prompt is blocked by company security policy.")
         print(f"[Gateway Guard] Desktop predict BLOCK | {host} | {msg[:120]}", flush=True)
-        sync_desktop_send_visual_lock(
-            host,
-            prompt_blocked=True,
-            reason=str(decision.get("rule") or "Security Policy"),
-        )
+        if not mode_b:
+            sync_desktop_send_visual_lock(
+                host,
+                prompt_blocked=True,
+                reason=str(decision.get("rule") or "Security Policy"),
+            )
         _notify(str(decision.get("rule") or "Blocked"), msg, modal=False, timeout_ms=3000)
     else:
         # Prompt allowed — unlock unless a hard file Block is still live.
@@ -5610,6 +5819,12 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
             msg = str(decision.get("message") or "Notice: Sensitive tokens will be redacted before sending.")
             print(f"[Gateway Guard] Desktop predict REDACT | {host} | {msg[:120]}", flush=True)
             _notify(str(decision.get("rule") or "Sensitive Data Detected"), msg, modal=False, timeout_ms=3000)
+    try:
+        _publish_prompt_predict_log(
+            host, url, text, action=action, rule=str(decision.get("rule") or "")
+        )
+    except Exception:
+        pass
 
 
 def _composer_cache_set(text: str) -> None:
@@ -7860,6 +8075,24 @@ def _poll_file_imports() -> None:
     _open_dialogs.clear()
     _open_dialogs.update({h: v for h, v in found.items() if v[2] != "__UPLOAD_DIALOG_BLOCK__"})
 
+def _desktop_guard_fg_active() -> bool:
+    """True when a monitored desktop AI app (or Mode B browser Target) is foreground.
+
+    Used to run a fast poll only when needed; idle desktop stays light on CPU.
+    """
+    try:
+        basename, hwnd = _foreground()
+        if not basename:
+            return False
+        if desktop_app_for_process(basename, hwnd):
+            return True
+        if not _extension_live() and _is_browser_exe(basename):
+            return bool(_browser_target_for(basename, hwnd))
+    except Exception:
+        return False
+    return False
+
+
 def _worker(stop_event: threading.Event) -> None:
     global _send_busy
     try:
@@ -7867,16 +8100,40 @@ def _worker(stop_event: threading.Event) -> None:
     except Exception as exc:
         print(f"[Gateway Guard] Desktop composer reader unavailable: {exc}")
         uia = None
-    last = {"text": "", "since": 0.0, "predicted": "", "warned": "", "rects_at": 0.0, "firewall": 0.0, "files": 0.0}
+    last = {
+        "text": "",
+        "since": 0.0,
+        "predicted": "",
+        "warned": "",
+        "rects_at": 0.0,
+        "firewall": 0.0,
+        "files": 0.0,
+        "fg_active": False,
+        "fg_at": 0.0,
+    }
     print("[Gateway Guard] Desktop AI guard watching ChatGPT/Claude/Gemini/Copilot/DeepSeek/Perplexity before Send.")
     while not stop_event.is_set():
+        now = time.monotonic()
+        # Cache foreground active ~0.4s so idle loops don't re-resolve EXE every tick.
+        if now - float(last.get("fg_at") or 0) >= 0.4:
+            last["fg_at"] = now
+            try:
+                last["fg_active"] = bool(_desktop_guard_fg_active())
+            except Exception:
+                last["fg_active"] = False
+        active = bool(last.get("fg_active"))
+        # Fast when AI app focused (predict ≤1s); idle → light CPU.
+        poll_timeout = 0.12 if active else 0.75
         try:
-            job = _jobs.get(timeout=0.2)
+            job = _jobs.get(timeout=poll_timeout)
         except queue.Empty:
             job = None
         now = time.monotonic()
         # Faster while an Open dialog may be up — Electron closes it in <1s.
-        file_gap = 0.25 if _open_dialogs or _dialog_recent_snap else 0.45
+        if _open_dialogs or _dialog_recent_snap:
+            file_gap = 0.25
+        else:
+            file_gap = 0.45 if active else 1.0
         if now - float(last.get("files") or 0) > file_gap:
             last["files"] = now
             try:
@@ -7884,26 +8141,29 @@ def _worker(stop_event: threading.Event) -> None:
             except Exception as exc:
                 print(f"[Gateway Guard] File import watch: {exc}", flush=True)
         # ChatGPT/Claude UI "Copy" buttons put text on the clipboard without Ctrl+C.
-        if now - float(last.get("clip_scrub") or 0) > 0.25:
+        clip_gap = 0.3 if active else 1.2
+        if now - float(last.get("clip_scrub") or 0) > clip_gap:
             last["clip_scrub"] = now
             try:
                 _scrub_ui_clipboard_copies()
             except Exception as exc:
                 print(f"[Gateway Guard] Clipboard scrub: {exc}", flush=True)
         # Snipping Tool can still launch even when PrtScn/Win+Shift+S is hooked.
-        if now - float(last.get("snip_watch") or 0) > 0.4:
+        snip_gap = 0.5 if active else 1.5
+        if now - float(last.get("snip_watch") or 0) > snip_gap:
             last["snip_watch"] = now
             try:
                 _watch_snip_tools_while_restricted()
             except Exception as exc:
                 print(f"[Gateway Guard] Snip watch: {exc}", flush=True)
-        if now - float(last.get("firewall") or 0) > 20:
+        if now - float(last.get("firewall") or 0) > 60:
             last["firewall"] = now
             try:
                 enforce_desktop_proxy_path()
             except Exception as exc:
                 print(f"[Gateway Guard] Desktop proxy path: {exc}")
-        if now - float(last.get("browser_tab") or 0) > 0.5:
+        tab_gap = 0.6 if active else 2.0
+        if now - float(last.get("browser_tab") or 0) > tab_gap:
             last["browser_tab"] = now
             try:
                 if not _extension_live():
@@ -7911,6 +8171,9 @@ def _worker(stop_event: threading.Event) -> None:
             except Exception as exc:
                 print(f"[Gateway Guard] Browser tab read: {exc}", flush=True)
         if job is None:
+            # Idle desktop: skip UIA composer scan (biggest CPU saver).
+            if not active:
+                continue
             try:
                 _predict_typing(uia, last)
             except Exception as exc:
@@ -8356,13 +8619,13 @@ def _mac_refresh_send_rects(pid: int = 0) -> list[tuple[int, int, int, int]]:
                     _ep, pos = AXUIElementCopyAttributeValue(node, kAXPositionAttribute, None)
                     _es, size = AXUIElementCopyAttributeValue(node, kAXSizeAttribute, None)
                     if _ep == 0 and _es == 0 and pos is not None and size is not None:
-                        # AXValue CGPoint / CGSize via pyobjc
+                        # AXValue CGPoint / CGSize via pyobjc — store LTRB (Windows parity).
                         x = int(getattr(pos, "x", pos[0] if hasattr(pos, "__getitem__") else 0))
                         y = int(getattr(pos, "y", pos[1] if hasattr(pos, "__getitem__") else 0))
                         w = int(getattr(size, "width", size[0] if hasattr(size, "__getitem__") else 0))
                         h = int(getattr(size, "height", size[1] if hasattr(size, "__getitem__") else 0))
                         if w > 4 and h > 4:
-                            rects.append((x, y, w, h))
+                            rects.append((x, y, x + w, y + h))
                 except Exception:
                     pass
             if depth < 10:
@@ -8482,25 +8745,12 @@ def _mac_focused_files() -> list[str]:
     window, not children of the focused text field. We do a wider AX scan:
     focused element siblings + parent's children + window-level group children.
     """
-    # Wide AX scan via AppleScript — covers ChatGPT chip row (sibling of composer)
+    # Wide AX scan via AppleScript — covers ChatGPT chip row (sibling of composer).
+    # NOTE: nested `on … end` handlers inside `tell` do not compile — keep inline only.
     script = r'''
     tell application "System Events"
       set frontApp to first application process whose frontmost is true
       set outList to {}
-
-      -- Helper: collect name + description of an element
-      on collectEl(el)
-        set outList to {}
-        try
-          set n to name of el
-          if n is not missing value and n is not "" then set end of outList to n
-        end try
-        try
-          set d to description of el
-          if d is not missing value and d is not "" then set end of outList to d
-        end try
-        return outList
-      end collectEl
 
       try
         set focusedEl to value of attribute "AXFocusedUIElement" of frontApp
@@ -8774,9 +9024,11 @@ def _mac_replace_composer_text(text: str) -> bool:
     return False
 
 
-def _mac_click_is_send() -> bool:
-    """True when click is on a Send control (AX rect cache first, Hover AppleScript fallback)."""
-    # Fast path: cached Send rects + current mouse (Windows _point_in_rects parity).
+def _mac_click_is_send_fast() -> bool:
+    """True when mouse is over Send — rect cache first, then Win `_send_zone_hit` parity.
+
+    Never runs osascript (safe inside CGEventTap).
+    """
     try:
         import Quartz  # type: ignore
 
@@ -8786,19 +9038,52 @@ def _mac_click_is_send() -> bool:
             rects = list(_send_rects)
         if rects and _point_in_rects(x, y, rects):
             return True
-        # Bottom-right composer zone fallback when AX misses Send (Electron).
+        # Zone fallback (Electron hides Send from AX) — only when typed/files/locked.
+        host = ""
         try:
-            main = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
-            w = int(main.size.width)
-            h = int(main.size.height)
-            zone = [(int(w * 0.72), int(h * 0.78), int(w * 0.28), int(h * 0.22))]
-            if _point_in_rects(x, y, zone) and rects:
-                # Only zone-hit when we recently saw a Send control in this app.
-                return True
+            an, bi, pid = _mac_frontmost_app_state()
+            pair = _mac_app_for_name(an, bi, pid)
+            if pair:
+                host = pair[0]
         except Exception:
-            pass
+            host = ""
+        if not host:
+            return False
+        pending = False
+        typed = False
+        locked = False
+        try:
+            pending = bool(_host_has_pending_files(host))
+        except Exception:
+            pending = False
+        try:
+            with _typed_lock:
+                typed = bool(_usable_prompt(_typed.get(host) or ""))
+        except Exception:
+            typed = False
+        try:
+            with _send_visual_lock_mu:
+                st = _send_visual_lock_state.get(_normalize_dom(host)) or {}
+                locked = bool(st.get("locked"))
+        except Exception:
+            locked = False
+        if not (typed or pending or locked):
+            return False
+        main = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
+        w = int(main.size.width)
+        h = int(main.size.height)
+        band = max(220, int(h * 0.34)) if pending else int(h * 0.28)
+        x_min = int(w * (0.42 if pending else 0.40))
+        return y >= (h - band) and x >= x_min
     except Exception:
-        pass
+        return False
+
+
+def _mac_click_is_send() -> bool:
+    """True when click is on a Send control (AX rect cache first, Hover AppleScript fallback)."""
+    if _mac_click_is_send_fast():
+        return True
+    # Worker-only fallback (never call from CGEventTap — freezes input).
     script = r'''
     tell application "System Events"
       set frontApp to first application process whose frontmost is true
@@ -8859,10 +9144,10 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         raw = _mac_composer_text(host)
     prompt = raw if (raw and _usable_prompt(raw) and not _is_placeholder_prompt(raw)) else ""
 
-    # Build file metadata — read actual file size when path is available.
+    # Build file metadata — AX chips + staged MitM/Open-dialog files (Windows parity).
     files_meta: list[dict] = []
+    seen_names: set[str] = set()
     try:
-        seen_names: set[str] = set()
         for label in _mac_focused_files():
             name = os.path.basename(label) if label else label
             if not name or name in seen_names:
@@ -8877,12 +9162,32 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
                 size = 0
             files_meta.append({"name": name, "path": resolved or label, "size": size})
     except Exception:
-        files_meta = []
-
+        pass
     try:
-        from guard_platform import mark_desktop_monitor_active
+        for f in list(_peek_staged_app_files(host) or []):
+            name = str(f.get("name") or os.path.basename(str(f.get("path") or "")) or "").strip()
+            if not name or name in seen_names:
+                continue
+            seen_names.add(name)
+            path = str(f.get("path") or "").strip()
+            size = int(f.get("size") or 0)
+            if not size and path:
+                try:
+                    if os.path.isfile(path):
+                        size = os.path.getsize(path)
+                except Exception:
+                    size = 0
+            files_meta.append({"name": name, "path": path, "size": size})
+    except Exception:
+        pass
 
-        mark_desktop_monitor_active(host)
+    # App monitor only when a desktop AI app is frontmost (Mode B browser stays Browser).
+    try:
+        an, bi, pid = _mac_frontmost_app_state()
+        if _mac_app_for_name(an, bi, pid):
+            from guard_platform import mark_desktop_monitor_active
+
+            mark_desktop_monitor_active(host)
     except Exception:
         pass
 
@@ -8918,16 +9223,30 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     act_l = action.lower()
     if _is_block_decision(decision):
         msg = str(decision.get("message") or "This prompt was blocked before send.")
+        rule_name = str(decision.get("rule") or "Policy Blocked")
         try:
             clear_typed(host)
         except Exception:
             pass
         _mac_clear_composer()
+        try:
+            # Grey / overlay the UI Send button so the employee cannot click past Guard.
+            sync_desktop_send_visual_lock(
+                host, prompt_blocked=True, reason=rule_name
+            )
+        except Exception:
+            pass
+        notice_kind = (
+            "site"
+            if "entire website" in rule_name.lower() or "site block" in rule_name.lower()
+            else "block"
+        )
+        # Same title/body/timeout as Windows MessageBox send path.
         _notify(
-            str(decision.get("rule") or "Blocked"),
-            msg,
+            f"YP-Raksha - Blocked: {rule_name}",
+            _detailed_notice(notice_kind, host, rule_name, msg, prompt or ""),
             modal=True,
-            timeout_ms=8000,
+            timeout_ms=12000,
         )
         print(f"[Gateway Guard] macOS {kind} BLOCKED | {host}", flush=True)
         return False
@@ -8948,11 +9267,24 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             except Exception:
                 pass
             _mac_clear_composer()
+            try:
+                sync_desktop_send_visual_lock(
+                    host,
+                    prompt_blocked=True,
+                    reason=str(decision.get("rule") or "Redaction Failed"),
+                )
+            except Exception:
+                pass
+            fail_msg = str(
+                decision.get("message") or "Sensitive text could not be redacted. Prompt blocked."
+            )
             _notify(
                 "YP-Raksha - Blocked",
-                str(decision.get("message") or "Sensitive text could not be redacted. Prompt blocked."),
+                _detailed_notice(
+                    "redact_fail", host, str(decision.get("rule") or ""), fail_msg, prompt or ""
+                ),
                 modal=True,
-                timeout_ms=8000,
+                timeout_ms=12000,
             )
             print(f"[Gateway Guard] macOS {kind} REDACT FAIL → BLOCK | {host}", flush=True)
             return False
@@ -8962,11 +9294,22 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             except Exception:
                 pass
             _mac_clear_composer()
+            try:
+                sync_desktop_send_visual_lock(
+                    host,
+                    prompt_blocked=True,
+                    reason=str(decision.get("rule") or "Redaction Failed"),
+                )
+            except Exception:
+                pass
+            fail_msg = "Could not apply redaction in the app composer. Prompt was not sent."
             _notify(
                 "YP-Raksha - Redaction Failed",
-                "Could not apply redaction in the app composer. Prompt was not sent.",
+                _detailed_notice(
+                    "redact_fail", host, str(decision.get("rule") or ""), fail_msg, prompt or ""
+                ),
                 modal=True,
-                timeout_ms=8000,
+                timeout_ms=12000,
             )
             print(f"[Gateway Guard] macOS {kind} REDACT APPLY FAIL | {host}", flush=True)
             return False
@@ -8977,11 +9320,18 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             _last_host_send_time[host] = time.monotonic()
         except Exception:
             pass
+        rule_name = str(decision.get("rule") or "Data Redaction")
         _notify(
-            f"YP-Raksha - Redacted: {str(decision.get('rule') or 'Data Redaction')}",
-            str(decision.get("message") or "Sensitive details were hidden before sending."),
+            f"YP-Raksha - Redacted: {rule_name}",
+            _detailed_notice(
+                "redact",
+                host,
+                rule_name,
+                str(decision.get("message") or "Sensitive details were hidden before sending."),
+                masked,
+            ),
             modal=False,
-            timeout_ms=5000,
+            timeout_ms=6000,
         )
         print(f"[Gateway Guard] macOS {kind} redacted in-app | {host} | chars={len(masked)}", flush=True)
         # Brief settle so Electron commits paste before native Enter/click (browser parity).
@@ -8990,14 +9340,24 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         return True
 
     if act_l in ("warned", "warn", "alert"):
+        msg = str(decision.get("message") or "This prompt triggered a corporate security warning.")
+        rule_name = str(decision.get("rule") or "Security Warning")
         _notify(
-            str(decision.get("rule") or "Security Warning"),
-            str(decision.get("message") or "Warning: restricted content."),
-            modal=True,
-            timeout_ms=5000,
+            f"YP-Raksha - Warning: {rule_name}",
+            _detailed_notice("warn", host, rule_name, msg, prompt or ""),
+            modal=False,
+            timeout_ms=7000,
         )
     try:
         clear_typed(host)
+    except Exception:
+        pass
+    try:
+        _clear_staged_app_files(host)
+    except Exception:
+        pass
+    try:
+        sync_desktop_send_visual_lock(host, prompt_blocked=False, file_blocked=False)
     except Exception:
         pass
     print(f"[Gateway Guard] macOS {kind} allowed | {host}", flush=True)
@@ -9050,12 +9410,21 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
     """
     bid = (bundle_id or "").strip()
     if bid and bid in _DESKTOP_MAC_BUNDLES:
-        return _require_apps_monitor(_DESKTOP_MAC_BUNDLES[bid])
+        hit = _require_apps_monitor(_DESKTOP_MAC_BUNDLES[bid])
+        if hit:
+            return hit
+        # Alias fallback (cursor.com Target vs legacy catalog host).
+        hit = _require_apps_monitor(_apps_monitor_match_text(name or bid))
+        if hit:
+            return hit
     if bid:
         low_bid = bid.lower()
         for key, pair in _DESKTOP_MAC_BUNDLES.items():
             if key.lower() == low_bid:
-                return _require_apps_monitor(pair)
+                hit = _require_apps_monitor(pair)
+                if hit:
+                    return hit
+                return _require_apps_monitor(_apps_monitor_match_text(name or bid))
         # Prefix match: com.anthropic.claude.* / com.openai.* helpers
         if "anthropic" in low_bid and "claude" in low_bid:
             return _require_apps_monitor(("claude.ai", "https://claude.ai/"))
@@ -9069,7 +9438,12 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
     if not raw:
         return None
     if raw in _DESKTOP_MAC_APPS:
-        return _require_apps_monitor(_DESKTOP_MAC_APPS[raw])
+        hit = _require_apps_monitor(_DESKTOP_MAC_APPS[raw])
+        if hit:
+            return hit
+        hit = _require_apps_monitor(_apps_monitor_match_text(raw))
+        if hit:
+            return hit
     low = raw.lower()
     # Claude Helper / Claude (Renderer) / Anthropic Claude
     if "claude" in low or "anthropic" in low:
@@ -9078,9 +9452,19 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
         return _require_apps_monitor(("chatgpt.com", "https://chatgpt.com/"))
     if "gemini" in low or "google ask" in low or "ask google" in low:
         return _require_apps_monitor(("gemini.google.com", "https://gemini.google.com/"))
+    if "cursor" in low:
+        hit = _require_apps_monitor(("cursor.com", "https://cursor.com/"))
+        if hit:
+            return hit
+        return _require_apps_monitor(_apps_monitor_match_text(raw))
+    if "antigravity" in low:
+        return _require_apps_monitor(("antigravity.google", "https://antigravity.google/"))
     for key, pair in _DESKTOP_MAC_APPS.items():
         if key.lower() == low or key.lower() in low or low in key.lower():
-            return _require_apps_monitor(pair)
+            hit = _require_apps_monitor(pair)
+            if hit:
+                return hit
+            return _require_apps_monitor(_apps_monitor_match_text(raw))
     # Path-based: /Applications/Claude.app / …
     path = _mac_pid_exec_path(pid).lower()
     if path:
@@ -9090,6 +9474,12 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
             return _require_apps_monitor(("chatgpt.com", "https://chatgpt.com/"))
         if "/gemini.app/" in path or "/google gemini.app/" in path:
             return _require_apps_monitor(("gemini.google.com", "https://gemini.google.com/"))
+        if "/cursor.app/" in path:
+            hit = _require_apps_monitor(("cursor.com", "https://cursor.com/"))
+            if hit:
+                return hit
+        if "/antigravity.app/" in path or "antigravity" in path:
+            return _require_apps_monitor(("antigravity.google", "https://antigravity.google/"))
     return _require_apps_monitor(_apps_monitor_match_text(raw))
 
 
@@ -9225,7 +9615,19 @@ def _mac_browser_url_osascript(kind: str) -> str:
         return ""
 
 
-def _mac_browser_host_cached(bundle_id: str, name: str = "") -> str:
+def _mac_browser_host_peek(bundle_id: str, name: str = "") -> str:
+    """Cached host only — never osascript (safe inside CGEventTap)."""
+    kind = _mac_browser_kind(bundle_id, name)
+    if not kind:
+        return ""
+    key = f"{kind}|{(bundle_id or '').strip()}"
+    at, ck, host = _mac_browser_tab_cache
+    if ck == key and host and (time.monotonic() - at) < 8.0:
+        return host
+    return ""
+
+
+def _mac_browser_host_cached(bundle_id: str, name: str = "", *, allow_osascript: bool = True) -> str:
     """Cached active-tab host for Mac browsers. Empty when unknown."""
     global _mac_browser_tab_cache
     kind = _mac_browser_kind(bundle_id, name)
@@ -9236,6 +9638,8 @@ def _mac_browser_host_cached(bundle_id: str, name: str = "") -> str:
     at, ck, host = _mac_browser_tab_cache
     if ck == key and now - at < 1.5 and host:
         return host
+    if not allow_osascript:
+        return host if ck == key else ""
     url = _mac_browser_url_osascript(kind)
     host = _host_from_omnibox(url) if url else ""
     if not host and url:
@@ -9249,16 +9653,83 @@ def _mac_browser_host_cached(bundle_id: str, name: str = "") -> str:
     return host
 
 
-def _mac_browser_target_for(app_name: str, bundle_id: str) -> tuple[str, str] | None:
+def _mac_browser_target_for(
+    app_name: str, bundle_id: str, *, allow_osascript: bool = True
+) -> tuple[str, str] | None:
     """(host, url) when frontmost is a browser tab and the extension is NOT live."""
     if _extension_live():
         return None
     if not _mac_browser_kind(bundle_id, app_name):
         return None
-    host = _mac_browser_host_cached(bundle_id, app_name)
+    host = (
+        _mac_browser_host_peek(bundle_id, app_name)
+        if not allow_osascript
+        else _mac_browser_host_cached(bundle_id, app_name, allow_osascript=True)
+    )
     if not host:
         return None
     return host, f"https://{host}/"
+
+
+def _mac_post_return_key() -> None:
+    """Synthesize Return after worker allows Send (Windows _replay_enter parity)."""
+    global _mac_injecting
+    try:
+        import Quartz  # type: ignore
+
+        prev = _mac_injecting
+        _mac_injecting = True
+        try:
+            src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+            for down in (True, False):
+                ev = Quartz.CGEventCreateKeyboardEvent(src, 36, down)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+                time.sleep(0.01)
+        finally:
+            _mac_injecting = prev
+    except Exception as exc:
+        print(f"[Gateway Guard] macOS Return inject failed: {exc}", flush=True)
+
+
+def _mac_post_click(x: int, y: int) -> None:
+    """Synthesize left-click after worker allows Send (Windows _replay_click parity)."""
+    global _mac_injecting
+    try:
+        import Quartz  # type: ignore
+
+        prev = _mac_injecting
+        _mac_injecting = True
+        try:
+            point = Quartz.CGPointMake(float(x), float(y))
+            for etype in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+                ev = Quartz.CGEventCreateMouseEvent(None, etype, point, Quartz.kCGMouseButtonLeft)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+                time.sleep(0.01)
+        finally:
+            _mac_injecting = prev
+    except Exception as exc:
+        print(f"[Gateway Guard] macOS click inject failed: {exc}", flush=True)
+
+
+def _mac_queue_send(kind: str, host: str, url: str, text: str = "") -> None:
+    """Swallow Enter/Send in the tap; worker runs policy + optional Return/click inject."""
+    try:
+        snap = (text or "").strip()
+        if not snap:
+            with _typed_lock:
+                snap = (_typed.get(host) or "").strip()
+        point = None
+        if kind == "send-click":
+            try:
+                import Quartz  # type: ignore
+
+                loc = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+                point = (int(loc.x), int(loc.y))
+            except Exception:
+                point = None
+        _mac_jobs.put_nowait((kind, host, url, snap, point))
+    except Exception:
+        pass
 
 
 def _mac_event_tap_loop(stop_event: threading.Event) -> None:
@@ -9309,7 +9780,8 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                     return _app_policy(kind, h or host)
             else:
                 # Extension OFF → Guard enforces Browser Settings on Chrome/Safari/Edge/…
-                bt = _mac_browser_target_for(app_name, bundle_id)
+                # Tap must NOT osascript (freezes keyboard). Cache miss → pass event through.
+                bt = _mac_browser_target_for(app_name, bundle_id, allow_osascript=False)
                 if not bt:
                     return event
                 host, url = bt
@@ -9417,16 +9889,15 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                         daemon=True,
                     ).start()
                     return event
-                # Desktop apps: buffer typing + Enter/Send predict.
-                # Extension OFF browser: Enter/Send when staged files need Guard enforce.
+                # Desktop apps: buffer typing + queue Enter (Windows _jobs parity).
+                # Extension OFF browser: queue Enter when staged files need Guard enforce.
                 if not is_desktop:
                     if keycode in _RETURN_KEYS and not (flags & Quartz.kCGEventFlagMaskShift):
                         if _file_dlp_active(host) and (
                             _host_has_pending_files(host) or _peek_staged_app_files(host)
                         ):
-                            if _mac_evaluate_send(host, url, "", kind="enter"):
-                                return event
-                            return None
+                            _mac_queue_send("enter", host, url, "")
+                            return None  # swallow — worker may re-inject Return
                     return event
                 try:
                     _mac_note_key(host, keycode, flags, chars)
@@ -9437,27 +9908,21 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 # Shift+Enter = newline — allow (already buffered as \n)
                 if flags & Quartz.kCGEventFlagMaskShift:
                     return event
-                text = _mac_composer_text(host)
-                if _mac_evaluate_send(host, url, text, kind="enter"):
-                    return event
+                _mac_queue_send("enter", host, url, "")
                 return None
 
             if type_ == kCGEventLeftMouseDown:
+                # Rect-cache only in the tap — never AX hover osascript (input freeze).
+                if not _mac_click_is_send_fast():
+                    return event
                 if not is_desktop:
-                    # Extension OFF browser: Send click with staged files → Guard enforce.
                     if _file_dlp_active(host) and (
                         _host_has_pending_files(host) or _peek_staged_app_files(host)
                     ):
-                        if _mac_click_is_send():
-                            if _mac_evaluate_send(host, url, "", kind="send-click"):
-                                return event
-                            return None
+                        _mac_queue_send("send-click", host, url, "")
+                        return None
                     return event
-                if not _mac_click_is_send():
-                    return event
-                text = _mac_composer_text(host)
-                if _mac_evaluate_send(host, url, text, kind="send-click"):
-                    return event
+                _mac_queue_send("send-click", host, url, "")
                 return None
         except Exception as exc:
             print(f"[Gateway Guard] macOS event tap error: {exc}", flush=True)
@@ -9564,7 +10029,8 @@ def _mac_scrub_ui_clipboard_copies() -> None:
 
 
 def _mac_worker(stop_event: threading.Event) -> None:
-    """macOS: prompt/file predict + Enter/Send + clipboard/screenshot + PAC reinforce."""
+    """macOS: prompt/file predict + Enter/Send queue + Mode B tab cache + PAC reinforce."""
+    global _mac_send_busy
     print(
         "[Gateway Guard] macOS Desktop AI guard watching "
         "ChatGPT/Claude/Gemini Ask/Copilot/DeepSeek/Cursor/Antigravity/Perplexity "
@@ -9578,40 +10044,151 @@ def _mac_worker(stop_event: threading.Event) -> None:
         daemon=True,
     ).start()
 
-    last = {"text": "", "predicted": "", "files": "", "app": "", "since": 0.0, "fw_at": 0.0}
+    last = {
+        "text": "",
+        "predicted": "",
+        "files": "",
+        "app": "",
+        "since": 0.0,
+        "fw_at": 0.0,
+        "fg_at": 0.0,
+        "fg_desktop": False,
+        "tab_at": 0.0,
+        "clip_at": 0.0,
+        "snip_at": 0.0,
+        "app_name": "",
+        "bundle_id": "",
+        "fg_pid": 0,
+        "pair": None,
+    }
     while not stop_event.is_set():
         try:
-            # Same cadence as Windows worker: reinforce PAC + scrub UI Copy
-            now_loop = time.monotonic()
-            if now_loop - float(last.get("fw_at") or 0.0) >= 20.0:
-                last["fw_at"] = now_loop
+            now = time.monotonic()
+            if now - float(last.get("fg_at") or 0.0) >= 0.4:
+                last["fg_at"] = now
+                try:
+                    app_name, bundle_id, fg_pid = _mac_frontmost_app_state()
+                    pair = _mac_app_for_name(app_name, bundle_id, fg_pid)
+                    last["app_name"] = app_name
+                    last["bundle_id"] = bundle_id
+                    last["fg_pid"] = fg_pid
+                    last["pair"] = pair
+                    last["fg_desktop"] = bool(
+                        pair and _desktop_target_active(pair[0])
+                    )
+                except Exception:
+                    last["fg_desktop"] = False
+                    last["pair"] = None
+            active = bool(last.get("fg_desktop"))
+            # Active AI app → snappy Enter/Send job + predict; idle → light CPU.
+            poll_timeout = 0.12 if active else 0.75
+            try:
+                job = _mac_jobs.get(timeout=poll_timeout)
+            except queue.Empty:
+                job = None
+
+            now = time.monotonic()
+            if now - float(last.get("fw_at") or 0.0) >= 60.0:
+                last["fw_at"] = now
                 try:
                     enforce_desktop_proxy_path()
                 except Exception:
                     pass
-            try:
-                _mac_scrub_ui_clipboard_copies()
-            except Exception:
-                pass
-            # Kill Screenshot.app while restricted AI app focused (Win snip-tool parity)
-            try:
-                app_name, bundle_id, fg_pid = _mac_frontmost_app_state()
-                pair_chk = _mac_app_for_name(app_name, bundle_id, fg_pid)
-                if pair_chk and _desktop_target_active(pair_chk[0]) and _screenshot_policy_applies(pair_chk[0]):
-                    _close_snip_tools()
-            except Exception:
-                pass
 
-            app_name, bundle_id, fg_pid = _mac_frontmost_app_state()
-            pair = _mac_app_for_name(app_name, bundle_id, fg_pid)
-            if not pair:
+            # Mode B (extension OFF): refresh browser tab host cache via osascript in worker only.
+            tab_gap = 0.6 if (not active and not _extension_live()) else 2.0
+            if now - float(last.get("tab_at") or 0.0) >= tab_gap:
+                last["tab_at"] = now
+                try:
+                    if not active and not _extension_live():
+                        _mac_browser_host_cached(
+                            str(last.get("bundle_id") or ""),
+                            str(last.get("app_name") or ""),
+                            allow_osascript=True,
+                        )
+                except Exception:
+                    pass
+
+            snip_gap = 0.5 if active else 1.5
+            if now - float(last.get("snip_at") or 0.0) >= snip_gap:
+                last["snip_at"] = now
+                try:
+                    pair_chk = last.get("pair")
+                    if (
+                        pair_chk
+                        and _desktop_target_active(pair_chk[0])
+                        and _screenshot_policy_applies(pair_chk[0])
+                    ):
+                        _close_snip_tools()
+                except Exception:
+                    pass
+
+            if job is not None:
+                if _mac_send_busy:
+                    try:
+                        _mac_jobs.put_nowait(job)
+                    except Exception:
+                        pass
+                    time.sleep(0.05)
+                    continue
+                _mac_send_busy = True
+                try:
+                    kind = str(job[0] or "enter")
+                    host = str(job[1] or "")
+                    url = str(job[2] or "")
+                    snap = str(job[3] or "") if len(job) > 3 else ""
+                    point = job[4] if len(job) > 4 else None
+                    if not host:
+                        continue
+                    allow = False
+                    try:
+                        allow = bool(_mac_evaluate_send(host, url, snap, kind=kind))
+                    except Exception as exc:
+                        print(
+                            f"[Gateway Guard] macOS send handling failed (fail-closed): {exc}",
+                            flush=True,
+                        )
+                        allow = False
+                        try:
+                            _notify(
+                                "YP-Raksha",
+                                "Security check failed. Prompt was blocked before send.",
+                                modal=True,
+                            )
+                        except Exception:
+                            pass
+                    if allow:
+                        if kind == "send-click":
+                            if point and len(point) >= 2:
+                                _mac_post_click(int(point[0]), int(point[1]))
+                        else:
+                            _mac_post_return_key()
+                finally:
+                    _mac_send_busy = False
+                continue
+
+            if not active:
                 last["text"] = ""
                 last["predicted"] = ""
                 last["files"] = ""
                 last["app"] = ""
-                stop_event.wait(0.45)
+                continue
+
+            app_name = str(last.get("app_name") or "")
+            fg_pid = int(last.get("fg_pid") or 0)
+            pair = last.get("pair")
+            if not pair:
                 continue
             host, url = pair
+
+            clip_gap = 0.3 if active else 1.2
+            if now - float(last.get("clip_at") or 0.0) >= clip_gap:
+                last["clip_at"] = now
+                try:
+                    _mac_scrub_ui_clipboard_copies()
+                except Exception:
+                    pass
+
             try:
                 from agent_extension import blocked_hosts, host_monitored
 
@@ -9628,21 +10205,17 @@ def _mac_worker(stop_event: threading.Event) -> None:
                             modal=True,
                             timeout_ms=4000,
                         )
-                    stop_event.wait(0.45)
                     continue
             except Exception:
                 pass
-            if not _desktop_target_active(host):
-                stop_event.wait(0.45)
-                continue
+
             # Wake Electron AX for every desktop AI host (ChatGPT/Claude/Gemini/…).
             try:
                 _mac_arm_electron_a11y(fg_pid)
                 _mac_refresh_send_rects(fg_pid)
             except Exception:
                 pass
-            # Sticky Monitor=App while desktop AI is focused (Mac MitM UA often looks
-            # like Chrome — without this, Prompt Logs show Browser instead of App).
+            # Sticky Monitor=App while desktop AI is focused.
             try:
                 from guard_platform import mark_desktop_monitor_active
 
@@ -9663,8 +10236,8 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 last["text"] = text
                 last["since"] = now
                 last["app"] = app_name
-            # Fast predict (Win parity): Prompt Log within ~1s of typing pause on all apps.
-            predict_settle = 0.22
+            # Fast predict (Win parity): notify within ~1s — Admin publish never blocks UX.
+            predict_settle = 0.12
             if (
                 text
                 and text != last.get("predicted")
@@ -9688,16 +10261,6 @@ def _mac_worker(stop_event: threading.Event) -> None:
                         write_prompt_log("PROMPT PREDICT", url, text, action=action)
                     except Exception:
                         pass
-                    try:
-                        _publish_prompt_predict_log(
-                            host,
-                            url,
-                            text,
-                            action=action,
-                            rule=str(decision.get("rule") or ""),
-                        )
-                    except Exception:
-                        pass
                     if _is_block_decision(decision):
                         msg = str(
                             decision.get("message")
@@ -9715,7 +10278,7 @@ def _mac_worker(stop_event: threading.Event) -> None:
                             _notify(
                                 str(decision.get("rule") or "Blocked"),
                                 msg,
-                                modal=True,
+                                modal=False,
                                 timeout_ms=3000,
                             )
                         except Exception:
@@ -9741,14 +10304,36 @@ def _mac_worker(stop_event: threading.Event) -> None:
                                 )
                             except Exception:
                                 pass
+                        elif action.lower() in ("redacted", "redact"):
+                            msg = str(
+                                decision.get("message")
+                                or "Sensitive details will be hidden before send."
+                            )
+                            try:
+                                _notify(
+                                    str(decision.get("rule") or "Sensitive Data Detected"),
+                                    msg,
+                                    modal=False,
+                                    timeout_ms=3000,
+                                )
+                            except Exception:
+                                pass
+                    try:
+                        _publish_prompt_predict_log(
+                            host,
+                            url,
+                            text,
+                            action=action,
+                            rule=str(decision.get("rule") or ""),
+                        )
+                    except Exception:
+                        pass
                 except Exception as exc:
                     print(f"[Gateway Guard] macOS desktop predict failed: {exc}", flush=True)
-            # Re-assert visual Send lock while ChatGPT/Claude stay blocked.
             try:
                 refresh_desktop_send_visual_lock(host)
             except Exception:
                 pass
-            # File predict when new attachment labels appear
             if files_key and files_key != last.get("files"):
                 last["files"] = files_key
                 for label in file_labels:
@@ -9756,7 +10341,6 @@ def _mac_worker(stop_event: threading.Event) -> None:
                         name = os.path.basename(label) if label else label
                         if not name:
                             continue
-                        # Read actual file size (guard rules may need it for size-based policies)
                         size = 0
                         try:
                             if label and os.path.isfile(label):
@@ -9790,7 +10374,6 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     except Exception as exc:
                         print(f"[Gateway Guard] macOS file predict failed: {exc}", flush=True)
             if not files_key and last.get("files"):
-                # Attachments cleared — drop file-side visual lock if prompt is clean.
                 last["files"] = ""
                 try:
                     sync_desktop_send_visual_lock(host, prompt_blocked=False, file_blocked=False)
@@ -9798,8 +10381,6 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     pass
         except Exception as exc:
             print(f"[Gateway Guard] macOS desktop guard loop: {exc}", flush=True)
-        # ~0.2s poll + 0.22s settle ⇒ Prompt Log / predict within ~1s of typing pause.
-        stop_event.wait(0.2)
 
 
 def start_desktop_ai_guard(stop_event: threading.Event) -> None:

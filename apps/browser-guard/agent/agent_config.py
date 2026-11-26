@@ -312,23 +312,24 @@ def load_runtime_config() -> dict:
         pac_url = f"{backend}/api/browser-ai/pac"
     else:
         pac_url = pick("GATEWAY_PAC_URL", "pac_url", f"{backend}/api/browser-ai/pac")
-    # all = every browser/app request via Guard EXE; targets = only Target Websites.
+    # targets = only Target Websites + search engines (fast). all = every site via MitM (heavy).
     # DLP always Target-only inside proxy — this flag only changes PAC routing.
-    pac_route_mode = pick("GATEWAY_PAC_ROUTE_MODE", "pac_route_mode", "all").strip().lower()
-    if pac_route_mode in ("targets", "target", "monitored"):
-        pac_route_mode = "targets"
-    else:
+    # Default targets so normal browsing stays DIRECT and the laptop stays responsive.
+    pac_route_mode = pick("GATEWAY_PAC_ROUTE_MODE", "pac_route_mode", "targets").strip().lower()
+    if pac_route_mode in ("all", "everything", "full"):
         pac_route_mode = "all"
+    else:
+        pac_route_mode = "targets"
     os.environ["GATEWAY_PAC_ROUTE_MODE"] = pac_route_mode
     os.environ["PAC_ROUTE_MODE"] = pac_route_mode
-    # Default 3s: Monitor/Block host list enters PAC same few seconds (not 10–30s wait).
-    sync_secs = pick("GATEWAY_PAC_SYNC_SECONDS", "pac_sync_seconds", "3")
+    # Default 5s: less PAC rewrite churn (CPU/network); admin Target edits still land quickly.
+    sync_secs = pick("GATEWAY_PAC_SYNC_SECONDS", "pac_sync_seconds", "5")
     try:
         sync_i = int(float(sync_secs))
     except Exception:
-        sync_i = 3
-    # Floor 2s — 1s PAC churn felt like connection cuts; 2–3s still feels instant.
-    sync_secs = str(max(2, min(sync_i, 600)))
+        sync_i = 5
+    # Floor 3s — avoid PAC thrash; wake path still applies Target edits promptly.
+    sync_secs = str(max(3, min(sync_i, 600)))
 
     server_mode_raw = pick("GATEWAY_SERVER_MODE", "server_mode", "0").lower()
     server_mode = server_mode_raw in ("1", "true", "yes", "on", "server", "network")

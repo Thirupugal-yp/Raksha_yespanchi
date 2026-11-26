@@ -128,6 +128,35 @@ def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
     return lines
 
 
+def _soft_companion_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
+    """OAuth / API siblings — always PROXY; DIRECT (never Mac fail-closed).
+
+    Primary chat UI hosts stay fail-closed; login.microsoftonline / oauth2 / etc.
+    must not hard-break when Guard restarts (Win has DIRECT firewall fallback).
+    """
+    if not hosts:
+        return []
+    route = f"PROXY {proxy_addr}; DIRECT"
+    lines = [
+        "    // AI companion / OAuth hosts — soft PROXY (fail-open DIRECT).",
+        f'    var guardSoftRoute = "{route}";',
+        "    var softMap = {",
+    ]
+    for d in hosts:
+        lines.append(f'        "{d}": 1,')
+    lines += [
+        "    };",
+        "    if (softMap[host]) return guardSoftRoute;",
+        '    var sdot = host.indexOf(".");',
+        "    while (sdot !== -1) {",
+        "        var sparent = host.substring(sdot + 1);",
+        "        if (softMap[sparent]) return guardSoftRoute;",
+        '        sdot = host.indexOf(".", sdot + 1);',
+        "    }",
+    ]
+    return lines
+
+
 def _local_bypass_pac_lines() -> list[str]:
     return [
         '    if (isPlainHostName(host) || host === "127.0.0.1" || host === "localhost"',
@@ -159,11 +188,16 @@ def _local_bypass_pac_lines() -> list[str]:
         '        return "DIRECT";',
         "    }",
         "",
-        # NOTE: Copilot M365 (*.svc.cloud.microsoft) + Gemini Ask chat APIs
-        # (generativelanguage / alkalimakersuite / …) stay Guard PROXY via companions.
-        # oauth2.googleapis.com is NOT a companion unless Gemini Ask is targeted —
-        # Antigravity-only fleets then get DIRECT OAuth (no MitM dial/cert pin).
-        # When Gemini Ask IS targeted, oauth2 joins companions (EXE 443 firewall).
+        # Antigravity IDE Code Assist APIs — same leaf-signature risk as Cursor (Mac fail-closed).
+        # Desktop Apps Monitor covers prompts; do not MitM cloudcode for the IDE binary.
+        '    if (host === "cloudcode-pa.googleapis.com"',
+        '        || host === "daily-cloudcode-pa.googleapis.com"',
+        '        || shExpMatch(host, "*.cloudcode-pa.googleapis.com")) {',
+        '        return "DIRECT";',
+        "    }",
+        "",
+        # NOTE: Copilot M365 + Gemini Ask chat APIs stay Guard PROXY via soft companions
+        # (PROXY; DIRECT) — never fail-closed OAuth/login on Mac.
     ]
 
 
@@ -214,6 +248,7 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
             _add(h)
 
     # Gemini Ask chat + OAuth — Guard PROXY (EXE 443 firewall needs MitM path).
+    # Do NOT add Antigravity cloudcode hosts here (Gemini Ask ON must not MitM AG IDE).
     if _has("gemini.google.com", "bard.google.com"):
         for h in (
             "gemini.google.com",
@@ -228,8 +263,6 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
             "ogads-pa.clients6.google.com",
             "oauth2.googleapis.com",
             "accounts.google.com",
-            "daily-cloudcode-pa.googleapis.com",
-            "cloudcode-pa.googleapis.com",
         ):
             _add(h)
 
@@ -378,10 +411,11 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
                 break
         if not covered:
             minimized.append(d)
-    hosts = minimized
-    # Copilot / Gemini Ask API siblings must stay on Guard PROXY (not DIRECT) so
-    # desktop EXE 443 firewall + MitM path works without 502/timeout.
-    hosts = _expand_ai_companion_hosts(hosts)
+    primary_hosts = list(minimized)
+    # Copilot / Gemini Ask API siblings — soft PROXY on Mac (never fail-closed OAuth).
+    expanded = _expand_ai_companion_hosts(list(primary_hosts))
+    primary_set = {h.lower().strip(".") for h in primary_hosts}
+    companion_hosts = [h for h in expanded if h.lower().strip(".") not in primary_set]
 
     mode = _pac_route_mode()
     lines = [
@@ -397,9 +431,9 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
     ]
     if mode == "all":
         # All browser traffic through EXE (fail-open DIRECT if proxy down) —
-        # except Target AI hosts, which are fail-closed on macOS (see above).
-        # DLP/Prompt still Target-only; Search Logs capture search engines.
-        lines += _strict_target_pac_lines(hosts, proxy_addr)
+        # except primary Target AI hosts, which are fail-closed on macOS.
+        lines += _strict_target_pac_lines(primary_hosts, proxy_addr)
+        lines += _soft_companion_pac_lines(companion_hosts, proxy_addr)
         lines += [
             f'    return "PROXY {proxy_addr}; DIRECT";',
             "}",
@@ -407,10 +441,9 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         ]
         return "\n".join(lines)
 
-    # targets mode: Target Websites + search engines only — every other site is DIRECT
-    # so normal websites/apps are never MITM'd or affected.
-    # Target AI hosts first, so a target that is also a search engine stays strict.
-    lines += _strict_target_pac_lines(hosts, proxy_addr)
+    # targets mode: primary Targets fail-closed (Mac); companions soft; else DIRECT.
+    lines += _strict_target_pac_lines(primary_hosts, proxy_addr)
+    lines += _soft_companion_pac_lines(companion_hosts, proxy_addr)
     lines += _search_engine_pac_lines(proxy_addr)
     lines += [
         '    return "DIRECT";',

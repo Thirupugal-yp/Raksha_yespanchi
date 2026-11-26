@@ -491,13 +491,14 @@ def monitored_hosts() -> list[str]:
             try:
                 with open(disk_cache_file, "r", encoding="utf-8") as f:
                     saved = json.load(f)
-                    hosts = saved.get("hosts", [])
-                    b_hosts = saved.get("blocked_hosts", [])
+                    hosts = saved.get("hosts", []) or []
+                    b_hosts = saved.get("blocked_hosts", []) or []
                     a_hosts = saved.get("apps_monitor_hosts", []) or []
                     _domain_platform_map = saved.get("platform_map", {})
-                    if hosts:
-                        _sites_cache = (now, hosts)
-                        _blocked_sites_cache = (now, b_hosts)
+                    # Apps Monitor–only targets must hydrate even when Browser Monitor list is empty.
+                    if hosts or a_hosts or b_hosts:
+                        _sites_cache = (now, list(hosts))
+                        _blocked_sites_cache = (now, list(b_hosts))
                         _apps_monitor_sites_cache = (now, list(a_hosts))
                         return list(hosts)
             except Exception:
@@ -524,9 +525,9 @@ def monitored_hosts() -> list[str]:
                         d = _normalize_host_domain(str(h).lstrip("*."))
                         if d and d not in a_hosts:
                             a_hosts.append(d)
-                    if hosts:
-                        _sites_cache = (now, hosts)
-                        _blocked_sites_cache = (now, b_hosts)
+                    if hosts or a_hosts or b_hosts:
+                        _sites_cache = (now, list(hosts))
+                        _blocked_sites_cache = (now, list(b_hosts))
                         _apps_monitor_sites_cache = (now, list(a_hosts))
                         return list(hosts)
             except Exception:
@@ -534,8 +535,8 @@ def monitored_hosts() -> list[str]:
         # Fallback: scan disk LevelDB for browser extension local storage
         try:
             scanned = scan_disk_for_browser_extension_storage()
-            if scanned.get("cached_sites"):
-                for h in scanned["cached_sites"]:
+            if scanned.get("cached_sites") or scanned.get("apps_monitor_hosts") or scanned.get("cached_apps_monitor_sites"):
+                for h in scanned.get("cached_sites") or []:
                     d = _normalize_host_domain(str(h).lstrip("*."))
                     if d and d not in hosts:
                         hosts.append(d)
@@ -544,11 +545,10 @@ def monitored_hosts() -> list[str]:
                     d = _normalize_host_domain(str(h).lstrip("*."))
                     if d and d not in a_hosts2:
                         a_hosts2.append(d)
-                if hosts:
-                    _sites_cache = (now, hosts)
-                    _blocked_sites_cache = (now, b_hosts)
-                    if a_hosts2:
-                        _apps_monitor_sites_cache = (now, list(a_hosts2))
+                if hosts or a_hosts2 or b_hosts:
+                    _sites_cache = (now, list(hosts))
+                    _blocked_sites_cache = (now, list(b_hosts))
+                    _apps_monitor_sites_cache = (now, list(a_hosts2))
                     return list(hosts)
         except Exception:
             pass
@@ -1511,6 +1511,7 @@ def _publish_extension_predict_logs(
     message: str,
     file_verdicts: dict | None = None,
     violating_files: list | None = None,
+    eval_id: str = "",
 ) -> None:
     """Async Prompt Log rows for extension attach/predict (eval_only). Never raises / never blocks Send."""
     try:
@@ -1589,6 +1590,11 @@ def _publish_extension_predict_logs(
                 "rule": f_rule,
                 "status": f"{f_act} ({f_rule})" if f_rule else f_act,
             }
+            # Correlation id so Guard/proxy can skip a second Prompt Log for the same predict.
+            eid = str(eval_id or "").strip()
+            if eid:
+                meta["eval_id"] = eid
+                meta["id"] = eid
             low = f_act.lower()
             if low.startswith("block") or low == "verification failed":
                 meta["is_blocked"] = True
@@ -1693,6 +1699,11 @@ def _record_extension_eval(
                     tmp_path = cp + f".tmp.{os.getpid()}"
                     with open(tmp_path, "w", encoding="utf-8") as fp:
                         json.dump(_RECENT_EXTENSION_EVALS, fp)
+                        fp.flush()
+                        try:
+                            os.fsync(fp.fileno())
+                        except Exception:
+                            pass
                     os.replace(tmp_path, cp)
                 except Exception:
                     try:
@@ -3859,6 +3870,7 @@ def check_prompt(
                 message=str(_msg_out or ""),
                 file_verdicts=file_verdicts,
                 violating_files=all_violating,
+                eval_id=str(eval_id or ""),
             )
             _record_extension_eval(
                 host=host,

@@ -215,13 +215,20 @@ def _ensure_search_coalesce_watcher() -> None:
     def _loop() -> None:
         while True:
             try:
-                _search_time.sleep(0.15)
+                # 0.2s tick still flushes within ~1s of typing pause (STABLE=0.85).
+                _search_time.sleep(0.2)
                 now = _search_time.time()
                 ready: list = []
                 with _pending_search_lock:
-                    for key, item in list(_pending_search_logs.items()):
-                        if now - float(item.get("ts") or 0) >= _SEARCH_TYPE_STABLE_SEC:
-                            ready.append((key, _pending_search_logs.pop(key)))
+                    # Idle: nothing pending → longer sleep (less wakeups).
+                    if not _pending_search_logs:
+                        pass
+                    else:
+                        for key, item in list(_pending_search_logs.items()):
+                            if now - float(item.get("ts") or 0) >= _SEARCH_TYPE_STABLE_SEC:
+                                ready.append((key, _pending_search_logs.pop(key)))
+                if not ready and not _pending_search_logs:
+                    _search_time.sleep(0.6)
                 for key, item in ready:
                     post = item.get("post")
                     if callable(post):
@@ -364,6 +371,40 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
         or host.endswith("onecdn.static.microsoft")
     ):
         return True
+    # Telemetry / metrics / keepalive — never buffer (big speed win on Target pages).
+    if any(
+        tok in full_path
+        for tok in (
+            "/telemetry",
+            "/analytics",
+            "/metrics",
+            "/logging",
+            "/log/",
+            "/logs/",
+            "/beacon",
+            "/client-log",
+            "/csp-report",
+            "/v1/traces",
+            "/v1/metrics",
+            "/otel",
+            "/ping",
+            "/health",
+            "/keepalive",
+            "/presence",
+            "/heartbeat",
+            "/statsc",
+            "/rum",
+            "/collect",
+            "/ces/v",
+        )
+    ):
+        return True
+    ct_early = (flow.request.headers.get("content-type") or "").lower()
+    # Tiny JSON pings / empty bodies — stream (chat Sends are larger / chat-marked).
+    length_h = (flow.request.headers.get("content-length") or "").strip()
+    if length_h.isdigit() and int(length_h) <= 64 and "multipart" not in ct_early:
+        if not _path_looks_like_upload(path) and not _path_has_chat_marker(path):
+            return True
     if _path_looks_like_upload(path) or _path_has_chat_marker(path):
         return False
     if is_batchexecute_chat_submit(path, "") or is_event_send_chat_submit(path, "") or is_rest_sse_ask_submit(path, ""):
@@ -374,13 +415,42 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
         if "gemini.google.com" in host or "bard.google.com" in host:
             if not _path_looks_like_upload(path) and not _path_has_chat_marker(path) and not is_batchexecute_chat_submit(full_path, ""):
                 return True
+        # ChatGPT / Claude static & settings POSTs — stream unless chat/upload marked.
+        if any(
+            h in host
+            for h in (
+                "chatgpt.com",
+                "chat.openai.com",
+                "claude.ai",
+                "anthropic.com",
+                "copilot.microsoft.com",
+                "perplexity.ai",
+                "deepseek.com",
+            )
+        ):
+            if not _path_looks_like_upload(path) and not _path_has_chat_marker(path):
+                if any(
+                    tok in full_path
+                    for tok in (
+                        "/backend-api/me",
+                        "/backend-api/accounts",
+                        "/backend-api/settings",
+                        "/backend-api/conversations?",
+                        "/api/organizations",
+                        "/api/auth",
+                        "/cdn-cgi/",
+                        "/static/",
+                        "/assets/",
+                    )
+                ):
+                    return True
         # Unknown POST on a monitored host may be a custom chat API. Keep the body.
         return False
     if is_noise_host(host):
-        ct = (flow.request.headers.get("content-type") or "").lower()
+        ct = ct_early
         if any(x in ct for x in ("multipart", "octet-stream", "pdf", "image/", "audio/", "video/", "officedocument", "msword")):
             return False
-        length = (flow.request.headers.get("content-length") or "").strip()
+        length = length_h
         if length.isdigit() and int(length) >= 4096:
             return False
         return True
@@ -558,6 +628,14 @@ class BrowserAIInterceptor:
             bind_client_ua(str(flow.request.headers.get("User-Agent", "") or ""))
         except Exception:
             bind_client_ua("")
+        # Desktop EXE + Apps Monitor OFF → skip MitM prompt path (Browser Monitor alone ≠ Apps).
+        try:
+            from extract_office_backend import classify_client_monitor
+            from config_caches_rules import is_apps_monitor_enabled
+            if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
+                return
+        except Exception:
+            pass
         # Same-text browser double-fire: reuse decision (never silent skip).
         if is_duplicate_event(domain, prompt, ttl=DEDUPE_TTL, mark=False):
             self._apply_duplicate_http_prompt(flow, domain, platform, prompt, client_ip, raw_text)

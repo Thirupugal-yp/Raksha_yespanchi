@@ -2354,7 +2354,8 @@ def _process_name_for_local_port(port: int) -> str:
     now = time.time()
     with _proc_cache_lock:
         hit = _proc_cache.get(port)
-        if hit and now - hit[1] < 30:
+        # 45s cache — classify App vs Browser without hitting TCP table every request.
+        if hit and now - hit[1] < 45:
             return hit[0]
     name = ""
     if sys.platform == "darwin":
@@ -2545,6 +2546,15 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
     if not evaluation_only and not (prompt or "").strip() and not upload_images and not (extracted_text or "").strip():
         # No empty rows in Prompt Logs.
         return True, "", "Allowed", prompt or "", "", ""
+    # Desktop EXE + Apps Monitor OFF → never Prompt Log / DLP via MitM (Browser Monitor alone
+    # must not control desktop apps).
+    try:
+        if classify_client_monitor(domain) == "app":
+            from config_caches_rules import is_apps_monitor_enabled
+            if not is_apps_monitor_enabled(domain):
+                return True, "", "Allowed", prompt or "", "", ""
+    except Exception:
+        pass
     try:
         ua_raw = current_client_ua()
         # Per-request: which process sent it (chrome.exe → browser, ChatGPT.exe → app).
