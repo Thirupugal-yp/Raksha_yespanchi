@@ -103,15 +103,43 @@ def _strip_self_proxy_env(env: dict) -> dict:
         env.pop(key, None)
     env["NO_PROXY"] = _NO_PROXY_HOSTS
     env["no_proxy"] = _NO_PROXY_HOSTS
+    # Guard points SSL_CERT_FILE / REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE at the mitm CA
+    # ONLY (so Node/Electron apps trust our interception). The worker IS the mitm and
+    # talks to the real internet: inheriting that made every backend POST fail with
+    # CERTIFICATE_VERIFY_FAILED → Prompt Logs / Search Logs never reached the website.
+    public_ca = _public_ca_file()
+    for key in _CA_ENV_KEYS:
+        if public_ca:
+            env[key] = public_ca
+        else:
+            env.pop(key, None)
     return env
 
 
-def _force_direct_urllib() -> None:
-    """Belt-and-braces: make urllib ignore registry/env proxies in the worker."""
+_CA_ENV_KEYS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+
+
+def _public_ca_file() -> str:
     try:
+        import certifi
+
+        path = certifi.where()
+        return path if path and os.path.isfile(path) else ""
+    except Exception:
+        return ""
+
+
+def _force_direct_urllib() -> None:
+    """Belt-and-braces: urllib in the worker ignores env proxies and verifies with public CAs."""
+    try:
+        import ssl
         import urllib.request
 
-        urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
+        handlers: list = [urllib.request.ProxyHandler({})]
+        public_ca = _public_ca_file()
+        if public_ca:
+            handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=public_ca)))
+        urllib.request.install_opener(urllib.request.build_opener(*handlers))
     except Exception:
         pass
 

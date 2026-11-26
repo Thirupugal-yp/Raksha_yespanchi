@@ -547,6 +547,110 @@ def _proto_blocked_response(flow: http.HTTPFlow, rule_triggered: str, reply_text
     )
 
 
+# ── Claude Code / Anthropic Messages API (api.anthropic.com/v1/messages) ──────────
+# Every request carries the WHOLE conversation (and tool output). Scanning it all
+# would re-block on any old message forever. Only the newest user turn counts:
+# what the user typed + files they attached with @file (Read-tool result reminders).
+import re as _cc_re
+
+_CC_READ_RESULT = _cc_re.compile(
+    r"Result of calling the Read tool:\s*(.*?)\s*</system-reminder>", _cc_re.S
+)
+_CC_LINE_NO = _cc_re.compile(r"^\s*\d+\t", _cc_re.M)
+_cc_recent: dict[str, tuple[float, tuple]] = {}
+_CC_RECENT_TTL = 60.0
+
+
+def _is_claude_code_messages_call(flow) -> bool:
+    host = (flow.request.pretty_host or "").lower()
+    path = (flow.request.path or "").split("?", 1)[0].lower()
+    return (
+        (flow.request.method or "").upper() == "POST"
+        and (host == "api.anthropic.com" or host.endswith(".api.anthropic.com"))
+        and path.rstrip("/") == "/v1/messages"
+    )
+
+
+def _claude_code_latest_user_text(data) -> str:
+    msgs = data.get("messages") if isinstance(data, dict) else None
+    if not isinstance(msgs, list) or not msgs:
+        return ""
+    last = msgs[-1]
+    if not isinstance(last, dict) or str(last.get("role", "")).lower() != "user":
+        return ""
+    content = last.get("content")
+    if isinstance(content, str):
+        blocks = [{"type": "text", "text": content}]
+    elif isinstance(content, list):
+        blocks = content
+    else:
+        return ""
+    out: list[str] = []
+    for b in blocks:
+        if not isinstance(b, dict):
+            continue
+        kind = b.get("type")
+        if kind == "text":
+            txt = str(b.get("text") or "")
+            if txt.lstrip().startswith("<system-reminder>"):
+                # Only @file attachments; other reminders are app context, not user input.
+                for m in _CC_READ_RESULT.finditer(txt):
+                    out.append(_CC_LINE_NO.sub("", m.group(1)))
+                continue
+            out.append(txt)
+        elif kind == "document":
+            src = b.get("source") or {}
+            if isinstance(src, dict) and src.get("type") == "text":
+                out.append(str(src.get("data") or ""))
+        # tool_result / image / thinking: tool output, never user input.
+    return "\n".join(x.strip() for x in out if x and x.strip()).strip()
+
+
+def _handle_claude_code_messages(flow) -> None:
+    """Evaluate the newest user turn; block with an Anthropic-shaped error. Fail-open."""
+    import json as _json
+
+    try:
+        data = _json.loads(flow.request.get_text(strict=False) or "{}")
+    except Exception:
+        return
+    prompt = _claude_code_latest_user_text(data)
+    if not prompt:
+        return  # agent/tool turn — nothing the user typed
+    key = prompt[:4000]
+    now = _search_time.time()
+    hit = _cc_recent.get(key)
+    if hit and now - hit[0] < _CC_RECENT_TTL:
+        decision = hit[1]  # side requests (titles, topic checks) — no duplicate rows
+    else:
+        try:
+            decision = send_to_backend(
+                "claude", "claude.ai", prompt, get_client_ip(flow), flow.request.url, "POST"
+            )
+        except Exception as e:
+            print(f"[Gateway Proxy] Claude Code eval failed (allowed): {e}")
+            return
+        _cc_recent[key] = (now, decision)
+        if len(_cc_recent) > 200:
+            for k in sorted(_cc_recent, key=lambda k: _cc_recent[k][0])[:100]:
+                _cc_recent.pop(k, None)
+        print(
+            f"[Gateway Proxy] CLAUDE CODE | action={decision[2]} rule={decision[1] or '-'} "
+            f"| chars={len(prompt)} | prompt={prompt[:80]!r}"
+        )
+    allowed, rule, action, _redacted, reply, _err = decision
+    if allowed:
+        return
+    msg = reply or f"Blocked by YP-Raksha security policy ({rule or 'rule'})."
+    flow.response = http.Response.make(
+        400,
+        _json.dumps(
+            {"type": "error", "error": {"type": "invalid_request_error", "message": f"YP-Raksha: {msg}"}}
+        ).encode("utf-8"),
+        {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
+    )
+
+
 class BrowserAIInterceptor:
 
     def requestheaders(self, flow: http.HTTPFlow) -> None:
@@ -556,6 +660,12 @@ class BrowserAIInterceptor:
         only the chat calls die, so the block page never appears.
         """
         try:
+            # Claude Code: buffer ONLY /v1/messages (we read the newest user turn);
+            # every other api.anthropic.com call streams straight through.
+            _h = (flow.request.pretty_host or "").lower()
+            if _h == "api.anthropic.com" or _h.endswith(".api.anthropic.com"):
+                flow.request.stream = not _is_claude_code_messages_call(flow)
+                return
             if is_site_status_request(flow):
                 flow.request.stream = False  # answered by request() below, never upstream
                 return
@@ -1761,6 +1871,13 @@ class BrowserAIInterceptor:
         host = flow.request.pretty_host
         method = (flow.request.method or "").upper()
 
+        # Claude Code (api.anthropic.com/v1/messages): own isolated path — never the
+        # generic extractors, which fall back to OLDER messages in the history.
+        if _is_claude_code_messages_call(flow):
+            _send_eval_state.evaluated = True
+            _handle_claude_code_messages(flow)
+            return
+
         # Block page asks "still blocked?" on its own origin — answer from the proxy map.
         if is_site_status_request(flow):
             make_site_status_response(flow)
@@ -2437,6 +2554,11 @@ class BrowserAIInterceptor:
         """
         resp = flow.response
         if resp is None or resp.stream or (resp.status_code or 0) == 101:
+            return
+        # Claude Code replies are live SSE — never buffer or inspect them.
+        _rh = (flow.request.pretty_host or "").lower()
+        if _rh == "api.anthropic.com" or _rh.endswith(".api.anthropic.com"):
+            resp.stream = True
             return
         # Browser Settings → Download block: enforced here by the EXE (with or without extension).
         try:

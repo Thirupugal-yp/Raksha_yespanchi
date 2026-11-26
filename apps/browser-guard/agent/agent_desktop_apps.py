@@ -911,9 +911,28 @@ def _reconcile_composer_texts(typed: str, live: str) -> str:
     # Live contains typed but is much longer → chat history scraped; keep typed.
     if t in l and len(l) > len(t) + 40:
         return t
-    # Typed contains live as a short prefix already handled; otherwise prefer typed
-    # (Electron key buffer is ground truth for redact/send).
+    # Both present but differ IN THE MIDDLE: the user clicked back and fixed a typo,
+    # used Option+Delete / arrow keys, or autocorrect rewrote a word. The key buffer
+    # can't replay those edits ("onlly" stayed while the field said "only"), so the
+    # field value — what will actually be sent — wins when it is clearly the same
+    # message. Unrelated text (another field / transcript) keeps the typed buffer.
+    if len(l) <= len(t) + 120 and _same_message(t, l):
+        return l
     return t
+
+
+def _same_message(a: str, b: str) -> bool:
+    """True when a and b are edits of one prompt (not two different texts)."""
+    import difflib
+
+    if not a or not b:
+        return False
+    sm = difflib.SequenceMatcher(None, a.lower(), b.lower(), autojunk=False)
+    if sm.ratio() >= 0.6:
+        return True
+    # Missed keystrokes: nearly all of the shorter text appears, in order, in the longer.
+    matched = sum(block.size for block in sm.get_matching_blocks())
+    return min(len(a), len(b)) >= 4 and matched / min(len(a), len(b)) >= 0.9
 
 
 def _is_placeholder_prompt(text: str) -> bool:
@@ -1616,6 +1635,20 @@ def _key_down(vk: int) -> bool:
 
 _typed_lock = threading.Lock()
 _typed: dict[str, str] = {}
+# Text just evaluated on Send, per host: (text, monotonic). The app clears its
+# composer a moment AFTER we re-inject Enter; until then the predict loop re-reads
+# the old field and used to write it back into the buffer → every later click near
+# Send logged the same prompt again ("ui" ×4).
+_mac_just_sent: dict[str, tuple[str, float]] = {}
+_MAC_JUST_SENT_TTL = 4.0
+
+
+def _mac_recently_sent(host: str, text: str) -> bool:
+    got = _mac_just_sent.get(host)
+    if not got or not text:
+        return False
+    sent, at = got
+    return time.monotonic() - at < _MAC_JUST_SENT_TTL and sent.strip() == text.strip()
 _typed_selected: dict[str, bool] = {}
 _last_sent_prompt: dict[str, tuple[str, float]] = {}
 _last_app_hwnd: dict[str, int] = {}
@@ -2057,6 +2090,19 @@ def _peek_staged_app_files(host: str) -> list[dict]:
         time.sleep(0.1)
 
 
+def _has_staged_app_files_nowait(host: str) -> bool:
+    """Non-blocking: any staged file (scanned OR still scanning) for host.
+
+    Hook/tap-safe. `_peek_staged_app_files` waits for in-flight scans with no
+    ceiling — calling it from the CGEventTap / mouse hook froze all input while
+    a large PDF was being extracted. A pending scan counts as "has files" so the
+    Send is still intercepted; the worker does the blocking wait.
+    """
+    with _staged_lock:
+        _prune_stale_staged_locked(host)
+        return bool(_staged_app_files.get(host))
+
+
 def _clear_staged_app_files(host: str) -> None:
     with _staged_lock:
         _staged_app_files.pop(host, None)
@@ -2316,7 +2362,7 @@ def _keyboard_proc(n_code, w_param, l_param):
                         and not _key_down(_VK_SHIFT)
                         and not _key_down(_VK_MENU)
                         and (_desktop_target_active(b_host) or _browser_site_in_targets(b_host))
-                        and (_host_has_pending_files(b_host) or _peek_staged_app_files(b_host))
+                        and (_host_has_pending_files(b_host) or _has_staged_app_files_nowait(b_host))
                     ):
                         if _send_busy:
                             return 1
@@ -2344,7 +2390,7 @@ def _host_has_pending_files(host: str) -> bool:
         return got[1]
     has = False
     try:
-        has = bool(_peek_staged_app_files(host))
+        has = _has_staged_app_files_nowait(host)
     except Exception:
         has = False
     if not has:
@@ -8222,8 +8268,82 @@ def _mac_frontmost_info() -> tuple[str, str]:
     return name, bid
 
 
+def _mac_focused_app_via_ax() -> tuple[str, str, int]:
+    """Live keyboard-focus owner via Accessibility (system-wide AXFocusedApplication).
+
+    NSWorkspace.frontmostApplication() is only refreshed by AppKit notifications on
+    the MAIN run loop. Guard never pumps it, so the value froze at whatever app was in
+    front when Guard started — every ChatGPT Enter got logged as claude.ai (Claude was
+    frontmost at launch). AX is queried live and is exactly "who gets this keystroke".
+    """
+    from ApplicationServices import (  # type: ignore
+        AXUIElementCopyAttributeValue,
+        AXUIElementCreateSystemWide,
+        AXUIElementGetPid,
+    )
+    from AppKit import NSRunningApplication  # type: ignore
+
+    err, app_el = AXUIElementCopyAttributeValue(
+        AXUIElementCreateSystemWide(), "AXFocusedApplication", None
+    )
+    if err or app_el is None:
+        return "", "", 0
+    err, pid = AXUIElementGetPid(app_el, None)
+    if err or not pid:
+        return "", "", 0
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+    if app is None:
+        return "", "", int(pid)
+    return (
+        str(app.localizedName() or "").strip(),
+        str(app.bundleIdentifier() or "").strip(),
+        int(pid),
+    )
+
+
+def _mac_front_window_owner() -> tuple[str, str, int]:
+    """Live owner of the top on-screen normal window (no permission needed for owner PID)."""
+    from Quartz import (  # type: ignore
+        CGWindowListCopyWindowInfo,
+        kCGNullWindowID,
+        kCGWindowListExcludeDesktopElements,
+        kCGWindowListOptionOnScreenOnly,
+    )
+    from AppKit import NSRunningApplication  # type: ignore
+
+    wins = CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID
+    ) or []
+    for w in wins:  # front-to-back order
+        if int(w.get("kCGWindowLayer", 1) or 0) != 0:
+            continue  # menu bar, Dock, overlays
+        pid = int(w.get("kCGWindowOwnerPID", 0) or 0)
+        if not pid:
+            continue
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app is None or int(app.activationPolicy()) != 0:  # regular apps only
+            continue
+        return (
+            str(app.localizedName() or "").strip(),
+            str(app.bundleIdentifier() or "").strip(),
+            pid,
+        )
+    return "", "", 0
+
+
 def _mac_frontmost_app_state() -> tuple[str, str, int]:
-    """Return (localized_name, bundle_id, pid) for the frontmost macOS app."""
+    """Return (localized_name, bundle_id, pid) for the frontmost macOS app.
+
+    Live sources first (AX keyboard focus, then top window owner). NSWorkspace's
+    frontmostApplication is stale in Guard (no AppKit main run loop) — last resort.
+    """
+    for live in (_mac_focused_app_via_ax, _mac_front_window_owner):
+        try:
+            name, bid, pid = live()
+            if name or bid:
+                return name, bid, pid
+        except Exception:
+            pass
     try:
         from AppKit import NSWorkspace  # type: ignore
 
@@ -8285,10 +8405,40 @@ def _mac_arm_electron_a11y(pid: int) -> None:
         )
         _mac_a11y_armed_at[int(pid)] = now
         if len(_mac_a11y_armed_at) > 64:
-            _mac_a11y_armed_at.clear()
+            _mac_disarm_electron_a11y_except(int(pid))
             _mac_a11y_armed_at[int(pid)] = now
     except Exception:
         pass
+
+
+def _mac_disarm_electron_a11y_except(keep_pid: int = 0) -> None:
+    """Turn AXManualAccessibility back OFF for every armed pid except keep_pid.
+
+    While armed, Chromium/Electron mirrors every DOM change into the AX tree —
+    ChatGPT/Claude/Gemini stay noticeably slower (streaming replies, scrolling)
+    even in the background. We only need it while the app is frontmost, so the
+    focus poll disarms apps that lost focus. Never raises.
+    """
+    stale = [p for p in list(_mac_a11y_armed_at) if p != int(keep_pid or 0)]
+    if not stale:
+        return
+    try:
+        from ApplicationServices import (  # type: ignore
+            AXUIElementCreateApplication,
+            AXUIElementSetAttributeValue,
+        )
+    except Exception:
+        for p in stale:
+            _mac_a11y_armed_at.pop(p, None)
+        return
+    for p in stale:
+        try:
+            AXUIElementSetAttributeValue(
+                AXUIElementCreateApplication(int(p)), "AXManualAccessibility", False
+            )
+        except Exception:
+            pass
+        _mac_a11y_armed_at.pop(p, None)
 
 
 def _mac_composer_title_tokens(host: str) -> tuple[str, ...]:
@@ -8679,6 +8829,8 @@ def _mac_composer_text(host: str) -> str:
         if ax and (_looks_like_transcript(ax) or _is_placeholder_prompt(ax) or not _usable_prompt(ax)):
             ax = ""
         merged = _reconcile_composer_texts(typed, ax)
+        if merged and _mac_recently_sent(host, merged):
+            return ""  # composer not cleared by the app yet — not a new prompt
         if merged and _usable_prompt(merged):
             try:
                 with _typed_lock:
@@ -9140,16 +9292,45 @@ def _mac_click_is_send() -> bool:
 
 def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
     """Run prompt (+ best-effort file) policy on Send/Enter. Return True to allow native send."""
-    # Prefer typed snap (instant) — AX composer only if buffer empty.
-    raw = (text or "").strip()
+    # The composer field (AX) reconciled with the key buffer — NOT the raw buffer.
+    # The raw buffer can't replay mid-text edits / autocorrect, so Prompt Logs showed
+    # "onlly" for a sent "only" and dropped whole corrected chunks.
+    # `text` is the key-buffer SNAP taken by the tap at Enter — same lossy source.
+    # Enter is swallowed while we decide, so the composer still holds what will be
+    # sent: always reconcile the snap against the live field.
+    snap = (text or "").strip()
+    try:
+        buf = snap or (typed_prompt(host) or "").strip()
+    except Exception:
+        buf = snap
+    try:
+        field = (_mac_composer_text(host) or "").strip()
+    except Exception:
+        field = ""
+    raw = _reconcile_composer_texts(buf, field) if (buf and field) else (field or buf)
+    raw = (raw or "").strip()
     if not raw:
+        src = "none"
+    elif raw == buf and raw != field:
+        src = "buffer"
+    elif raw == buf:
+        src = "buffer=field"
+    else:
+        src = "field"
+    if raw and not field and _mac_recently_sent(host, raw):
+        # Stale buffer + empty composer = a click after the real send, not a new prompt.
         try:
-            with _typed_lock:
-                raw = (_typed.get(host) or "").strip()
+            clear_typed(host)
         except Exception:
-            raw = ""
-    if not raw:
-        raw = _mac_composer_text(host)
+            pass
+        raw, src = "", "stale-duplicate"
+    print(
+        f"[Gateway Guard] macOS send text source={src} | {host} | chars={len(raw)} "
+        f"buffer_chars={len(buf)} field_chars={len(field)}",
+        flush=True,
+    )
+    if raw:
+        _mac_just_sent[host] = (raw, time.monotonic())
     prompt = raw if (raw and _usable_prompt(raw) and not _is_placeholder_prompt(raw)) else ""
 
     # Staged files are cheap (in-memory). AX chip scan is slower — defer unless needed.
@@ -9427,24 +9608,38 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     return True
 
 
+_mac_exec_path_cache: dict[int, str] = {}
+
+
 def _mac_pid_exec_path(pid: int) -> str:
-    """Absolute path of the running binary for pid (best-effort)."""
+    """Absolute path of the running binary for pid (best-effort).
+
+    Cached per pid: a pid's binary never changes, and this runs from the
+    CGEventTap callback (every keypress) and the 0.4s focus poll — spawning
+    `ps` there made typing lag system-wide.
+    """
     if not pid:
         return ""
+    pid = int(pid)
+    hit = _mac_exec_path_cache.get(pid)
+    if hit is not None:
+        return hit
+    path = ""
     try:
         r = subprocess.run(
-            ["ps", "-p", str(int(pid)), "-o", "comm="],
+            ["ps", "-p", str(pid), "-o", "comm="],
             capture_output=True,
             text=True,
             timeout=1.5,
             check=False,
         )
         path = (r.stdout or "").strip()
-        if path:
-            return path
     except Exception:
-        pass
-    return ""
+        return ""  # transient (timeout) — don't cache, retry next time
+    if len(_mac_exec_path_cache) > 256:
+        _mac_exec_path_cache.clear()
+    _mac_exec_path_cache[pid] = path
+    return path
 
 
 def _mac_looks_like_claude_code(name: str = "", bundle_id: str = "", pid: int = 0) -> bool:
@@ -9472,6 +9667,15 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
     process names or new Anthropic/Google bundle IDs.
     """
     bid = (bundle_id or "").strip()
+    # A real browser is NEVER a desktop AI app (it has its own extension / browser
+    # governance path). The loose name match below turned "Google Chrome" into the
+    # Gemini Ask app ("google" ⊂ "google chrome"), so Chrome omnibox typing was logged
+    # as Gemini / ChatGPT prompts with Monitor=App.
+    try:
+        if _mac_browser_kind(bid, name):
+            return None
+    except Exception:
+        pass
     if bid and bid in _DESKTOP_MAC_BUNDLES:
         hit = _require_apps_monitor(_DESKTOP_MAC_BUNDLES[bid])
         if hit:
@@ -9824,24 +10028,71 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
     _RETURN_KEYS = {36, 76}
     _notified_perm = False
 
+    # Front-app → (kind, pair) cache. The tap runs on EVERY keypress system-wide;
+    # re-resolving the app (bundle maps, Apps Monitor targets, exec path) per key
+    # made typing lag everywhere. Same app/pid within 1s ⇒ reuse the answer.
+    _resolve_cache: dict = {"key": None, "at": 0.0, "val": ("none", None)}
+    _RESOLVE_TTL = 1.0
+
+    def _resolve_front() -> tuple[str, object]:
+        app_name, bundle_id, fg_pid = _mac_frontmost_app_state()
+        key = (app_name, bundle_id, fg_pid)
+        now = time.monotonic()
+        if _resolve_cache["key"] == key and now - _resolve_cache["at"] < _RESOLVE_TTL:
+            return _resolve_cache["val"]
+        pair = _mac_app_for_name(app_name, bundle_id, fg_pid)
+        if pair:
+            val = ("app", pair) if _desktop_target_active(pair[0]) else ("off", None)
+        else:
+            val = ("browser", (app_name, bundle_id))
+        _resolve_cache.update(key=key, at=now, val=val)
+        return val
+
+    _tap_ref: dict = {"tap": None}
+    _TAP_DISABLED_TYPES = (
+        int(getattr(Quartz, "kCGEventTapDisabledByTimeout", 0xFFFFFFFE)) & 0xFFFFFFFF,
+        int(getattr(Quartz, "kCGEventTapDisabledByUserInput", 0xFFFFFFFF)) & 0xFFFFFFFF,
+    )
+
     def _callback(proxy, type_, event, refcon):  # noqa: ANN001
         global _mac_injecting, _mac_pending_block_enter
+        # macOS disables a tap whose callback was too slow and tells us here.
+        # Re-enable in place (Apple's documented recovery) — never drop typing guard.
+        if (int(type_) & 0xFFFFFFFF) in _TAP_DISABLED_TYPES:
+            try:
+                if _tap_ref["tap"] is not None:
+                    CGEventTapEnable(_tap_ref["tap"], True)
+            except Exception:
+                pass
+            return event
         try:
             if _mac_injecting or stop_event.is_set():
                 return event
-            app_name, bundle_id, fg_pid = _mac_frontmost_app_state()
-            pair = _mac_app_for_name(app_name, bundle_id, fg_pid)
+            # Mouse: only a Send-zone click matters (rect cache, no AX) — check first.
+            if type_ == kCGEventLeftMouseDown and not _mac_click_is_send_fast():
+                return event
+            kind_front, front = _resolve_front()
+            if kind_front == "off":
+                return event
+            pair = front if kind_front == "app" else None
             is_desktop = bool(pair)
             where = "AI app"
             monitor = "app"
             if pair:
                 host, url = pair
-                if not _desktop_target_active(host):
-                    return event
 
                 def _pol(kind: str, h: str = "") -> bool:
                     return _app_policy(kind, h or host)
             else:
+                # Browser fast path: plain typing (no Cmd, not Return) needs no
+                # Guard action in a browser — pass through before any lookup.
+                if type_ == kCGEventKeyDown:
+                    kc = int(CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode))
+                    if kc not in _RETURN_KEYS and not (
+                        int(CGEventGetFlags(event)) & Quartz.kCGEventFlagMaskCommand
+                    ):
+                        return event
+                app_name, bundle_id = front
                 # Extension OFF → Guard enforces Browser Settings on Chrome/Safari/Edge/…
                 # Tap must NOT osascript (freezes keyboard). Cache miss → pass event through.
                 bt = _mac_browser_target_for(app_name, bundle_id, allow_osascript=False)
@@ -9957,7 +10208,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 if not is_desktop:
                     if keycode in _RETURN_KEYS and not (flags & Quartz.kCGEventFlagMaskShift):
                         if _file_dlp_active(host) and (
-                            _host_has_pending_files(host) or _peek_staged_app_files(host)
+                            _host_has_pending_files(host) or _has_staged_app_files_nowait(host)
                         ):
                             _mac_queue_send("enter", host, url, "")
                             return None  # swallow — worker may re-inject Return
@@ -9980,7 +10231,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                     return event
                 if not is_desktop:
                     if _file_dlp_active(host) and (
-                        _host_has_pending_files(host) or _peek_staged_app_files(host)
+                        _host_has_pending_files(host) or _has_staged_app_files_nowait(host)
                     ):
                         _mac_queue_send("send-click", host, url, "")
                         return None
@@ -10024,6 +10275,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
             stop_event.wait(12.0)
             continue
 
+        _tap_ref["tap"] = tap
         src = CFMachPortCreateRunLoopSource(None, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopDefaultMode)
         CGEventTapEnable(tap, True)
@@ -10034,15 +10286,26 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
         )
         while not stop_event.is_set():
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, False)
-            # If macOS disables the tap (permission revoked), recreate.
+            # Disabled by a slow callback → just re-enable. Only if that fails
+            # (permission revoked) tear down and recreate.
             try:
                 if not Quartz.CGEventTapIsEnabled(tap):
+                    CGEventTapEnable(tap, True)
+                    if Quartz.CGEventTapIsEnabled(tap):
+                        continue
                     print("[Gateway Guard] macOS event tap disabled — retrying permissions…", flush=True)
                     break
             except Exception:
                 pass
+        _tap_ref["tap"] = None
         try:
             CGEventTapEnable(tap, False)
+        except Exception:
+            pass
+        # Remove the dead source — recreate used to stack one per retry on this run loop.
+        try:
+            Quartz.CFRunLoopRemoveSource(CFRunLoopGetCurrent(), src, kCFRunLoopDefaultMode)
+            Quartz.CFMachPortInvalidate(tap)
         except Exception:
             pass
 
@@ -10142,6 +10405,13 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 except Exception:
                     last["fg_desktop"] = False
                     last["pair"] = None
+                # AX tree only for the focused monitored AI app — others go back to normal speed.
+                try:
+                    _mac_disarm_electron_a11y_except(
+                        int(last.get("fg_pid") or 0) if last.get("fg_desktop") else 0
+                    )
+                except Exception:
+                    pass
             active = bool(last.get("fg_desktop"))
             # Active AI app → snappy Enter/Send job + predict; idle → light CPU.
             poll_timeout = 0.12 if active else 0.75
@@ -10444,6 +10714,11 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     pass
         except Exception as exc:
             print(f"[Gateway Guard] macOS desktop guard loop: {exc}", flush=True)
+    # Guard stopping → leave no Electron app with the AX tree forced on.
+    try:
+        _mac_disarm_electron_a11y_except(0)
+    except Exception:
+        pass
 
 
 def start_desktop_ai_guard(stop_event: threading.Event) -> None:

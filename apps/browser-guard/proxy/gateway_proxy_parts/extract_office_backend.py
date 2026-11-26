@@ -2259,27 +2259,55 @@ def _mac_prefer_app_name(proc) -> str:
             return ""
 
 
+def _mac_own_pids() -> set[int]:
+    """This proxy process + its parent Guard — never the client of a proxied socket."""
+    pids = {os.getpid()}
+    try:
+        pids.add(os.getppid())
+    except Exception:
+        pass
+    return pids
+
+
+def _mac_is_guard_proc_name(name: str) -> bool:
+    n = (name or "").strip().lower()
+    return "yp_raksha" in n or "gateway_guard" in n or "mitmproxy" in n or "mitmdump" in n
+
+
+def _mac_endpoint_port(ep: str) -> int:
+    """'127.0.0.1:50444' / '[::1]:50444' → 50444 (0 if unparsable)."""
+    try:
+        return int((ep or "").rsplit(":", 1)[1])
+    except Exception:
+        return 0
+
+
 def _process_name_for_local_port_mac(port: int) -> str:
-    """macOS: owning process of the client socket via lsof / psutil (Windows TCP table parity)."""
+    """macOS: owning process of the CLIENT socket for this proxied connection.
+
+    `lsof -iTCP:<port>` / psutil list BOTH ends of the loopback pair: the client
+    app (local port == <port>) and this proxy's own accepted socket (remote port
+    == <port>). The old loop kept whichever came last — usually YP_Raksha itself —
+    so desktop AI traffic fell through to Monitor=Browser. Only the socket whose
+    LOCAL port is <port>, owned by a non-Guard pid, is the client.
+    """
     if not port:
         return ""
-    # Prefer psutil when bundled (fast, no subprocess).
+    port = int(port)
+    own = _mac_own_pids()
+    # Prefer psutil when bundled (fast, no subprocess). Usually AccessDenied
+    # for other users' sockets on macOS (non-root) → lsof fallback below.
     try:
         import psutil  # type: ignore
 
         for c in psutil.net_connections(kind="tcp"):
             try:
                 lport = int(getattr(c.laddr, "port", 0) or 0) if c.laddr else 0
-                rport = int(getattr(c.raddr, "port", 0) or 0) if c.raddr else 0
-                # Client side: local ephemeral port == peer port from MitM.
-                # Also accept raddr match when table orientation differs.
-                if lport != int(port) and rport != int(port):
-                    continue
-                if not c.pid:
+                if lport != port or not c.pid or int(c.pid) in own:
                     continue
                 proc = psutil.Process(int(c.pid))
                 name = _mac_prefer_app_name(proc)
-                if name:
+                if name and not _mac_is_guard_proc_name(name):
                     return name
             except Exception:
                 continue
@@ -2288,11 +2316,9 @@ def _process_name_for_local_port_mac(port: int) -> str:
     try:
         import subprocess
 
-        # -nP: numeric host/port; -iTCP:port filters; -sTCP:ESTABLISHED preferred
         for args in (
-            ["lsof", "-nP", f"-iTCP:{int(port)}", "-sTCP:ESTABLISHED", "-Fpc"],
-            ["lsof", "-nP", f"-iTCP:{int(port)}", "-Fpc"],
-            ["lsof", "-nP", f"-i:{int(port)}", "-Fpc"],
+            ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:ESTABLISHED", "-Fpcn"],
+            ["lsof", "-nP", f"-iTCP:{port}", "-Fpcn"],
         ):
             completed = subprocess.run(
                 args,
@@ -2305,40 +2331,34 @@ def _process_name_for_local_port_mac(port: int) -> str:
             out = completed.stdout or ""
             if not out.strip():
                 continue
-            cmd = ""
+            # -F output: p<pid> starts a process, c<command>, then f<fd>/n<name> per socket.
             pid = 0
+            cmd = ""
             for line in out.splitlines():
-                if line.startswith("p") and len(line) > 1:
+                tag, val = line[:1], line[1:].strip()
+                if tag == "p":
                     try:
-                        pid = int(line[1:].strip() or 0)
+                        pid = int(val or 0)
                     except Exception:
                         pid = 0
-                if line.startswith("c") and len(line) > 1:
-                    cmd = line[1:].strip()
-            if pid:
-                try:
-                    import psutil  # type: ignore
+                    cmd = ""
+                elif tag == "c":
+                    cmd = val.replace("\\x20", " ")
+                elif tag == "n" and pid and pid not in own:
+                    # n127.0.0.1:50444->127.0.0.1:18103 — local endpoint is left of '->'
+                    local = val.split("->", 1)[0]
+                    if _mac_endpoint_port(local) != port:
+                        continue  # proxy-side socket (remote == port)
+                    name = ""
+                    try:
+                        import psutil  # type: ignore
 
-                    name = _mac_prefer_app_name(psutil.Process(pid))
-                    if name:
+                        name = _mac_prefer_app_name(psutil.Process(pid))
+                    except Exception:
+                        name = ""
+                    name = name or _norm_proc_name(cmd)
+                    if name and not _mac_is_guard_proc_name(name):
                         return name
-                except Exception:
-                    pass
-            if cmd:
-                return _norm_proc_name(cmd)
-            # Tabular fallback (no -F): COMMAND PID ... NAME
-            completed2 = subprocess.run(
-                ["lsof", "-nP", f"-iTCP:{int(port)}"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=1.5,
-                check=False,
-            )
-            for line in (completed2.stdout or "").splitlines()[1:]:
-                parts = line.split()
-                if parts:
-                    return _norm_proc_name(parts[0])
         return ""
     except Exception:
         return ""
@@ -2512,6 +2532,13 @@ def classify_client_monitor(domain: str = "") -> str:
                     "perplexity.ai",
                 )
                 if d and any(d == h or d.endswith("." + h) for h in _wv_ai):
+                    return "app"
+                return "browser"
+            # Mac: com.apple.WebKit.Networking carries traffic for Safari AND every
+            # WKWebView-based desktop app — the process alone can't decide.
+            # Desktop UA / sticky → App; Safari UA → Browser.
+            if pnorm.startswith("com.apple.webkit"):
+                if _ua_desktop() or _sticky_app():
                     return "app"
                 return "browser"
             # Real browser process — sticky must not override.

@@ -1685,7 +1685,7 @@ setup-workspace: ## Set up Go workspace with all local modules for development
 	@$(ECHO) "$(YELLOW)Cleaning existing workspace...$(NC)"
 	@rm -f go.work go.work.sum || true
 	@$(ECHO) "$(YELLOW)Initializing new workspace...$(NC)"
-	@go work init ./cli ./core ./framework ./transports
+	@if [ -f ./cli/go.mod ]; then go work init ./cli ./core ./framework ./transports; else $(ECHO) "$(YELLOW)  cli/ not present - skipping$(NC)"; go work init ./core ./framework ./transports; fi
 	@$(ECHO) "$(YELLOW)Adding plugin modules...$(NC)"
 	@for plugin_dir in ./plugins/*/; do \
 		if [ -d "$$plugin_dir" ] && [ -f "$$plugin_dir/go.mod" ]; then \
@@ -1701,14 +1701,14 @@ setup-workspace: ## Set up Go workspace with all local modules for development
 		fi; \
 	done
 	@$(ECHO) "$(YELLOW)Syncing workspace...$(NC)"
-	@go work sync
+	@go work sync || $(ECHO) "$(YELLOW)  go work sync skipped (private gateway/gateway modules not reachable) - continuing with local modules$(NC)"
 	@$(ECHO) "$(GREEN)✓ Go workspace ready with all local modules$(NC)"
 	@$(ECHO) ""
 	@$(ECHO) "$(CYAN)Local modules in workspace:$(NC)"
-	@go list -m all | grep "github.com/gateway/gateway" | grep -v " v" | sed 's/^/  ✓ /'
+	@go list -m all 2>/dev/null | grep "github.com/gateway/gateway" | grep -v " v" | sed 's/^/  ✓ /' || true
 	@$(ECHO) ""
 	@$(ECHO) "$(CYAN)Remote modules (no local version):$(NC)"
-	@go list -m all | grep "github.com/gateway/gateway" | grep " v" | sed 's/^/  → /'
+	@go list -m all 2>/dev/null | grep "github.com/gateway/gateway" | grep " v" | sed 's/^/  → /' || true
 	@$(ECHO) ""
 	@$(ECHO) "$(YELLOW)Note: go.work files are not committed to version control$(NC)"
 

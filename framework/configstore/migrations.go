@@ -962,6 +962,14 @@ func migrationInit(ctx context.Context, db *gorm.DB, logger schemas.Logger) erro
 					return err
 				}
 			}
+			// TableBusinessUnit must exist before TableTeam: teams carry an FK to
+			// governance_business_units. BU only depends on customers (created above).
+			if !migrator.HasTable(&tables.TableBusinessUnit{}) {
+				logger.Info("[configstore] %s: creating table TableBusinessUnit", migrationName)
+				if err := migrator.CreateTable(&tables.TableBusinessUnit{}); err != nil {
+					return err
+				}
+			}
 			if !migrator.HasTable(&tables.TableTeam{}) {
 				logger.Info("[configstore] %s: creating table TableTeam", migrationName)
 				if err := migrator.CreateTable(&tables.TableTeam{}); err != nil {

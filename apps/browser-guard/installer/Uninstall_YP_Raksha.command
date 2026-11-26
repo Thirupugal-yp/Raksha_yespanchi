@@ -94,29 +94,52 @@ fi
 # Authorized — finish cleanup even if one step fails (no partial leftover Guard).
 set +e
 
-# Clear system Auto Proxy / PAC on all services (error-tolerant)
-if command -v networksetup >/dev/null 2>&1; then
-  while IFS= read -r svc; do
-    [[ -z "$svc" || "$svc" == *"*"* ]] && continue
-    networksetup -setautoproxystate "$svc" off >/dev/null 2>&1 || true
-    networksetup -setautoproxyurl "$svc" "" >/dev/null 2>&1 || true
-  done < <(networksetup -listallnetworkservices 2>/dev/null | tail -n +2)
-fi
+# ORDER MATTERS: stop Guard FIRST, clear proxy/env AFTER.
+# A still-running Guard re-arms the PAC (every 60s) and the CA env vars (every 5 min).
+# Clearing before the kill let it switch them back on, then die — leaving every
+# connection waiting on a dead 127.0.0.1 PAC (slow) and SSL_CERT_FILE pointing at
+# a deleted CA (TLS "network error" in curl / Python / Node / Electron apps).
 
-# Stop any running instance
-for PLIST in "$HOME/Library/LaunchAgents/com.yespanchi.raksha.plist" "$HOME/Library/LaunchAgents/com.gateway.guard.plist"; do
+uid="$(id -u)"
+
+# 1) Unload LaunchAgents (no KeepAlive respawn) — Guard + login-time CA env agent
+for label in com.yespanchi.raksha com.gateway.guard com.yespanchi.raksha.caenv; do
+  launchctl bootout "gui/${uid}/${label}" 2>/dev/null || true
+  PLIST="$HOME/Library/LaunchAgents/${label}.plist"
   if [[ -f "$PLIST" ]]; then
-    uid="$(id -u)"
-    launchctl bootout "gui/${uid}/com.yespanchi.raksha" 2>/dev/null || true
-    launchctl bootout "gui/${uid}/com.gateway.guard" 2>/dev/null || true
     launchctl unload "$PLIST" 2>/dev/null || true
     rm -f "$PLIST"
   fi
 done
 
-pkill -f "YP_Raksha" 2>/dev/null || true
-pkill -f "Gateway_Guard" 2>/dev/null || true
-sleep 1
+# 2) Stop Guard (main + --mitm-worker). Match the app BINARY path only —
+#    `pkill -f YP_Raksha` also matched this script (Uninstall_YP_Raksha.command)
+#    and killed it mid-cleanup.
+GUARD_PATTERN='(YP_Raksha|Gateway_Guard)\.app/Contents/MacOS/'
+pkill -TERM -f "$GUARD_PATTERN" 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  pgrep -f "$GUARD_PATTERN" >/dev/null 2>&1 || break
+  sleep 0.5
+done
+pkill -KILL -f "$GUARD_PATTERN" 2>/dev/null || true
+sleep 0.5
+
+# 3) Clear system Auto Proxy / PAC on all services (Guard can no longer re-arm it)
+clear_pac() {
+  command -v networksetup >/dev/null 2>&1 || return 0
+  while IFS= read -r svc; do
+    [[ -z "$svc" || "$svc" == *"*"* ]] && continue
+    networksetup -setautoproxystate "$svc" off >/dev/null 2>&1 || true
+    networksetup -setautoproxyurl "$svc" "" >/dev/null 2>&1 || true
+  done < <(networksetup -listallnetworkservices 2>/dev/null | tail -n +2)
+}
+clear_pac
+
+# 4) Clear session env Guard injected (CA bundle overrides + any proxy vars)
+for v in NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE CURL_CA_BUNDLE \
+         HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; do
+  launchctl unsetenv "$v" 2>/dev/null || true
+done
 
 # Remove installed app copies (Guard + Safari extension companion)
 for APP in \
@@ -145,7 +168,19 @@ for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
   security delete-certificate -c "$cn" 2>/dev/null || true
 done
 
-osascript -e 'display dialog "YP Raksha is OFF and uninstalled.\n\nApp, Safari companion, PAC, key cache, and Keychain CA cleanup done.\nFully quit and reopen browsers." with title "YP Raksha" buttons {"OK"} default button 1 with icon note' >/dev/null 2>&1 || true
+# 5) Verify nothing re-armed the PAC; clear again if it did.
+if scutil --proxy 2>/dev/null | grep -q "ProxyAutoConfigURLString : http://127.0.0.1"; then
+  echo "PAC still set — clearing again."
+  clear_pac
+fi
+if scutil --proxy 2>/dev/null | grep -q "ProxyAutoConfigEnable : 1"; then
+  echo "WARNING: an Auto Proxy (PAC) is still enabled — check System Settings → Network → Proxies."
+fi
 
-echo "Done. YP Raksha stopped; PAC, key cache, and Keychain CA cleaned."
+# Browsers / Electron apps keep the old fail-closed PAC cached (AI sites → ERR_PROXY_CONNECTION_FAILED)
+# until they are fully quit (Cmd+Q), not just the window closed.
+osascript -e 'display dialog "YP Raksha is OFF and uninstalled.\n\nApp, PAC, proxy / CA environment, key cache, and Keychain CA cleanup done.\n\nIMPORTANT: fully QUIT (Cmd+Q) and reopen your browsers and AI apps (Chrome, Safari, ChatGPT, Claude…) — they keep the old proxy setting cached until restarted." with title "YP Raksha" buttons {"OK"} default button 1 with icon note' >/dev/null 2>&1 || true
+
+echo "Done. YP Raksha stopped; PAC, proxy/CA env, key cache, and Keychain CA cleaned."
+echo "Fully quit (Cmd+Q) and reopen browsers and AI apps."
 exit 0

@@ -3565,6 +3565,29 @@ def _extract_prompt_universal_raw(body_bytes: bytes, content_type: str = "", hos
 
 
 
+_TELEMETRY_HOSTS = (
+    "clientservices.googleapis.com",   # Chrome UMA / crash / variations
+    "optimizationguide-pa.googleapis.com",
+    "safebrowsing.googleapis.com",
+    "update.googleapis.com",
+    "content-autofill.googleapis.com",
+    "browser-intake-datadoghq.com",
+)
+_TELEMETRY_CONTENT_TYPES = (
+    "application/vnd.chrome.",         # application/vnd.chrome.uma, …ukm
+)
+
+
+def _is_browser_telemetry(host: str, path_only: str, content_type: str) -> bool:
+    h = (host or "").lower()
+    if any(h == t or h.endswith("." + t) for t in _TELEMETRY_HOSTS):
+        return True
+    ct = (content_type or "").lower()
+    if any(ct.startswith(t) for t in _TELEMETRY_CONTENT_TYPES):
+        return True
+    return path_only.startswith("/uma/") or path_only.startswith("/ukm")
+
+
 def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str]:
     """Detect real file upload attempts — not chat JSON / + menu / Gemini prompt posts."""
     headers = flow.request.headers
@@ -3578,6 +3601,12 @@ def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str
 
     # WebRTC SDP is transport, not a file upload.
     if "/realtime" in path_only or "webrtc-datachannel" in raw.lower() or 'name="sdp"' in raw.lower() or "\nv=0\r\n" in raw:
+        return False, ""
+
+    # Browser / OS telemetry is never a user's file. Chrome's UMA metrics upload
+    # (clientservices.googleapis.com/uma/v2, application/vnd.chrome.uma) matched the
+    # generic "application/vnd." rule and showed up in Prompt Logs as FILE "attachment".
+    if _is_browser_telemetry(host, path_only, content_type):
         return False, ""
 
     # ChatGPT / OpenAI CDN — catch before chat-path exclusions swallow file POSTs

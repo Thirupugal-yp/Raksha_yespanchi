@@ -109,7 +109,7 @@ def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
     lines = [
         "    // Target AI hosts (admin Target Websites)"
         + (" — fail-closed: no DIRECT fallback, desktop AI apps cannot bypass Guard." if strict else "."),
-        "    // Claude Code / Anthropic API hosts are DIRECT (see local bypass) — Desktop Apps Monitor covers prompts.",
+        "    // Claude Code API (api.anthropic.com) is a soft companion below; other Anthropic hosts DIRECT.",
         f'    var guardTargetRoute = "{route}";',
         "    var aiMap = {",
     ]
@@ -182,8 +182,10 @@ def _local_bypass_pac_lines() -> list[str]:
         # Claude Code / Anthropic API (Node) — same leaf-signature failure as Cursor.
         # Browser claude.ai stays on Target MitM; prompts from Claude.app / Claude Code
         # are captured by Desktop Apps Monitor instead of TLS intercept.
-        '    if (host === "anthropic.com" || shExpMatch(host, "*.anthropic.com")',
-        '        || host === "api.anthropic.com"',
+        # api.anthropic.com is NOT here any more: Claude Code /v1/messages goes through
+        # Guard (soft PROXY; DIRECT) so typed prompts + @file attachments are checked.
+        # Node now trusts Guard's CA (NODE_EXTRA_CA_CERTS / system store) — verified.
+        '    if ((host === "anthropic.com" || shExpMatch(host, "*.anthropic.com")) && host !== "api.anthropic.com"',
         '        || host === "claude.com" || shExpMatch(host, "*.claude.com")) {',
         '        return "DIRECT";',
         "    }",
@@ -247,6 +249,21 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
         ):
             _add(h)
 
+    # File BYTES go to a separate upload CDN, not the chat host. Without these the
+    # desktop apps (no extension) upload straight past Guard: the proxy only saw the
+    # file name ("FILE/VOICE SEND (cache miss)") and a PIN-code .txt was allowed.
+    # helpers_prompts already extracts + rule-checks uploads on these hosts.
+    if _has("chatgpt.com", "chat.openai.com", "openai.com"):
+        for h in ("oaiusercontent.com", "files.oaiusercontent.com"):
+            _add(h)
+    # Claude Code (Claude app "Code" / CLI) → Anthropic Messages API. Soft route:
+    # proxy only inspects the newest user turn (see responses_addon), DIRECT if Guard is down.
+    if _has("claude.ai"):
+        _add("api.anthropic.com")
+    # Claude uploads go to claude.ai/api/…/upload (already a Target). Do NOT add
+    # claudeusercontent.com: it also carries bridge.claudeusercontent.com, the Claude
+    # app's device WebSocket — MitM there broke it (ABNORMAL_CLOSURE).
+
     # Gemini Ask chat + OAuth — Guard PROXY (EXE 443 firewall needs MitM path).
     # Do NOT add Antigravity cloudcode hosts here (Gemini Ask ON must not MitM AG IDE).
     if _has("gemini.google.com", "bard.google.com"):
@@ -281,6 +298,9 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
     return out
 
 
+_OWN_SEARCH_MARKER = "// Search Logs only (Guard)"
+
+
 def _search_engine_pac_lines(proxy_addr: str) -> list[str]:
     """Always proxy search engines so Search Logs capture every browser search/click.
 
@@ -288,7 +308,7 @@ def _search_engine_pac_lines(proxy_addr: str) -> list[str]:
     never slowed or broken by Guard. PROXY includes DIRECT fail-open.
     """
     return [
-        "    // Search Logs only — every browser search + result click on this laptop",
+        f"    {_OWN_SEARCH_MARKER} — every browser search + result click on this laptop",
         '    if (shExpMatch(host, "google.*") || shExpMatch(host, "www.google.*")',
         '        || shExpMatch(host, "*.google.com") || shExpMatch(host, "*.google.co.*") || shExpMatch(host, "*.google.*")',
         '        || host === "bing.com" || shExpMatch(host, "*.bing.com")',
@@ -453,10 +473,18 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
     return "\n".join(lines)
 
 
-def ensure_pac_strict_proxy(pac: str) -> str:
-    """Normalize PROXY returns to include DIRECT fallback (no hardcoded search domains)."""
+def ensure_pac_strict_proxy(pac: str, *, strip_legacy_search: bool = True) -> str:
+    """Normalize PROXY returns to include DIRECT fallback.
+
+    strip_legacy_search: only for PAC bodies fetched from an OLDER server build.
+    Guard's own PAC (build_pac_from_targets) carries _search_engine_pac_lines(),
+    which this regex also matches — stripping it there routed every search engine
+    DIRECT and Search Logs silently stopped.
+    """
     if not pac or "FindProxyForURL" not in pac:
         return pac
+    if not strip_legacy_search or _OWN_SEARCH_MARKER in pac:
+        return re.sub(r'return\s*"PROXY\s+([^";]+)(?:;\s*DIRECT)?\s*";', r'return "PROXY \1; DIRECT";', pac)
     # Strip legacy hardcoded search-engine PAC blocks if present in older server PAC.
     pac = re.sub(
         r'if\s*\(\s*shExpMatch\(host,\s*"google\.\*"\)[\s\S]*?return\s*"PROXY\s+[^"]+";\s*\}',

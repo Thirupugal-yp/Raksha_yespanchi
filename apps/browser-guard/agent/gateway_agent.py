@@ -202,8 +202,23 @@ def main() -> None:
     except Exception:
         pass
     if not ensure_single_instance():
-        print("[Gateway Guard] Already running. Exit.")
-        return
+        # macOS LaunchAgent copy (KeepAlive=true): exiting here just makes launchd
+        # respawn us every ~25s forever (1400+ runs/day seen) while a Guard opened
+        # from Finder / the installer keeps serving STALE code and never hands over.
+        # Park quietly and take over the lock the moment that copy exits.
+        if sys.platform == "darwin" and os.environ.get("XPC_SERVICE_NAME", "") in (
+            "com.yespanchi.raksha",
+            "com.gateway.guard",
+        ):
+            print(
+                "[Gateway Guard] Another Guard holds the lock — LaunchAgent copy waiting to take over.",
+                flush=True,
+            )
+            while not ensure_single_instance():  # each call already waits ~20s
+                time.sleep(5.0)
+        else:
+            print("[Gateway Guard] Already running. Exit.")
+            return
     # We are the Guard now — an update that stopped the old one is complete.
     try:
         _upd = os.path.join(data_dir(), "update_in_progress.flag")

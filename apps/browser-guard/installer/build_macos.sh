@@ -185,11 +185,11 @@ fi
 mkdir -p "$APP_REL/Contents/Resources"
 printf '%s\n' "$VERSION" > "$APP_REL/Contents/Resources/VERSION.txt"
 printf '%s\n' "$VERSION" > release/VERSION.txt
-# Writing VERSION.txt into the bundle breaks PyInstaller's seal -> re-sign ad-hoc.
+# Writing VERSION.txt into the bundle breaks PyInstaller's seal -> re-sign (stable identity when available).
+# shellcheck source=installer/codesign_identity.sh
+source "$ROOT/installer/codesign_identity.sh"
 resign_bundle() {
-  find "$1" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
-  codesign --force --deep --sign - "$1" >/dev/null
-  codesign --verify --deep --strict "$1"
+  raksha_sign_app "$1"
 }
 resign_bundle "$APP_REL"
 

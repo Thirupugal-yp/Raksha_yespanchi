@@ -21,6 +21,8 @@ exclude_dir = [
     "npx",
     "test-reports",
     "playwright-report",
+    "apps",
+    "release",
 ]
 exclude_file = []
 exclude_regex = ["_test.go"]
