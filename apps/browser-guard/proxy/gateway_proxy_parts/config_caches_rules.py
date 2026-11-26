@@ -677,7 +677,8 @@ def _build_target_families(targets: list) -> dict[str, frozenset[str]]:
         d = _normalize_domain(t.get("domain", ""))
         if not d:
             continue
-        if not (t.get("monitored") or t.get("block_site")):
+        apps_on = bool(t.get("apps_monitor_enabled")) if "apps_monitor_enabled" in t else False
+        if not (t.get("monitored") or t.get("block_site") or apps_on):
             continue
         active.append({**t, "_domain": d})
 

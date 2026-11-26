@@ -298,11 +298,34 @@ def show_message(title: str, text: str, error: bool = False) -> None:
             return
     if IS_MAC:
         icon = "stop" if error else "note"
-        safe_title = title.replace("\\", "\\\\").replace('"', '\\"')
-        safe_text = text.replace("\\", "\\\\").replace('"', '\\"')
-        script = f'display dialog "{safe_text}" with title "{safe_title}" with icon {icon} buttons {{"OK"}} default button 1'
+        safe_title = (
+            (title or "")
+            .replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\r", " ")
+            .replace("\n", " ")
+        )
+        safe_text = (
+            (text or "")
+            .replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\r", " ")
+            .replace("\n", " ")
+        )
         try:
-            subprocess.run(["osascript", "-e", script], check=False, timeout=120)
+            subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    'tell application "System Events" to activate',
+                    "-e",
+                    f'display dialog "{safe_text}" with title "{safe_title}" with icon {icon} '
+                    f'buttons {{"OK"}} default button 1 giving up after 12',
+                ],
+                check=False,
+                timeout=30,
+                capture_output=True,
+            )
             return
         except Exception as e:
             print(f"[Gateway Guard] Message: {title}: {text} ({e})")

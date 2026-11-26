@@ -2465,6 +2465,18 @@ def _detailed_notice(kind: str, host: str = "", rule: str = "", reason: str = ""
     return "\n".join(lines)
 
 
+def _mac_applescript_str(s: str, limit: int = 500) -> str:
+    """Escape text for AppleScript double-quoted strings (newlines break osascript)."""
+    t = (s or "")[: max(1, int(limit))]
+    return (
+        t.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\t", " ")
+    )
+
+
 def _notify(
     title: str,
     text: str,
@@ -2472,10 +2484,12 @@ def _notify(
     timeout_ms: int = 0,
     owner_hwnd: int = 0,
 ) -> None:
-    """Native alert: Windows MessageBox (app-owned) or macOS Notification Center.
+    """Native alert: Windows MessageBox (app-owned) or macOS on-screen dialog.
 
     owner_hwnd (Windows): ChatGPT/Claude/… HWND so the dialog stays with THAT app.
-    macOS: always posts to Notification Center; Block also shows a brief dialog.
+    macOS: Notification Center from LaunchAgent/osascript is often silent (Focus /
+    no permission). Always show an on-screen dialog (auto-dismiss) so Block/Warn/
+    Redact is visible while ChatGPT/Claude/Gemini Ask is focused.
     """
     message = (text or "Blocked by company security policy.").strip()[:1800]
     safe_title = (title or "YP-Raksha").strip()
@@ -2492,45 +2506,93 @@ def _notify(
     if IS_MAC:
         def _show_mac() -> None:
             try:
-                # Notification Center (always) — employee sees Block in Notification Center
-                sub = (message.splitlines()[0] if message else "Blocked")[:120]
-                body = message.replace("\\", "\\\\").replace('"', '\\"')[:500]
-                ttl = safe_title.replace("\\", "\\\\").replace('"', '\\"')[:80]
-                script = (
-                    f'display notification "{body}" with title "{ttl}" subtitle "{sub}" '
-                    f'sound name "Sosumi"'
-                )
-                subprocess.run(
-                    ["osascript", "-e", script],
-                    capture_output=True,
-                    timeout=4,
-                    check=False,
-                )
-                # Block / hard stop or Warning: show an on-screen dialog so it is not missed
-                # (Notification Center alone is often suppressed by macOS Focus / Do Not Disturb).
                 is_block = any(
                     k in safe_title.lower() or k in message.lower()
-                    for k in ("block", "violation", "restricted", "fail", "unauthorized")
+                    for k in ("block", "violation", "restricted", "fail", "unauthorized", "redact")
                 )
                 is_warn = any(
                     k in safe_title.lower() or k in message.lower()
-                    for k in ("warn", "warning", "caution", "alert", "notice")
+                    for k in ("warn", "warning", "caution", "alert", "notice", "sensitive")
                 )
-                if modal or is_block or is_warn:
-                    dlg = message.replace("\\", "\\\\").replace('"', '\\"')[:400]
-                    dlg_title = safe_title.replace("\\", "\\\\").replace('"', '\\"')[:60]
-                    icon_name = "stop" if is_block else "caution"
-                    subprocess.run(
+                ttl = _mac_applescript_str(safe_title, 80)
+                body = _mac_applescript_str(message, 450)
+                sub = _mac_applescript_str(
+                    (message.splitlines()[0] if message else "Security notice"), 120
+                )
+                # Best-effort Notification Center (may be suppressed — dialog is the real UX).
+                try:
+                    n = subprocess.run(
                         [
                             "osascript",
                             "-e",
-                            f'display dialog "{dlg}" with title "{dlg_title}" '
-                            f'buttons {{"OK"}} default button 1 with icon {icon_name} giving up after 8',
+                            f'display notification "{body}" with title "{ttl}" '
+                            f'subtitle "{sub}" sound name "Sosumi"',
                         ],
                         capture_output=True,
-                        timeout=12,
+                        text=True,
+                        timeout=4,
                         check=False,
                     )
+                    if n.returncode != 0 and (n.stderr or "").strip():
+                        print(
+                            f"[Gateway Guard] macOS notification rc={n.returncode}: "
+                            f"{(n.stderr or '')[:200]}",
+                            flush=True,
+                        )
+                except Exception as exc:
+                    print(f"[Gateway Guard] macOS notification skipped: {exc}", flush=True)
+
+                # Always show on-screen dialog for policy events (Windows MessageBox parity).
+                # giving up after N ≈ MessageBoxTimeout — employee sees it even under Focus.
+                give_up = 8
+                try:
+                    if timeout_ms and int(timeout_ms) > 0:
+                        give_up = max(3, min(20, int(round(int(timeout_ms) / 1000.0))))
+                except Exception:
+                    give_up = 8
+                if not modal and not is_block and not is_warn:
+                    give_up = min(give_up, 5)
+                icon_name = "stop" if is_block else ("caution" if is_warn else "note")
+                # Activate System Events first so dialog is not buried under Electron apps.
+                d = subprocess.run(
+                    [
+                        "osascript",
+                        "-e",
+                        'tell application "System Events" to activate',
+                        "-e",
+                        f'display dialog "{body}" with title "{ttl}" '
+                        f'buttons {{"OK"}} default button 1 with icon {icon_name} '
+                        f"giving up after {int(give_up)}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=max(14, give_up + 6),
+                    check=False,
+                )
+                if d.returncode != 0 and (d.stderr or "").strip():
+                    print(
+                        f"[Gateway Guard] macOS dialog rc={d.returncode}: "
+                        f"{(d.stderr or '')[:240]}",
+                        flush=True,
+                    )
+                    # Last resort: System Events alert (some LaunchAgent sessions).
+                    try:
+                        subprocess.run(
+                            [
+                                "osascript",
+                                "-e",
+                                'tell application "System Events" to activate',
+                                "-e",
+                                f'display dialog "{body}" with title "{ttl}" '
+                                f'buttons {{"OK"}} default button 1 '
+                                f"giving up after {int(give_up)}",
+                            ],
+                            capture_output=True,
+                            timeout=max(14, give_up + 6),
+                            check=False,
+                        )
+                    except Exception:
+                        pass
             except Exception as exc:
                 print(f"[Gateway Guard] macOS notice failed: {exc}", flush=True)
 
@@ -2634,7 +2696,8 @@ def write_prompt_log(kind: str, url: str, prompt: str, action: str = "", file_na
 
 
 _prompt_predict_admin_at: dict[str, float] = {}
-_PROMPT_PREDICT_ADMIN_TTL = 2.0
+# Allow fresh Prompt Log rows as the user types; still dampen identical re-posts.
+_PROMPT_PREDICT_ADMIN_TTL = 1.0
 
 
 def _publish_prompt_predict_log(host: str, url: str, text: str, action: str = "", rule: str = "") -> None:
@@ -5479,8 +5542,8 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
         last["text"] = text
         last["since"] = now
         return
-    # Faster predict (~0.28s stable) so Block/Redact/Warn card feels live while typing.
-    if not text or now - float(last.get("since") or now) < 0.28:
+    # Fast predict (~0.22s) so Prompt Log + Block/Warn card land within ~1s of typing pause.
+    if not text or now - float(last.get("since") or now) < 0.22:
         return
     if text == last.get("predicted"):
         return
@@ -7808,7 +7871,7 @@ def _worker(stop_event: threading.Event) -> None:
     print("[Gateway Guard] Desktop AI guard watching ChatGPT/Claude/Gemini/Copilot/DeepSeek/Perplexity before Send.")
     while not stop_event.is_set():
         try:
-            job = _jobs.get(timeout=0.28)
+            job = _jobs.get(timeout=0.2)
         except queue.Empty:
             job = None
         now = time.monotonic()
@@ -9600,16 +9663,8 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 last["text"] = text
                 last["since"] = now
                 last["app"] = app_name
-            # Prompt predict (debounced) — Claude/ChatGPT settle matches Windows (0.28s).
-            predict_settle = (
-                0.28
-                if (
-                    _is_claude_desktop_host(host)
-                    or "chatgpt" in (host or "").lower()
-                    or "openai" in (host or "").lower()
-                )
-                else 0.40
-            )
+            # Fast predict (Win parity): Prompt Log within ~1s of typing pause on all apps.
+            predict_settle = 0.22
             if (
                 text
                 and text != last.get("predicted")
@@ -9743,7 +9798,8 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     pass
         except Exception as exc:
             print(f"[Gateway Guard] macOS desktop guard loop: {exc}", flush=True)
-        stop_event.wait(0.35)
+        # ~0.2s poll + 0.22s settle ⇒ Prompt Log / predict within ~1s of typing pause.
+        stop_event.wait(0.2)
 
 
 def start_desktop_ai_guard(stop_event: threading.Event) -> None:

@@ -185,12 +185,10 @@ _recent_search_sessions: dict[str, dict] = {}
 import threading
 import time as _search_time
 
-# Brave Instant (and similar) rewrite /search?q= on every keystroke. Hold the POST until
-# typing pauses so one word → one Search Log row (Windows EXE + macOS Guard share this).
-# Brave Instant rewrites /search?q= while typing. Hold POSTs until the query is
-# stable for this long. A single watcher thread (not Timer) — mitmproxy can drop
-# short-lived Timer threads under load.
-_SEARCH_TYPE_STABLE_SEC = 2.5
+# Instant Search rewrites /search?q= on every keystroke (Brave/Google/Bing).
+# Hold until typing pauses so one word → one Search Log row (Win + Mac same).
+# Target: appear in Search Logs within ~1s of pause (not 2.5s).
+_SEARCH_TYPE_STABLE_SEC = 0.85
 _pending_search_logs: dict[str, dict] = {}
 _pending_search_lock = threading.Lock()
 _search_coalesce_watcher_started = False
@@ -217,7 +215,7 @@ def _ensure_search_coalesce_watcher() -> None:
     def _loop() -> None:
         while True:
             try:
-                _search_time.sleep(0.4)
+                _search_time.sleep(0.15)
                 now = _search_time.time()
                 ready: list = []
                 with _pending_search_lock:
@@ -233,7 +231,7 @@ def _ensure_search_coalesce_watcher() -> None:
                             print(f"[Gateway Proxy WARNING] coalesced search post failed ({key}): {e}")
             except Exception as e:
                 print(f"[Gateway Proxy WARNING] search coalesce watcher: {e}")
-                _search_time.sleep(1.0)
+                _search_time.sleep(0.5)
 
     threading.Thread(target=_loop, name="search-coalesce", daemon=True).start()
 
@@ -1619,14 +1617,34 @@ class BrowserAIInterceptor:
             if clicked_url:
                 _flush_pending_search_log(session_key)
                 _flush_pending_search_log(f"{client_ip}:brave-search")
+                _flush_pending_search_log(f"{client_ip}:google-search")
+                _flush_pending_search_log(f"{client_ip}:bing-search")
                 threading.Thread(target=_post, daemon=True).start()
                 return
 
-            # Brave Instant: /search?q= updates every keystroke — one word → one row after pause.
-            # Coalesce key ignores browser label (Brave UA often looks like Chrome).
-            if engine == "Brave Search" and searched_query:
+            # Instant Search: /search?q= updates every keystroke → one row after ~0.85s pause.
+            # Brave Instant uses document navigations per keystroke — always coalesce.
+            # Google/Bing Instant is often xhr; full Enter/document navigate → log now.
+            if searched_query and engine in ("Brave Search", "Google", "Bing"):
+                coalesce_key = {
+                    "Brave Search": f"{client_ip}:brave-search",
+                    "Google": f"{client_ip}:google-search",
+                    "Bing": f"{client_ip}:bing-search",
+                }.get(engine, f"{client_ip}:search")
+                sec_dest = (flow.request.headers.get("sec-fetch-dest") or "").lower()
+                sec_mode = (flow.request.headers.get("sec-fetch-mode") or "").lower()
+                is_committed = (
+                    engine != "Brave Search"
+                    and (
+                        sec_dest in ("document", "nested-document")
+                        or sec_mode == "navigate"
+                    )
+                )
+                if is_committed:
+                    _flush_pending_search_log(coalesce_key)
+                    threading.Thread(target=_post, daemon=True).start()
+                    return
                 held = dict(payload_dict)
-                coalesce_key = f"{client_ip}:brave-search"
 
                 def _delayed_post(p=held, eng=engine, br=browser, q=searched_query, incog=is_incognito):
                     _post(payload=p, eng=eng, br=br, q=q, cu="", incog=incog)
@@ -1634,7 +1652,7 @@ class BrowserAIInterceptor:
                 _schedule_coalesced_search_log(coalesce_key, searched_query, _delayed_post)
                 print(
                     f"[Gateway Proxy] SEARCH HOLD | {engine} ({browser}) | "
-                    f"Query={searched_query!r} (waiting for typing pause)"
+                    f"Query={searched_query!r} (flush ≤{_SEARCH_TYPE_STABLE_SEC}s)"
                 )
                 return
 
@@ -1670,11 +1688,8 @@ class BrowserAIInterceptor:
             make_site_status_response(flow)
             return
 
-        # Search engine query / result interception.
-        self._maybe_record_search_engine(flow, host)
-
-        # Full-site lock before the stream shortcut. A streamed GET used to
-        # skip this and leave the website half-open.
+        # Full-site lock FIRST (before Search Log parse) so Block lands in the same second.
+        # A streamed GET used to skip this and leave the website half-open.
         blocked, b_domain, b_platform = detect_site_block(host)
         if blocked:
             client_ip = get_client_ip(flow)
@@ -1729,6 +1744,10 @@ class BrowserAIInterceptor:
                 _thr.Thread(target=_post_site_block, daemon=True).start()
             make_site_blocked_response(flow, canonical_dom, b_platform)
             return
+
+        # Search engine query / result interception (only when site is not fully blocked).
+        self._maybe_record_search_engine(flow, host)
+
         # The page can forge extension postMessages and request headers. Always
         # enforce prompt policy in the proxy; extension markers are not proof.
 
