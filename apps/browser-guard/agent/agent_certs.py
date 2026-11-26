@@ -40,9 +40,9 @@ def install_ca_certificate() -> bool:
         set_desktop_http_proxy_env(False)
     except Exception:
         pass
-    # macOS `security add-trusted-cert` can block on an admin password dialog forever.
-    # If we already trust the CA, never re-prompt on every launch.
+    # Thumbprint-accurate trust check (wrong/old mitmproxy CA must NOT skip install —
+    # that caused Chrome "Your connection is not private").
     if platform_ca_trusted(status_path):
-        print("[Gateway Guard] CA already trusted — skip reinstall.")
+        print("[Gateway Guard] Current CA already trusted — skip reinstall.")
         return True
     return platform_install_ca(status_path)

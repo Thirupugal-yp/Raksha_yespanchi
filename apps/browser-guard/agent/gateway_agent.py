@@ -372,11 +372,19 @@ def main() -> None:
             print(f"[Gateway Guard WARNING] PAC failsafe: {failsafe_ex}")
 
     def apply_pac_when_proxy_ready() -> None:
-        """Wait for MitM listen port on a helper thread — mitmdump must own the main thread on macOS."""
-        for _ in range(75):  # ~15s
+        """Wait for MitM + current CA trust — never push PAC while Chrome would show privacy errors."""
+        from agent_certs import ca_trusted, install_ca_certificate as _install_ca
+
+        for _ in range(100):  # ~20s
             if stop_event.is_set():
                 return
             if port_open("127.0.0.1", port):
+                if not ca_trusted():
+                    print("[Gateway Guard] Proxy up but CA not trusted yet — installing before PAC…")
+                    _install_ca()
+                    if not ca_trusted():
+                        time.sleep(0.2)
+                        continue
                 print(
                     f"[Gateway Guard] Proxy listening on {LISTEN_HOST}:{port} "
                     f"(advertise {agent_config.PAC_ADVERTISE_ADDR or PROXY_ADDR})."
@@ -393,7 +401,7 @@ def main() -> None:
                         print(f"[Gateway Guard WARNING] desktop HTTP_PROXY arm: {proxy_env_ex}")
                 return
             time.sleep(0.2)
-        print("[Gateway Guard WARNING] Proxy port not open yet — PAC deferred; health loop will apply when ready.")
+        print("[Gateway Guard WARNING] Proxy/CA not ready yet — PAC deferred; health loop will apply when ready.")
 
     def proxy_ready_watch() -> None:
         """After a supervise restart, restore strict PROXY once MitM is listening again."""

@@ -419,44 +419,103 @@ if ($result -ne [System.Windows.Forms.DialogResult]::OK) { exit 3 }
     return ""
 
 
-def ca_trusted(status_path: str) -> bool:
-    """True only when the mitmproxy CA is actually trusted for SSL (not merely present)."""
+def _mitm_ca_paths() -> tuple[str, str, str]:
+    """Return (mitm_dir, pem_path, preferred_cer_path)."""
     mitm_dir = os.path.expanduser("~/.mitmproxy")
     pem = os.path.join(mitm_dir, "mitmproxy-ca-cert.pem")
+    cer = os.path.join(mitm_dir, "mitmproxy-ca-cert.cer")
+    return mitm_dir, pem, cer
 
-    if IS_WIN:
+
+def _mitm_ca_sha1_thumbprint() -> str:
+    """SHA1 thumbprint of the active ~/.mitmproxy CA (uppercase hex), or ''."""
+    _, pem, _ = _mitm_ca_paths()
+    if not os.path.isfile(pem):
+        return ""
+    try:
+        import hashlib
+        from cryptography import x509
+        from cryptography.hazmat.backends import default_backend
+        from cryptography.hazmat.primitives.serialization import Encoding
+
+        with open(pem, "rb") as f:
+            cert = x509.load_pem_x509_certificate(f.read(), default_backend())
+        der = cert.public_bytes(Encoding.DER)
+        return hashlib.sha1(der).hexdigest().upper()
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] Could not hash mitmproxy CA: {e}")
+        return ""
+
+
+def _win_root_store_text() -> str:
+    try:
+        completed = subprocess.run(
+            ["certutil.exe", "-user", "-store", "Root"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            check=False,
+        )
+        return ((completed.stdout or "") + (completed.stderr or ""))
+    except Exception:
+        return ""
+
+
+def _win_root_has_thumbprint(thumb: str) -> bool:
+    if not thumb:
+        return False
+    out = _win_root_store_text()
+    if not out:
+        return False
+    needle = thumb.replace(" ", "").upper()
+    compact = out.replace(" ", "").replace("\r", "").replace("\n", "").upper()
+    return needle in compact
+
+
+def _win_purge_stale_mitmproxy_cas(keep_thumb: str = "") -> None:
+    """Remove mitmproxy Root CA entries that are not the active Guard CA.
+
+    Old/wrong CAs left in the store make ca_trusted() false-positive and Chrome
+    shows NET::ERR_CERT_AUTHORITY_INVALID while MitM uses the new CA.
+    """
+    # certutil -delstore by common name removes matching Subject CNs.
+    for name in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
         try:
-            if os.path.isfile(status_path):
-                with open(status_path, "r", encoding="utf-8", errors="replace") as f:
-                    if f.read().strip().upper().startswith("OK"):
-                        # Confirm still in store — status OK alone can go stale after user removes cert.
-                        completed = subprocess.run(
-                            ["certutil.exe", "-user", "-store", "Root"],
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE,
-                            text=True,
-                            timeout=12,
-                            creationflags=subprocess.CREATE_NO_WINDOW,
-                            check=False,
-                        )
-                        out = ((completed.stdout or "") + (completed.stderr or "")).lower()
-                        return "mitmproxy" in out
-        except Exception:
-            pass
-        try:
-            completed = subprocess.run(
-                ["certutil.exe", "-user", "-store", "Root"],
+            subprocess.run(
+                ["certutil.exe", "-user", "-delstore", "Root", name],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-                timeout=12,
                 creationflags=subprocess.CREATE_NO_WINDOW,
                 check=False,
+                timeout=20,
             )
-            out = ((completed.stdout or "") + (completed.stderr or "")).lower()
-            return "mitmproxy" in out
         except Exception:
+            pass
+    # If keep_thumb is already present we will re-add after purge; callers reinstall.
+    _ = keep_thumb
+
+
+def ca_trusted(status_path: str) -> bool:
+    """True only when the *current* mitmproxy CA is trusted for SSL (thumbprint match)."""
+    mitm_dir, pem, _ = _mitm_ca_paths()
+
+    if IS_WIN:
+        thumb = _mitm_ca_sha1_thumbprint()
+        if not thumb:
             return False
+        if _win_root_has_thumbprint(thumb):
+            return True
+        # Stale OK / any other mitmproxy CN must NOT count — wrong CA = Chrome privacy error.
+        try:
+            if os.path.isfile(status_path):
+                with open(status_path, "w", encoding="utf-8") as f:
+                    f.write("STALE: trusted store missing current CA thumbprint\n")
+        except Exception:
+            pass
+        return False
 
     if IS_MAC:
         # Prefer real SSL trust verification — "cert exists" alone is NOT enough
@@ -510,8 +569,8 @@ def install_ca_certificate(status_path: str) -> bool:
 
     mitm_dir = os.path.expanduser("~/.mitmproxy")
     candidates = [
-        os.path.join(mitm_dir, "mitmproxy-ca-cert.pem"),
         os.path.join(mitm_dir, "mitmproxy-ca-cert.cer"),
+        os.path.join(mitm_dir, "mitmproxy-ca-cert.pem"),
         os.path.join(mitm_dir, "mitmproxy-ca-cert.crt"),
     ]
     target_cert = next((p for p in candidates if os.path.exists(p)), "")
@@ -527,7 +586,18 @@ def install_ca_certificate(status_path: str) -> bool:
 
     try:
         if IS_WIN:
-            print("[Gateway Guard] Installing mitmproxy Root CA into Windows Trusted Root Store...")
+            thumb = _mitm_ca_sha1_thumbprint()
+            if thumb and _win_root_has_thumbprint(thumb):
+                print(f"[Gateway Guard] Current CA already trusted (thumb={thumb[:12]}…).")
+                set_desktop_ai_environment(target_cert)
+                with open(status_path, "w", encoding="utf-8") as f:
+                    f.write(f"OK thumb={thumb}\n")
+                return True
+
+            # Purge ANY prior mitmproxy Root entries (wrong CA → Chrome privacy errors),
+            # then install the CA that MitM will actually use.
+            print("[Gateway Guard] Replacing Windows Trusted Root mitmproxy CA with current Guard CA...")
+            _win_purge_stale_mitmproxy_cas(keep_thumb=thumb)
             completed = subprocess.run(
                 ["certutil.exe", "-user", "-addstore", "Root", target_cert],
                 stdout=subprocess.PIPE,
@@ -542,6 +612,29 @@ def install_ca_certificate(status_path: str) -> bool:
                 with open(status_path, "w", encoding="utf-8") as f:
                     f.write(f"FAILED code={completed.returncode}\n{out}\n")
                 return False
+            if thumb and not _win_root_has_thumbprint(thumb):
+                # Retry once: some Windows builds need PEM → CER via certutil -encode
+                print("[Gateway Guard WARNING] Thumbprint not in store after add — retrying once…")
+                _win_purge_stale_mitmproxy_cas(keep_thumb=thumb)
+                completed2 = subprocess.run(
+                    ["certutil.exe", "-user", "-addstore", "Root", target_cert],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    check=False,
+                )
+                out2 = ((completed2.stdout or "") + (completed2.stderr or "")).strip()
+                if thumb and not _win_root_has_thumbprint(thumb):
+                    print(f"[Gateway Guard ERROR] CA trust verify failed after install: {out2 or out}")
+                    with open(status_path, "w", encoding="utf-8") as f:
+                        f.write(f"FAILED verify thumb={thumb}\n{out2 or out}\n")
+                    return False
+            print(f"[Gateway Guard] Certificate trust step completed (thumb={thumb[:12] if thumb else '?'}…).")
+            set_desktop_ai_environment(target_cert)
+            with open(status_path, "w", encoding="utf-8") as f:
+                f.write(f"OK thumb={thumb}\n")
+            return True
         elif IS_MAC:
             print("[Gateway Guard] Installing mitmproxy CA into macOS Keychain (Windows Trusted Root equivalent)...")
             keychain = os.path.expanduser("~/Library/Keychains/login.keychain-db")

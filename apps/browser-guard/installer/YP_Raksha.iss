@@ -73,6 +73,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{8F3C2
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{8F3C2A91-6B4E-4D2F-9A71-A1B2C3D4E5F6}"; ValueType: dword; ValueName: "NoRepair"; ValueData: "1"
 
 [Run]
+; Trust the *current* MitM CA BEFORE launching Guard / applying PAC.
+; Without this, Chrome shows "Your connection is not private" on first open.
+Filename: "{app}\YP_Raksha.exe"; Parameters: "--trust-ca"; WorkingDir: "{app}"; Flags: postinstall waituntilterminated runhidden
 Filename: "{app}\YP_Raksha.exe"; Description: "Launch YP Raksha"; WorkingDir: "{app}"; Flags: postinstall nowait
 
 [Code]
