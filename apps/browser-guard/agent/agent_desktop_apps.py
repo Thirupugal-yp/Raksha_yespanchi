@@ -5460,8 +5460,8 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 f_label = "File" if len(viol_f) == 1 else "Files"
                 msg = f"{msg} ({f_label}: {f_str}). Please remove before sending."
             rule_name = str(decision.get("rule") or "Policy Blocked")
-            _clear_composer(uia, element)
             notice_kind = "site" if "entire website" in rule_name.lower() or "site block" in rule_name.lower() else "block"
+            # Window FIRST (same second as Enter/Send) — clear composer after.
             _notify(
                 f"YP-Raksha - Blocked: {rule_name}",
                 _detailed_notice(notice_kind, host, rule_name, msg, text),
@@ -5469,6 +5469,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 timeout_ms=12000,
                 owner_hwnd=_app_notify_hwnd(host),
             )
+            _clear_composer(uia, element)
             clear_typed(host)
             _clear_pending_decision(host)
             _last_sent_prompt[host] = (text.strip(), time.monotonic())
@@ -5485,7 +5486,6 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     masked = ""
             if not masked or masked == text.strip():
                 fail_msg = str(decision.get("message") or "Sensitive text could not be redacted. Prompt blocked.")
-                _clear_composer(uia, element)
                 _notify(
                     "YP-Raksha - Blocked",
                     _detailed_notice("redact_fail", host, str(decision.get("rule") or ""), fail_msg, text),
@@ -5493,6 +5493,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     timeout_ms=12000,
                     owner_hwnd=_app_notify_hwnd(host),
                 )
+                _clear_composer(uia, element)
                 clear_typed(host)
                 _clear_pending_decision(host)
                 _last_sent_prompt[host] = (text.strip(), time.monotonic())
@@ -5500,7 +5501,6 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             replaced = _replace_composer_text(uia, element, masked)
             if not replaced:
                 fail_msg = "Could not apply redaction in the app composer. Prompt was not sent."
-                _clear_composer(uia, element)
                 _notify(
                     "YP-Raksha - Redaction Failed",
                     _detailed_notice("redact_fail", host, str(decision.get("rule") or ""), fail_msg, text),
@@ -5508,6 +5508,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     timeout_ms=12000,
                     owner_hwnd=_app_notify_hwnd(host),
                 )
+                _clear_composer(uia, element)
                 clear_typed(host)
                 _clear_pending_decision(host)
                 _last_sent_prompt[host] = (text.strip(), time.monotonic())
@@ -5515,24 +5516,25 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             with _typed_lock:
                 _store_typed(host, masked, False)
             text = masked
-            time.sleep(0.12)
             rule_name = str(decision.get("rule") or "Data Redaction")
             _notify(
                 f"YP-Raksha - Redacted: {rule_name}",
                 _detailed_notice("redact", host, rule_name, str(decision.get("message") or ""), masked),
                 modal=False,
-                timeout_ms=6000,
+                timeout_ms=5000,
                 owner_hwnd=_app_notify_hwnd(host),
             )
+            time.sleep(0.08)
             print(f"[Gateway Guard] Desktop redacted in-app | {host} | chars={len(masked)}", flush=True)
         elif action in ("warned", "warn", "alert"):
             msg = str(decision.get("message") or "This prompt triggered a corporate security warning.")
             rule_name = str(decision.get("rule") or "Security Warning")
             print(f"[Gateway Guard] Desktop warning on send | {host} | {msg}", flush=True)
+            # Enter/Send Warn → real window same second (Mac banner-only was too easy to miss).
             _notify(
                 f"YP-Raksha - Warning: {rule_name}",
                 _detailed_notice("warn", host, rule_name, msg, text),
-                modal=False,
+                modal=True,
                 timeout_ms=7000,
                 owner_hwnd=_app_notify_hwnd(host),
             )
@@ -9138,31 +9140,21 @@ def _mac_click_is_send() -> bool:
 
 def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
     """Run prompt (+ best-effort file) policy on Send/Enter. Return True to allow native send."""
-    # `_usable_prompt` is a bool gate — keep the actual string for policy + logs.
+    # Prefer typed snap (instant) — AX composer only if buffer empty.
     raw = (text or "").strip()
+    if not raw:
+        try:
+            with _typed_lock:
+                raw = (_typed.get(host) or "").strip()
+        except Exception:
+            raw = ""
     if not raw:
         raw = _mac_composer_text(host)
     prompt = raw if (raw and _usable_prompt(raw) and not _is_placeholder_prompt(raw)) else ""
 
-    # Build file metadata — AX chips + staged MitM/Open-dialog files (Windows parity).
+    # Staged files are cheap (in-memory). AX chip scan is slower — defer unless needed.
     files_meta: list[dict] = []
     seen_names: set[str] = set()
-    try:
-        for label in _mac_focused_files():
-            name = os.path.basename(label) if label else label
-            if not name or name in seen_names:
-                continue
-            seen_names.add(name)
-            size = 0
-            resolved = _mac_resolve_file_path(label)
-            try:
-                if resolved and os.path.isfile(resolved):
-                    size = os.path.getsize(resolved)
-            except Exception:
-                size = 0
-            files_meta.append({"name": name, "path": resolved or label, "size": size})
-    except Exception:
-        pass
     try:
         for f in list(_peek_staged_app_files(host) or []):
             name = str(f.get("name") or os.path.basename(str(f.get("path") or "")) or "").strip()
@@ -9181,6 +9173,64 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     except Exception:
         pass
 
+    # Sticky prompt Block from predict → window same second (skip slow AX before notify).
+    sticky: dict = {}
+    if prompt:
+        try:
+            sticky = _take_pending_decision(host, prompt) or {}
+        except Exception:
+            sticky = {}
+        if sticky.get("violating_files") and not files_meta:
+            sticky = {}
+    if _is_block_decision(sticky) and not files_meta and not (sticky.get("violating_files") or []):
+        rule_name = str(sticky.get("rule") or "Policy Blocked")
+        msg = str(sticky.get("message") or "This prompt was blocked before send.")
+        notice_kind = (
+            "site"
+            if "entire website" in rule_name.lower() or "site block" in rule_name.lower()
+            else "block"
+        )
+        _notify(
+            f"YP-Raksha - Blocked: {rule_name}",
+            _detailed_notice(notice_kind, host, rule_name, msg, prompt or ""),
+            modal=True,
+            timeout_ms=12000,
+        )
+        try:
+            write_prompt_log("PROMPT SEND", url, prompt, action="Blocked")
+        except Exception:
+            pass
+        try:
+            clear_typed(host)
+        except Exception:
+            pass
+        _mac_clear_composer()
+        try:
+            sync_desktop_send_visual_lock(host, prompt_blocked=True, reason=rule_name)
+        except Exception:
+            pass
+        print(f"[Gateway Guard] macOS {kind} sticky BLOCK | {host}", flush=True)
+        return False
+
+    # AX chips only when we still need file context (no staged + DLP on).
+    if not files_meta and _file_dlp_active(host):
+        try:
+            for label in _mac_focused_files():
+                name = os.path.basename(label) if label else label
+                if not name or name in seen_names:
+                    continue
+                seen_names.add(name)
+                size = 0
+                resolved = _mac_resolve_file_path(label)
+                try:
+                    if resolved and os.path.isfile(resolved):
+                        size = os.path.getsize(resolved)
+                except Exception:
+                    size = 0
+                files_meta.append({"name": name, "path": resolved or label, "size": size})
+        except Exception:
+            pass
+
     # App monitor only when a desktop AI app is frontmost (Mode B browser stays Browser).
     try:
         an, bi, pid = _mac_frontmost_app_state()
@@ -9197,7 +9247,20 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     if prompt:
         write_prompt_log("PROMPT SEND", url, prompt)
     try:
-        decision = _check(host, url, prompt or "(file attachment)", eval_only=False, files=files_meta) or {}
+        if _is_block_decision(sticky) and not files_meta and not (sticky.get("violating_files") or []):
+            decision = _check(
+                host,
+                url,
+                prompt,
+                eval_only=False,
+                is_blocked=True,
+                rule=str(sticky.get("rule") or "Client Security Rule"),
+                action="Blocked",
+            ) or sticky
+            if not _is_block_decision(decision):
+                decision = sticky
+        else:
+            decision = _check(host, url, prompt or "(file attachment)", eval_only=False, files=files_meta) or {}
     except Exception as exc:
         print(f"[Gateway Guard] macOS send check failed: {exc}", flush=True)
         decision = {
@@ -9224,30 +9287,29 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     if _is_block_decision(decision):
         msg = str(decision.get("message") or "This prompt was blocked before send.")
         rule_name = str(decision.get("rule") or "Policy Blocked")
-        try:
-            clear_typed(host)
-        except Exception:
-            pass
-        _mac_clear_composer()
-        try:
-            # Grey / overlay the UI Send button so the employee cannot click past Guard.
-            sync_desktop_send_visual_lock(
-                host, prompt_blocked=True, reason=rule_name
-            )
-        except Exception:
-            pass
         notice_kind = (
             "site"
             if "entire website" in rule_name.lower() or "site block" in rule_name.lower()
             else "block"
         )
-        # Same title/body/timeout as Windows MessageBox send path.
+        # Window FIRST on Enter/Send — same second; clear/lock after.
         _notify(
             f"YP-Raksha - Blocked: {rule_name}",
             _detailed_notice(notice_kind, host, rule_name, msg, prompt or ""),
             modal=True,
             timeout_ms=12000,
         )
+        try:
+            clear_typed(host)
+        except Exception:
+            pass
+        _mac_clear_composer()
+        try:
+            sync_desktop_send_visual_lock(
+                host, prompt_blocked=True, reason=rule_name
+            )
+        except Exception:
+            pass
         print(f"[Gateway Guard] macOS {kind} BLOCKED | {host}", flush=True)
         return False
 
@@ -9262,19 +9324,6 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             except Exception:
                 masked = ""
         if not masked or masked == (prompt or "").strip():
-            try:
-                clear_typed(host)
-            except Exception:
-                pass
-            _mac_clear_composer()
-            try:
-                sync_desktop_send_visual_lock(
-                    host,
-                    prompt_blocked=True,
-                    reason=str(decision.get("rule") or "Redaction Failed"),
-                )
-            except Exception:
-                pass
             fail_msg = str(
                 decision.get("message") or "Sensitive text could not be redacted. Prompt blocked."
             )
@@ -9286,9 +9335,6 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
                 modal=True,
                 timeout_ms=12000,
             )
-            print(f"[Gateway Guard] macOS {kind} REDACT FAIL → BLOCK | {host}", flush=True)
-            return False
-        if not _mac_replace_composer_text(masked):
             try:
                 clear_typed(host)
             except Exception:
@@ -9302,6 +9348,9 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
                 )
             except Exception:
                 pass
+            print(f"[Gateway Guard] macOS {kind} REDACT FAIL → BLOCK | {host}", flush=True)
+            return False
+        if not _mac_replace_composer_text(masked):
             fail_msg = "Could not apply redaction in the app composer. Prompt was not sent."
             _notify(
                 "YP-Raksha - Redaction Failed",
@@ -9311,6 +9360,19 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
                 modal=True,
                 timeout_ms=12000,
             )
+            try:
+                clear_typed(host)
+            except Exception:
+                pass
+            _mac_clear_composer()
+            try:
+                sync_desktop_send_visual_lock(
+                    host,
+                    prompt_blocked=True,
+                    reason=str(decision.get("rule") or "Redaction Failed"),
+                )
+            except Exception:
+                pass
             print(f"[Gateway Guard] macOS {kind} REDACT APPLY FAIL | {host}", flush=True)
             return False
         try:
@@ -9331,21 +9393,22 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
                 masked,
             ),
             modal=False,
-            timeout_ms=6000,
+            timeout_ms=5000,
         )
         print(f"[Gateway Guard] macOS {kind} redacted in-app | {host} | chars={len(masked)}", flush=True)
         # Brief settle so Electron commits paste before native Enter/click (browser parity).
-        time.sleep(0.14)
+        time.sleep(0.08)
         # Keep masked text in buffer until after send; clear on next allowed path.
         return True
 
     if act_l in ("warned", "warn", "alert"):
         msg = str(decision.get("message") or "This prompt triggered a corporate security warning.")
         rule_name = str(decision.get("rule") or "Security Warning")
+        # Enter/Send Warn → real dialog same second (not banner-only).
         _notify(
             f"YP-Raksha - Warning: {rule_name}",
             _detailed_notice("warn", host, rule_name, msg, prompt or ""),
-            modal=False,
+            modal=True,
             timeout_ms=7000,
         )
     try:
