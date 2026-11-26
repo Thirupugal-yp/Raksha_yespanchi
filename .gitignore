@@ -80,6 +80,7 @@ transports/gateway-http/ui/*.html
 apps/browser-guard/C\\ProgramData/
 apps/browser-guard/C:/ProgramData/
 apps/browser-guard/Gateway/
+apps/browser-guard/C*/
 
 # Python & Browser Guard builds
 __pycache__/
