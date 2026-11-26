@@ -76,6 +76,13 @@ if [[ -n "$EXT_EMBED" ]]; then
   echo "Embedded Chromium extension from $EXT_EMBED"
 fi
 
+# Config/VERSION/extension were written into the payload copy -> re-seal ad-hoc
+PAYLOAD_APP="$PAYLOAD/Applications/YP_Raksha.app"
+find "$PAYLOAD_APP" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
+codesign --force --deep --sign - "$PAYLOAD_APP" >/dev/null
+codesign --verify --deep --strict "$PAYLOAD_APP"
+echo "Re-signed payload YP_Raksha.app (ad-hoc, seal valid)"
+
 # postinstall (launch Guard + Safari after install)
 cp -f installer/pkg-scripts/postinstall "$SCRIPTS/postinstall"
 # Ensure Unix LF + executable

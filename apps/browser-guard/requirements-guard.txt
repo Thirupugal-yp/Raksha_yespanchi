@@ -23,6 +23,7 @@ pyinstaller>=6.22.2
 # --- macOS desktop Enter/Send event tap (Notification + CGEventTap) ---
 pyobjc-framework-Quartz>=11.0 ; sys_platform == "darwin"
 pyobjc-framework-Cocoa>=11.0 ; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices>=11.0 ; sys_platform == "darwin"
 
 # --- Windows OCR (winrt) — Windows build only ---
 # Keep the WHOLE winrt set on one matching line (runtime 4.x + 4.x projections).

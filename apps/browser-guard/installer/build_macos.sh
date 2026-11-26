@@ -185,6 +185,13 @@ fi
 mkdir -p "$APP_REL/Contents/Resources"
 printf '%s\n' "$VERSION" > "$APP_REL/Contents/Resources/VERSION.txt"
 printf '%s\n' "$VERSION" > release/VERSION.txt
+# Writing VERSION.txt into the bundle breaks PyInstaller's seal -> re-sign ad-hoc.
+resign_bundle() {
+  find "$1" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
+  codesign --force --deep --sign - "$1" >/dev/null
+  codesign --verify --deep --strict "$1"
+}
+resign_bundle "$APP_REL"
 
 echo ""
 echo "2) Sync config from .env / existing config"
@@ -327,6 +334,7 @@ mkdir -p "$STAGE/YP_Raksha.app/Contents/Resources"
 cp config/gateway_guard_config.json "$STAGE/YP_Raksha.app/Contents/Resources/gateway_guard_config.json"
 printf '%s\n' "$VERSION" > "$STAGE/YP_Raksha.app/Contents/Resources/VERSION.txt"
 printf '%s\n' "$VERSION" > "$STAGE/VERSION.txt"
+resign_bundle "$STAGE/YP_Raksha.app"
 
 echo ""
 echo "6) ZIP for Download Setup package"
