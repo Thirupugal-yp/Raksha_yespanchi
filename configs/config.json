@@ -1,0 +1,112 @@
+{
+  "$schema": "https://www.getgateway.ai/schema",
+  "client": {
+    "drop_excess_requests": false,
+    "initial_pool_size": 5000,
+    "prometheus_labels": [],
+    "enable_logging": true,
+    "disable_content_logging": false,
+    "log_retention_days": 365,
+    "enforce_auth_on_inference": true,
+    "allowed_origins": [
+      "env.SERVER_DOMAIN"
+    ],
+    "max_request_body_size_mb": 100,
+    "mcp_external_client_url": "env.SERVER_DOMAIN",
+    "compat": {
+      "should_convert_params": false
+    }
+  },
+  "config_store": {
+    "enabled": true,
+    "type": "postgres",
+    "config": {
+      "host": {
+        "value": "env.DB_HOST"
+      },
+      "port": {
+        "value": "env.DB_PORT"
+      },
+      "db_name": {
+        "value": "env.DB_NAME"
+      },
+      "user": {
+        "value": "env.DB_USER"
+      },
+      "password": {
+        "value": "env.DB_PASSWORD"
+      },
+      "ssl_mode": {
+        "value": "env.DB_SSL_MODE"
+      },
+      "max_open_conns": 5,
+      "max_idle_conns": 2,
+      "conn_max_lifetime": "5m"
+    }
+  },
+  "framework": {
+    "pricing": {
+      "pricing_url": "file:///app/configs/pricing.json",
+      "pricing_sync_interval": 86400,
+      "model_parameters_url": "file:///app/configs/model-parameters.json",
+      "mcp_library_url": "file:///app/configs/mcp-library.json",
+      "mcp_library_sync_interval": 86400
+    }
+  },
+  "governance": {
+    "auth_config": {
+      "is_enabled": true,
+      "admin_username": {
+        "value": "env.ADMIN_EMAIL"
+      },
+      "admin_password": {
+        "value": "env.ADMIN_PASSWORD"
+      }
+    }
+  },
+  "guardrails_config": {
+    "guardrail_providers": [
+      {
+        "id": 9999,
+        "provider_name": "regex",
+        "policy_name": "Block Secrets",
+        "enabled": true,
+        "config": {
+          "patterns": [
+            {
+              "description": "secret",
+              "pattern": "CONFIDENTIAL"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "logs_store": {
+    "enabled": true,
+    "type": "postgres",
+    "config": {
+      "host": {
+        "value": "env.DB_HOST"
+      },
+      "port": {
+        "value": "env.DB_PORT"
+      },
+      "db_name": {
+        "value": "env.DB_NAME"
+      },
+      "user": {
+        "value": "env.DB_USER"
+      },
+      "password": {
+        "value": "env.DB_PASSWORD"
+      },
+      "ssl_mode": {
+        "value": "env.DB_SSL_MODE"
+      },
+      "max_open_conns": 5,
+      "max_idle_conns": 2,
+      "conn_max_lifetime": "5m"
+    }
+  }
+}

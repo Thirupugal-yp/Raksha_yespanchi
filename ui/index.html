@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en" suppressHydrationWarning>
+
+<head>
+	<meta charset="UTF-8" />
+	<link rel="icon" type="image/x-icon" href="/favicon.ico" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Gateway - Real-time AI Knowledge Screening & Hazard Audit</title>
+</head>
+
+<body class="font-sans antialiased">
+	<div id=root>
+		<script>!function () { try { var e = localStorage.getItem("theme"), e = "dark" === e || "light" !== e && matchMedia("(prefers-color-scheme:dark)").matches; document.getElementById("root").classList.toggle("shell-dark", e) } catch (t) { try { document.getElementById("root").classList.toggle("shell-dark", matchMedia("(prefers-color-scheme:dark)").matches) } catch (t) { } } }()</script>
+		<style>
+			* {
+				box-sizing: border-box;
+				margin: 0;
+				padding: 0;
+				border: 0 solid
+			}
+
+			#gateway-shell {
+				display: flex;
+				height: 100vh;
+				background: #f4f4f5;
+				color: #71717a;
+				font-family: ui-sans-serif, system-ui, -apple-system, sans-serif
+			}
+
+			.shell-dark #gateway-shell {
+				background: #1a1a1e;
+				color: #a1a1aa
+			}
+
+			#gateway-shell .sidebar {
+				width: 240px;
+				border-right: 1px solid rgba(0, 0, 0, .08);
+				padding: 16px;
+				display: flex;
+				flex-direction: column;
+				gap: 24px
+			}
+
+			.shell-dark #gateway-shell .sidebar {
+				border-color: rgba(255, 255, 255, .1)
+			}
+
+			#gateway-shell .logo {
+				height: 24px;
+				opacity: .8;
+				width: max-content
+			}
+
+			#gateway-shell .logo-dark {
+				display: none
+			}
+
+			.shell-dark #gateway-shell .logo-light {
+				display: none
+			}
+
+			.shell-dark #gateway-shell .logo-dark {
+				display: inline
+			}
+
+			#gateway-shell .nav-item {
+				height: 12px;
+				border-radius: 6px;
+				background: currentColor;
+				opacity: .08
+			}
+
+			#gateway-shell .main {
+				flex: 1;
+				padding: 32px;
+				display: flex;
+				flex-direction: column;
+				gap: 20px
+			}
+
+			#gateway-shell .bar {
+				border-radius: 6px;
+				background: currentColor;
+				opacity: .06
+			}
+
+			@keyframes shell-fade {
+				from {
+					opacity: 0
+				}
+
+				to {
+					opacity: 1
+				}
+			}
+
+			#gateway-shell {
+				animation: shell-fade .2s ease-out
+			}
+		</style>
+		<div id=gateway-shell aria-hidden=true>
+			<div class=sidebar><img alt="" class="logo logo-light" src="/header_logo.png"> <img alt=""
+					class="logo logo-dark" src="/header_logo.png">
+				<div style=display:flex;flex-direction:column;gap:10px>
+					<div class=nav-item style=width:70%></div>
+					<div class=nav-item style=width:55%></div>
+					<div class=nav-item style=width:80%></div>
+					<div class=nav-item style=width:45%></div>
+					<div class=nav-item style=width:65%></div>
+				</div>
+			</div>
+			<div class=main>
+				<div class=bar style=height:32px;width:240px></div>
+				<div class=bar style=height:1px;width:100%></div>
+				<div style=display:flex;gap:16px>
+					<div class=bar style=height:80px;flex:1></div>
+					<div class=bar style=height:80px;flex:1></div>
+					<div class=bar style=height:80px;flex:1></div>
+				</div>
+				<div class=bar style=height:200px;width:100%></div>
+			</div>
+		</div>
+	</div>
+	<div id="google_translate_element" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden"></div>
+	<script type="text/javascript">
+		// Suppress and annihilate any Google Translate banner/iframe and top offset
+		(function() {
+			function removeGoogleBanner() {
+				if (document.body) {
+					if (document.body.style.top && document.body.style.top !== '0px') {
+						document.body.style.setProperty('top', '0px', 'important');
+					}
+					if (document.body.style.marginTop && document.body.style.marginTop !== '0px') {
+						document.body.style.setProperty('margin-top', '0px', 'important');
+					}
+				}
+				if (document.documentElement) {
+					if (document.documentElement.style.top && document.documentElement.style.top !== '0px') {
+						document.documentElement.style.setProperty('top', '0px', 'important');
+					}
+				}
+				var frames = document.querySelectorAll('.goog-te-banner-frame, iframe[class*="VIpgJd"], iframe[class*="goog-te"], .VIpgJd-ZVi9od-ORHb-OEVmcd, [id^="goog-gt-"]');
+				for (var i = 0; i < frames.length; i++) {
+					frames[i].style.setProperty('display', 'none', 'important');
+					frames[i].style.setProperty('visibility', 'hidden', 'important');
+					frames[i].style.setProperty('height', '0px', 'important');
+					frames[i].style.setProperty('opacity', '0', 'important');
+					frames[i].style.setProperty('pointer-events', 'none', 'important');
+				}
+			}
+			if (window.MutationObserver) {
+				var obs = new MutationObserver(removeGoogleBanner);
+				window.addEventListener('DOMContentLoaded', function() {
+					obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+				});
+				if (document.documentElement) {
+					obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+				}
+			}
+			setInterval(removeGoogleBanner, 250);
+		})();
+
+		function googleTranslateElementInit() {
+			var attempts = 0;
+			function tryInit() {
+				if (window.google && window.google.translate && window.google.translate.TranslateElement) {
+					try {
+						new window.google.translate.TranslateElement({
+							pageLanguage: 'en',
+							autoDisplay: false
+						}, 'google_translate_element');
+					} catch (e) {
+						console.warn('Google translate init error:', e);
+					}
+				} else if (attempts < 30) {
+					attempts++;
+					setTimeout(tryInit, 150);
+				}
+			}
+			tryInit();
+		}
+	</script>
+	<script id="google-translate-script" type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" async></script>
+	<script type="module" src="/app/main.tsx"></script>
+</body>
+
+</html>

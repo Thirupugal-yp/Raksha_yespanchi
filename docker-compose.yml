@@ -1,0 +1,145 @@
+# Production path for employees = Guard EXE on each laptop (local MitM via GATEWAY_PROXY_ADDR) → this backend.
+# Optional shared/network proxy (lab/office PAC) — enable with:
+#   docker compose --profile network-proxy up -d gateway_browser_ai_proxy
+# Secrets and environment-specific hosts MUST come from .env — no hardcoded fallbacks.
+#
+# Deploy (from repo root only — do NOT merge framework/docker-compose.yml here):
+#   docker compose up -d --build
+#
+# Explicit project name avoids broken networks when the folder path has spaces/parens.
+name: ${COMPOSE_PROJECT_NAME:-raksha}
+
+services:
+  gateway_tech:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.local
+      args:
+        # UI bake-time values (.env is dockerignored — must pass as build-args)
+        SERVER_DOMAIN: ${SERVER_DOMAIN:?set SERVER_DOMAIN in .env}
+        GATEWAY_BACKEND_URL: ${GATEWAY_BACKEND_URL:-}
+        APP_PORT: ${APP_PORT:?set APP_PORT in .env}
+        APP_HOST: ${APP_HOST:-0.0.0.0}
+        UI_PORT: ${UI_PORT:-}
+        GATEWAY_BRAND_NAME: ${GATEWAY_BRAND_NAME:-}
+        GATEWAY_PRODUCT_NAME: ${GATEWAY_PRODUCT_NAME:-}
+        GATEWAY_PRODUCT_SUBTITLE: ${GATEWAY_PRODUCT_SUBTITLE:-}
+        GATEWAY_COMPANY_NAME: ${GATEWAY_COMPANY_NAME:-}
+        GATEWAY_COMPANY_SHORT_NAME: ${GATEWAY_COMPANY_SHORT_NAME:-}
+        GATEWAY_COMPANY_LOGO: ${GATEWAY_COMPANY_LOGO:-}
+        GATEWAY_FOOTER_COPYRIGHT: ${GATEWAY_FOOTER_COPYRIGHT:-}
+        GATEWAY_FOOTER_SUBTITLE: ${GATEWAY_FOOTER_SUBTITLE:-}
+        GATEWAY_PROXY_ADDR: ${GATEWAY_PROXY_ADDR:-}
+        PAC_HTTP_HOST: ${PAC_HTTP_HOST:-}
+        PAC_HTTP_PORT: ${PAC_HTTP_PORT:-}
+        PROXY_PORT: ${PROXY_PORT:-}
+        CONTAINER_NAME: ${CONTAINER_NAME:?set CONTAINER_NAME in .env}
+        NETWORK_PROXY_CONTAINER_NAME: ${NETWORK_PROXY_CONTAINER_NAME:-}
+        DOCKER_NETWORK: ${DOCKER_NETWORK:-}
+        MITM_WEB_PORT: ${MITM_WEB_PORT:-}
+    image: gateway-local:latest
+    container_name: ${CONTAINER_NAME:?set CONTAINER_NAME in .env}
+    user: "0:0"
+    env_file:
+      - .env
+    environment:
+      - APP_DIR=${APP_DIR:-/app/data}
+      - APP_PORT=${APP_PORT:?set APP_PORT in .env}
+      - APP_HOST=${APP_HOST:-0.0.0.0}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - LOG_STYLE=${LOG_STYLE:-json}
+      - SERVER_DOMAIN=${SERVER_DOMAIN:?set SERVER_DOMAIN in .env}
+      - GATEWAY_BACKEND_URL=${GATEWAY_BACKEND_URL:-}
+      - DB_TYPE=${DB_TYPE:-postgres}
+      - DB_HOST=${DB_HOST:?set DB_HOST in .env}
+      - DB_PORT=${DB_PORT:?set DB_PORT in .env}
+      - DB_NAME=${DB_NAME:?set DB_NAME in .env}
+      - DB_USER=${DB_USER:?set DB_USER in .env}
+      - DB_PASSWORD=${DB_PASSWORD:?set DB_PASSWORD in .env}
+      - DB_SSL_MODE=${DB_SSL_MODE:-disable}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:?set ADMIN_EMAIL in .env}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      - GATEWAY_BRAND_NAME=${GATEWAY_BRAND_NAME:-}
+      - GATEWAY_GUARD_SECRET=${GATEWAY_GUARD_SECRET:?set GATEWAY_GUARD_SECRET in .env}
+      - GATEWAY_GUARD_REQUIRE_SECRET=${GATEWAY_GUARD_REQUIRE_SECRET:-1}
+      - GATEWAY_PAC_ALLOW_QUERY_PROXY=${GATEWAY_PAC_ALLOW_QUERY_PROXY:-0}
+      - GATEWAY_PRODUCT_NAME=${GATEWAY_PRODUCT_NAME:-}
+      - GATEWAY_PRODUCT_SUBTITLE=${GATEWAY_PRODUCT_SUBTITLE:-}
+      - GATEWAY_COMPANY_NAME=${GATEWAY_COMPANY_NAME:-}
+      - GATEWAY_COMPANY_SHORT_NAME=${GATEWAY_COMPANY_SHORT_NAME:-}
+      - GATEWAY_COMPANY_LOGO=${GATEWAY_COMPANY_LOGO:-}
+      - GATEWAY_FOOTER_COPYRIGHT=${GATEWAY_FOOTER_COPYRIGHT:-}
+      - GATEWAY_FOOTER_SUBTITLE=${GATEWAY_FOOTER_SUBTITLE:-}
+      - GATEWAY_ENCRYPTION_KEY=${GATEWAY_ENCRYPTION_KEY:-}
+      - GATEWAY_PROXY_ADDR=${GATEWAY_PROXY_ADDR:-}
+      - PAC_HTTP_HOST=${PAC_HTTP_HOST:-}
+      - PAC_HTTP_PORT=${PAC_HTTP_PORT:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+    ports:
+      - "${APP_PORT:?set APP_PORT in .env}:${APP_PORT:?set APP_PORT in .env}"
+    # Intentionally no custom dns: — hardcoded 8.8.8.8 overrides Docker embedded DNS
+    # and breaks container-name / service discovery on many servers.
+    volumes:
+      - ./data:/app/data
+      - ./configs:/app/configs
+      - ./apps/browser-guard/release:/app/release
+      # Guard code published to installed Guards by Browser AI → Setup → Rebuild & Publish.
+      - ./apps/browser-guard/proxy:/app/guard-proxy:ro
+      - ./apps/browser-guard/agent:/app/guard-agent:ro
+      # Keep config.json inside ./data only. Do not also bind-mount a single file onto
+      # /app/data/config.json — that breaks atomic rename saves (device or resource busy).
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:$${APP_PORT}/health || exit 1",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  # LAB / optional network Guard proxy — OFF by default (laptop Guard EXE is enough).
+  # Enable only when you need office PAC/GPO → shared proxy:
+  #   docker compose --profile network-proxy up -d gateway_browser_ai_proxy
+  # Point PAC to: https://<backend>/api/browser-ai/pac?proxy=<this-host>:${PROXY_PORT}
+  gateway_browser_ai_proxy:
+    profiles:
+      - network-proxy
+    image: mitmproxy/mitmproxy:latest
+    container_name: ${NETWORK_PROXY_CONTAINER_NAME:?set NETWORK_PROXY_CONTAINER_NAME in .env}
+    command: >-
+      mitmdump -s /app/proxy/browser_ai_proxy.py
+      -p ${PROXY_PORT:?set PROXY_PORT in .env}
+      --set listen_host=0.0.0.0
+      --set block_global=false
+      --set ssl_insecure=true
+      --set ignore_hosts='^(localhost|127\.0\.0\.1|${CONTAINER_NAME:?set CONTAINER_NAME in .env})'
+    environment:
+      - GATEWAY_BACKEND_URL=http://${CONTAINER_NAME:?set CONTAINER_NAME in .env}:${APP_PORT:?set APP_PORT in .env}
+      - GATEWAY_GUARD_SECRET=${GATEWAY_GUARD_SECRET:?set GATEWAY_GUARD_SECRET in .env}
+      - GATEWAY_FAIL_OPEN=0
+      - GATEWAY_SERVER_MODE=1
+      - GATEWAY_AGENT_TYPE=network
+      - GATEWAY_AGENT_ID=${GATEWAY_NETWORK_AGENT_ID:-network-proxy-1}
+      - GATEWAY_AGENT_HOSTNAME=${GATEWAY_NETWORK_AGENT_HOSTNAME:-corp-network-proxy}
+    ports:
+      - "${PROXY_PORT:?set PROXY_PORT in .env}:${PROXY_PORT:?set PROXY_PORT in .env}"
+    volumes:
+      - ./apps/browser-guard/proxy:/app/proxy
+    depends_on:
+      gateway_tech:
+        condition: service_healthy
+    networks:
+      - default
+    restart: unless-stopped
+
+networks:
+  # Auto-created bridge network. Works out of the box on any server (no manual 'docker network create' needed).
+  default:
+    name: ${DOCKER_NETWORK:?set DOCKER_NETWORK in .env}
+    driver: bridge

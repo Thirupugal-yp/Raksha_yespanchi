@@ -1,0 +1,22 @@
+YP Raksha — macOS Uninstall / Turn OFF
+======================================
+
+Temporary OFF (keep installed — like Windows Turn Off)
+-----------------------------------------------------
+1. Double-click Turn_Off_YP_Raksha.command
+2. Extension popup should show OFF (not SEARCHING).
+3. Turn On later: Turn_On_YP_Raksha.command
+
+Full uninstall (remove app — needs company key)
+----------------------------------------------
+1. Unzip YP_Raksha_macOS.zip (keep all files together).
+2. Double-click Uninstall_YP_Raksha.command
+   - If blocked: Right-click → Open → Open
+3. Enter the company uninstall key (or this Mac's Guard key) from Browser AI → Setup / Agents.
+4. Allow prompts to clear system Auto Proxy and remove the app + Safari companion.
+5. Quit and reopen Safari / Chrome / Edge / Firefox / Brave.
+
+After uninstall, the website Agents list should show this laptop as Uninstalled.
+
+Health / leftover check (optional):
+  http://127.0.0.1:18195  → should fail / refuse (Guard stopped)

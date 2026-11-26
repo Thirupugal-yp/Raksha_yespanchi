@@ -1,0 +1,11 @@
+YP-Raksha release layout
+========================
+
+mac/         All macOS artifacts (.app, .pkg, .zip, .command, docs)
+windows/     All Windows artifacts (.exe, Setup, .bat, docs)
+extension/   Chromium CRX/ZIP, update.xml, extension docs
+
+Root:
+  YP_Raksha_Decoupled_Suite.zip   Master all-in-one (mac/ + windows/ + extension/)
+  VERSION.txt
+  gateway_guard_config.json       Shared Guard config (also copied into mac/ and windows/)

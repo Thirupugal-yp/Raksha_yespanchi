@@ -1,0 +1,9 @@
+{
+  "sha256": "a693bb3c727a3c752aababa869892eed6882e62c461c03572e8e03ddf28f29b5",
+  "published_at": "2026-11-17T00:19:58.388812Z",
+  "files": 2,
+  "size": 1372082,
+  "guard_versions": [
+    "1.5.6"
+  ]
+}

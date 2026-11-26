@@ -1,0 +1,36 @@
+YP Raksha — YOU only run this on Mac (code already written)
+===========================================================
+
+Need once on Mac:
+  brew install python@3.12
+  xcode-select --install
+  # Full Xcode from App Store (needed for Safari extension converter)
+  sudo xcodebuild -license accept   # ← REQUIRED for Safari .app (Guard .pkg can build without this)
+
+Then ONE command:
+
+  cd "/path/to/Raksha/apps/browser-guard"
+  chmod +x build_macos.sh installer/*.sh
+  PYTHON=/opt/homebrew/bin/python3.12 ./build_macos.sh
+
+Safari-only rebuild (after license accept):
+  ./installer/build_safari_extension.sh
+  # then re-run build_pkg + zip, or full ./build_macos.sh again
+
+What that builds (same level as Windows Setup.exe + Chrome CRX):
+  - release/YP_Raksha.app              (Guard — proxy/PAC/key/uninstall)
+  - release/YP_Raksha_Setup.pkg        (double-click installer = Setup.exe)
+  - release/YP-Raksha Safari.app       (Safari Web Extension — like Chrome CRX)
+  - release/YP_Raksha_macOS.zip        (employee package)
+  - Chrome/Edge/Brave/Firefox use same extension pack as Windows (CRX/ZIP)
+
+Install on Mac (pick one):
+  A) Double-click YP_Raksha_Setup.pkg  ← same idea as YP_Raksha_Setup.exe
+  B) Unzip YP_Raksha_macOS.zip → double-click Install_YP_Raksha.command
+  Then: Safari → Settings → Extensions → enable YP-Raksha
+
+Uninstall:
+  Double-click Uninstall_YP_Raksha.command + company/Guard key
+  (same keys as Windows / website remote uninstall)
+
+Paste any Mac Terminal error here if build fails — I will fix the code.

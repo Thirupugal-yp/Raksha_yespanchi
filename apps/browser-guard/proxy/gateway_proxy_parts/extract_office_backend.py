@@ -1,0 +1,2407 @@
+# Part of Gateway browser_ai_proxy — do not import directly.
+import asyncio
+import base64
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import zipfile
+
+
+def _run_hidden(cmd, **kwargs):
+    """Run helper tools (powershell/ffmpeg/tar) with no flashing console window on Windows."""
+    flags = int(kwargs.pop("creationflags", 0) or 0)
+    if sys.platform == "win32":
+        flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        si = kwargs.get("startupinfo")
+        if si is None:
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0  # SW_HIDE
+            kwargs["startupinfo"] = si
+    kwargs["creationflags"] = flags
+    kwargs.setdefault("capture_output", True)
+    return subprocess.run(cmd, **kwargs)
+
+try:
+    from config_caches_rules import (
+        GEMINI_CHAT_RPCS,
+        BATCHEXECUTE_LOCALE_JUNK,
+        _is_google_wire_blob,
+        _looks_like_document_body_dump,
+        _struct_value_ok,
+        _UNIVERSAL_PROMPT_KEYS,
+        is_ollama_inspection_enabled,
+    )
+except Exception:
+    GEMINI_CHAT_RPCS = {"hR32Ce", "vyAQhe", "wXbdQc", "StreamGenerate", "GenerateContent", "qXbBfe", "otAQvf", "ImageFX"}
+    BATCHEXECUTE_LOCALE_JUNK = {"en", "ta-in", "hi-in", "es", "fr", "de"}
+    _is_google_wire_blob = lambda x: False
+    _looks_like_document_body_dump = lambda x: False
+    _struct_value_ok = lambda x: True
+    _UNIVERSAL_PROMPT_KEYS = ("prompt", "query", "text", "input", "image_prompt")
+    is_ollama_inspection_enabled = lambda domain="": False
+
+try:
+    from helpers_prompts import (
+        looks_like_user_prompt,
+        _is_ai_chrome_url,
+        _clean_prompt_text,
+    )
+except Exception:
+    looks_like_user_prompt = lambda x: bool(x and len(x.strip()) > 0)
+    _is_ai_chrome_url = lambda x: False
+    _clean_prompt_text = lambda x: x
+
+try:
+    from uploads_detect import extract_upload_file_payload
+except Exception:
+    def extract_upload_file_payload(raw: bytes, content_type: str = "", file_name: str = ""):
+        return raw, content_type, (file_name or "").strip()
+
+try:
+    from file_policy import (
+        _looks_like_image,
+        _looks_like_docx,
+        _looks_like_xlsx,
+        _looks_like_pptx,
+        _looks_like_ole,
+        _looks_like_rtf,
+        _looks_like_html,
+        _looks_like_opendocument,
+        _office_zip_bytes,
+        _extract_pdf_text_smart,
+        _extract_pdf_pypdf,
+        _extract_pdf_ocr,
+        _extract_pdf_regex,
+        _extract_docx_text,
+        _extract_xlsx_text,
+        _extract_pptx_text,
+        _extract_ole_office_text,
+        _extract_rtf_text,
+        _extract_html_text,
+        _extract_opendocument_text,
+    )
+except Exception:
+    def _office_zip_bytes(data: bytes):  # type: ignore
+        if data and data[:2] == b"PK":
+            return data
+        return None
+
+
+def _run_async(coro):
+    """Run an async coroutine from synchronous context (even within mitmproxy loop)."""
+    import asyncio
+    import threading
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+
+    result: dict = {}
+    exc: dict = {}
+
+    def runner() -> None:
+        try:
+            result["v"] = asyncio.run(coro)
+        except Exception as e:
+            exc["e"] = e
+
+    t = threading.Thread(target=runner, daemon=True)
+    t.start()
+    t.join(timeout=35)
+    if t.is_alive():
+        raise TimeoutError("ocr timed out")
+    if "e" in exc:
+        raise exc["e"]
+    return result.get("v")
+
+
+async def _windows_ocr_pil(img) -> str:
+    """Windows.Media.Ocr (built into Windows 10+) — no Tesseract install required."""
+    from winrt.windows.globalization import Language
+    from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
+    from winrt.windows.media.ocr import OcrEngine
+    from winrt.windows.storage.streams import DataWriter
+
+    if img.mode != "RGBA":
+        img = img.convert("RGBA")
+    # Cap size for OCR latency / memory
+    max_side = 2000
+    w, h = img.size
+    if w < 8 or h < 8:
+        return ""
+    if max(w, h) > max_side:
+        scale = max_side / float(max(w, h))
+        img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))))
+
+    engine = OcrEngine.try_create_from_user_profile_languages()
+    if engine is None:
+        for tag in (
+            "en-US", "en-GB", "en", "es-ES", "es", "fr-FR", "fr", "de-DE", "de",
+            "zh-Hans-CN", "zh-CN", "zh", "ja-JP", "ja", "ko-KR", "ko", "ru-RU", "ru",
+            "pt-BR", "pt", "it-IT", "it", "hi-IN", "hi", "ta-IN", "ta", "ar-SA", "ar",
+        ):
+            try:
+                if OcrEngine.is_language_supported(Language(tag)):
+                    engine = OcrEngine.try_create_from_language(Language(tag))
+                    if engine is not None:
+                        break
+            except Exception:
+                continue
+    if engine is None:
+        return ""
+
+    writer = DataWriter()
+    writer.write_bytes(bytearray(img.tobytes()))
+    bitmap = SoftwareBitmap.create_copy_from_buffer(
+        writer.detach_buffer(),
+        BitmapPixelFormat.RGBA8,
+        img.width,
+        img.height,
+    )
+    result = await engine.recognize_async(bitmap)
+    text = (getattr(result, "text", None) or "").strip()
+    return text
+
+
+def _extract_image_windows_ocr(data: bytes) -> str:
+    """OCR via Windows.Media.Ocr (built into Windows 10+)."""
+    if not data or len(data) < 32:
+        return ""
+    if len(data) > 15 * 1024 * 1024:
+        data = data[: 15 * 1024 * 1024]
+    try:
+        from PIL import Image
+    except Exception:
+        return ""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        if getattr(img, "n_frames", 1) > 1:
+            img.seek(0)
+        img = img.convert("RGB")
+    except Exception:
+        return ""
+    try:
+        text = _run_async(_windows_ocr_pil(img)) or ""
+        return str(text).strip()[:20_000_000]
+    except Exception as e:
+        print(f"[Gateway Proxy] Windows OCR unavailable: {e}")
+        return ""
+
+
+def _extract_image_tesseract(data: bytes) -> str:
+    """OCR via pytesseract when installed on the laptop."""
+    if not data or len(data) < 32:
+        return ""
+    try:
+        from PIL import Image
+        import pytesseract  # type: ignore
+    except Exception:
+        return ""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        if getattr(img, "n_frames", 1) > 1:
+            img.seek(0)
+        img = img.convert("RGB")
+        text = (pytesseract.image_to_string(img) or "").strip()
+        return text[:20_000_000]
+    except Exception:
+        return ""
+
+
+def _looks_like_video(data: bytes, content_type: str = "", file_name: str = "") -> bool:
+    """True for video uploads (mp4/mov/webm/mkv/avi) — scan via audio-track STT when possible."""
+    ct = (content_type or "").lower()
+    fn = (file_name or "").lower()
+    if ct.startswith("video/"):
+        return True
+    if ct.startswith("audio/"):
+        return False
+    if fn.endswith((".mp4", ".mov", ".mkv", ".avi", ".m4v", ".wmv", ".mpeg", ".mpg")):
+        return True
+    if not data or len(data) < 12:
+        return fn.endswith(".webm")
+    head = data[:32]
+    if head[4:8] == b"ftyp":
+        brand = head[8:12]
+        # ISO BMFF video brands (m4a still handled as audio later).
+        if brand in (b"isom", b"iso2", b"mp41", b"mp42", b"avc1", b"dash", b"M4V ", b"qt  "):
+            return True
+    if head[:4] == b"RIFF" and len(data) >= 12 and data[8:12] == b"AVI ":
+        return True
+    if head[:4] == b"\x1aE\xdf\xa3":
+        # Matroska/WebM: video only when a video track codec is present (mic recordings are audio-only).
+        return bool(re.search(rb"V_(?:VP[89]|AV1|MPEG|MS/|THEORA|UNCOMPRESSED)", data[:65536]))
+    return False
+
+
+def _looks_like_audio(data: bytes, content_type: str = "", file_name: str = "") -> bool:
+    """True for voice notes / audio file uploads (wav/mp3/m4a/ogg/webm/aac/flac)."""
+    ct = (content_type or "").lower()
+    fn = (file_name or "").lower()
+    if ct.startswith("video/") or fn.endswith((".mp4", ".mov", ".mkv", ".avi", ".m4v", ".wmv")):
+        return False
+    if ct.startswith("audio/") or "audio" in ct.split(";")[0]:
+        return True
+    if fn.endswith((".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".webm", ".flac", ".wma")):
+        return True
+    if not data or len(data) < 12:
+        return False
+    head = data[:16]
+    if head[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return True
+    if head[:3] == b"ID3" or head[:2] == b"\xff\xfb" or head[:2] == b"\xff\xf3":
+        return True  # mp3
+    if head[:4] == b"fLaC" or head[:4] == b"OggS":
+        return True
+    if head[:4] == b"\x1a\x45\xdf\xa3":  # EBML (WebM Opus browser voice recording)
+        return True
+    if head[4:8] == b"ftyp":  # m4a/mp4 container
+        return True
+    return False
+
+
+def _extract_transcript_fields_from_json(raw_text: str) -> str:
+    """Many AI sites STT locally and send transcript JSON with the voice blob."""
+    if not raw_text or len(raw_text) < 8:
+        return ""
+    low = raw_text.lower()
+    if not any(
+        k in low
+        for k in (
+            "transcript", "transcription", "spoken", "voice", "dictation",
+            "asr", "speech_to_text", "speechtext", "audio_transcript", "audio_text",
+            "transcribed_text", "transcribed_prompt", "spoken_text", "speech_text",
+            "recognized_text", "spoken_query", "voice_prompt", "utterance", "speech",
+            "caption", "user_speech", "voice_input", "input_audio", "audio_input",
+        )
+    ):
+        return ""
+    try:
+        data = json.loads(raw_text)
+    except Exception:
+        # Regex fallback for nested / escaped transcripts
+        parts = []
+        for pat in (
+            r'"(?:transcript|transcription|spoken_text|speech_text|dictation|asr_text|audio_transcript|audio_text|voice_text|transcribed_text|transcribed_prompt|utterance|user_speech)"\s*:\s*"((?:\\.|[^"\\])*)"',
+            r'"(?:transcript|transcription)"\s*:\s*"((?:\\.|[^"\\])*)"',
+        ):
+            for m in re.finditer(pat, raw_text, re.I):
+                try:
+                    val = json.loads(f'"{m.group(1)}"')
+                except Exception:
+                    val = m.group(1).replace("\\n", "\n").replace('\\"', '"')
+                val = (val or "").strip()
+                if val and looks_like_user_prompt(val):
+                    parts.append(val)
+        return "\n".join(parts)[:20_000_000]
+
+    found: list[str] = []
+
+    def walk(obj, depth=0):
+        if depth > 8 or len(found) >= 5:
+            return
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                kl = str(k).lower()
+                if kl in (
+                    "transcript", "transcription", "spoken_text", "speech_text",
+                    "dictation", "asr_text", "voice_text", "recognized_text",
+                    "audio_transcript", "spoken", "audio_text", "spoken_query", "voice_prompt",
+                    "transcribed_text", "transcribed_prompt", "utterance", "speech", "user_speech",
+                    "voice_input",
+                ) and isinstance(v, str) and v.strip():
+                    if looks_like_user_prompt(v.strip()):
+                        found.append(v.strip())
+                elif kl == "content" and isinstance(v, list):
+                    for elem in v:
+                        if isinstance(elem, dict):
+                            t_val = elem.get("text") or elem.get("transcript")
+                            if isinstance(t_val, str) and t_val.strip() and looks_like_user_prompt(t_val.strip()):
+                                found.append(t_val.strip())
+                else:
+                    walk(v, depth + 1)
+        elif isinstance(obj, list):
+            for item in obj[:40]:
+                walk(item, depth + 1)
+
+    walk(data)
+    return "\n".join(found)[:20_000_000]
+
+
+def _audio_to_wav_path(data: bytes, content_type: str = "", file_name: str = "") -> str | None:
+    """Write audio to a temp path; convert to WAV when possible for Windows STT."""
+    import tempfile
+    import os
+
+    if not data or len(data) < 64:
+        return None
+    if len(data) > 25 * 1024 * 1024:
+        data = data[: 25 * 1024 * 1024]
+
+    fn = (file_name or "").lower()
+    ct = (content_type or "").lower()
+    suffix = ".bin"
+    for ext in (".wav", ".mp3", ".m4a", ".ogg", ".webm", ".flac", ".aac", ".wma", ".opus"):
+        if fn.endswith(ext) or ext.replace(".", "") in ct:
+            suffix = ext
+            break
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        suffix = ".wav"
+
+    fd, path = tempfile.mkstemp(prefix="gateway_voice_", suffix=suffix)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+    if path.lower().endswith(".wav"):
+        return path
+
+    # Prefer ffmpeg on PATH (common on IT images) to produce PCM WAV for System.Speech
+    wav_path = path + ".wav"
+    try:
+        import shutil
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg:
+            proc = _run_hidden(
+                [ffmpeg, "-y", "-i", path, "-ac", "1", "-ar", "16000", wav_path],
+                timeout=15,
+            )
+            if proc.returncode == 0 and os.path.isfile(wav_path) and os.path.getsize(wav_path) > 64:
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
+                return wav_path
+    except Exception as e:
+        print(f"[Gateway Proxy] ffmpeg voice convert skipped: {e}")
+
+    # Optional pydub (if installed + ffmpeg)
+    try:
+        from pydub import AudioSegment  # type: ignore
+        fmt = suffix.lstrip(".")
+        if fmt == "mp3":
+            seg = AudioSegment.from_mp3(path)
+        elif fmt in ("ogg", "oga", "opus"):
+            seg = AudioSegment.from_ogg(path)
+        elif fmt == "wav":
+            seg = AudioSegment.from_wav(path)
+        else:
+            seg = AudioSegment.from_file(path)
+        seg = seg.set_channels(1).set_frame_rate(16000)
+        seg.export(wav_path, format="wav")
+        if os.path.isfile(wav_path) and os.path.getsize(wav_path) > 64:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            return wav_path
+    except Exception:
+        pass
+
+    return path  # may still be useful for whisper
+
+
+def _windows_system_speech_stt(wav_path: str) -> str:
+    """Offline STT via Windows System.Speech (dictation grammar) for WAV files."""
+    import os
+
+    if not wav_path or not os.path.isfile(wav_path):
+        return ""
+    # Escape for PowerShell single-quoted string
+    safe = wav_path.replace("'", "''")
+    ps = f"""
+Add-Type -AssemblyName System.Speech
+$engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+try {{
+  $engine.SetInputToWaveFile('{safe}')
+  $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+  $result = $engine.Recognize()
+  if ($result -ne $null) {{ $result.Text }}
+}} finally {{
+  $engine.Dispose()
+}}
+"""
+    try:
+        proc = _run_hidden(
+            ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+            timeout=18,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+        )
+        text = (proc.stdout or "").strip()
+        if text and looks_like_user_prompt(text):
+            return text[:20_000_000]
+    except Exception as e:
+        print(f"[Gateway Proxy] Windows System.Speech STT failed: {e}")
+    return ""
+
+
+def _whisper_stt(path: str) -> str:
+    """Optional local Whisper (openai-whisper or faster-whisper) if installed on the machine."""
+    if not path:
+        return ""
+    # faster-whisper
+    try:
+        from faster_whisper import WhisperModel  # type: ignore
+
+        model = WhisperModel("tiny", device="cpu", compute_type="int8")
+        segments, _info = model.transcribe(path, beam_size=1)
+        parts = [s.text.strip() for s in segments if getattr(s, "text", None)]
+        text = " ".join(parts).strip()
+        if text:
+            return text[:20_000_000]
+    except Exception:
+        pass
+    # openai-whisper
+    try:
+        import whisper  # type: ignore
+
+        model = whisper.load_model("tiny")
+        result = model.transcribe(path)
+        text = (result.get("text") or "").strip()
+        if text:
+            return text[:20_000_000]
+    except Exception:
+        pass
+    # speech_recognition + whisper backend
+    try:
+        import speech_recognition as sr  # type: ignore
+
+        r = sr.Recognizer()
+        with sr.AudioFile(path) as source:
+            audio = r.record(source)
+        if hasattr(r, "recognize_whisper"):
+            text = (r.recognize_whisper(audio, model="tiny") or "").strip()
+            if text:
+                return text[:20_000_000]
+    except Exception:
+        pass
+    return ""
+
+
+def _extract_audio_metadata_text(data: bytes) -> str:
+    """Extract embedded ID3, MP4 metadata, and text tags from audio files without FFmpeg."""
+    if not data or len(data) < 32:
+        return ""
+    tags: list[str] = []
+    # 1. ID3v2 for MP3 / AIFF / WAV
+    if data[:3] == b"ID3" and len(data) >= 10:
+        try:
+            size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
+            tag_data = data[10 : 10 + min(size, len(data) - 10)]
+            idx = 0
+            while idx < len(tag_data) - 10:
+                fid = tag_data[idx : idx + 4]
+                if fid == b"\x00\x00\x00\x00":
+                    break
+                fsize = int.from_bytes(tag_data[idx + 4 : idx + 8], "big")
+                if fsize <= 0 or idx + 10 + fsize > len(tag_data):
+                    break
+                fbody = tag_data[idx + 10 : idx + 10 + fsize]
+                idx += 10 + fsize
+                if fid in (b"TIT2", b"TPE1", b"TALB", b"COMM", b"USLT", b"TXXX", b"TIT3", b"TCON", b"TIT1"):
+                    enc = fbody[0] if fbody else 0
+                    raw_text = fbody[1:]
+                    encoding = "latin-1" if enc == 0 else ("utf-16" if enc in (1, 2) else "utf-8")
+                    try:
+                        t = raw_text.decode(encoding, errors="ignore").strip("\x00").strip()
+                        if t and len(t) >= 2 and t not in tags:
+                            tags.append(t)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    # 2. OGG / Vorbis / Opus comment headers
+    if b"OggS" in data[:64] or b"OpusTags" in data[:2048] or b"vorbis" in data[:2048]:
+        try:
+            for m in re.finditer(rb'(?:TITLE|ARTIST|ALBUM|DESCRIPTION|COMMENT|TRANSCRIPT)=([^\x00\r\n]{2,500})', data[:65536], re.I):
+                val = m.group(1).decode("utf-8", errors="ignore").strip()
+                if val and val not in tags:
+                    tags.append(val)
+        except Exception:
+            pass
+
+    # 3. MP4 / M4A metadata atoms
+    if b"ftyp" in data[:32] or b"moov" in data[:4096]:
+        try:
+            for m in re.finditer(rb'(?:\xa9nam|\xa9ART|\xa9alb|\xa9cmt|desc)\x00[^\x00]{4,8}\x00([A-Za-z0-9 _\-\.,;:\(\)\?!]{3,200})', data[:65536]):
+                val = m.group(1).decode("utf-8", errors="ignore").strip()
+                if val and val not in tags:
+                    tags.append(val)
+        except Exception:
+            pass
+
+    if tags:
+        return "[AUDIO METADATA: " + " | ".join(tags) + "]"
+    return ""
+
+
+def _extract_audio_text(data: bytes, content_type: str = "", file_name: str = "") -> str:
+    """
+    Speech-to-text for voice / audio uploads so Guard Rules can scan spoken content.
+    1) Windows System.Speech on WAV (built-in)
+    2) Optional Whisper / faster-whisper if installed
+    3) Pure Python ID3 / Vorbis / MP4 embedded tags & description
+    4) Transparent media label fallback for DLP rule matching
+    """
+    import os
+
+    if not data or len(data) < 64:
+        return ""
+    path = None
+    try:
+        path = _audio_to_wav_path(data, content_type, file_name)
+        if path:
+            wav = path if path.lower().endswith(".wav") else None
+            if wav:
+                text = _windows_system_speech_stt(wav)
+                if text:
+                    print(f"[Gateway Proxy] Voice STT (Windows) | {len(text)} chars | {file_name or 'audio'}")
+                    return text
+            text = _whisper_stt(path)
+            if text:
+                print(f"[Gateway Proxy] Voice STT (Whisper) | {len(text)} chars | {file_name or 'audio'}")
+                return text
+            if wav is None and path.lower().endswith((".wav",)):
+                text = _windows_system_speech_stt(path)
+                if text:
+                    return text
+    except Exception as e:
+        print(f"[Gateway Proxy] Voice STT error: {e}")
+    finally:
+        if path:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            try:
+                if path.endswith(".wav") is False and os.path.isfile(path + ".wav"):
+                    os.remove(path + ".wav")
+            except Exception:
+                pass
+
+    # Fallback 1: Pure-Python embedded ID3 / MP4 / Vorbis tags without FFmpeg
+    meta = _extract_audio_metadata_text(data)
+    if meta:
+        return meta
+
+    # Fallback 2: Audio media content tag so DLP rule can match filename and audio presence
+    label = file_name or "audio"
+    return f"[AUDIO_MEDIA: {label}] (Spoken Audio Media File)"
+
+
+def _extract_plain_text_bytes(data: bytes) -> str:
+    if not data:
+        return ""
+    # Skip obvious binary without text
+    if data.startswith(b"\x89PNG") or data.startswith(b"\xff\xd8\xff") or data.startswith(b"GIF8"):
+        return ""
+    if data[:2] == b"PK" or data[:5] == b"%PDF-":
+        return ""
+    if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return ""
+    sample = data[: 4 * 1024 * 1024]
+    text = ""
+    try:
+        if sample.startswith(b"\xff\xfe") or sample.startswith(b"\xfe\xff"):
+            text = sample.decode("utf-16", errors="ignore")
+        elif len(sample) >= 4 and sample[1:2] == b"\x00" and sample[3:4] == b"\x00":
+            text = sample.decode("utf-16-le", errors="ignore")
+        else:
+            text = sample.decode("utf-8")
+    except Exception:
+        try:
+            text = sample.decode("latin-1", errors="ignore")
+        except Exception:
+            return ""
+    # Heuristic: enough printable ratio (sample 4KB for ultra-fast check on large files)
+    if not text or not text.strip():
+        return ""
+    sample_chk = text[:4096]
+    printable = sum(1 for ch in sample_chk if ch.isprintable() or ch in "\r\n\t")
+    total_len = max(1, len(sample_chk))
+    if len(sample_chk) >= 8 and (printable / total_len) < 0.65:
+        return ""
+    if len(sample_chk) < 8 and (printable / total_len) < 0.8:
+        return ""
+    return text[:20_000_000]
+
+
+def _extract_binary_strings(data: bytes, min_len: int = 4, max_chars: int = 200_000) -> str:
+    """Extract printable ASCII / UTF-8 string runs from binary files (models, binaries, databases).
+
+    Enables Guard Rules to inspect strings, keys, secrets, numbers, and tokens inside binary files.
+    """
+    if not data:
+        return ""
+    runs = re.findall(rb"[\x20-\x7E\t\r\n]{%d,}" % min_len, data[: 8 * 1024 * 1024])
+    if not runs:
+        return ""
+    extracted: list[str] = []
+    total = 0
+    for r in runs:
+        s = r.decode("latin-1", errors="ignore").strip()
+        if s and len(s) >= min_len:
+            extracted.append(s)
+            total += len(s) + 1
+            if total >= max_chars:
+                break
+    return "\n".join(extracted)[:max_chars]
+
+
+_PLAIN_TEXT_EXTS = frozenset({
+    # 1. Documents & Office text
+    ".txt", ".text", ".md", ".markdown", ".mdown", ".tex", ".latex", ".rtf",
+    ".csv", ".tsv", ".fb2",
+    # 2. Programming and Source Code
+    ".py", ".pyw", ".pyi", ".pyx", ".js", ".mjs", ".cjs", ".jsx",
+    ".ts", ".tsx", ".mts", ".cts", ".html", ".htm", ".css", ".sass", ".scss",
+    ".less", ".java", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
+    ".cs", ".csx", ".fs", ".fsi", ".fsx", ".go", ".rs", ".rlib", ".php",
+    ".phtml", ".phar", ".rb", ".rake", ".gemspec", ".swift", ".kt", ".kts",
+    ".dart", ".r", ".rmd", ".m", ".mlx", ".jl", ".scala", ".sc",
+    ".pl", ".pm", ".t", ".lua", ".sh", ".bash", ".zsh", ".fish", ".bat",
+    ".cmd", ".ps1", ".psm1", ".psd1", ".asm", ".s", ".f", ".for", ".f90",
+    ".f95", ".cbl", ".cob", ".cpy", ".mm", ".ex", ".exs", ".erl", ".hrl",
+    ".hs", ".lhs", ".clj", ".cljs", ".cljc", ".edn", ".lisp", ".lsp", ".cl",
+    ".pro", ".sol", ".sql", ".graphql", ".gql", ".proto", ".wat", ".ipynb",
+    # 3. Web Development, Configuration and Project Files
+    ".json", ".jsonl", ".ndjson", ".xml", ".yaml", ".yml", ".toml", ".ini",
+    ".conf", ".config", ".cfg", ".env", ".properties", ".editorconfig", ".map",
+    ".vue", ".svelte", ".aspx", ".ascx", ".cshtml", ".razor", ".manifest",
+    ".webmanifest", ".tf", ".tfvars", ".tfstate", ".j2", ".jinja", ".jinja2",
+    ".cmake", ".gradle", ".pom", ".sln", ".slnx", ".csproj", ".vcxproj",
+    ".fsproj", ".lock", ".diff", ".patch", ".log", ".jsonc", ".dockerfile", ".makefile",
+    # 4. Vector Graphics text
+    ".svg",
+    # 5. Subtitle / Caption text
+    ".srt", ".vtt", ".ass", ".ssa", ".ttml", ".dfxp",
+    # 6. Database scripts & exports
+    ".dump",
+    # 7. AI config, prompt templates & tokenizers
+    ".prompt", ".jinja", ".jinja2", ".j2", ".dvc",
+    # 8. Security, Certificates & Cryptographic text
+    ".pem", ".crt", ".cer", ".cert", ".csr", ".key", ".pub", ".asc", ".sig",
+    ".sha256", ".sha512", ".md5", ".sha1", ".spdx", ".gpg", ".pgp",
+    # 9. Email, Messaging & Contacts
+    ".eml", ".vcf", ".ics", ".ical",
+    # 10. CAD, 3D Models & Hardware text
+    ".obj", ".stl", ".gcode", ".nc", ".tap", ".scad", ".dxf", ".step", ".stp",
+    ".iges", ".igs", ".kicad_sch", ".kicad_pcb", ".gbr", ".ger", ".gtl",
+    ".gbl", ".brd", ".sch", ".x_t", ".x_b", ".lvproj", ".slx", ".mdl",
+    ".cnc", ".stpnc", ".schdoc", ".pcbdoc",
+    # 11. GIS & Maps text
+    ".geojson", ".kml", ".gpx", ".tab", ".mif", ".mid", ".topojson", ".wkt",
+    ".prj", ".osm", ".lottie", ".m3u8", ".mpd",
+    # 12. OS & System text
+    ".reg", ".service", ".socket", ".timer", ".cron", ".plist",
+    # 13. Scientific & Research text
+    ".bib", ".ris", ".rdf", ".fa", ".fasta", ".fna", ".fq", ".fastq",
+    ".sam", ".pdb", ".cif", ".qmd", ".nb", ".wl", ".enl", ".enlx",
+    # 14. E-commerce & Business data text
+    ".edi", ".x12", ".ofx", ".qfx", ".qif",
+    # 15. Shaders
+    ".hlsl", ".glsl", ".shader",
+    # 16. Localization & Misc text
+    ".po", ".pot", ".mo", ".xliff", ".xlf", ".strings", ".stringsdict",
+    ".arb", ".rc", ".res", ".har", ".mhtml", ".mht",
+    # 17. iOS/macOS UI files (XML)
+    ".storyboard", ".xib",
+    # 18. Games / 3D assets (text-based formats)
+    ".usda", ".x3d", ".x3dv", ".wrl", ".godot", ".tscn", ".tres",
+    ".unity", ".prefab", ".asset",
+    # 19. Music project text formats
+    ".sfz", ".logicx",
+    # 20. Video production text
+    ".fcpxml", ".aepx",
+})
+
+_STANDALONE_FILENAMES = frozenset({
+    "dockerfile", ".dockerignore", "makefile", "jenkinsfile", "procfile",
+    "gemfile", "rakefile", "justfile", "brewfile", "vagrantfile", "license",
+    "license.txt", "licence", "readme", "readme.txt", "readme.md", "changelog",
+    "contributing", "codeowners", "notice", ".gitignore", ".gitattributes",
+    ".editorconfig", ".env", ".env.local", ".env.production", ".env.development",
+    ".npmrc", ".pypirc", ".bashrc", ".zshrc", ".profile", ".nvmrc", ".node-version",
+    "package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+    "requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "cargo.toml",
+    "cargo.lock", "go.mod", "go.sum", "pom.xml", "cmakelists.txt", "config",
+    "authorized_keys", "known_hosts", "id_rsa", "id_ed25519", "robots.txt",
+    "sitemap.xml", "manifest.json", "site.webmanifest", "compose.yaml",
+    "compose.yml", "docker-compose.yml", "chart.yaml", "values.yaml",
+    "mlmodel", "config.json", "tokenizer.json", "tokenizer_config.json",
+    "vocab.json", "merges.txt",
+})
+
+_BINARY_DATA_EXTS = frozenset({
+    # Executables / binaries
+    ".exe", ".dll", ".sys", ".cpl", ".scr", ".msp", ".msix", ".appx",
+    ".appxbundle", ".so", ".dylib", ".kext", ".dex", ".odex", ".vdex", ".elf",
+    ".bin", ".hex", ".fw", ".o", ".dsym", ".core", ".dmp",
+    ".wasm",
+    # AI / ML models
+    ".pt", ".pth", ".jit", ".tflite", ".keras", ".weights.h5", ".onnx",
+    ".blob", ".engine", ".plan", ".mlmodel", ".mlpackage", ".gguf", ".ggml",
+    ".safetensors", ".spm", ".ckpt", ".checkpoint", ".npz", ".npy", ".ubj",
+    ".model", ".cbm", ".faiss", ".index", ".ann", ".lance", ".onnx_data",
+    # Databases / data storage
+    ".db", ".sqlite", ".sqlite3", ".backup", ".mdb", ".accdb", ".bak",
+    ".trn", ".exp", ".dat", ".duckdb", ".ldb", ".sst", ".parquet", ".orc",
+    ".avro", ".feather", ".arrow", ".arrows", ".h5", ".hdf5", ".pkl",
+    ".pickle", ".joblib", ".pb", ".protobuf", ".msgpack", ".mpk", ".bson",
+    ".cbor", ".sas7bdat", ".sas7bcat", ".xpt", ".sav", ".zsav", ".por",
+    ".dta", ".wal", ".ibd",
+    # Crypto / certs binary
+    ".p12", ".pfx", ".der", ".jks", ".keystore", ".pk8", ".p7b", ".p7c", ".p7s", ".hc",
+    # Fonts (binary)
+    ".ttf", ".otf", ".woff", ".woff2", ".eot", ".pfa", ".pfb", ".afm",
+    ".pfm", ".ttc", ".otc", ".sfd",
+    # CAD / 3D binary
+    ".dwg", ".glb", ".fbx", ".3ds", ".sldprt", ".sldasm", ".slddrw",
+    ".f3d", ".f3z", ".fcstd", ".skp", ".rvt", ".rfa", ".ifc",
+    ".blend", ".3mf", ".amf", ".gltf",
+    # GIS binary
+    ".shp", ".shx", ".dbf", ".gpkg", ".fgb", ".las", ".laz",
+    ".grib", ".grb", ".grb2", ".mbtiles", ".pmtiles", ".pbf",
+    # System / VM images
+    ".lnk", ".evtx", ".pf", ".crash", ".ips", ".swp", ".swo",
+    ".vmdk", ".vdi", ".vhd", ".vhdx", ".qcow2", ".vmx", ".vbox",
+    ".ovf", ".ova", ".rom", ".cap", ".fd",
+    # Research / science binary
+    ".fits", ".fit", ".fts", ".dcm", ".nii", ".bam", ".zarr",
+    # Business data binary
+    ".qbb", ".qbm", ".qbw",
+    # Games / 3D assets binary
+    ".unitypackage", ".uproject", ".uasset", ".umap",
+    ".mcworld", ".mca", ".save", ".pak",
+    ".pck", ".bundle", ".usd", ".usdc", ".usdz", ".bvh", ".x3db",
+    # Email / calendar binary
+    ".pst", ".ost", ".mbox", ".emlx", ".msg",
+    # Audio project / instrument binary
+    ".sf2", ".aup3", ".band", ".als", ".flp", ".ptx",
+    # Image / raster binary (not routed via image extractor)
+    ".psd", ".psb", ".ai", ".indd", ".idml", ".cdr", ".xcf", ".kra",
+    ".afphoto", ".afdesign", ".raw", ".dng", ".cr2", ".cr3", ".nef",
+    ".arw", ".orf", ".rw2", ".raf", ".exr", ".hdr", ".tga",
+    ".dds", ".ktx", ".ktx2", ".ora", ".wmf", ".emf", ".jxl",
+    ".jp2", ".j2k", ".pbm", ".pgm", ".ppm", ".pnm",
+    # eBook binary
+    ".djvu", ".djv", ".azw", ".azw3", ".kfx", ".mobi", ".cbz", ".cbr",
+    ".epub",
+    # Misc web archive & packages
+    ".warc", ".wacz", ".asice", ".asics",
+    # Additional bytecode & archives
+    ".class", ".pyc", ".pyd", ".jar", ".war",
+    # Additional documents & diagrams
+    ".eps", ".ps", ".xps", ".oxps", ".vsd", ".vsdx", ".numbers",
+    # Additional research & science data
+    ".mat", ".rdata", ".rds",
+    # Additional GIS & engineering
+    ".kmz", ".vi",
+})
+
+
+def _sniff_zip_ooxml_kind(data: bytes) -> str:
+    """Return docx/xlsx/pptx/odf/zip from ZIP central directory — never guess from PK alone."""
+    if not data:
+        return ""
+    zdata = None
+    try:
+        zdata = _office_zip_bytes(data)
+    except Exception:
+        zdata = None
+    if not zdata and data[:2] == b"PK":
+        zdata = data
+    if not zdata:
+        return ""
+    try:
+        with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
+            names = zf.namelist()
+            if "word/document.xml" in names or any(n.startswith("word/") for n in names):
+                return "docx"
+            if any(n.startswith("xl/") for n in names):
+                return "xlsx"
+            if any(n.startswith("ppt/slides/") or n.startswith("ppt/") for n in names):
+                return "pptx"
+            if "content.xml" in names or any(n.startswith("Thumbnails/") for n in names):
+                try:
+                    mt = zf.read("mimetype").decode("utf-8", errors="ignore")
+                    if "opendocument" in mt:
+                        return "odf"
+                except Exception:
+                    if "content.xml" in names:
+                        return "odf"
+    except Exception:
+        return ""
+    return "zip"
+
+
+def _classify_upload_kind(data: bytes, content_type: str = "", file_name: str = "") -> str:
+    """Classify upload bytes so we use one extractor per file type (not all at once).
+
+    Priority: magic bytes → ZIP layout → content-type → filename extension.
+    Legacy OLE (.doc/.xls/.ppt) must NOT be routed as OOXML (.docx/.xlsx/.pptx).
+    CSV/TSV stay plain text — never xlsx.
+    """
+    ct = (content_type or "").lower()
+    fn = (file_name or "").lower()
+    base = fn.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    # Prefer last extension; avoid treating ".docx" as ending with ".doc"
+    ext = ("." + base.rsplit(".", 1)[-1]) if "." in base else ""
+
+    # Fast check for standalone text config / project files
+    if base in _STANDALONE_FILENAMES:
+        return "plain"
+    if ext in _PLAIN_TEXT_EXTS:
+        return "plain"
+    if ext in (".csv", ".tsv", ".tab"):
+        return "plain"
+
+    # Legacy OLE extensions (exact — never match .docx via endswith(".doc"))
+    _ole_exts = (".doc", ".xls", ".ppt", ".msg", ".dot", ".xlt", ".pot", ".vsd", ".pub")
+    _ooxml_word = (".docx", ".docm", ".dotx", ".dotm")
+    _ooxml_excel = (".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm")
+    _ooxml_ppt = (".pptx", ".pptm", ".potx", ".potm", ".ppsx", ".ppsm", ".key")
+
+    if not data:
+        if "pdf" in ct or ext == ".pdf":
+            return "pdf"
+        if "image/" in ct or ext in (
+            ".png", ".jpg", ".jpeg", ".jpe", ".webp", ".gif", ".bmp", ".dib",
+            ".tif", ".tiff", ".heic", ".heif", ".avif", ".jfif", ".ico", ".cur",
+            ".psd", ".psb", ".ai", ".indd", ".idml", ".cdr", ".xcf", ".kra",
+            ".afphoto", ".afdesign", ".raw", ".dng", ".cr2", ".cr3", ".nef",
+            ".arw", ".orf", ".rw2", ".raf", ".jp2", ".j2k", ".pbm", ".pgm",
+            ".ppm", ".pnm", ".exr", ".hdr", ".tga", ".dds", ".ktx", ".ktx2",
+            ".blend", ".ora", ".wmf", ".emf", ".jxl",
+        ):
+            return "image"
+        if "audio/" in ct or ext in (
+            ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac",
+            ".wma", ".aiff", ".aif", ".opus", ".ra", ".ram", ".au", ".caf",
+            ".ape", ".ac3", ".dts", ".weba", ".pcm", ".amr", ".mid", ".midi",
+            ".sf2", ".sfz", ".aup3", ".band", ".als", ".flp", ".logicx", ".ptx",
+        ):
+            return "audio"
+        if "video/" in ct or ext in (
+            ".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv",
+            ".3gp", ".3g2", ".m2ts", ".vob", ".ogv", ".qtl", ".m4v",
+            ".mpeg", ".mpg", ".mts", ".ts", ".m4s", ".lottie",
+            ".aep", ".aepx", ".prproj", ".drp", ".fcpxml", ".avp",
+        ):
+            return "video"
+        if ext in _ole_exts or (
+            any(x in ct for x in ("msword", "ms-excel", "ms-powerpoint", "vnd.ms-"))
+            and "openxmlformats" not in ct
+        ):
+            return "ole"
+        if "word" in ct or ext in _ooxml_word:
+            return "docx"
+        if "excel" in ct or "spreadsheet" in ct or ext in _ooxml_excel:
+            return "xlsx"
+        if "presentation" in ct or "powerpoint" in ct or ext in _ooxml_ppt:
+            return "pptx"
+        if "csv" in ct or "tab-separated" in ct:
+            return "plain"
+        if ext in (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".gz", ".bz2", ".xz", ".zst"):
+            return "tar"
+        if ext in (
+            ".zip", ".rar", ".7z", ".cab", ".iso", ".dmg", ".apk", ".deb", ".rpm",
+            ".img", ".wim", ".msi", ".ear", ".aab", ".appimage", ".pkg", ".app",
+            ".sfx", ".lzh", ".lha", ".z", ".par2",
+        ):
+            return "zip"
+        if ext in _BINARY_DATA_EXTS:
+            return "binary"
+        return "unknown"
+
+    if "pdf" in ct or ext == ".pdf" or data[:5] == b"%PDF-" or b"%PDF-" in data[:4096]:
+        return "pdf"
+    if _looks_like_image(data, content_type, file_name):
+        return "image"
+    if _looks_like_video(data, content_type, file_name):
+        return "video"
+    if _looks_like_audio(data, content_type, file_name):
+        return "audio"
+    if ext == ".rtf" or _looks_like_rtf(data, content_type, file_name):
+        return "rtf"
+    if ext in (".html", ".htm", ".xhtml") or _looks_like_html(data, content_type, file_name):
+        return "html"
+
+    # OLE Compound File BEFORE OOXML — .doc/.xls/.ppt magic is D0 CF 11 E0
+    if _looks_like_ole(data, content_type, file_name) or (
+        ext in _ole_exts and data[:2] != b"PK"
+    ):
+        return "ole"
+
+    # OOXML by magic / ZIP layout / exact modern extensions (not .doc)
+    if ext in _ooxml_word or _looks_like_docx(data, content_type, file_name):
+        return "docx"
+    if ext in _ooxml_excel or _looks_like_xlsx(data, content_type, file_name):
+        return "xlsx"
+    if ext in _ooxml_ppt or _looks_like_pptx(data, content_type, file_name):
+        return "pptx"
+    if _looks_like_opendocument(data, content_type, file_name) or ext in (".odt", ".ods", ".odp"):
+        return "odf"
+    if ext in (
+        ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".gz", ".gzip", ".bz2", ".xz", ".zst",
+    ) or data[:2] == b"\x1f\x8b" or (len(data) >= 262 and data[257:262] == b"ustar") or data[:3] == b"BZh" or data[:6] == b"\xfd7zXZ\x00":
+        return "tar"
+    if any(x in ct for x in ("text/", "csv", "json", "xml", "yaml", "javascript", "typescript", "x-python", "x-sh")):
+        return "plain"
+    if data[:2] == b"PK" or b"PK\x03\x04" in data[:8192]:
+        kind = _sniff_zip_ooxml_kind(data)
+        return kind or "zip"
+    if ext in _BINARY_DATA_EXTS:
+        return "binary"
+    return "unknown"
+
+
+def _try_file_extract_chain(
+    data: bytes,
+    content_type: str,
+    file_name: str,
+    kind: str,
+    steps: list[tuple[str, callable]],
+) -> str:
+    """Run extractors in order; first non-empty result wins. Logs fallback usage."""
+    for i, (label, fn) in enumerate(steps):
+        try:
+            t = (fn() or "").strip()
+            if t:
+                if i > 0:
+                    print(
+                        f"[Gateway Proxy] file extract fallback OK ({label}) | "
+                        f"{file_name or kind} | {len(t)} chars"
+                    )
+                return t[:20_000_000]
+        except Exception as e:
+            print(f"[Gateway Proxy] file extract try failed ({label}): {e}")
+    return ""
+
+
+def _office_extract_steps(data: bytes, primary: str) -> list[tuple[str, callable]]:
+    """Office OOXML: primary type first, then other Office parsers, then generic ZIP."""
+    order = ["docx", "xlsx", "pptx"]
+    if primary in order:
+        order.remove(primary)
+        order.insert(0, primary)
+    fns = {
+        "docx": ("docx-xml", lambda: _extract_docx_text(data)),
+        "xlsx": ("xlsx-xml", lambda: _extract_xlsx_text(data)),
+        "pptx": ("pptx-xml", lambda: _extract_pptx_text(data)),
+    }
+    steps = [fns[k] for k in order if k in fns]
+    steps.append(("office-zip-all", lambda: _extract_office_text(data, content_type="", file_name="")))
+    return steps
+
+
+def _extract_zip_archive_members_text(
+    data: bytes,
+    *,
+    depth: int = 0,
+    max_depth: int = 2,
+    max_files: int = 2000,
+    max_chars: int = 20_000_000,
+) -> str:
+    """Unpack a real .zip and extract text from each inner file (PDF/Office/image/plain/nested zip).
+
+    Used so Guard Rules + predict see resumes.zip contents, not only the outer archive name.
+    """
+    if not data or depth > max_depth:
+        return ""
+    zdata = data
+    if data[:2] != b"PK":
+        zdata = _office_zip_bytes(data) or data
+    if not zdata or zdata[:2] != b"PK":
+        return ""
+    chunks: list[str] = []
+    total = 0
+    n_files = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
+            for info in zf.infolist():
+                if n_files >= max_files or total >= max_chars:
+                    break
+                name = (info.filename or "").replace("\\", "/")
+                base = name.rsplit("/", 1)[-1]
+                low = name.lower()
+                if info.is_dir():
+                    continue
+                if not base or base.startswith("."):
+                    continue
+                if "__macosx" in low or low.endswith("/.ds_store") or low.endswith(".ds_store"):
+                    continue
+                if info.file_size <= 0 or info.file_size > 25 * 1024 * 1024:
+                    continue
+                try:
+                    inner = zf.read(info)
+                except Exception as read_err:
+                    if "encrypted" in str(read_err).lower() or "password" in str(read_err).lower():
+                        piece = f"[PASSWORD_PROTECTED_FILE:{base}] (Encrypted archive member)"
+                        chunks.append(piece)
+                        total += len(piece)
+                    continue
+                if not inner or len(inner) < 8:
+                    continue
+                n_files += 1
+                try:
+                    inner_kind = _classify_upload_kind(inner, "", base)
+                except Exception:
+                    inner_kind = "unknown"
+                # Nested real archives only — OOXML (docx/xlsx/pptx) also starts with PK.
+                if inner_kind == "zip" or low.endswith(".zip"):
+                    if depth >= max_depth:
+                        continue
+                    nested = _extract_zip_archive_members_text(
+                        inner, depth=depth + 1, max_depth=max_depth,
+                        max_files=max(8, max_files - n_files),
+                        max_chars=max_chars - total,
+                    )
+                    if nested:
+                        piece = f"[ZIP:{base}]\n{nested}"
+                        chunks.append(piece)
+                        total += len(piece)
+                    continue
+                try:
+                    t = _extract_text_from_file_bytes(inner, "", base)
+                except Exception:
+                    t = ""
+                if t and t.strip():
+                    piece = f"[FILE:{base}]\n{t.strip()}"
+                    chunks.append(piece)
+                    total += len(piece)
+    except Exception as e:
+        print(f"[Gateway Guard] zip member extract failed (allowed): {e}")
+        return ""
+    if not chunks:
+        return "[ZIP:archive] Unzipped — no extractable text."
+    out = "\n\n".join(chunks)
+    print(
+        f"[Gateway Guard] ZIP archive extract | members_text={len(chunks)} files~{n_files} | {len(out)} chars"
+    )
+    return out[:max_chars]
+
+
+def _extract_tar_archive_members_text(
+    data: bytes,
+    *,
+    depth: int = 0,
+    max_depth: int = 2,
+    max_files: int = 2000,
+    max_chars: int = 20_000_000,
+) -> str:
+    """Unpack a .tar, .tar.gz, .tgz, .tar.bz2, .tar.xz or standalone .gz/.xz and extract text from each member."""
+    if not data or depth > max_depth:
+        return ""
+    chunks: list[str] = []
+    total = 0
+    n_files = 0
+    import tarfile, io
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
+            for member in tf.getmembers():
+                if n_files >= max_files or total >= max_chars:
+                    break
+                if not member.isfile():
+                    continue
+                name = (member.name or "").replace("\\", "/")
+                base = name.rsplit("/", 1)[-1]
+                low = name.lower()
+                if not base or base.startswith("."):
+                    continue
+                if "__macosx" in low or "ds_store" in low:
+                    continue
+                if member.size <= 0 or member.size > 25 * 1024 * 1024:
+                    continue
+                try:
+                    f = tf.extractfile(member)
+                    if not f:
+                        continue
+                    inner = f.read(25 * 1024 * 1024)
+                except Exception:
+                    continue
+                if not inner or len(inner) < 2:
+                    continue
+                n_files += 1
+                try:
+                    inner_kind = _classify_upload_kind(inner, "", base)
+                except Exception:
+                    inner_kind = "unknown"
+                if inner_kind in ("zip", "tar") or low.endswith((".zip", ".tar", ".tar.gz", ".tgz")):
+                    if depth < max_depth:
+                        nested = ""
+                        if inner_kind == "zip" or low.endswith(".zip"):
+                            nested = _extract_zip_archive_members_text(inner, depth=depth + 1, max_depth=max_depth)
+                        else:
+                            nested = _extract_tar_archive_members_text(inner, depth=depth + 1, max_depth=max_depth)
+                        if nested:
+                            piece = f"[ARCHIVE:{base}]\n{nested}"
+                            chunks.append(piece)
+                            total += len(piece)
+                    continue
+                try:
+                    t = _extract_text_from_file_bytes(inner, "", base)
+                except Exception:
+                    t = ""
+                if t and t.strip():
+                    piece = f"[FILE:{base}]\n{t.strip()}"
+                    chunks.append(piece)
+                    total += len(piece)
+    except Exception as e:
+        # If it's a standalone .gz, .bz2, or .xz file (not tar archive), decompress directly
+        if data.startswith(b"\x1f\x8b"):
+            try:
+                import gzip
+                decomp = gzip.decompress(data)
+                t = _extract_text_from_file_bytes(decomp, "", "")
+                if t and t.strip():
+                    return t[:max_chars]
+            except Exception:
+                pass
+        elif data.startswith(b"BZh"):
+            try:
+                import bz2
+                decomp = bz2.decompress(data)
+                t = _extract_text_from_file_bytes(decomp, "", "")
+                if t and t.strip():
+                    return t[:max_chars]
+            except Exception:
+                pass
+        elif data.startswith(b"\xfd7zXZ\x00") or data.startswith(b"]\x00\x00"):
+            try:
+                import lzma
+                decomp = lzma.decompress(data)
+                t = _extract_text_from_file_bytes(decomp, "", "")
+                if t and t.strip():
+                    return t[:max_chars]
+            except Exception:
+                pass
+    if not chunks:
+        if data.startswith(b"\x1f\x8b"):
+            try:
+                import gzip
+                decomp = gzip.decompress(data)
+                t = _extract_text_from_file_bytes(decomp, "", "")
+                if t and t.strip():
+                    return t[:max_chars]
+            except Exception:
+                pass
+        elif data.startswith(b"BZh"):
+            try:
+                import bz2
+                decomp = bz2.decompress(data)
+                t = _extract_text_from_file_bytes(decomp, "", "")
+                if t and t.strip():
+                    return t[:max_chars]
+            except Exception:
+                pass
+        elif data.startswith(b"\xfd7zXZ\x00") or data.startswith(b"]\x00\x00"):
+            try:
+                import lzma
+                decomp = lzma.decompress(data)
+                t = _extract_text_from_file_bytes(decomp, "", "")
+                if t and t.strip():
+                    return t[:max_chars]
+            except Exception:
+                pass
+        return ""
+    out = "\n\n".join(chunks)
+    print(
+        f"[Gateway Proxy] TAR archive extract | members_text={len(chunks)} files~{n_files} | {len(out)} chars"
+    )
+    return out[:max_chars]
+
+
+def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars: int = 20_000_000) -> str:
+    """Extract .7z, .cab, .iso, and nested archives using Windows built-in tar.exe (bsdtar)."""
+    import os
+    import shutil
+    import tempfile
+
+    if not data or len(data) < 32:
+        return ""
+    ext = os.path.splitext(file_name or "")[1].lower() or ".7z"
+    temp_dir = tempfile.mkdtemp(prefix="gateway_tar_")
+    archive_path = os.path.join(temp_dir, f"archive{ext}")
+    try:
+        with open(archive_path, "wb") as fp:
+            fp.write(data)
+        out_dir = os.path.join(temp_dir, "extracted")
+        os.makedirs(out_dir, exist_ok=True)
+        proc = _run_hidden(
+            ["tar.exe", "-xf", archive_path, "-C", out_dir],
+            timeout=20,
+        )
+        chunks: list[str] = []
+        total = 0
+        for root, _dirs, files in os.walk(out_dir):
+            for fname in files:
+                if total >= max_chars or len(chunks) >= 40:
+                    break
+                fpath = os.path.join(root, fname)
+                try:
+                    fsize = os.path.getsize(fpath)
+                    if fsize <= 0 or fsize > 25 * 1024 * 1024:
+                        continue
+                    with open(fpath, "rb") as ifp:
+                        inner_data = ifp.read(25 * 1024 * 1024)
+                    inner_text = _extract_text_from_file_bytes(inner_data, "", fname)
+                    if inner_text and inner_text.strip():
+                        piece = f"[FILE:{fname}]\n{inner_text.strip()}"
+                        chunks.append(piece)
+                        total += len(piece)
+                except Exception:
+                    continue
+        if chunks:
+            print(f"[Gateway Proxy] System tar archive extract | files={len(chunks)} | {total} chars")
+            return "\n\n".join(chunks)[:max_chars]
+    except Exception as e:
+        print(f"[Gateway Proxy] System tar extract skipped: {e}")
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+    return ""
+
+
+def _extract_rar_archive_text(data: bytes, file_name: str = "", max_chars: int = 20_000_000) -> str:
+    """Best-effort extract for RAR archives using system tar or RAR member header scan + binary strings."""
+    if not data or len(data) < 16:
+        return ""
+    # 1. Try system tar (some Windows bsdtar builds handle RAR)
+    try:
+        res = _extract_archive_via_system_tar(data, file_name or ".rar", max_chars=max_chars)
+        if res and res.strip():
+            return res
+    except Exception:
+        pass
+    # 2. Parse RAR member filenames from archive headers
+    files_found: list[str] = []
+    try:
+        is_rar = data.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00", b"Rar!"))
+        if is_rar:
+            for m in re.finditer(rb'[\w\.-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|png|jpg|json|py|md|log|sql|xml|html)', data[:131072], re.I):
+                fn_str = m.group(0).decode("utf-8", errors="ignore").strip()
+                if fn_str and fn_str.lower() not in [x.lower() for x in files_found]:
+                    files_found.append(fn_str)
+    except Exception:
+        pass
+    # 3. String extraction
+    strings = _extract_binary_strings(data, min_len=5, max_chars=max_chars)
+    out_parts: list[str] = []
+    if files_found:
+        out_parts.append("[ARCHIVE MEMBERS: " + ", ".join(files_found) + "]")
+    if strings:
+        out_parts.append(strings)
+    return "\n\n".join(out_parts)[:max_chars]
+
+
+def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name: str = "") -> str:
+    """Extract scannable text — primary method per file type, then fallbacks until one succeeds."""
+    if not data:
+        return ""
+    kind = _classify_upload_kind(data, content_type, file_name)
+    ct = content_type
+    fn = file_name
+    # Shared fallbacks used by several kinds + unknown
+    common_fallbacks = [
+        ("system-tar", lambda: _extract_archive_via_system_tar(data, fn)),
+        ("rar-archive", lambda: _extract_rar_archive_text(data, fn)),
+        ("rtf", lambda: _extract_rtf_text(data)),
+        ("html", lambda: _extract_html_text(data)),
+        ("odf", lambda: _extract_opendocument_text(data)),
+        ("ole-office", lambda: _extract_ole_office_text(data, ct, fn)),
+        ("docx-xml", lambda: _extract_docx_text(data)),
+        ("xlsx-xml", lambda: _extract_xlsx_text(data)),
+        ("pptx-xml", lambda: _extract_pptx_text(data)),
+        ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+        ("strings-extract", lambda: _extract_binary_strings(data)),
+    ]
+    try:
+        found = ""
+        if kind == "pdf":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("pdf-smart", lambda: _extract_pdf_text_smart(data)),
+                ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
+                ("pdf-ocr", lambda: _extract_pdf_ocr(data)),
+                ("pdf-regex", lambda: (lambda t: t if _pdf_text_sufficient(t) else "")(_extract_pdf_regex(data))),
+            ])
+
+        elif kind == "docx":
+            steps = _office_extract_steps(data, "docx")
+            steps.append(("ole-office", lambda: _extract_ole_office_text(data, ct, fn)))
+            steps.append(("plain-decode", lambda: _extract_plain_text_bytes(data)))
+            found = _try_file_extract_chain(data, ct, fn, kind, steps)
+
+        elif kind == "xlsx":
+            steps = _office_extract_steps(data, "xlsx")
+            steps.append(("ole-office", lambda: _extract_ole_office_text(data, ct, fn)))
+            steps.append(("plain-decode", lambda: _extract_plain_text_bytes(data)))
+            found = _try_file_extract_chain(data, ct, fn, kind, steps)
+
+        elif kind == "pptx":
+            steps = _office_extract_steps(data, "pptx")
+            steps.append(("ole-office", lambda: _extract_ole_office_text(data, ct, fn)))
+            steps.append(("plain-decode", lambda: _extract_plain_text_bytes(data)))
+            found = _try_file_extract_chain(data, ct, fn, kind, steps)
+
+        elif kind == "ole":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("ole-office", lambda: _extract_ole_office_text(data, ct, fn)),
+                ("docx-xml", lambda: _extract_docx_text(data)),
+                ("xlsx-xml", lambda: _extract_xlsx_text(data)),
+                ("pptx-xml", lambda: _extract_pptx_text(data)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        elif kind == "rtf":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("rtf", lambda: _extract_rtf_text(data)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        elif kind == "odf":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("odf", lambda: _extract_opendocument_text(data)),
+                ("docx-xml", lambda: _extract_docx_text(data)),
+                ("xlsx-xml", lambda: _extract_xlsx_text(data)),
+                ("pptx-xml", lambda: _extract_pptx_text(data)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        elif kind == "html":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("html", lambda: _extract_html_text(data)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        elif kind == "image":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("image-windows-ocr", lambda: _extract_image_windows_ocr(data)),
+                ("image-tesseract", lambda: _extract_image_tesseract(data)),
+                ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        elif kind == "audio":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("audio-stt", lambda: _extract_audio_text(data, ct, fn)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        elif kind == "video":
+            # Pull spoken track via ffmpeg→WAV→STT (same pipeline as voice).
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("video-audio-stt", lambda: _extract_audio_text(data, ct, fn)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        elif kind == "plain":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("plain-utf8", lambda: _extract_plain_text_bytes(data)),
+                ("strings-extract", lambda: _extract_binary_strings(data)),
+                ("html", lambda: _extract_html_text(data)),
+                ("rtf", lambda: _extract_rtf_text(data)),
+                ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
+                ("docx-xml", lambda: _extract_docx_text(data)),
+            ])
+
+        elif kind == "binary":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("strings-extract", lambda: _extract_binary_strings(data)),
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+                ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
+            ])
+
+        elif kind in ("zip", "tar"):
+            # Real archives (resumes.zip, code.tar.gz, backup.7z, files.rar): unpack members → PDF/Office/image/plain → rules.
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("zip-members", lambda: _extract_zip_archive_members_text(data)),
+                ("tar-members", lambda: _extract_tar_archive_members_text(data)),
+                ("system-tar-members", lambda: _extract_archive_via_system_tar(data, fn)),
+                ("rar-members", lambda: _extract_rar_archive_text(data, fn)),
+                ("odf", lambda: _extract_opendocument_text(data)),
+            ] + _office_extract_steps(data, "docx") + [
+                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ])
+
+        else:
+            found = _try_file_extract_chain(data, ct, fn, kind or "unknown", [
+            ("pdf-smart", lambda: _extract_pdf_text_smart(data)),
+            ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
+            ("pdf-regex", lambda: _extract_pdf_regex(data)),
+            ("zip-members", lambda: _extract_zip_archive_members_text(data)),
+            ("tar-members", lambda: _extract_tar_archive_members_text(data)),
+            ("system-tar-members", lambda: _extract_archive_via_system_tar(data, fn)),
+            ("rar-members", lambda: _extract_rar_archive_text(data, fn)),
+            ("rtf", lambda: _extract_rtf_text(data)),
+            ("html", lambda: _extract_html_text(data)),
+            ("odf", lambda: _extract_opendocument_text(data)),
+            ("ole-office", lambda: _extract_ole_office_text(data, ct, fn)),
+            ("docx-xml", lambda: _extract_docx_text(data)),
+            ("xlsx-xml", lambda: _extract_xlsx_text(data)),
+            ("pptx-xml", lambda: _extract_pptx_text(data)),
+            ("image-windows-ocr", lambda: _extract_image_windows_ocr(data)),
+            ("image-tesseract", lambda: _extract_image_tesseract(data)),
+            ("audio-stt", lambda: _extract_audio_text(data, ct, fn)),
+            ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+            ("strings-extract", lambda: _extract_binary_strings(data)),
+            ])
+        if found:
+            return found
+        for label, fn_step in common_fallbacks:
+            try:
+                t = (fn_step() or "").strip()
+            except Exception:
+                continue
+            if t:
+                print(f"[Gateway Proxy] file extract emergency OK ({label}) | {fn or kind}")
+                return t[:20_000_000]
+    except Exception as e:
+        print(f"[Gateway Proxy] file extract ({kind}) failed — allowed: {e}")
+        # Last-resort safe extract so regex still has a chance
+        try:
+            for label, fn_step in common_fallbacks:
+                try:
+                    t = (fn_step() or "").strip()
+                    if t:
+                        print(f"[Gateway Proxy] file extract emergency OK ({label}) | {fn or kind}")
+                        return t[:20_000_000]
+                except Exception:
+                    continue
+        except Exception:
+            pass
+    return ""
+
+
+def extract_upload_text_for_rules(
+    raw_bytes: bytes,
+    content_type: str = "",
+    raw_text: str = "",
+    file_name: str = "",
+) -> str:
+    """
+    Pull text from an upload body so Guard Rules can scan file contents
+    (PDF, Word, Excel, PowerPoint, ODF, RTF, HTML, image OCR, voice STT,
+    ZIP member files, plain text, multipart).
+    Uses one extractor per detected file type with safe fallbacks.
+    """
+    try:
+        parts: list[str] = []
+        ct = (content_type or "").lower()
+        data = raw_bytes or b""
+        fname = (file_name or "").strip()
+
+        # Site often sends STT transcript alongside the voice blob
+        transcript = _extract_transcript_fields_from_json(raw_text or "")
+        if transcript:
+            parts.append(transcript)
+
+        def _tiny_text_ok(blob: bytes, ct_s: str, name_s: str) -> bool:
+            if not blob:
+                return False
+            nl = (name_s or "").lower()
+            cl = (ct_s or "").lower()
+            if nl.endswith((".txt", ".md", ".csv", ".json", ".xml", ".html", ".log", ".rtf")):
+                return True
+            if cl.startswith("text/") or "json" in cl or "csv" in cl:
+                return True
+            if 1 <= len(blob) < 32:
+                try:
+                    blob.decode("utf-8")
+                    return all(b >= 9 or b in (10, 13) for b in blob)
+                except Exception:
+                    return False
+            return False
+
+        # Prefer clean file bytes from multipart / wrappers when present
+        payload, sniffed_ct, sniffed_name = extract_upload_file_payload(data, content_type, fname)
+        if payload and (len(payload) >= 32 or _tiny_text_ok(payload, sniffed_ct or content_type, sniffed_name or fname)):
+            t = _extract_text_from_file_bytes(payload, sniffed_ct or content_type, sniffed_name or fname)
+            if t:
+                parts.append(t)
+
+        # Direct scan of full body (non-multipart or when payload extract missed)
+        if not parts or (transcript and len(parts) == 1):
+            t = _extract_text_from_file_bytes(data, content_type, fname)
+            if t and t not in parts:
+                parts.append(t)
+
+        # Multipart islands: one extractor per part by file type
+        if "multipart" in ct or b"filename=" in data[:12000] or b"webkitformboundary" in data[:4000].lower():
+            for chunk in re.split(rb"\r\n--[^\r\n]+", data):
+                if len(chunk) < 20:
+                    continue
+                body = chunk
+                part_name = ""
+                if b"\r\n\r\n" in chunk:
+                    header, body = chunk.split(b"\r\n\r\n", 1)
+                    try:
+                        hdr = header.decode("utf-8", errors="ignore")
+                    except Exception:
+                        hdr = ""
+                    m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', hdr, re.I)
+                    if m:
+                        part_name = m.group(1).strip()
+                t = _extract_text_from_file_bytes(body, content_type, part_name or fname)
+                if t and len(t) > 8 and t not in parts:
+                    parts.append(t)
+
+        # Plain text bodies only — never treat ChatGPT/API JSON metadata as file content.
+        # Tiny .txt files ("Emil id") are often <20 bytes — still scan them.
+        if raw_text and not parts:
+            stripped = raw_text.lstrip()
+            tiny_name = (fname or "").lower().endswith((".txt", ".md", ".csv", ".log"))
+            if (
+                (len(raw_text) > 20 or tiny_name or len(raw_text.strip()) >= 1)
+                and stripped[:1] not in ("{", "[")
+                and "filename=" not in raw_text[:2000].lower()
+                and raw_text.count("\x00") == 0
+            ):
+                if len(raw_text) > 20 or tiny_name or (1 <= len(data) < 64):
+                    parts.append(raw_text[:20_000_000])
+
+        # Deduplicate while preserving order
+        seen = set()
+        out = []
+        for p in parts:
+            key = p[:200]
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(p)
+        return "\n\n".join(out)[:20_000_000]
+    except Exception as e:
+        print(f"[Gateway Proxy] extract_upload_text_for_rules failed (allowed): {e}")
+        return ""
+
+
+def match_guard_rules_on_text(text: str) -> tuple[bool, str, str]:
+    """
+    Apply active Guard Rules to arbitrary text (prompt, file extract, or audio STT).
+    Same matching semantics as typed prompts (admin regex only).
+    Returns (matched, rule_name, action).
+    """
+    if not text or len(text.strip()) < 1:
+        return False, "", ""
+    try:
+        from config_caches_rules import get_guard_rules as _get_rules, rule_matches_prompt as _rule_matches
+    except Exception:
+        _get_rules = globals().get("get_guard_rules", lambda: [])
+        _rule_matches = globals().get("rule_matches_prompt", lambda r, p: False)
+
+    # Fast path: scan a bounded window (rules rarely need 100k+ of PDF noise)
+    scan = text  # whole file text: an 80K window missed rule hits further down
+    rules = sorted(
+        _get_rules(),
+        key=lambda r: 0 if (r.get("action") or "BLOCK").upper() in ("BLOCK",) else 1,
+    )
+    for r in rules:
+        try:
+            if not _rule_matches(r, scan):
+                continue
+            return True, r.get("name", "Guard Rule"), (r.get("action") or "BLOCK").upper()
+        except Exception:
+            continue
+    return False, "", ""
+
+
+def extract_rest_sse_ask_prompt(content: str) -> str | None:
+    """Extract user query from Perplexity /rest/sse, /rest/thread, entrypoint JSON or SSE lines."""
+    if not content:
+        return None
+    text = content.strip()
+
+    # SSE stream chunks: data: {"query_str":"..."}
+    if "data:" in text and not text.lstrip().startswith("{"):
+        candidates: list[str] = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            chunk = line[5:].strip()
+            if not chunk or chunk in ("[DONE]", "done"):
+                continue
+            if chunk.startswith("{"):
+                nested = extract_rest_sse_ask_prompt(chunk)
+                if nested:
+                    candidates.append(nested)
+        picked = _pick_best_user_text(candidates)
+        if picked:
+            return picked
+
+    if not text.startswith("{"):
+        return None
+    try:
+        data = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    def _pick(val) -> str | None:
+        if isinstance(val, (str, int, float)):
+            got = _clean_prompt_text(str(val))
+            if got:
+                return got
+        return None
+
+    qs = data.get("query_str")
+    if isinstance(qs, str) and qs.strip():
+        got = _clean_prompt_text(qs)
+        if got:
+            return got
+
+    for key in (
+        "query", "user_query", "last_query", "search_query", "user_message",
+        "message", "text", "input", "follow_up_input", "user_text", "dsl_query",
+        "q", "prompt", "utterance",
+    ):
+        got = _pick(data.get(key))
+        if got:
+            return got
+
+    params = data.get("params")
+    if isinstance(params, dict):
+        for key in ("query_str", "dsl_query", "query", "user_query", "message", "text"):
+            got = _pick(params.get(key))
+            if got:
+                return got
+
+    for wrapper in ("data", "payload", "body", "request", "entry"):
+        inner = data.get(wrapper)
+        if isinstance(inner, dict):
+            try:
+                nested = extract_rest_sse_ask_prompt(json.dumps(inner))
+            except Exception:
+                nested = None
+            if nested:
+                return nested
+
+    msgs = data.get("messages")
+    if isinstance(msgs, list):
+        for msg in reversed(msgs):
+            if not isinstance(msg, dict):
+                continue
+            for key in ("query_str", "query", "text", "content", "message", "user_message"):
+                got = _pick(msg.get(key))
+                if got:
+                    return got
+
+    return None
+
+
+def extract_batchexecute_prompt(content: str) -> str:
+    """
+    Extract ONLY the user-typed prompt from Gemini/Bard requests.
+
+    Real chat submits go to BardFrontendService/StreamGenerate or chat RPCs:
+      f.req=[null,"[[\\"what is python\\\\n\\",0,null,...], ...]"]
+    Background/telemetry batchexecute RPCs (ESY5D, L5adhe, VxUbXb, aPya6c, etc.) are ignored.
+    """
+    decoded = urllib.parse.unquote(content)
+    req_str = decoded
+    if "f.req=" in decoded:
+        try:
+            parsed = urllib.parse.parse_qs(decoded, keep_blank_values=False)
+            req_str = parsed.get("f.req", [""])[0]
+        except Exception:
+            idx = decoded.find("f.req=")
+            req_str = decoded[idx + 6:]
+            if "&" in req_str:
+                req_str = req_str.split("&", 1)[0]
+            req_str = urllib.parse.unquote(req_str)
+
+    if not req_str:
+        return ""
+
+    def _normalize_prompt(s: str) -> str:
+        """Collapse whitespace and unescape JSON escapes."""
+        if not s:
+            return ""
+        if "\\n" in s or "\\t" in s or '\\"' in s or "\\\\" in s:
+            s = (
+                s.replace("\\\\", "\0")
+                .replace("\\n", "\n")
+                .replace("\\t", "\t")
+                .replace('\\"', '"')
+                .replace("\0", "\\")
+            )
+        return re.sub(r"\s+", " ", s).strip()
+
+    def _is_valid_user_prompt(s: str) -> bool:
+        if not s:
+            return False
+        s = _normalize_prompt(s)
+        if not looks_like_user_prompt(s):
+            return False
+        if _is_ai_chrome_url(s):
+            return False
+        # Drop locale crumbs; keep greetings like "hi".
+        if s.lower() in BATCHEXECUTE_LOCALE_JUNK or re.fullmatch(r"[a-z]{2}-[A-Za-z]{2,3}", s):
+            return False
+        if re.fullmatch(r"[a-z]{2}-[A-Z]{2,3}", s):
+            return False
+        if re.fullmatch(r"en", s, re.IGNORECASE):
+            return False
+        # Reject dot-tokens like "z.fdeb774424ec3df1"
+        if re.match(r"^[a-z]\.[a-f0-9]{8,}", s, re.IGNORECASE):
+            return False
+        # Hex hashes with letters — not digit-only user input
+        if " " not in s and re.fullmatch(r"[0-9a-fA-F]{10,64}", s) and re.search(r"[a-fA-F]", s):
+            return False
+        # Reject tokens starting with c_, r_, v_, rc_, f_, z_, A0vx, %., or bare _session ids
+        if s.startswith(("c_", "r_", "v_", "rc_", "f_", "z_", "req0_", "_", "A0vx", "%.")):
+            return False
+        if re.search(r":[0-9]{10,16}$", s) and len(s) >= 20:
+            return False
+        if "[null,[[" in s:
+            return False
+        low = s.strip().lower()
+        if low in ("null", "me", "true", "false", "undefined", "none", "ok", "set", "ping", "pong", "unknown"):
+            return False
+        if _is_google_wire_blob(s):
+            return False
+        if s.startswith("Cgo") and len(s) > 20:
+            return False
+        if any(bad in low for bad in (
+            "bard activity", "generic", "batchexecute", "wrb.fr",
+            "assistant.lamda", "bardfrontendservice", "google account",
+            "model_metadata", "conversation_turn", "workspace_id", "count=", "&ofs=",
+            "/contrib_service", "contrib_service", "/contrib/", "upload_attachment",
+        )):
+            return False
+        if low in ("@ upload_attachment", "@upload_attachment", "upload_attachment") or low.startswith(("@ upload_attachment", "@upload_attachment", "upload_attachment")):
+            return False
+        if re.fullmatch(r"(?:gemini|gpt|claude|llama|mistral)[-\d\.]+[a-z0-9\-]*", low):
+            return False
+        if low.startswith(("gemini-1.", "gemini-2.", "gemini-pro", "gemini-flash")):
+            return False
+        if any(m in low for m in ("openxmlformats", "wordprocessingml", "spreadsheetml", "presentationml", "2fvnd.")):
+            return False
+        return len(s) >= 1
+
+
+    def _is_code_or_doc_dump(s: str) -> bool:
+        if not s:
+            return False
+        # Code signatures / file text that must not become a user prompt
+        if s.startswith(("def ", "class ", "import ", "from ", "#!/usr/", "package ", "func ", "public class ", "<html", "<?xml", "<?php")):
+            return True
+        if "\ndef " in s or "\nclass " in s or "\nimport " in s or "\n    def " in s:
+            return True
+        try:
+            from config_caches_rules import _looks_like_document_body_dump
+            if _looks_like_document_body_dump(s):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _pick_user_prompt(cands: list[str]) -> str:
+        good = []
+        for raw in cands:
+            cand = _normalize_prompt(raw)
+            if _is_valid_user_prompt(cand) and not _is_google_wire_blob(cand):
+                good.append(cand)
+        if not good:
+            return ""
+        # Prefer real user prompt text over file content or code dumps
+        non_dumps = [s for s in good if not _is_code_or_doc_dump(s)]
+        pool = non_dumps if non_dumps else good
+        # Prefer real sentences over a leftover token in the same payload.
+        pool.sort(key=lambda s: (1 if (" " in s or "\n" in s) else 0, len(s)), reverse=True)
+        return pool[0]
+
+    def _from_stream_inner(inner, trusted: bool = False) -> str:
+        """StreamGenerate: typed prompt is ONLY the user prompt slot — not code/file dumps or locale."""
+        if not isinstance(inner, list) or not inner:
+            return ""
+
+        cands: list[str] = []
+        if len(inner) > 0 and isinstance(inner[0], list):
+            first = inner[0]
+            for elem in first:
+                if isinstance(elem, list) and len(elem) > 1 and isinstance(elem[0], str) and elem[1] == 0:
+                    cands.append(elem[0])
+                elif isinstance(elem, list) and len(elem) > 0 and isinstance(elem[0], str):
+                    cands.append(elem[0])
+                elif isinstance(elem, str):
+                    cands.append(elem)
+        if not cands and isinstance(inner, list):
+            for item in inner:
+                if isinstance(item, str) and len(item.strip()) >= 1:
+                    cands.append(item)
+                elif isinstance(item, list):
+                    for sub in item:
+                        if isinstance(sub, str) and len(sub.strip()) >= 1:
+                            cands.append(sub)
+                        elif isinstance(sub, list) and sub and isinstance(sub[0], str):
+                            cands.append(sub[0])
+                elif isinstance(item, dict):
+                    for k in ("prompt", "image_prompt", "query", "text", "input"):
+                        if isinstance(item.get(k), str):
+                            cands.append(item[k])
+        if trusted and cands:
+            non_dumps = [s for s in cands if not _is_code_or_doc_dump(s)]
+            if non_dumps:
+                slot = non_dumps[0].strip()
+                if slot and _struct_value_ok(slot) and not _is_google_wire_blob(slot):
+                    return slot
+            slot = cands[0].strip()
+            if slot and _struct_value_ok(slot) and not _is_google_wire_blob(slot):
+                return slot
+        return _pick_user_prompt(cands)
+
+    try:
+        data = json.loads(req_str)
+        # 1. StreamGenerate payload: [null, "<json_string>", ...]
+        if isinstance(data, list) and len(data) >= 2 and isinstance(data[1], str):
+            try:
+                inner = json.loads(data[1])
+                got = _from_stream_inner(inner, trusted=True)
+                if got:
+                    return got
+            except Exception:
+                pass
+
+        # 2. batchexecute: Check recognized chat RPCs first, then fallback to any other item
+        if isinstance(data, list):
+            items_to_check = []
+            for rpc in data:
+                item = None
+                if isinstance(rpc, list) and rpc and isinstance(rpc[0], list):
+                    item = rpc[0]
+                elif isinstance(rpc, list) and len(rpc) > 1 and isinstance(rpc[1], str):
+                    item = rpc
+                if item and len(item) >= 2:
+                    items_to_check.append(item)
+            # Priority 1: Known Gemini RPC IDs
+            for item in items_to_check:
+                if str(item[0]) in GEMINI_CHAT_RPCS:
+                    payload_str = item[1]
+                    if isinstance(payload_str, str) and payload_str not in ("", "[]", "[[]]"):
+                        try:
+                            payload = json.loads(payload_str)
+                            if isinstance(payload, list):
+                                got = _from_stream_inner(payload)
+                                if got and _is_valid_user_prompt(got):
+                                    return got
+                                if len(payload) >= 2 and isinstance(payload[1], str):
+                                    try:
+                                        sub = json.loads(payload[1])
+                                        got = _from_stream_inner(sub)
+                                        if got and _is_valid_user_prompt(got):
+                                            return got
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+            # Priority 2: Fallback to other RPCs only if NOT in non-chat RPC blacklist and passes strict user prompt check
+            non_chat_ids = {
+                "l5adhe", "o30o0e", "mkgd2d", "xbfoee", "r9d32d", "g8utld", "apya6c",
+                "k06x8e", "esy5d", "umjey", "vxubxb", "xyhald", "gmailhttp", "log2", "playlog"
+            }
+            for item in items_to_check:
+                rpc_name = str(item[0]).strip().lower()
+                if str(item[0]) not in GEMINI_CHAT_RPCS and rpc_name not in non_chat_ids:
+                    payload_str = item[1]
+                    if isinstance(payload_str, str) and payload_str not in ("", "[]", "[[]]"):
+                        try:
+                            payload = json.loads(payload_str)
+                            if isinstance(payload, list):
+                                got = _from_stream_inner(payload)
+                                if got and len(got.strip()) >= 3 and _is_valid_user_prompt(got):
+                                    return got
+                                if len(payload) >= 2 and isinstance(payload[1], str):
+                                    try:
+                                        sub = json.loads(payload[1])
+                                        got = _from_stream_inner(sub)
+                                        if got and len(got.strip()) >= 3 and _is_valid_user_prompt(got):
+                                            return got
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+    except Exception:
+        pass
+
+    # 3. Slot regex for StreamGenerate-shaped prompts.
+    # Google rotates batchexecute RPC ids often — do not require a hard-coded id list.
+    for pat in (
+        r'\[\s*\[\s*"((?:[^"\\]|\\.)+?)"\s*,\s*0\s*,',
+        r'\\"((?:[^"\\]|\\.)+?)\\"\s*,\s*0\s*,',
+    ):
+        m = re.search(pat, req_str)
+        if m:
+            cand = _normalize_prompt(m.group(1))
+            if _is_valid_user_prompt(cand) and not _is_google_wire_blob(cand):
+                return cand
+
+    return ""
+
+
+def _printable_runs(raw: bytes) -> list[str]:
+    """Pull UTF-8 / ASCII strings out of protobuf or mixed ChatGPT bodies."""
+    if not raw:
+        return []
+    text = raw.decode("utf-8", errors="ignore")
+    chunks: list[str] = []
+    for m in re.finditer(r"[\x20-\x7e\u00a0-\uffff]{3,4000}", text):
+        s = (m.group(0) or "").strip()
+        if s and len(s) >= 3:
+            chunks.append(s)
+    return chunks
+
+
+def extract_messages_parts_prompt(text: str, raw: bytes) -> str | None:
+    """ChatGPT web: JSON parts, nested author.content, or protobuf string fields."""
+    blob = text or ""
+    raw_blob = (raw or b"").decode("utf-8", errors="ignore")
+    search_blob = blob if len(blob) >= len(raw_blob) else raw_blob
+    if not search_blob and blob:
+        search_blob = blob
+
+    # Prefer parts[] / input_text from embedded conversation JSON.
+    parts_got = _extract_messages_parts_prompt(search_blob)
+    if parts_got and (messages_parts_carries_file(search_blob) or chat_carries_attachment(search_blob)):
+        if _looks_like_document_body_dump(parts_got) or len(parts_got) > 320:
+            parts_got = None
+    if parts_got:
+        return parts_got
+
+    candidates: list[str] = []
+    if blob.lstrip().startswith(("{", "[")):
+        try:
+            got = _extract_from_json(json.loads(blob))
+            if got and not _is_chat_metadata_token(got):
+                candidates.append(got)
+        except Exception:
+            pass
+    for pat in (
+        r'"prompt"\s*:\s*"((?:[^"\\]|\\.)*)"',
+    ):
+        for m in re.finditer(pat, search_blob):
+            raw_val = m.group(1) or ""
+            if "\\" in raw_val:
+                try:
+                    import json
+                    unescaped = json.loads(f'"{raw_val}"')
+                except Exception:
+                    unescaped = raw_val.replace('\\n', '\n').replace('\\r', '\r').replace('\\t', '\t').replace('\\"', '"').replace('\\\\', '\\')
+            else:
+                unescaped = raw_val
+            cand = _clean_prompt_text(unescaped)
+            if cand and not _is_chat_metadata_token(cand):
+                candidates.append(cand)
+    for s in _printable_runs(raw or b""):
+        if len(s) > 400:
+            continue
+        if s.startswith("{") or s.startswith("["):
+            continue
+        if any(x in s.lower() for x in ("text/event-stream", "authorization", "mozilla/")):
+            continue
+        candidates.append(s)
+    return _pick_best_user_text(candidates)
+
+
+def _extract_prompt_from_multipart(raw: str) -> str | None:
+    """Pull user text from multipart form fields (name=prompt/query/...) — not file parts."""
+    if not raw or "content-disposition" not in raw.lower():
+        return None
+    keys = "|".join(re.escape(k) for k in _UNIVERSAL_PROMPT_KEYS)
+    pat = (
+        rf'Content-Disposition:\s*form-data;\s*name="({keys})"'
+        rf'(?![^\r\n]*filename)[^\r\n]*(?:\r\n[^\r\n]+)*\r\n\r\n(.*?)(?:\r\n--|\Z)'
+    )
+    try:
+        for m in re.finditer(pat, raw, re.I | re.S):
+            val = (m.group(2) or "").strip()
+            if not val or val.startswith("------"):
+                continue
+            if looks_like_user_prompt(val) and not _is_opaque_wire_blob(val):
+                got = _clean_prompt_text(val)
+                if got:
+                    return got
+    except Exception:
+        pass
+    return None
+
+
+def extract_prompt(body_bytes: bytes, content_type: str = "", host: str = "") -> str | None:
+    """
+    Extract ONLY the exact user-typed prompt text from a request body.
+    Never returns raw JSON / API metadata / Cloudflare challenge blobs.
+    """
+    if not body_bytes:
+        return None
+    if isinstance(body_bytes, str):
+        body_bytes = body_bytes.encode("utf-8", errors="ignore")
+
+    try:
+        text = body_bytes.decode("utf-8", errors="ignore")
+        ct = (content_type or "").lower()
+        if not text.strip():
+            if _looks_like_messages_parts_body("", body_bytes):
+                return extract_messages_parts_prompt(text, body_bytes)
+            return None
+
+        # Multipart: extract prompt fields; never treat the raw boundary blob as chat text.
+        if "multipart/form-data" in ct or "webkitformboundary" in text[:200].lower() or text.lstrip().startswith("------"):
+            return _extract_prompt_from_multipart(text)
+
+        # Body-shape parsers (any admin-monitored domain — no hostname lists).
+        if "f.req=" in text or "req0___data__" in text or text.startswith("f.req="):
+            batchexecute_prompt = extract_batchexecute_prompt(text)
+            if batchexecute_prompt:
+                return _clean_prompt_text(batchexecute_prompt)
+
+        if (
+            "\x1e" in text
+            or is_event_send_chat_submit("", text)
+            or '"event":"send"' in text
+            or '"event": "send"' in text
+            or '"target":"chat"' in text
+            or '"target": "chat"' in text
+        ):
+            event_send_prompt = extract_event_send_prompt(text)
+            if event_send_prompt:
+                return _clean_prompt_text(event_send_prompt)
+
+        rest_sse_ask_prompt = extract_rest_sse_ask_prompt(text)
+        if rest_sse_ask_prompt:
+            return rest_sse_ask_prompt
+
+        if _looks_like_messages_parts_body(text, body_bytes):
+            messages_parts_got = extract_messages_parts_prompt(text, body_bytes)
+            if messages_parts_got:
+                return messages_parts_got
+            # Fall through — some ChatGPT wires look like conversation JSON but need
+            # generic message/content walk (otherwise Claude works and ChatGPT misses).
+
+        # URL-encoded form bodies (Copilot / misc — not Gemini)
+        if "application/x-www-form-urlencoded" in ct or (
+            "%" in text and not text.lstrip().startswith(("{", "["))
+        ) or text.startswith(("count=", "at=", "soc-app=", "req0_", "req1_")):
+            try:
+                form = urllib.parse.parse_qs(urllib.parse.unquote(text), keep_blank_values=False)
+                for key in (
+                    "prompt", "query", "query_str", "text", "message",
+                    "rawUserQuery", "input", "q", "user_query", "instruction",
+                    "inputs", "utterance", "content", "user_input", "question",
+                ):
+                    vals = form.get(key) or form.get(key.lower())
+                    if vals and isinstance(vals[0], str):
+                        got = _clean_prompt_text(vals[0])
+                        if got:
+                            return got
+                if form.get("f.req"):
+                    batchexecute_prompt = extract_batchexecute_prompt("f.req=" + form["f.req"][0])
+                    return _clean_prompt_text(batchexecute_prompt) if batchexecute_prompt else None
+            except Exception:
+                pass
+            return None  # Form data must never fall through to plain text!
+
+        # Structured JSON chat payloads (any platform or custom website)
+        if "json" in ct or text.lstrip().startswith(("{", "[")) or "\x1e" in text:
+            data = _loads_json_maybe_signalr(text)
+            if data is not None:
+                got = _extract_from_json(data)
+                if got:
+                    return got
+                got = _deep_extract_from_json(data)
+                if got:
+                    return got
+
+        # Plain text payloads (only if body itself is a direct user sentence/code)
+        cl = text.strip()
+        if cl and not cl.startswith(("{", "[")) and looks_like_user_prompt(cl):
+            return _clean_prompt_text(cl)
+
+        return None
+
+    except Exception:
+        return None
+
+
+def get_client_ip(flow) -> str:
+    try:
+        return flow.client_conn.peername[0]
+    except Exception:
+        return "127.0.0.1"
+
+
+_client_ua_tls = threading.local()
+
+
+def bind_client_ua(ua: str) -> None:
+    """Remember the current request User-Agent for Monitor=App vs Browser tagging."""
+    _client_ua_tls.ua = ua or ""
+
+
+def current_client_ua() -> str:
+    return str(getattr(_client_ua_tls, "ua", "") or "")
+
+
+# ── Monitor = Browser vs App: decided per request by the CLIENT PROCESS ─────────
+# A desktop app (ChatGPT.exe / Claude.exe …) and Chrome can both talk to chatgpt.com
+# through this proxy. Tag by who opened the TCP connection, not by "an app was used
+# recently" (that sticky flag tagged Chrome prompts as App).
+
+_BROWSER_PROCESSES = frozenset({
+    "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe",
+    "firefox.exe", "chromium.exe", "arc.exe", "yandex.exe", "browser.exe", "iexplore.exe",
+    "waterfox.exe", "librewolf.exe", "thorium.exe", "safari", "google chrome", "microsoft edge",
+})
+_proc_cache: dict = {}  # port -> (name, ts)
+_proc_cache_lock = threading.Lock()
+
+
+def bind_client_conn(flow) -> None:
+    """Remember this request's User-Agent and client port (Monitor tagging)."""
+    try:
+        _client_ua_tls.ua = str(flow.request.headers.get("User-Agent", "") or "")
+    except Exception:
+        _client_ua_tls.ua = ""
+    try:
+        peer = flow.client_conn.peername
+        _client_ua_tls.peer_ip = str(peer[0])
+        _client_ua_tls.port = int(peer[1])
+    except Exception:
+        _client_ua_tls.peer_ip = ""
+        _client_ua_tls.port = 0
+
+
+def _process_name_for_local_port(port: int) -> str:
+    """Windows: owning process of the 127.0.0.1:<port> client socket ('' if unknown)."""
+    if not port or sys.platform != "win32":
+        return ""
+    now = time.time()
+    with _proc_cache_lock:
+        hit = _proc_cache.get(port)
+        if hit and now - hit[1] < 30:
+            return hit[0]
+    name = ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        iphlp = ctypes.windll.iphlpapi
+        size = wintypes.DWORD(0)
+        AF_INET, TCP_TABLE_OWNER_PID_ALL = 2, 5
+        iphlp.GetExtendedTcpTable(None, ctypes.byref(size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
+        buf = ctypes.create_string_buffer(size.value + 4096)
+        if iphlp.GetExtendedTcpTable(buf, ctypes.byref(size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) == 0:
+            count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[0]
+            row_size = 24  # state, local addr, local port, remote addr, remote port, pid
+            base = ctypes.addressof(buf) + 4
+            pid = 0
+            for i in range(count):
+                fields = (wintypes.DWORD * 6).from_address(base + i * row_size)
+                lport = ((fields[2] & 0xFF) << 8) | ((fields[2] >> 8) & 0xFF)
+                if lport == port and fields[0] == 5:  # ESTABLISHED
+                    pid = int(fields[5])
+                    break
+            if pid:
+                k32 = ctypes.windll.kernel32
+                h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+                if h:
+                    try:
+                        n = wintypes.DWORD(1024)
+                        out = ctypes.create_unicode_buffer(1024)
+                        if k32.QueryFullProcessImageNameW(h, 0, out, ctypes.byref(n)):
+                            name = os.path.basename(out.value).lower()
+                    finally:
+                        k32.CloseHandle(h)
+    except Exception:
+        name = ""
+    with _proc_cache_lock:
+        _proc_cache[port] = (name, now)
+        if len(_proc_cache) > 2048:
+            _proc_cache.clear()
+    return name
+
+
+def _ua_is_browser(ua: str) -> bool:
+    u = (ua or "").lower()
+    return "mozilla/" in u and any(t in u for t in ("chrome/", "firefox/", "safari/", "edg/")) and not any(
+        t in u
+        for t in (
+            "electron/",
+            " electron",
+            "chatgpt/",
+            "claude/",
+            "anthropic/",
+            "perplexity/",
+            "deepseek/",
+            "gemini/",
+            "copilot/",
+            "google app",
+            "yp-raksha",
+        )
+    )
+
+
+def classify_client_monitor(domain: str = "") -> str:
+    """'browser' or 'app' for the request bound on this thread."""
+    ua = str(getattr(_client_ua_tls, "ua", "") or "")
+    peer_ip = str(getattr(_client_ua_tls, "peer_ip", "") or "")
+    port = int(getattr(_client_ua_tls, "port", 0) or 0)
+    if peer_ip in ("127.0.0.1", "::1", "localhost"):
+        proc = _process_name_for_local_port(port)
+        if proc:
+            return "browser" if proc in _BROWSER_PROCESSES else "app"
+    try:
+        from guard_platform import detect_desktop_app_user_agent, is_desktop_monitor_active
+    except Exception:
+        detect_desktop_app_user_agent = None  # type: ignore
+        is_desktop_monitor_active = None  # type: ignore
+    if detect_desktop_app_user_agent and detect_desktop_app_user_agent(ua):
+        return "app"
+    if _ua_is_browser(ua):
+        return "browser"
+    # Unknown client (no UA, non-local): fall back to "a desktop app was just active".
+    if is_desktop_monitor_active and is_desktop_monitor_active(domain):
+        return "app"
+    return "browser"
+
+
+def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str, upload_images: list[str] | None = None, evaluation_only: bool = False, extracted_text: str = "") -> tuple[bool, str, str, str, str, str]:
+    """
+    Send intercepted prompt to Gateway backend /api/browser-ai/intercept.
+    Backend handles guard rule matching and returns allowed/blocked decision.
+    Returns (allowed, rule_triggered, action, redacted_prompt, reply_text, eval_error)
+    """
+    if not GATEWAY_BACKEND_URL:
+        # Fail-open / fallback to local rules if backend url is unconfigured
+        pass
+    if not evaluation_only and not (prompt or "").strip() and not upload_images and not (extracted_text or "").strip():
+        # No empty rows in Prompt Logs.
+        return True, "", "Allowed", prompt or "", "", ""
+    try:
+        ua_raw = current_client_ua()
+        # Per-request: which process sent it (chrome.exe → browser, ChatGPT.exe → app).
+        is_desktop_app = classify_client_monitor(domain) == "app"
+        metadata = {
+            "domain": domain,
+            "url": url,
+            "method": method,
+            "source": "desktop_app" if is_desktop_app else "proxy",
+            "monitor": "app" if is_desktop_app else "browser",
+            "user_agent": (ua_raw or "")[:240],
+            **_agent_metadata_fields(),
+            "evaluation_only": bool(evaluation_only),
+        }
+        if "[REDACTED]" in prompt.upper() or (extracted_text and "[REDACTED]" in str(extracted_text).upper()):
+            metadata["action"] = "Redacted"
+            metadata["is_redacted"] = True
+        ext = (extracted_text or "").strip()
+        if ext:
+            metadata["extracted_text"] = ext[:50_000]
+        # Do NOT set upload_scan for evaluation_only — that flag is for file audit logs only
+        # and would skip AI Guard Bot if the eval_only early-return ever changed.
+        payload = json.dumps({
+            "platform": platform,
+            "prompt": prompt,
+            "client_ip": client_ip,
+            **_agent_wire_fields(),
+            "upload_images": upload_images or [],
+            "metadata": metadata,
+        }).encode("utf-8")
+
+        candidates = [GATEWAY_BACKEND_URL.rstrip("/")] if GATEWAY_BACKEND_URL else []
+        res_data = None
+        for base in candidates:
+            try:
+                req = urllib.request.Request(
+                    f"{base}/api/browser-ai/intercept",
+                    data=payload,
+                    headers=_backend_headers({"Content-Type": "application/json"}),
+                    method="POST"
+                )
+                try:
+                    default_to = "45" if is_ollama_inspection_enabled(domain) else "8"
+                    eval_timeout = float(os.getenv("GATEWAY_EVAL_TIMEOUT", default_to))
+                except Exception:
+                    eval_timeout = 45.0 if is_ollama_inspection_enabled(domain) else 8.0
+                eval_timeout = max(2.0, min(eval_timeout, 60.0))
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(req, timeout=eval_timeout) as response:
+                    if response.status == 200:
+                        res_data = json.loads(response.read().decode("utf-8"))
+                        break
+            except Exception:
+                continue
+
+        if isinstance(res_data, dict):
+            allowed = res_data.get("allowed", True)
+            rule_triggered = res_data.get("rule_triggered", "")
+            action = res_data.get("action", "Allowed")
+            redacted_prompt = res_data.get("forward_prompt") or res_data.get("redacted_prompt", prompt)
+            if (action or "") in ("Redacted", "Warned") and redacted_prompt == prompt:
+                redacted_prompt = _redacted_forward(prompt, res_data.get("warning_message", ""))
+            reply_text = (res_data.get("reply_text") or "").strip()
+            eval_error = (res_data.get("eval_error") or "").strip()
+            verdict = (res_data.get("security_verdict") or "").strip().lower()
+            if not eval_error and verdict == "eval_failed":
+                eval_error = (res_data.get("security_message") or "AI Guard Bot evaluation failed").strip()
+            if eval_error:
+                print(f"[Gateway Proxy] AI Guard Bot eval failed | {eval_error}")
+            return allowed, rule_triggered, action, redacted_prompt, reply_text, eval_error
+    except Exception as e:
+        print(f"[Gateway Proxy] send_to_backend failed: {e}")
+
+    # Fallback: apply admin guard rules locally if backend is down
+    rules = sorted(
+        get_guard_rules(),
+        key=lambda r: 0 if (r.get("action") or "BLOCK").upper() == "BLOCK" else 1,
+    )
+    for r in rules:
+        if not rule_matches_prompt(r, prompt):
+            continue
+        rule_action = (r.get("action") or "BLOCK").upper()
+        if rule_action == "ALERT":
+            rule_action = "WARN"
+        if rule_action == "BLOCK":
+            return False, r["name"], "Blocked", prompt, _security_reply_text(r["name"], r.get("warning_message", "")), ""
+        if rule_action == "REDACT":
+            return True, r["name"], "Redacted", _redacted_forward(prompt, r.get("warning_message", ""), r), "", ""
+        if rule_action == "WARN":
+            return True, r["name"], "Warned", _warning_forward(prompt, r.get("warning_message", "")), "", ""
+
+    # Backend / evaluator miss — regex already ran locally above.
+    # When backend is down/unreachable, if prompt did not violate any local DLP rules,
+    # allow safe passthrough so browsers never get proxy network errors!
+    backend_miss = "backend unreachable or AI Guard Bot could not evaluate"
+    if not evaluation_only:
+        log_prompt_async(platform, domain, prompt, client_ip, url, method)
+    return True, "", "Allowed", prompt, "", backend_miss
+
+
+def wrap_client_ctx(fn):
+    """Carry this request's client (UA / peer / port) into a background thread,
+    so Prompt-Log Monitor tagging (Browser vs App) stays per request."""
+    snap = (
+        getattr(_client_ua_tls, "ua", ""),
+        getattr(_client_ua_tls, "peer_ip", ""),
+        getattr(_client_ua_tls, "port", 0),
+    )
+
+    def _run(*a, **k):
+        _client_ua_tls.ua, _client_ua_tls.peer_ip, _client_ua_tls.port = snap
+        return fn(*a, **k)
+
+    return _run

@@ -1,0 +1,236 @@
+#!/bin/bash
+# Runs after YP_Raksha_Setup.pkg installs payload into /Applications.
+set -euo pipefail
+
+# Update, not uninstall: the old Guard keeps the strict AI-host PAC while it stops and
+# its failsafe must not report Tampered. The new Guard deletes this marker on start.
+_UPD_USER=$(stat -f "%Su" /dev/console 2>/dev/null || echo "")
+if [[ -n "$_UPD_USER" && "$_UPD_USER" != "root" ]]; then
+  _UPD_HOME=$(dscl . -read "/Users/$_UPD_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+  _UPD_HOME="${_UPD_HOME:-/Users/$_UPD_USER}"
+  sudo -u "$_UPD_USER" /bin/mkdir -p "$_UPD_HOME/Library/Application Support/Gateway/Guard" 2>/dev/null || true
+  sudo -u "$_UPD_USER" /usr/bin/touch "$_UPD_HOME/Library/Application Support/Gateway/Guard/update_in_progress.flag" 2>/dev/null || true
+fi
+
+pkill -f "YP_Raksha.app/Contents/MacOS/YP_Raksha" 2>/dev/null || true
+pkill -f "/MacOS/YP_Raksha" 2>/dev/null || true
+pkill -f "Gateway_Guard.app/Contents/MacOS/Gateway_Guard" 2>/dev/null || true
+pkill -f "/MacOS/Gateway_Guard" 2>/dev/null || true
+pkill -f "UnifAI_Guard.app/Contents/MacOS/UnifAI_Guard" 2>/dev/null || true
+pkill -f "/MacOS/UnifAI_Guard" 2>/dev/null || true
+# Wait for the old Guard to really exit (it releases its single-instance lock) before
+# the new one is opened below; force-kill after 15s.
+for _ in $(seq 1 30); do
+  pgrep -f "/MacOS/(YP_Raksha|Gateway_Guard|UnifAI_Guard)" >/dev/null 2>&1 || break
+  sleep 0.5
+done
+pkill -9 -f "/MacOS/(YP_Raksha|Gateway_Guard|UnifAI_Guard)" 2>/dev/null || true
+sleep 1
+
+APP="/Applications/YP_Raksha.app"
+if [[ ! -d "$APP" && -d "/Applications/Gateway_Guard.app" ]]; then
+  APP="/Applications/Gateway_Guard.app"
+fi
+
+xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+if [[ -f "$APP/Contents/MacOS/YP_Raksha" ]]; then
+  chmod +x "$APP/Contents/MacOS/YP_Raksha" 2>/dev/null || true
+elif [[ -f "$APP/Contents/MacOS/Gateway_Guard" ]]; then
+  chmod +x "$APP/Contents/MacOS/Gateway_Guard" 2>/dev/null || true
+fi
+
+SAFARI_APP="/Applications/YP-Raksha Safari.app"
+if [[ -d "$SAFARI_APP" ]]; then
+  xattr -dr com.apple.quarantine "$SAFARI_APP" 2>/dev/null || true
+fi
+
+# Browser AI → Setup → Build may ship a server-fresh config next to the .pkg; it wins over the compiled-in one.
+PKG_SRC="${PACKAGE_PATH:-${1:-}}"
+if [[ -n "$PKG_SRC" && -f "$(dirname "$PKG_SRC")/gateway_guard_config.json" ]]; then
+  mkdir -p "$APP/Contents/Resources"
+  cp -f "$(dirname "$PKG_SRC")/gateway_guard_config.json" "$APP/Contents/Resources/gateway_guard_config.json" 2>/dev/null || true
+fi
+rm -rf "/Applications/UnifAI_Guard.app" "/Applications/Gateway_Guard.app" 2>/dev/null || true
+
+CONSOLE_USER=$(stat -f "%Su" /dev/console 2>/dev/null || echo "")
+if [[ -n "$CONSOLE_USER" && "$CONSOLE_USER" != "root" ]]; then
+  USER_HOME=$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+  USER_HOME="${USER_HOME:-/Users/$CONSOLE_USER}"
+  USER_UID=$(id -u "$CONSOLE_USER")
+
+  # Legacy LaunchAgents / policy files from UnifAI_Guard / Gateway_Guard
+  for OLD_PLIST in \
+    "$USER_HOME/Library/LaunchAgents/com.unifai.guard.plist" \
+    "$USER_HOME/Library/LaunchAgents/com.gateway.guard.plist"
+  do
+    if [[ -f "$OLD_PLIST" ]]; then
+      launchctl bootout "gui/$USER_UID" "$OLD_PLIST" 2>/dev/null || true
+      rm -f "$OLD_PLIST"
+    fi
+  done
+
+  sudo -u "$CONSOLE_USER" HOME="$USER_HOME" /bin/bash <<'MIGRATE' || true
+SUPPORT="$HOME/Library/Application Support"
+for ROOT in \
+  "$SUPPORT/Google/Chrome/policies/managed" \
+  "$SUPPORT/Google/Chrome Canary/policies/managed" \
+  "$SUPPORT/Microsoft Edge/policies/managed" \
+  "$SUPPORT/BraveSoftware/Brave-Browser/policies/managed" \
+  "$SUPPORT/Chromium/policies/managed"
+do
+  rm -f "$ROOT/unifai_guard.json" "$ROOT/gateway_guard.json" 2>/dev/null || true
+done
+OLD_DATA="$SUPPORT/UnifAI/Guard"
+NEW_DATA="$SUPPORT/Gateway/Guard"
+if [[ -d "$OLD_DATA" ]]; then
+  if [[ -d "$NEW_DATA" ]] || { mkdir -p "$NEW_DATA" && rsync -a --exclude proxy_bundle "$OLD_DATA/" "$NEW_DATA/"; }; then
+    rm -rf "$OLD_DATA"
+    rmdir "$SUPPORT/UnifAI" 2>/dev/null || true
+  fi
+fi
+rm -rf "$HOME/Applications/UnifAI_Guard.app" "$HOME/Applications/Gateway_Guard.app" 2>/dev/null || true
+MIGRATE
+
+  USER_DATA="$USER_HOME/Library/Application Support/Gateway/Guard"
+  mkdir -p "$USER_DATA" 2>/dev/null || true
+  if [[ -f "$APP/Contents/Resources/gateway_guard_config.json" ]]; then
+    cp -f "$APP/Contents/Resources/gateway_guard_config.json" "$USER_DATA/gateway_guard_config.json" 2>/dev/null || true
+  fi
+
+  # Hot-deploy enc from app Resources (one .pkg run updates Guard code too)
+  for _enc in gateway_guard_code.enc gateway_proxy_parts.enc; do
+    if [[ -f "$APP/Contents/Resources/$_enc" ]]; then
+      cp -f "$APP/Contents/Resources/$_enc" "$USER_DATA/$_enc" 2>/dev/null || true
+    fi
+  done
+  if [[ -f "$APP/Contents/Resources/VERSION.txt" ]]; then
+    cp -f "$APP/Contents/Resources/VERSION.txt" "$USER_DATA/VERSION.txt" 2>/dev/null || true
+  fi
+
+  # Stage Chromium extension next to Guard data (same as Install_YP_Raksha.command / Windows)
+  EXT_SRC=""
+  if [[ -d "$APP/Contents/Resources/extension" ]]; then
+    EXT_SRC="$APP/Contents/Resources/extension"
+  elif [[ -d "$APP/Contents/Resources/yp-raksha" ]]; then
+    EXT_SRC="$APP/Contents/Resources/yp-raksha"
+  fi
+  if [[ -n "$EXT_SRC" ]]; then
+    EXT_DEST="$USER_DATA/extension"
+    rm -rf "$EXT_DEST" 2>/dev/null || true
+    mkdir -p "$EXT_DEST" 2>/dev/null || true
+    cp -R "$EXT_SRC"/. "$EXT_DEST/" 2>/dev/null || true
+  fi
+
+  # Resolve MacOS binary for LaunchAgent (Windows Task Scheduler parity)
+  BIN=""
+  if [[ -f "$APP/Contents/MacOS/YP_Raksha" ]]; then
+    BIN="$APP/Contents/MacOS/YP_Raksha"
+  elif [[ -f "$APP/Contents/MacOS/Gateway_Guard" ]]; then
+    BIN="$APP/Contents/MacOS/Gateway_Guard"
+  fi
+
+  # Register LaunchAgent immediately on .pkg install — do not wait for first app open.
+  # KeepAlive=true: crash/quit → auto restart; network returns → Guard still running → website reconnects.
+  if [[ -n "$BIN" ]]; then
+    PLIST_DIR="$USER_HOME/Library/LaunchAgents"
+    PLIST="$PLIST_DIR/com.yespanchi.raksha.plist"
+    mkdir -p "$PLIST_DIR" 2>/dev/null || true
+    cat > "$PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.yespanchi.raksha</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${BIN}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>${USER_DATA}/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>${USER_DATA}/launchd.err.log</string>
+</dict>
+</plist>
+PLISTEOF
+    chown "$CONSOLE_USER" "$PLIST" 2>/dev/null || true
+    launchctl bootout "gui/$USER_UID/com.yespanchi.raksha" 2>/dev/null || true
+    if ! launchctl bootstrap "gui/$USER_UID" "$PLIST" 2>/dev/null; then
+      sudo -u "$CONSOLE_USER" launchctl load -w "$PLIST" 2>/dev/null || true
+    fi
+    launchctl enable "gui/$USER_UID/com.yespanchi.raksha" 2>/dev/null || true
+  fi
+
+  chown -R "$CONSOLE_USER" "$USER_DATA" 2>/dev/null || true
+
+  # ---- SSL CA trust at install (pkg runs as root → System keychain, no password UI) ----
+  # Prevents browser NET::ERR_CERT_AUTHORITY_INVALID after Guard starts MITM.
+  if [[ -n "$BIN" ]]; then
+    sudo -u "$CONSOLE_USER" HOME="$USER_HOME" GATEWAY_GUARD_SILENT_CA=1 \
+      "$BIN" --ensure-ca >/dev/null 2>&1 || true
+  fi
+  CERT=""
+  for c in \
+    "$USER_HOME/.mitmproxy/mitmproxy-ca-cert.pem" \
+    "$USER_DATA/mitmproxy-ca-cert.pem" \
+    "$APP/Contents/Resources/mitmproxy-ca-cert.pem"
+  do
+    if [[ -f "$c" ]]; then CERT="$c"; break; fi
+  done
+  if [[ -z "$CERT" && -n "$BIN" ]]; then
+    # Brief user-context start so mitmproxy creates the CA, then ensure again
+    sudo -u "$CONSOLE_USER" open -g -j -a "$APP" 2>/dev/null || true
+    sleep 4
+    sudo -u "$CONSOLE_USER" HOME="$USER_HOME" GATEWAY_GUARD_SILENT_CA=1 \
+      "$BIN" --ensure-ca >/dev/null 2>&1 || true
+    for c in "$USER_HOME/.mitmproxy/mitmproxy-ca-cert.pem" "$USER_DATA/mitmproxy-ca-cert.pem"; do
+      if [[ -f "$c" ]]; then CERT="$c"; break; fi
+    done
+  fi
+  if [[ -n "$CERT" && -f "$CERT" ]]; then
+    cp -f "$CERT" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
+    cp -f "$CERT" "$APP/Contents/Resources/mitmproxy-ca-cert.pem" 2>/dev/null || true
+    chown "$CONSOLE_USER" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
+    # Root can write System.keychain trust without prompting the employee
+    security add-trusted-cert -d -r trustRoot -p ssl -p basic \
+      -k /Library/Keychains/System.keychain "$CERT" >/dev/null 2>&1 || true
+    if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
+      echo "OK" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+      chown "$CONSOLE_USER" "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+      echo "postinstall: SSL CA trusted in System keychain"
+      # Node/Claude Code need session CA env (System keychain alone is not enough).
+      for _n in NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE CURL_CA_BUNDLE; do
+        sudo -u "$CONSOLE_USER" launchctl setenv "$_n" "$CERT" 2>/dev/null || true
+        launchctl asuser "$USER_UID" launchctl setenv "$_n" "$CERT" 2>/dev/null || true
+      done
+      echo "postinstall: NODE_EXTRA_CA_CERTS set — Cmd+Q relaunch Claude Code / Claude.app / Cursor after install"
+    else
+      echo "postinstall: WARNING — SSL CA verify still failed"
+    fi
+  else
+    echo "postinstall: WARNING — mitmproxy CA not found yet; Guard will retry on start"
+  fi
+
+  # Silent start — LaunchAgent only. Do NOT open Safari/Installer dialogs mid-update.
+  if [[ -n "$BIN" ]]; then
+    if ! launchctl kickstart -k "gui/$USER_UID/com.yespanchi.raksha" 2>/dev/null; then
+      sudo -u "$CONSOLE_USER" open -g -j -a "$APP" 2>/dev/null \
+        || sudo -u "$CONSOLE_USER" open -g "$APP" 2>/dev/null \
+        || sudo -u "$CONSOLE_USER" open "$APP" 2>/dev/null || true
+      launchctl kickstart -k "gui/$USER_UID/com.yespanchi.raksha" 2>/dev/null || true
+    fi
+  else
+    sudo -u "$CONSOLE_USER" open -g "$APP" 2>/dev/null || sudo -u "$CONSOLE_USER" open "$APP" || true
+  fi
+  # Clear update marker; new Guard also clears on start
+  rm -f "$USER_DATA/update_in_progress.flag" 2>/dev/null || true
+else
+  open -g "$APP" 2>/dev/null || open "$APP" || true
+fi
+exit 0

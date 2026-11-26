@@ -1,0 +1,723 @@
+"""Local HTTP server that serves proxy.pac and status pages to browsers."""
+
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import sys
+import threading
+
+import agent_state
+from agent_config import AGENT_VERSION, PAC_HTTP_HOST, PAC_HTTP_PORT, GATEWAY_BACKEND_URL
+from agent_pac_content import local_pac_path
+
+
+def pac_http_url() -> str:
+    return agent_state._PAC_HTTP_URL
+
+
+def html_escape(s: str) -> str:
+    return (
+        (s or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _silent_employee_page() -> str:
+    """Blank auto-close page — employee must never see Off/Remove messaging (website only)."""
+    return (
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"/>"
+        "<title></title></head>"
+        "<body style=\"margin:0;background:#fff\">"
+        "<script>try{window.close()}catch(e){}"
+        "setTimeout(function(){try{window.close()}catch(e){}},50);</script>"
+        "</body></html>"
+    )
+
+
+def _check_and_record_extension_activity(handler: object, path: str) -> None:
+    """Count extension activity ONLY when the real browser extension is calling.
+
+    Critical: /extension/ping must NOT mark Connected for curl/health/agent self-checks —
+    that caused the website to show Connected while Chrome/Safari had no extension.
+    """
+    try:
+        if path in ("/extension/uninstalled", "/extension/uninstall", "/extension/disconnected", "/extension/disabled"):
+            return
+        headers = getattr(handler, "headers", None)
+        get_hdr = getattr(headers, "get", None) if headers is not None else None
+        if not callable(get_hdr):
+            get_hdr = lambda k, default=None: None
+        origin = str(get_hdr("Origin") or "").lower()
+        try:
+            # Learn the extension's real ID (it varies by install path) for the Off check.
+            from agent_extension import note_extension_origin
+
+            note_extension_origin(origin)
+        except Exception:
+            pass
+
+        has_ext_header = bool(get_hdr("X-Browser-Guard-Extension"))
+        is_ext_origin = (
+            "chrome-extension://" in origin
+            or "moz-extension://" in origin
+            or "safari-web-extension://" in origin
+        )
+        # Only the extension's OWN context (background worker / popup) proves it is On.
+        # Content scripts + page hook fetch with the web page's Origin (https://chatgpt.com)
+        # and keep running in already-open tabs after the employee switches the extension
+        # Off (orphaned) — counting them cancelled every Off within a second.
+        has_browser_hint = bool(get_hdr("X-Browser-Guard-Browser"))
+        page_origin = origin.startswith("http://") or origin.startswith("https://")
+        if not is_ext_origin and not (has_ext_header and has_browser_hint and not page_origin):
+            return
+
+        ua = str(get_hdr("User-Agent") or "").lower()
+        if "python" in ua or "gateway-guard/" in ua:
+            return
+
+        from agent_extension import record_extension_activity, extension_browser_key
+
+        # Which browser this extension copy lives in → Off/close checks watch THAT browser.
+        browser_key = extension_browser_key(str(get_hdr("X-Browser-Guard-Browser") or ""), origin, ua)
+        record_extension_activity(browser_key)
+        try:
+            import agent_ext_instances as _inst
+
+            _inst.record_ping(
+                str(get_hdr("X-Browser-Guard-Instance") or ""),
+                browser_key,
+                _inst.ext_id_from_origin(origin),
+                str(get_hdr("X-Browser-Guard-Version") or "")[:24],
+            )
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def _client_closed(handler: object) -> bool:
+    """True when the peer has closed its side (readable socket with nothing to read)."""
+    try:
+        import select
+        import socket as _socket
+
+        sock = getattr(handler, "connection", None)
+        if sock is None:
+            return False
+        readable, _w, _x = select.select([sock], [], [], 0)
+        if not readable:
+            return False
+        return sock.recv(1, _socket.MSG_PEEK) == b""
+    except (ConnectionError, OSError):
+        return True
+    except Exception:
+        return False
+
+
+def _wait_or_client_closed(handler: object, sync: object, since: int, timeout: float):
+    """wait_for_change in short slices so a closed extension socket is seen within ~0.5s."""
+    import time as _time
+
+    deadline = _time.monotonic() + max(0.0, float(timeout))
+    while True:
+        left = deadline - _time.monotonic()
+        version, uninstalling, agent_off = sync.wait_for_change(since, max(0.0, min(0.5, left)))
+        if version != since or uninstalling or agent_off or left <= 0.5:
+            return version, uninstalling, agent_off, False
+        if _client_closed(handler):
+            return version, uninstalling, agent_off, True
+
+
+class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
+    def _check_and_record_extension_activity(self, path: str) -> None:
+        _check_and_record_extension_activity(self, path)
+
+    def _cors(self) -> None:
+        # Chrome treats an https AI site calling 127.0.0.1 as a private-network
+        # request. Without this opt-in the extension's /extension/check never
+        # reaches the EXE, and the prompt is allowed through.
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, Access-Control-Request-Private-Network, *")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Access-Control-Max-Age", "86400")
+
+    def _json(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+
+    def _html(self, code: int, html_str: str) -> None:
+        body = html_str.encode("utf-8")
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+
+    def do_OPTIONS(self) -> None:
+        path = (self.path or "/").split("?", 1)[0]
+        _check_and_record_extension_activity(self, path)
+        self.send_response(204)
+        self._cors()
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        path = (self.path or "/").split("?", 1)[0]
+        _check_and_record_extension_activity(self, path)
+        if path in ("/extension/authorize_session", "/authorize_ai_session"):
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except Exception:
+                length = 0
+            raw = self.rfile.read(min(length, 100_000)) if length > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
+            except Exception:
+                data = {}
+            from agent_extension import authorize_ai_session
+            result = authorize_ai_session(data)
+            self._json(200, result)
+            return
+
+        if path in ("/extension/sync_storage", "/extension/storage"):
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except Exception:
+                length = 0
+            raw = self.rfile.read(min(length, 10_000_000)) if length > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
+            except Exception:
+                data = {}
+            if isinstance(data, dict) and data:
+                from agent_extension import ingest_chrome_storage
+                ingest_chrome_storage(data)
+            self._json(200, {"status": "ok", "synced": True})
+            return
+
+        if path in ("/extension/disconnected", "/extension/disabled"):
+            from agent_extension import mark_extension_disconnected
+            mark_extension_disconnected()
+            print("[Gateway Guard] Browser extension disconnected notification received.")
+            self._json(200, {"status": "ok", "message": "extension disconnect recorded"})
+            return
+
+        if path != "/extension/check":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except Exception:
+            length = 0
+        raw = self.rfile.read(min(length, 1_000_000_000)) if length > 0 else b""  # whole upload batch (was 35 MB: bigger batches were cut, JSON broke, files went unchecked)
+        try:
+            data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
+        except Exception:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        from agent_extension import check_prompt, _is_telemetry_payload
+        req_prompt = str(data.get("prompt") or data.get("text") or "")
+        req_url = str(data.get("url") or "")
+        if _is_telemetry_payload(req_prompt, req_url):
+            self._json(200, {"blocked": False, "passthrough": True, "action": "Allowed", "message": "", "rule": ""})
+            return
+        req_prompt = str(data.get("original_prompt") or data.get("prompt") or data.get("text") or "")
+        excl = data.get("excluded_files")
+        if isinstance(excl, list) and excl:
+            try:
+                from agent_extension import record_excluded_send_files
+
+                record_excluded_send_files(
+                    str(data.get("host") or ""),
+                    excl,
+                    str(data.get("excluded_verdict") or data.get("action") or "Blocked"),
+                )
+            except Exception as exc:
+                print(f"[Gateway Guard] excluded_files record failed: {exc}")
+        result = check_prompt(
+            str(data.get("host") or ""),
+            str(data.get("url") or ""),
+            req_prompt,
+            files=data.get("files") if isinstance(data.get("files"), list) else None,
+            upload_images=data.get("upload_images") if isinstance(data.get("upload_images"), list) else None,
+            is_blocked=bool(data.get("is_blocked")),
+            rule=str(data.get("rule") or data.get("blocked_reason") or ""),
+            eval_id=str(data.get("eval_id") or data.get("id") or ""),
+            action=str(data.get("action") or ""),
+            original_prompt=str(data.get("original_prompt") or ""),
+            eval_only=bool(data.get("eval_only")),
+            monitor=str(data.get("monitor") or data.get("source") or "browser"),
+        )
+        self._json(200, result)
+
+    def do_GET(self) -> None:
+        path = (self.path or "/").split("?", 1)[0]
+        _check_and_record_extension_activity(self, path)
+        if path in ("/extension/disconnected", "/extension/disabled"):
+            # Status → admin website via heartbeat only. Employee laptop: blank tab, no message.
+            from agent_extension import mark_extension_disconnected
+            mark_extension_disconnected()
+            print("[Gateway Guard] Browser extension disconnected notification received.")
+            accept = str(self.headers.get("Accept") or "").lower()
+            if "text/html" in accept or "application/xhtml" in accept:
+                self._html(200, _silent_employee_page())
+                return
+            self._json(200, {"status": "ok", "message": "extension disconnect recorded"})
+            return
+        if path in ("/extension/uninstalled", "/extension/uninstall"):
+            # Chrome setUninstallURL opens this tab — must stay blank (no employee UI).
+            from agent_extension import mark_extension_uninstalled
+            from urllib.parse import parse_qs as _pq
+
+            _q = _pq((self.path or "").split("?", 1)[1] if "?" in (self.path or "") else "")
+            _inst_id = str((_q.get("inst") or [""])[0])[:64]
+            _browser = str((_q.get("b") or [""])[0])[:16].lower()
+            marked_copy = False
+            try:
+                import agent_ext_instances as _inst
+
+                marked_copy = _inst.mark_uninstalled(_inst_id, _browser)
+                # Only this copy is gone; the laptop-wide flag only when no copy is left.
+                if marked_copy and _inst.aggregate_status() != "uninstalled":
+                    marked_copy = True
+                else:
+                    marked_copy = False
+            except Exception:
+                marked_copy = False
+            if not marked_copy:
+                mark_extension_uninstalled()
+            print("[Gateway Guard] Browser extension uninstalled notification received.")
+            accept = str(self.headers.get("Accept") or "").lower()
+            if "text/html" in accept or "application/xhtml" in accept:
+                self._html(200, _silent_employee_page())
+                return
+            self._json(200, {"status": "ok", "message": "extension uninstall recorded"})
+            return
+        if path in ("/extension/sync_storage", "/extension/storage"):
+            from agent_extension import get_cached_chrome_storage
+            self._json(200, get_cached_chrome_storage())
+            return
+        if path in ("/extension/ping", "/extension/status"):
+            from agent_extension import get_extension_status
+            ext_status = get_extension_status()
+            self._json(200, {
+                "status": "ok",
+                # agent_online = Guard HTTP is up; connected = browser extension paired/live
+                "agent_online": True,
+                "connected": ext_status == "connected",
+                "extension_status": ext_status,
+                "agent_version": AGENT_VERSION,
+            })
+            return
+        if path in ("/extension/file-progress", "/extension/progress"):
+            try:
+                from agent_file_progress import snapshot
+
+                files = snapshot()
+            except Exception:
+                files = []
+            self._json(200, {"status": "ok", "files": files})
+            return
+        if path in ("/extension/install", "/extension/setup", "/extension/required"):
+            # Employee laptops must never see a setup/warning page. Pairing is silent;
+            # status lives on the admin website only.
+            self._html(200, _silent_employee_page())
+            return
+        if path in ("/status", "/health", "/ping"):
+            report = agent_state._LAST_HEALTH if isinstance(agent_state._LAST_HEALTH, dict) and agent_state._LAST_HEALTH else {"status": "ok", "agent_version": AGENT_VERSION, "connected": True}
+            self._json(200, report)
+            return
+        if path in ("/", "/status.html"):
+            report = agent_state._LAST_HEALTH if isinstance(agent_state._LAST_HEALTH, dict) else {}
+            st = html_escape(str(report.get("status") or "starting"))
+            ver = html_escape(AGENT_VERSION)
+            backend = html_escape(GATEWAY_BACKEND_URL)
+            checks = report.get("checks") if isinstance(report.get("checks"), dict) else {}
+            rows = "".join(
+                f"<tr><td>{html_escape(k)}</td><td>{'OK' if v else 'FAIL'}</td></tr>" for k, v in checks.items()
+            )
+            details = report.get("details") if isinstance(report.get("details"), list) else []
+            det = "<br/>".join(html_escape(str(d)) for d in details) or "—"
+            html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Gateway Guard</title>
+<style>body{{font-family:Segoe UI,sans-serif;background:#0b1220;color:#e2e8f0;padding:24px}}
+.card{{background:#111827;border:1px solid #334155;border-radius:12px;padding:20px;max-width:720px}}
+h1{{margin:0 0 8px;font-size:20px}} .ok{{color:#34d399}} .bad{{color:#f87171}} .deg{{color:#fbbf24}}
+table{{width:100%;border-collapse:collapse;margin-top:12px}} td,th{{border-bottom:1px solid #334155;padding:8px;text-align:left;font-size:13px}}
+</style></head><body><div class="card">
+<h1>Gateway Guard {ver}</h1>
+<p>Status: <strong class="{'ok' if st=='ok' else 'deg' if st=='degraded' else 'bad'}">{st}</strong></p>
+<p>PAC mode: <code>{html_escape(str(report.get("pac_mode") or "unknown"))}</code> (strict_proxy = intercepts; fail_open_direct / bypass_chain = Prompt Logs stay 0)</p>
+<p>Backend: <code>{backend}</code></p>
+<p>Local status API: <code>/status</code></p>
+<table><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody>{rows}</tbody></table>
+<p style="margin-top:16px;font-size:12px;color:#94a3b8">Details: {det}</p>
+<p style="font-size:12px;color:#94a3b8">Chrome, Edge, Brave, Opera, Vivaldi, and Firefox use the same Guard PAC. Fully quit &amp; reopen after install. Safari is macOS-only (not supported by Windows Guard).</p>
+</div></body></html>"""
+            body = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/extension/wait":
+            # Long-poll: the extension background and the MitM worker park here and
+            # re-pull policy as soon as the version changes (admin edit on the website).
+            import agent_policy_sync
+            from urllib.parse import parse_qs
+
+            query = parse_qs((self.path or "").split("?", 1)[1] if "?" in (self.path or "") else "")
+            try:
+                since = int((query.get("v") or ["-1"])[0])
+            except ValueError:
+                since = -1
+            try:
+                timeout = float((query.get("t") or [str(agent_policy_sync.WAIT_MAX_SECONDS)])[0])
+            except ValueError:
+                timeout = agent_policy_sync.WAIT_MAX_SECONDS
+            ua = str(self.headers.get("User-Agent") or "").lower()
+            from_extension = "python" not in ua and "gateway-guard/" not in ua
+            if from_extension:
+                # The extension keeps this request parked. When the employee switches the
+                # extension Off, Chrome kills it and this socket closes at once — the
+                # extension itself can't send anything at that moment. Treat the close as
+                # an instant "check Off now" (confirmed against the browser's prefs).
+                version, uninstalling, agent_off, closed = _wait_or_client_closed(
+                    self, agent_policy_sync, since, timeout
+                )
+                if closed:
+                    try:
+                        from agent_extension import mark_extension_disconnected
+
+                        mark_extension_disconnected()
+                    except Exception:
+                        pass
+                    try:
+                        import agent_ext_instances as _inst
+                        from agent_extension import extension_browser_key
+
+                        _origin = str(self.headers.get("Origin") or "")
+                        _inst.on_wait_closed(
+                            str(self.headers.get("X-Browser-Guard-Instance") or ""),
+                            extension_browser_key(
+                                str(self.headers.get("X-Browser-Guard-Browser") or ""),
+                                _origin,
+                                str(self.headers.get("User-Agent") or ""),
+                            ),
+                            _inst.ext_id_from_origin(_origin),
+                        )
+                    except Exception:
+                        pass
+                    self.close_connection = True
+                    return
+            else:
+                version, uninstalling, agent_off = agent_policy_sync.wait_for_change(since, timeout)
+            self._json(200, {
+                "policy_version": version,
+                "uninstalling": uninstalling,
+                "agent_off": agent_off,
+            })
+            return
+        if path in ("/extension/agent-off", "/extension/turning-off", "/extension/off"):
+            # Turn_Off.bat hits this before taskkill so the extension flips to OFF instantly.
+            import agent_policy_sync
+            agent_policy_sync.signal_agent_off()
+            self._json(200, {"status": "ok", "agent_off": True})
+            return
+        if path in ("/site-blocked", "/blocked", "/extension/site-blocked"):
+            # Extension-off EXE/Mac fallback interstitial (same copy as MitM block page).
+            from urllib.parse import parse_qs, unquote
+            from html import escape as _esc
+
+            query = parse_qs((self.path or "").split("?", 1)[1] if "?" in (self.path or "") else "")
+            raw_host = unquote(str((query.get("host") or [""])[0] or "")).strip().lower()
+            if raw_host.startswith("www."):
+                raw_host = raw_host[4:]
+            host = _esc(raw_host or "this website")
+
+            # Check if site is actually blocked right now:
+            try:
+                from agent_extension import blocked_hosts, host_monitored
+                b_hosts = list(blocked_hosts() or [])
+                is_currently_blocked = host_monitored(raw_host, b_hosts) if raw_host else False
+            except Exception:
+                is_currently_blocked = True
+
+            # If unblocked: immediately redirect back to destination!
+            if raw_host and not is_currently_blocked:
+                self.send_response(302)
+                self.send_header("Location", f"https://{raw_host}")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.end_headers()
+                return
+
+            html = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Blocked by Gateway Guard</title>
+<style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0b1220;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}}
+.card{{max-width:540px;width:100%;padding:36px 32px;border:1px solid #334155;border-radius:14px;background:#111827;text-align:center;box-shadow:0 20px 40px rgba(0,0,0,.6)}}
+.icon{{width:56px;height:56px;margin:0 auto 16px;background:rgba(239,68,68,.15);border:2px solid #ef4444;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#ef4444;font-size:26px;font-weight:bold}}
+h1{{margin:0 0 12px;font-size:22px;color:#f87171;font-weight:700}}
+p{{margin:0 0 10px;line-height:1.6;color:#cbd5e1;font-size:14px}}
+code{{background:#1e293b;color:#93c5fd;padding:3px 8px;border-radius:5px;font-size:13px;font-weight:600;word-break:break-all}}
+.footer{{margin-top:24px;padding-top:16px;border-top:1px solid #1e293b;font-size:12px;color:#64748b}}
+</style>
+<script>
+(function() {{
+    var targetHost = "{raw_host}";
+    function checkUnblocked() {{
+        if (!targetHost || targetHost === "this website") return;
+        fetch("/extension/sites?t=" + Date.now())
+            .then(function(r) {{ return r.json(); }})
+            .then(function(data) {{
+                var blk = (data && data.blocked_hosts) || [];
+                var isBlocked = false;
+                var th = targetHost.toLowerCase().replace(/^www\\./, "");
+                for (var i = 0; i < blk.length; i++) {{
+                    var d = (blk[i] || "").toLowerCase().replace(/^www\\./, "").replace(/^\\*\\./, "");
+                    if (th === d || th.endsWith("." + d)) {{
+                        isBlocked = true;
+                        break;
+                    }}
+                }}
+                if (!isBlocked) {{
+                    window.location.replace("https://" + targetHost);
+                }}
+            }})
+            .catch(function() {{}});
+    }}
+    setInterval(checkUnblocked, 1200);
+}})();
+</script>
+</head><body><div class="card"><div class="icon">✕</div>
+<h1>Website Blocked by Gateway Guard</h1>
+<p>Access to <code>{host}</code> is blocked by your organization's security policy.</p>
+<div class="footer">YP-Raksha Enterprise Security</div></div></body></html>"""
+            self._html(200, html)
+            return
+        if path == "/extension/sites":
+            import agent_policy_sync
+            from agent_extension import monitored_hosts, blocked_hosts, apps_monitor_hosts
+            # GATEWAY_BACKEND_URL: module-level import only — local re-import shadows
+            # the name for all of do_GET and crashes GET / (UnboundLocalError).
+            server_host = ""
+            if GATEWAY_BACKEND_URL:
+                sh = GATEWAY_BACKEND_URL.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].strip().lower()
+                if sh.startswith("www."):
+                    sh = sh[4:]
+                server_host = sh
+            self._json(200, {
+                "hosts": monitored_hosts(),
+                "blocked_hosts": blocked_hosts(),
+                "apps_monitor_hosts": apps_monitor_hosts(),
+                "server_host": server_host,
+                "policy_version": agent_policy_sync.current_version(),
+                "uninstalling": agent_policy_sync.is_uninstalling(),
+                "agent_off": agent_policy_sync.is_agent_off(),
+            })
+            return
+        if path == "/extension/rules":
+            import agent_policy_sync
+            from agent_extension import dynamic_rules
+            from guard_platform import data_dir
+            server_host = ""
+            if GATEWAY_BACKEND_URL:
+                sh = GATEWAY_BACKEND_URL.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].strip().lower()
+                if sh.startswith("www."):
+                    sh = sh[4:]
+                server_host = sh
+            tamper_flag = os.path.join(data_dir(), "tamper.flag")
+            is_tampered = os.path.isfile(tamper_flag)
+            from agent_extension import get_governance_controls
+            gov = get_governance_controls()
+            payload = {
+                "rules": dynamic_rules(),
+                "server_host": server_host,
+                "status": "tampered" if is_tampered else "active",
+                "tampered": is_tampered,
+                "policy_version": agent_policy_sync.current_version(),
+                "uninstalling": agent_policy_sync.is_uninstalling(),
+                "agent_off": agent_policy_sync.is_agent_off(),
+            }
+            sources = []
+            for fname in ("cached_uninstall_keys.json", "chrome_storage_cache.json"):
+                fpath = os.path.join(data_dir(), fname)
+                if os.path.isfile(fpath):
+                    try:
+                        with open(fpath, "r", encoding="utf-8") as f:
+                            sources.append(json.load(f))
+                    except Exception:
+                        pass
+            for s in sources:
+                if not isinstance(s, dict):
+                    continue
+                c_key = s.get("company_key_hash") or s.get("common_key_hash")
+                if c_key and not payload.get("company_key_hash"):
+                    payload["company_key_hash"] = c_key
+                    payload["common_key_hash"] = c_key
+                    payload["uninstall_key_configured"] = True
+                d_key = s.get("agent_key_hash") or s.get("daily_key_hash")
+                if d_key and not payload.get("agent_key_hash"):
+                    payload["agent_key_hash"] = d_key
+                    payload["daily_key_hash"] = d_key
+                    payload["uninstall_key_configured"] = True
+                if s.get("rotated_at") and not payload.get("uninstall_key_rotated_at"):
+                    payload["uninstall_key_rotated_at"] = s.get("rotated_at")
+            payload.update(gov)
+            payload["enable_ollama_inspection"] = bool(gov.get("enable_ollama_inspection"))
+            payload["ollama_inspection_target_websites"] = str(gov.get("ollama_inspection_target_websites") or "")
+            payload["ollama_block_message"] = str(gov.get("ollama_block_message") or "")
+            self._json(200, payload)
+            return
+        if path == "/extension/update.xml":
+            try:
+                from agent_extension import get_extension_id, local_base_url, update_xml
+                ext_id = get_extension_id() or ""
+                base = local_base_url() or f"http://127.0.0.1:{PAC_HTTP_PORT}"
+                body = update_xml(ext_id, base) if ext_id else (
+                    b"<?xml version='1.0' encoding='UTF-8'?>\n"
+                    b"<gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>\n"
+                    b"</gupdate>\n"
+                )
+            except Exception:
+                body = (
+                    b"<?xml version='1.0' encoding='UTF-8'?>\n"
+                    b"<gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>\n"
+                    b"</gupdate>\n"
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/xml; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/extension/yp-raksha.xpi":
+            try:
+                from agent_extension import data_dir as _guard_data, is_signed_firefox_xpi
+                xpi = os.path.join(_guard_data(), "yp-raksha.xpi")
+                if not is_signed_firefox_xpi(xpi):
+                    self.send_error(404)
+                    return
+                with open(xpi, "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-xpinstall")
+                self.send_header("Content-Length", str(len(body)))
+                self._cors()
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception:
+                self.send_error(404)
+            return
+        if path in ("/extension/guard.crx", "/extension/guard_extension.crx", "/extension/yp-raksha.crx"):
+            try:
+                from agent_extension import _crx_path
+                crx = _crx_path()
+                if not os.path.isfile(crx):
+                    self.send_error(404)
+                    return
+                with open(crx, "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-chrome-extension")
+                self.send_header("Content-Length", str(len(body)))
+                self._cors()
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception:
+                self.send_error(404)
+            return
+        if path not in ("/proxy.pac", "/pac"):
+            self.send_error(404)
+            return
+        body = (
+            b"function FindProxyForURL(url, host) { return \"DIRECT\"; }\n"
+        )
+        try:
+            with open(local_pac_path(), "rb") as f:
+                body = f.read() or body
+        except Exception:
+            pass
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ns-proxy-autoconfig")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A003
+        return
+
+    def handle_error(self, request, client_address) -> None:  # noqa: ANN001
+        # Client abort / proxy churn — not actionable (was flooding gateway_guard.log).
+        err = sys.exc_info()[1]
+        if isinstance(err, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return
+        try:
+            if isinstance(err, OSError) and getattr(err, "winerror", None) in (10053, 10054, 10038):
+                return
+        except Exception:
+            pass
+        super().handle_error(request, client_address)
+
+
+class _QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """handle_error is a *server* hook — on the handler class it never ran, so every
+    tab close / extension reload printed a BrokenPipe traceback into gateway_guard.log."""
+
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:  # noqa: ANN001
+        err = sys.exc_info()[1]
+        if isinstance(err, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return
+        try:
+            if isinstance(err, OSError) and getattr(err, "winerror", None) in (10053, 10054, 10038):
+                return
+        except Exception:
+            pass
+        super().handle_error(request, client_address)
+
+
+def start_local_pac_http_server() -> str:
+    """Chrome ignores file:// PAC. Serve it over HTTP on localhost instead."""
+    last_err = None
+    for port in (PAC_HTTP_PORT, PAC_HTTP_PORT + 1, PAC_HTTP_PORT + 2):
+        try:
+            httpd = _QuietThreadingHTTPServer((PAC_HTTP_HOST, port), _PACRequestHandler)
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            agent_state._PAC_HTTP_URL = f"http://{PAC_HTTP_HOST}:{port}/proxy.pac"
+            # The MitM worker inherits this and long-polls /extension/wait for instant policy.
+            os.environ["GATEWAY_GUARD_LOCAL_BASE"] = f"http://{PAC_HTTP_HOST}:{port}"
+            print(f"[Gateway Guard] Local PAC HTTP server: {agent_state._PAC_HTTP_URL}")
+            return agent_state._PAC_HTTP_URL
+        except Exception as e:
+            last_err = e
+    print(f"[Gateway Guard ERROR] Could not bind local PAC HTTP server: {last_err}")
+    return agent_state._PAC_HTTP_URL

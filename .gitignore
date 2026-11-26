@@ -1,0 +1,128 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*.env
+!.env.example
+/.secrets/
+
+# Obsolete root wrapper (use configure_env.py / env.py only)
+/build_all.py
+
+# Local binaries / licenses that must never be committed
+/gateway-http.exe
+/gateway-http-new.exe
+/YP_Raksha*.exe
+/YP_Raksha*.zip
+/gateway_license.lic
+/*.lic
+apps/browser-guard/config/gateway_guard_config.json
+apps/browser-guard/release/gateway_guard_config.json
+apps/browser-guard/**/gateway_guard_config.json
+transports/gateway-http/apps/browser-guard/**/gateway_guard_config.json
+apps/browser-guard/**/YP_Raksha_Windows.zip
+transports/gateway-http/apps/browser-guard/**/YP_Raksha_Windows.zip
+
+# Runtime data
+/data/
+/logs/
+*.log
+cookies.txt
+
+# Dependencies & build
+node_modules/
+ui/node_modules/
+ui/out/
+dist/
+build/
+*.tsbuildinfo
+*.traineddata
+coverage/
+.nyc_output/
+.cache/
+.parcel-cache/
+tmp/
+temp/
+.tmp/
+
+# Go
+vendor/
+*.exe
+*.test
+*.out
+
+# IDE / OS
+.vscode/
+.idea/
+.cursor/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Plugin / test artifacts
+plugins/*/dist/
+test-reports/
+scratch/
+
+# Compiled UI assets (built by `npm run build` — not source files)
+transports/raksha-http/ui/assets/
+transports/raksha-http/ui/*.js
+transports/raksha-http/ui/*.css
+transports/raksha-http/ui/*.html
+transports/gateway-http/ui/assets/
+transports/gateway-http/ui/*.js
+transports/gateway-http/ui/*.css
+transports/gateway-http/ui/*.html
+
+# Accidental Windows path / runtime copies under browser-guard (never commit)
+apps/browser-guard/C\\ProgramData/
+apps/browser-guard/C:/ProgramData/
+apps/browser-guard/Gateway/
+
+# Python & Browser Guard builds
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+.venv*/
+venv/
+venv*/
+apps/browser-guard/.venv*/
+apps/browser-guard/.secrets/
+apps/browser-guard/extension/guard_extension.pem
+apps/browser-guard/release/yp-raksha-unsigned.xpi
+apps/browser-guard/release/extension/yp-raksha-unsigned.xpi
+apps/browser-guard/build/
+apps/browser-guard/dist/
+apps/browser-guard/installer/staging/
+apps/browser-guard/installer/staging-*/
+# Browser Guard sources junction (apps/ is canonical)
+/transports/gateway-http/apps/
+# Large packaged binaries (keep unpackaged app directory ignored)
+apps/browser-guard/release/Raksha_Guard.app/
+apps/browser-guard/release/mac/*.app/
+apps/browser-guard/installer/pkg-root/
+
+# Guard release binaries are uploaded to the server (tools/upload_guard_release.ps1), not committed.
+# Layout: release/mac + release/windows + release/extension (+ suite zip at release root)
+apps/browser-guard/release/*.zip
+apps/browser-guard/release/*.pkg
+apps/browser-guard/release/*.exe
+apps/browser-guard/release/mac/*.zip
+apps/browser-guard/release/mac/*.pkg
+apps/browser-guard/release/windows/*.zip
+apps/browser-guard/release/windows/*.exe
+apps/browser-guard/release/extension/*.crx
+apps/browser-guard/release/extension/*.zip
+apps/browser-guard/release/extension/*.xpi
+# Enterprise Licensing Security
+tools/license/master_private.key
+tools/license/license_registry.json
+tools/license/test_registry.json
+tools/license/*.lic
+*.lic
+
+

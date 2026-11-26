@@ -1,0 +1,40 @@
+# YP Raksha browser-guard runtime dependencies.
+# Floors pinned to the versions the current build ships with (keeps a fresh
+# install current; patches still allowed). Windows-only packages carry a
+# platform marker so the macOS build does not try to install them.
+
+# --- Core proxy + imaging ---
+mitmproxy>=12.2.3
+Pillow>=12.3.0
+
+# --- PDF handling (pypdf = read/merge; pymupdf/fitz = true redaction) ---
+pypdf>=6.16.2
+pymupdf>=1.28.2
+
+# --- Signing / extension identity (agent_extension.py) ---
+cryptography>=48.0.1
+
+# --- Postgres log inspection (proxy gateway parts) ---
+psycopg2-binary>=2.9.12
+
+# --- Packaging ---
+pyinstaller>=6.22.2
+
+# --- macOS desktop Enter/Send event tap (Notification + CGEventTap) ---
+pyobjc-framework-Quartz>=11.0 ; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=11.0 ; sys_platform == "darwin"
+
+# --- Windows OCR (winrt) — Windows build only ---
+# Keep the WHOLE winrt set on one matching line (runtime 4.x + 4.x projections).
+# A mixed set breaks OCR: on Python 3.14 winrt-Windows.Foundation only ships 4.x,
+# and that package supplies IAsyncOperation, which recognize_async() needs — without
+# it Windows OCR throws "winrt.windows.foundation has no attribute '_IAsyncOperation'"
+# and image text is silently skipped. Foundation + Foundation.Collections are required,
+# not optional.
+winrt-runtime>=4.1.0 ; sys_platform == "win32"
+winrt-Windows.Foundation>=4!10.0.28000 ; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=4!10.0.28000 ; sys_platform == "win32"
+winrt-Windows.Globalization>=4!10.0.28000 ; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging>=4!10.0.28000 ; sys_platform == "win32"
+winrt-Windows.Media.Ocr>=4!10.0.28000 ; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=4!10.0.28000 ; sys_platform == "win32"
