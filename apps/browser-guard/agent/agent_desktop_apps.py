@@ -5786,10 +5786,13 @@ def _strip_ide_firewall_rules() -> None:
 
 
 def enforce_desktop_proxy_path() -> None:
-    """Block direct port-443 egress for guarded AI chat apps (Windows firewall / macOS best-effort).
+    """Block direct port-443 egress for Apps-Monitor-ON AI chat apps only.
 
     Connections to the local Guard proxy use port 18103, so they stay open.
     The proxy process itself is a different program and can still reach the sites.
+
+    Rule: Target domain added + Apps Monitor ON → EXE forced through Guard PROXY
+    (PAC + 443 block). Apps Monitor OFF → no 443 block (app goes DIRECT, no MitM/cert).
 
     IDE shells (Antigravity / Cursor / Claude Code) are NEVER 443-blocked — their
     OAuth + product APIs must stay DIRECT; prompts still use Desktop Apps Monitor.
@@ -5807,12 +5810,32 @@ def enforce_desktop_proxy_path() -> None:
         _strip_ide_firewall_rules()
     except Exception:
         pass
+    # Only EXEs whose mapped host has Apps Monitor ON.
+    try:
+        from agent_extension import apps_monitor_hosts, host_monitored
+        from desktop_ai_catalog import DESKTOP_AI_WIN_EXES
+    except Exception:
+        apps_monitor_hosts = lambda: []  # type: ignore
+        host_monitored = lambda h, d: False  # type: ignore
+        DESKTOP_AI_WIN_EXES = {}  # type: ignore
+    a_hosts = list(apps_monitor_hosts() or [])
     allowed = {b.lower() for b in desktop_ai_firewall_basenames()}
-    paths = {
-        basename: path
-        for basename, path in _installed_desktop_exes().items()
-        if basename.lower() in allowed and basename.lower() not in DESKTOP_AI_IDE_EXES
-    }
+    paths: dict[str, str] = {}
+    for basename, path in _installed_desktop_exes().items():
+        bl = basename.lower()
+        if bl not in allowed or bl in DESKTOP_AI_IDE_EXES:
+            continue
+        pair = DESKTOP_AI_WIN_EXES.get(bl) or DESKTOP_AI_WIN_EXES.get(basename)
+        host = (pair[0] if pair else "") or ""
+        if not host or not host_monitored(host, a_hosts):
+            # Apps Monitor OFF → clear any leftover 443 block (avoid cert/timeout).
+            for protocol in ("TCP", "UDP"):
+                name = _rule_name(basename, protocol)
+                _netsh(["advfirewall", "firewall", "delete", "rule", f"name={name}"])
+                _active_rule_names.discard(name)
+            _applied_paths.pop(basename, None)
+            continue
+        paths[basename] = path
     if not paths:
         return
     changed = False
@@ -5851,9 +5874,9 @@ def enforce_desktop_proxy_path() -> None:
         changed = True
     if changed:
         print(
-            "[Gateway Guard] Desktop chat apps forced through Guard proxy (direct 443 blocked): "
+            "[Gateway Guard] Apps Monitor ON → desktop apps forced through Guard proxy (443 blocked): "
             + ", ".join(sorted(paths))
-            + " | IDE shells (Antigravity/Cursor/Claude Code) keep DIRECT 443 for OAuth/API"
+            + " | IDE shells keep DIRECT 443 | Apps Monitor OFF apps stay DIRECT (no cert errors)"
         )
 
 

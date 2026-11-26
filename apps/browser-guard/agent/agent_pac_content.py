@@ -317,22 +317,31 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         # agent_extension.monitored_hosts or chrome_storage_cache persists this cache shape while offline.
         cached_hosts = data.get("hosts") or data.get("cached_sites")
         cached_blocked = data.get("blocked_hosts") or data.get("cached_blocked_sites")
-        if isinstance(cached_hosts, list) or isinstance(cached_blocked, list):
+        cached_apps = data.get("apps_monitor_hosts") or data.get("cached_apps_monitor_sites")
+        if isinstance(cached_hosts, list) or isinstance(cached_blocked, list) or isinstance(cached_apps, list):
             blocked = {
                 _normalize_domain(str(host))
                 for host in (cached_blocked if isinstance(cached_blocked, list) else [])
                 if _normalize_domain(str(host))
             }
-            domains = {
+            apps = {
                 _normalize_domain(str(host))
-                for host in (
-                    (cached_hosts if isinstance(cached_hosts, list) else [])
-                    + (cached_blocked if isinstance(cached_blocked, list) else [])
-                )
+                for host in (cached_apps if isinstance(cached_apps, list) else [])
                 if _normalize_domain(str(host))
             }
+            browser_hosts = {
+                _normalize_domain(str(host))
+                for host in (cached_hosts if isinstance(cached_hosts, list) else [])
+                if _normalize_domain(str(host))
+            }
+            domains = set(browser_hosts) | set(blocked) | set(apps)
             targets = [
-                {"domain": host, "monitored": True, "block_site": host in blocked}
+                {
+                    "domain": host,
+                    "monitored": host in browser_hosts,
+                    "apps_monitor_enabled": host in apps,
+                    "block_site": host in blocked,
+                }
                 for host in sorted(domains)
             ]
     if not isinstance(targets, list):
@@ -345,7 +354,9 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
             continue
         monitored = bool(t.get("monitored")) or str(t.get("status") or "").upper() in ("MONITORED", "BLOCKED")
         block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED"
-        if not monitored and not block_site:
+        # Apps Monitor ON alone must PROXY that domain (desktop ChatGPT/Claude/Gemini Ask).
+        apps_on = bool(t.get("apps_monitor_enabled")) if "apps_monitor_enabled" in t else False
+        if not monitored and not block_site and not apps_on:
             continue
         d = _normalize_domain(str(t.get("domain") or ""))
         if not d or d in seen:

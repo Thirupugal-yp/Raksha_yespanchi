@@ -463,12 +463,15 @@ GEMINI_CHAT_RPCS = {
     "ImageFX", "MusicFX", "VideoFX", "GenerateImages", "StreamGenerateImages",
 }
 
+# Hyphenated / explicit locale tags ONLY.
+# Never list bare 2-letter codes (it/he/id/uk/…) — those are real typed words.
 BATCHEXECUTE_LOCALE_JUNK = {
-    "en", "en-in", "en-us", "en-gb", "en-au", "ta-in", "hi-in",
-    "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "ru", "ar",
-    "nl", "sv", "pl", "uk", "cs", "da", "fi", "el", "he", "th",
-    "vi", "id", "ms", "bn", "te", "ml", "kn", "mr", "gu", "pa",
-    "flash",
+    "en",
+    "en-in", "en-us", "en-gb", "en-au", "en-ca", "en-nz",
+    "ta-in", "hi-in", "es-es", "es-mx", "fr-fr", "de-de",
+    "pt-br", "pt-pt", "zh-cn", "zh-tw", "zh-hk", "ja-jp", "ko-kr",
+    "ar-sa", "ar-ae", "ru-ru", "it-it", "nl-nl", "sv-se", "pl-pl",
+    "flash",  # Gemini model crumb, not a typed prompt
 }
 
 # Subdomains that are never chat UIs (analytics / CDN / challenges)
@@ -738,11 +741,13 @@ def _apply_targets_from_data(data: dict) -> None:
             block_site = False
         else:
             block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED" or str(t.get("action") or "").lower() == "block"
+        # Apps Monitor ON → domain must be on MitM map (desktop apps via Guard PROXY).
+        apps_on = bool(t.get("apps_monitor_enabled")) if "apps_monitor_enabled" in t else False
         platform = t.get("platform_name") or domain or "AI Platform"
         role = (t.get("host_role") or "").strip().lower()
         if role not in ("ui", "chat", "file"):
             role = ""
-        if domain and (monitored or block_site):
+        if domain and (monitored or block_site or apps_on):
             new_map[domain] = platform
             new_roles[domain] = role
         if domain and block_site:
@@ -2792,8 +2797,8 @@ def is_batchexecute_chat_submit(path: str, body: str = "") -> bool:
                 p = fn(body)
                 if (
                     p
-                    and len(p.strip()) >= 3
-                    and p.strip().lower() not in ("null", "me", "true", "false", "undefined", "none", "ok", "set", "ping", "pong")
+                    and len(p.strip()) >= 1
+                    and p.strip().lower() not in ("null", "true", "false", "undefined", "none", "ping", "pong")
                     and not globals().get("_is_google_wire_blob", lambda x: False)(p)
                     and not p.strip().lower().startswith(("gemini-1.", "gemini-2.", "gemini-pro", "gemini-flash"))
                     and "/contrib" not in p.strip().lower()
@@ -2922,12 +2927,12 @@ def _is_symbol_prompt(text: str) -> bool:
     return False
 
 
-# Exact short bootstrap / transport crumbs only (e.g. ChatGPT open → "set").
-# Do NOT include normal words users type as prompts (user/error/enable/system/…).
-# Those were false-labeled as "noise" and silently dropped from predict/logs.
+# Unambiguous transport/boolean crumbs only.
+# Never list words users type (ok/hi/set/ready/ack/sync/me/help/…).
+# Non-chat bootstrap is filtered in should_predict when path is not a chat Send.
 _CONTROL_PLANE_PROMPT_TOKENS = frozenset({
-    "set", "ping", "pong", "heartbeat", "ready", "ack", "sync",
-    "true", "false", "none", "null", "ok", "undefined", "generic",
+    "ping", "pong", "heartbeat",
+    "true", "false", "none", "null", "undefined",
 })
 
 

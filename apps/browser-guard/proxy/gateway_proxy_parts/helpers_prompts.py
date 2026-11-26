@@ -45,8 +45,8 @@ try:
 except Exception:
     is_monitored_ai_site = lambda host="": (False, "", "")
     _CONTROL_PLANE_PROMPT_TOKENS = frozenset({
-        "set", "ping", "pong", "heartbeat", "ready", "ack", "sync",
-        "true", "false", "none", "null", "ok", "undefined", "generic",
+        "ping", "pong", "heartbeat",
+        "true", "false", "none", "null", "undefined",
     })
     _WIRE_CONTAINER_KEYS = frozenset({
         "body", "request_body", "payload", "data", "arguments", "args",
@@ -79,7 +79,9 @@ except Exception:
     _path_has_ignore_pattern = lambda x: False
     _is_typed_numeric_prompt = lambda x: False
     _is_symbol_prompt = lambda x: False
-    BATCHEXECUTE_LOCALE_JUNK = {"en", "ta-in", "hi-in", "es", "fr", "de"}
+    BATCHEXECUTE_LOCALE_JUNK = {
+        "en", "en-in", "en-us", "en-gb", "ta-in", "hi-in", "es-es", "fr-fr", "de-de", "flash",
+    }
     NOISE_EXTENSIONS = re.compile(r"\.(png|jpg|jpeg|gif|webp|svg|css|js|woff|woff2|ttf|ico|map)$", re.IGNORECASE)
     _GENERIC_UPLOAD_PATH_MARKERS = (
         "/upload", "/uploads", "/files", "/file/", "/file-", "/attachment", "/attachments",
@@ -675,14 +677,14 @@ def looks_like_user_prompt(text: str) -> bool:
         return False
     if not any(c.isalnum() or ord(c) > 127 for c in t):
         return False
-    # Site bootstrap tokens ("set", "true", …) are not typed prompts.
-    if t.lower() in _CONTROL_PLANE_PROMPT_TOKENS:
-        return False
+    # Do NOT reject control-plane tokens here — "ok"/"set"/"hi" are real Sends.
+    # Non-chat bootstrap is filtered in should_predict_prompt (path-aware).
     # ChatGPT file-library / upload API envelopes ({"intended_use_case":"my_files",...},
     # {"target_refs":[{"type":"library_file",...}]}) are request metadata, not prompts.
     if _is_api_metadata_envelope(t):
         return False
     # Desktop/web composer placeholders (ChatGPT "Work with ChatGPT", etc.)
+    # Exact UI chrome only — never drop short user chat ("ok", "hi", "how are you").
     t_norm = " ".join(t.lower().split())
     if t_norm in {
         "work with chatgpt",
@@ -699,6 +701,8 @@ def looks_like_user_prompt(text: str) -> bool:
         "ask copilot",
         "ask perplexity",
         "ask deepseek",
+        "how can i help you today?",
+        "how can i help you?",
     } or (t_norm.startswith("work with ") and len(t_norm) <= 28):
         return False
     # Chat history / screen-reader bubble dumps (Claude "Claude responded: … just now")
@@ -842,8 +846,8 @@ def looks_like_user_prompt(text: str) -> bool:
     low = t.lower()
     if low in BATCHEXECUTE_LOCALE_JUNK or re.fullmatch(r"[a-z]{2}-[a-z]{2,3}", low):
         return False
-    # Locale strings or locale tags with trailing wire noise (e.g. 'en-US', 'en-USz qBudp', 'fr-FR', 'zh-CN')
-    if re.match(r"^[a-z]{2}[-_][a-z]{2,4}", low):
+    # Exact locale tags only — never prefix-match (that dropped "en-US how are you").
+    if re.fullmatch(r"[a-z]{2}[-_][a-z]{2,4}", low):
         return False
     if low in {
         "batchexecute", "wrb.fr",
@@ -941,7 +945,7 @@ def _is_internal_wire_text(text: str) -> bool:
     if low in {
         "turn exchange complete", "fetch socket url", "ping", "pong",
         "heartbeat", "keepalive", "keep alive", "connection established",
-        "stream complete", "message complete", "typing", "presence",
+        "stream complete", "message complete",
         "composer_rendered", "asset_pointer", "content_type", "multimodal_text",
         "image_asset_pointer", "audio_asset_pointer", "mime_type", "file_id",
         "serialization_metadata", "custom_symbol_offsets",
@@ -1180,11 +1184,14 @@ def _is_confident_chat_send(path: str, raw_text: str, raw_bytes: bytes = b"") ->
     return False
 
 
+# Wire/schema keys + attachment crumbs ONLY.
+# Never list product names users type ("chatgpt"/"claude"/"gemini"/"thinking"/…).
 _CHAT_METADATA_JUNK = frozenset({
-    "parts", "author", "metadata", "recipient", "client", "server", "ping", "pong",
-    "chatgpt", "gpt-4", "gpt-4o", "gpt-3.5", "o1", "o3", "thinking", "standard",
-    "claude", "haiku", "sonnet", "opus", "claude-3-5-sonnet", "claude-3-5-haiku", "claude-3-7-sonnet",
-    "gemini", "gemini-1.5-pro-preview", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.0-pro",
+    "parts", "author", "metadata", "recipient", "ping", "pong",
+    "gpt-4", "gpt-4o", "gpt-3.5",
+    "claude-3-5-sonnet", "claude-3-5-haiku", "claude-3-7-sonnet",
+    "gemini-1.5-pro-preview", "gemini-1.5-flash", "gemini-1.5-pro",
+    "gemini-2.0-flash", "gemini-2.0-pro",
     "upload_attachment", "@ upload_attachment",
 })
 
@@ -1242,9 +1249,8 @@ def _pick_best_user_text(candidates: list[str]) -> str | None:
             continue
         if _looks_like_document_body_dump(got) or _looks_like_filename_only(got):
             continue
-        if len(got) == 1 and got.isalpha() and ord(got) < 128:
-            continue
-        if re.match(r"^[a-z]{2}[-_][A-Za-z]{2,4}", got, re.I):
+        # Keep 1-char Sends (a, ?, …) — never skip as protobuf crumbs here.
+        if re.fullmatch(r"[a-z]{2}[-_][A-Za-z]{2,4}", got, re.I):
             continue
         if re.fullmatch(r"(\$a?|\$)?[0-9a-fA-F]{4,16}(?:-[0-9a-fA-F]{4,16}){2,6}", got, re.I):
             continue
@@ -1343,9 +1349,6 @@ def _should_intercept_extracted_prompt(
     text = prompt.strip()
     if len(text) < 1:
         return False
-    # Bootstrap crumbs must not become Prompt Logs, even on a chat-shaped path.
-    if text.lower() in _CONTROL_PLANE_PROMPT_TOKENS or _is_transport_ping(text):
-        return False
     # Never treat the whole HTTP request JSON/XML as the user prompt.
     raw_s = (raw_text or "").strip()
     if raw_s and text and text.lstrip()[:1] in "{[<":
@@ -1356,6 +1359,15 @@ def _should_intercept_extracted_prompt(
     # Never intercept login, authentication, SSO, or bot challenge pages as prompts
     path_l = (path or "").lower().split("?", 1)[0]
     if any(auth_sub in path_l for auth_sub in ("/login", "/logout", "/auth", "/challenge", "/cdn-cgi", "/turnstile", "/sso", "/saml", "/oauth")):
+        return False
+    # Bootstrap crumbs (set/ping/…) — only drop when this is NOT a clear chat Send.
+    # User Sends like "ok" / "hi" / "how are you" must always reach Prompt Logs.
+    _chat_early = (
+        is_chat_path(path, host, raw_text)
+        or _path_has_chat_marker(path)
+        or _is_clear_chat_submit(path, host or "", raw_text, raw_bytes)
+    )
+    if (text.lower() in _CONTROL_PLANE_PROMPT_TOKENS or _is_transport_ping(text)) and not _chat_early:
         return False
 
     # Never intercept internal background queries or telemetry as user prompts
@@ -2296,7 +2308,7 @@ def _unwrap_json_prompt(text: str | None) -> str | None:
 def _regex_extract_prompt_from_text(text: str) -> str | None:
     """Last-resort: pull known JSON keys from raw text without full parse.
     Also handles single-quoted JSON variants and key: value (no-quote) formats."""
-    if not text or len(text) < 2:
+    if not text or len(text) < 1:
         return None
     best = None
     best_len = 0
@@ -2365,7 +2377,8 @@ def _extract_from_urlencoded(text: str) -> str | None:
                 if any(tok in v for tok in ("-1.2.1.1-", "-1.0.1.1-", "-2.0.1.1-")):
                     continue
                 got = _prompt_from_json_string(v) or _clean_prompt_text(v)
-                if got and len(got) >= 3 and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
+                # Short Sends ("ok", "hi", "a") must still extract — never require len>=3.
+                if got and len(got) >= 1 and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
                     if len(got) > best_len:
                         best = got
                         best_len = len(got)
@@ -2414,10 +2427,10 @@ def _extract_from_multipart(text: str) -> str | None:
                         best = got
                         best_len = len(got)
             else:
-                # Generic text field — filter carefully
+                # Generic text field — still accept short typed Sends ("ok", "hi").
                 got = _prompt_from_json_string(body_part) or _clean_prompt_text(body_part)
-                if got and len(got) >= 3 and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
-                    if ' ' in got or len(got) >= 10:  # needs some substance
+                if got and len(got) >= 1 and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
+                    if " " in got or len(got) >= 1:
                         if len(got) > best_len:
                             best = got
                             best_len = len(got)
@@ -2709,17 +2722,14 @@ def _is_claude_wire_noise(s: str) -> bool:
         return True
     if t.isdigit() or _is_typed_numeric_prompt(t):
         return False
-    # Isolated protobuf tags (b, r). A one-letter Send is kept on the prompt field.
-    if len(t) == 1 and t.isalpha() and ord(t) < 128:
+    # One-letter Sends (a, ?, …) are real prompts — never classify as wire noise here.
+    # Exact locale tags only (never prefix — "en-US please help" is a real prompt).
+    if re.fullmatch(r"[a-z]{2}[-_][A-Za-z]{2,4}", t, re.IGNORECASE):
         return True
-    # Client locale tags with or without trailing wire characters (e.g. 'en-US', 'en-USz qBudp')
-    if re.match(r"^[a-z]{2}[-_][A-Za-z]{2,4}", t, re.IGNORECASE):
-        return True
-    # Claude RPC actions, event types, UI view tokens
+    # Claude RPC action names only — never ordinary words (view/click/focus/submit/…).
     if t.lower() in (
         "performaction", "reportviewing", "getconversation", "listconversations",
-        "recordaction", "view", "click", "select", "focus", "blur", "scroll",
-        "change", "input", "submit", "ack", "sync",
+        "recordaction",
     ):
         return True
     # Filenames embedded in protobuf (not user chat prompts).
@@ -2861,9 +2871,10 @@ def _printable_runs(raw: bytes) -> list[str]:
         return []
     text = raw.decode("utf-8", errors="ignore")
     chunks: list[str] = []
-    for m in re.finditer(r"[\x20-\x7e\u00a0-\uffff]{3,4000}", text):
+    # Min 1 so "ok"/"hi"/"a" survive; looks_like_user_prompt filters wire crumbs later.
+    for m in re.finditer(r"[\x20-\x7e\u00a0-\uffff]{1,4000}", text):
         s = (m.group(0) or "").strip()
-        if s and len(s) >= 3:
+        if s and len(s) >= 1:
             chunks.append(s)
     return chunks
 
@@ -2900,7 +2911,7 @@ def _extract_from_socketio(text: str) -> str | None:
                     return got
             elif isinstance(arg, str):
                 s = arg.strip()
-                if len(s) >= 2 and looks_like_user_prompt(s) and not _is_opaque_wire_blob(s) and not _is_clear_protocol_junk(s):
+                if len(s) >= 1 and looks_like_user_prompt(s) and not _is_opaque_wire_blob(s) and not _is_clear_protocol_junk(s):
                     got = _clean_prompt_text(s)
                     if got:
                         return got
@@ -2940,7 +2951,7 @@ def _extract_from_mcp_or_jsonrpc(data: dict) -> str | None:
             if got:
                 return got
             for val in args.values():
-                if isinstance(val, str) and len(val.strip()) >= 2 and looks_like_user_prompt(val.strip()):
+                if isinstance(val, str) and len(val.strip()) >= 1 and looks_like_user_prompt(val.strip()):
                     return _clean_prompt_text(val.strip())
         if "messages" in params or "message" in params:
             got = _deep_extract_from_json(params)
@@ -2965,7 +2976,7 @@ def _extract_from_gradio(data: dict) -> str | None:
         if isinstance(item, str):
             s = item.strip()
             if (
-                len(s) >= 2
+                len(s) >= 1
                 and looks_like_user_prompt(s)
                 and not _is_opaque_wire_blob(s)
                 and not _is_clear_protocol_junk(s)
@@ -3057,7 +3068,7 @@ def _extract_from_base64_payload(text: str) -> str | None:
             data = json.loads(d_text)
             if isinstance(data, (dict, list)):
                 return _deep_extract_from_json(data)
-        elif len(d_text) >= 2 and looks_like_user_prompt(d_text) and not _is_opaque_wire_blob(d_text):
+        elif len(d_text) >= 1 and looks_like_user_prompt(d_text) and not _is_opaque_wire_blob(d_text):
             return _clean_prompt_text(d_text)
     except Exception:
         pass
@@ -3079,7 +3090,7 @@ def _extract_from_binary_stream_heuristics(body_bytes: bytes) -> str | None:
     for r in runs:
         s = r.strip()
         if (
-            len(s) >= 2
+            len(s) >= 1
             and not (s.startswith("{") and s.endswith("}"))
             and not (s.startswith("[") and s.endswith("]"))
             and looks_like_user_prompt(s)
@@ -3531,13 +3542,13 @@ def _extract_prompt_universal_raw(body_bytes: bytes, content_type: str = "", hos
         or (
             not stripped.startswith(("{", "[", "<"))
             and "=" not in text[:30]
-            and len(text.strip()) >= 2
+            and len(text.strip()) >= 1
         )
     ):
         cleaned = _clean_prompt_text(text.strip())
         if (
             cleaned
-            and len(cleaned) >= 2
+            and len(cleaned) >= 1
             and len(cleaned) <= 200_000
             and looks_like_user_prompt(cleaned)
             and not _is_opaque_wire_blob(cleaned)

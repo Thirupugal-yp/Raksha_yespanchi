@@ -1750,7 +1750,7 @@ def extract_batchexecute_prompt(content: str) -> str:
             return False
         if _is_ai_chrome_url(s):
             return False
-        # Drop locale crumbs; keep greetings like "hi".
+        # Drop exact locale crumbs only — never drop greetings ("hi") or "ok" / "how are you".
         if s.lower() in BATCHEXECUTE_LOCALE_JUNK or re.fullmatch(r"[a-z]{2}-[A-Za-z]{2,3}", s):
             return False
         if re.fullmatch(r"[a-z]{2}-[A-Z]{2,3}", s):
@@ -1771,7 +1771,8 @@ def extract_batchexecute_prompt(content: str) -> str:
         if "[null,[[" in s:
             return False
         low = s.strip().lower()
-        if low in ("null", "me", "true", "false", "undefined", "none", "ok", "set", "ping", "pong", "unknown"):
+        # Boolean/wire literals only — never drop typed words (ok/hi/me/set/yes/no/…).
+        if low in ("null", "true", "false", "undefined", "none", "ping", "pong"):
             return False
         if _is_google_wire_blob(s):
             return False
@@ -1924,13 +1925,13 @@ def extract_batchexecute_prompt(content: str) -> str:
                             payload = json.loads(payload_str)
                             if isinstance(payload, list):
                                 got = _from_stream_inner(payload)
-                                if got and len(got.strip()) >= 3 and _is_valid_user_prompt(got):
+                                if got and len(got.strip()) >= 1 and _is_valid_user_prompt(got):
                                     return got
                                 if len(payload) >= 2 and isinstance(payload[1], str):
                                     try:
                                         sub = json.loads(payload[1])
                                         got = _from_stream_inner(sub)
-                                        if got and len(got.strip()) >= 3 and _is_valid_user_prompt(got):
+                                        if got and len(got.strip()) >= 1 and _is_valid_user_prompt(got):
                                             return got
                                     except Exception:
                                         pass
@@ -1960,9 +1961,10 @@ def _printable_runs(raw: bytes) -> list[str]:
         return []
     text = raw.decode("utf-8", errors="ignore")
     chunks: list[str] = []
-    for m in re.finditer(r"[\x20-\x7e\u00a0-\uffff]{3,4000}", text):
+    # Min 1 so short Sends ("ok"/"hi"/"a") are not lost before looks_like filters.
+    for m in re.finditer(r"[\x20-\x7e\u00a0-\uffff]{1,4000}", text):
         s = (m.group(0) or "").strip()
-        if s and len(s) >= 3:
+        if s and len(s) >= 1:
             chunks.append(s)
     return chunks
 
