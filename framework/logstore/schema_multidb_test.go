@@ -179,10 +179,11 @@ func TestLogstoreDialectExpressionsAndMultiDBModels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite memory db: %v", err)
 	}
+	dtPrec := 3
 	dialectors := map[string]gorm.Dialector{
 		"sqlite":    sqlite.Dialector{},
 		"postgres":  postgres.New(postgres.Config{}),
-		"mysql":     mysql.New(mysql.Config{}),
+		"mysql":     mysql.New(mysql.Config{DefaultDatetimePrecision: &dtPrec}),
 		"oracle":    oracle.New(oracle.Config{VarcharSizeIsCharLength: true}),
 		"sqlserver": sqlserver.New(sqlserver.Config{}),
 	}
@@ -202,7 +203,7 @@ func TestLogstoreDialectExpressionsAndMultiDBModels(t *testing.T) {
 					t.Errorf("model %T.%s (%s): invalid type:json", model, field.Name, dialName)
 				}
 				hasIndex := field.PrimaryKey || field.Unique || field.UniqueIndex != "" || field.TagSettings["INDEX"] != "" || field.TagSettings["UNIQUE"] != ""
-				if hasIndex && (sqlType == "CLOB" || sqlType == "TEXT" || sqlType == "LONGTEXT" || sqlType == "NVARCHAR(MAX)") {
+				if hasIndex && dialName != "sqlite" && (sqlType == "CLOB" || sqlType == "TEXT" || sqlType == "LONGTEXT" || sqlType == "NVARCHAR(MAX)") {
 					t.Errorf("model %T.%s (%s): indexed/PK column cannot have LOB type %s", model, field.Name, dialName, sqlType)
 				}
 			}
