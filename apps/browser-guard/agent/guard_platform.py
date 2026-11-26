@@ -1900,8 +1900,88 @@ def mark_desktop_monitor_active(domain: str = "", ttl_sec: float = _DESKTOP_MONI
         pass
 
 
+# Desktop app sticky covers product API siblings (Gemini Ask → googleapis, Copilot → Midgard).
+# Without this, Mac ChatGPT/Claude/Gemini traffic to companions is mistagged Monitor=Browser.
+_DESKTOP_STICKY_FAMILIES: tuple[frozenset[str], ...] = (
+    frozenset(
+        {
+            "chatgpt.com",
+            "chat.openai.com",
+            "openai.com",
+            "api.openai.com",
+            "oaiusercontent.com",
+        }
+    ),
+    frozenset(
+        {
+            "claude.ai",
+            "anthropic.com",
+            "api.anthropic.com",
+        }
+    ),
+    frozenset(
+        {
+            "gemini.google.com",
+            "bard.google.com",
+            "generativelanguage.googleapis.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "content-alkalicore-pa.googleapis.com",
+            "aitk.googleapis.com",
+            "www.googleapis.com",
+            "googleapis.com",
+            "clients6.google.com",
+            "ogads-pa.clients6.google.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "cloudcode-pa.googleapis.com",
+        }
+    ),
+    frozenset(
+        {
+            "copilot.microsoft.com",
+            "copilot.cloud.microsoft",
+            "copilot.com",
+            "bing.com",
+            "www.bing.com",
+            "sydney.bing.com",
+            "edgeservices.bing.com",
+            "substrate.office.com",
+            "cr.m365copilotapp.svc.cloud.microsoft",
+            "m365copilotapp.svc.cloud.microsoft",
+            "svc.cloud.microsoft",
+            "cloud.microsoft",
+            "res.public.onecdn.static.microsoft",
+            "onecdn.static.microsoft",
+            "graph.microsoft.com",
+        }
+    ),
+    frozenset({"chat.deepseek.com", "deepseek.com"}),
+    frozenset({"perplexity.ai", "www.perplexity.ai"}),
+    frozenset({"antigravity.google", "daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"}),
+)
+
+
+def _desktop_sticky_aliases(domain: str) -> set[str]:
+    """Domains that should share sticky App tag with this host (exact + family)."""
+    dom = (domain or "").strip().lower()
+    if dom.startswith("www."):
+        dom = dom[4:]
+    out: set[str] = set()
+    if not dom:
+        return out
+    out.add(dom)
+    for fam in _DESKTOP_STICKY_FAMILIES:
+        if any(dom == h or dom.endswith("." + h) or h.endswith("." + dom) for h in fam):
+            out |= set(fam)
+            break
+    return out
+
+
 def is_desktop_monitor_active(domain: str = "") -> bool:
-    """True when a desktop AI app was recently active for this Target domain."""
+    """True when a desktop AI app was recently active for this Target domain.
+
+    Also true for API siblings (e.g. gemini.google.com sticky → googleapis companion).
+    Never uses a global "*" wildcard (that mistagged real browsers as App).
+    """
     import time as _time
 
     now = _time.time()
@@ -1910,14 +1990,23 @@ def is_desktop_monitor_active(domain: str = "") -> bool:
         dom = dom[4:]
     if not dom:
         return False
-    # Memory first — exact / parent match only (never global "*")
-    exp = float(_desktop_monitor_mem.get(dom) or 0)
-    if exp >= now:
-        return True
+    aliases = _desktop_sticky_aliases(dom)
+
+    def _hit(active_key: str) -> bool:
+        ak = (active_key or "").strip().lower()
+        if not ak or ak == "*":
+            return False
+        if ak in aliases or dom == ak or dom.endswith("." + ak) or ak.endswith("." + dom):
+            return True
+        # Family ↔ family (sticky gemini covers request googleapis)
+        sticky_aliases = _desktop_sticky_aliases(ak)
+        return bool(aliases & sticky_aliases)
+
+    # Memory first
     for mk, mex in list(_desktop_monitor_mem.items()):
         if mk == "*" or float(mex or 0) < now:
             continue
-        if dom == mk or dom.endswith("." + mk) or mk.endswith("." + dom):
+        if _hit(str(mk)):
             return True
     # Disk fallback
     path = os.path.join(data_dir(), "desktop_monitor_active.json")
@@ -1934,10 +2023,7 @@ def is_desktop_monitor_active(domain: str = "") -> bool:
         for d, t in domains.items():
             if float(t or 0) < now:
                 continue
-            dn = str(d or "").lower()
-            if not dn or dn == "*":
-                continue
-            if dom == dn or dom.endswith("." + dn) or dn.endswith("." + dom):
+            if _hit(str(d or "")):
                 return True
     except Exception:
         pass

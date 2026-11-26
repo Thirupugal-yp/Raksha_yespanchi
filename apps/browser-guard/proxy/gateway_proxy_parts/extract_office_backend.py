@@ -2198,9 +2198,13 @@ _DESKTOP_AI_PROCESSES = frozenset({
     "deepseek harness.exe", "deepseek-harness.exe", "perplexity.exe",
     "cursor.exe", "antigravity.exe", "antigravity ide.exe", "chatbox.exe", "jan.exe",
     "chatgpt", "codex", "claude", "claudecode", "claude code", "claude helper",
+    "chatgpt helper", "codex helper", "anthropic claude",
     "gemini", "google gemini", "google ask", "ask google", "gemini helper",
-    "copilot", "microsoft copilot", "deepseek", "deepseek harness",
-    "perplexity", "cursor", "antigravity", "antigravity ide", "chatbox", "jan",
+    "gemini ask", "google gemini helper", "google ask helper",
+    "copilot", "microsoft copilot", "copilot helper", "microsoft copilot helper",
+    "deepseek", "deepseek harness", "deepseek helper",
+    "perplexity", "perplexity helper", "cursor", "cursor helper",
+    "antigravity", "antigravity ide", "antigravity helper", "chatbox", "jan",
 })
 _proc_cache: dict = {}  # port -> (name, ts)
 _proc_cache_lock = threading.Lock()
@@ -2231,6 +2235,28 @@ def _norm_proc_name(name: str) -> str:
     return n
 
 
+def _mac_prefer_app_name(proc) -> str:
+    """Prefer ChatGPT/Claude/Gemini parent over generic Electron/Helper child (Mac)."""
+    try:
+        cur = proc
+        for _ in range(5):
+            if cur is None:
+                break
+            n = _norm_proc_name(cur.name() or "")
+            if n and _proc_is_desktop_ai(n):
+                return n
+            try:
+                cur = cur.parent()
+            except Exception:
+                break
+        return _norm_proc_name(proc.name() or "")
+    except Exception:
+        try:
+            return _norm_proc_name(proc.name() or "")
+        except Exception:
+            return ""
+
+
 def _process_name_for_local_port_mac(port: int) -> str:
     """macOS: owning process of the client socket via lsof / psutil (Windows TCP table parity)."""
     if not port:
@@ -2241,15 +2267,18 @@ def _process_name_for_local_port_mac(port: int) -> str:
 
         for c in psutil.net_connections(kind="tcp"):
             try:
-                if not c.laddr or int(getattr(c.laddr, "port", 0) or 0) != int(port):
+                lport = int(getattr(c.laddr, "port", 0) or 0) if c.laddr else 0
+                rport = int(getattr(c.raddr, "port", 0) or 0) if c.raddr else 0
+                # Client side: local ephemeral port == peer port from MitM.
+                # Also accept raddr match when table orientation differs.
+                if lport != int(port) and rport != int(port):
                     continue
-                if c.status and str(c.status).upper() not in ("ESTABLISHED", "NONE", ""):
-                    # Still accept non-ESTABLISHED — proxy handshake may be brief
-                    pass
                 if not c.pid:
                     continue
                 proc = psutil.Process(int(c.pid))
-                return _norm_proc_name(proc.name() or "")
+                name = _mac_prefer_app_name(proc)
+                if name:
+                    return name
             except Exception:
                 continue
     except Exception:
@@ -2275,11 +2304,26 @@ def _process_name_for_local_port_mac(port: int) -> str:
             if not out.strip():
                 continue
             cmd = ""
+            pid = 0
             for line in out.splitlines():
+                if line.startswith("p") and len(line) > 1:
+                    try:
+                        pid = int(line[1:].strip() or 0)
+                    except Exception:
+                        pid = 0
                 if line.startswith("c") and len(line) > 1:
                     cmd = line[1:].strip()
-                    if cmd:
-                        return _norm_proc_name(cmd)
+            if pid:
+                try:
+                    import psutil  # type: ignore
+
+                    name = _mac_prefer_app_name(psutil.Process(pid))
+                    if name:
+                        return name
+                except Exception:
+                    pass
+            if cmd:
+                return _norm_proc_name(cmd)
             # Tabular fallback (no -F): COMMAND PID ... NAME
             completed2 = subprocess.run(
                 ["lsof", "-nP", f"-iTCP:{int(port)}"],
@@ -2421,6 +2465,7 @@ def classify_client_monitor(domain: str = "") -> str:
 
     Windows + macOS same rules: client process wins (Chrome→Browser, ChatGPT/Gemini Ask→App).
     Sticky desktop flag must NEVER override a known browser process.
+    Mac Electron often sends Chrome-like UA — sticky/family must beat UA-browser.
     """
     ua = str(getattr(_client_ua_tls, "ua", "") or "")
     peer_ip = str(getattr(_client_ua_tls, "peer_ip", "") or "")
@@ -2440,7 +2485,7 @@ def classify_client_monitor(domain: str = "") -> str:
     if peer_ip in ("127.0.0.1", "::1", "localhost"):
         proc = _process_name_for_local_port(port)
         if proc:
-            # Desktop AI first (Claude/ChatGPT/Gemini Ask) — never Browser.
+            # Desktop AI first (Claude/ChatGPT/Gemini Ask Helper) — never Browser.
             if _proc_is_desktop_ai(proc):
                 return "app"
             pnorm = _norm_proc_name(proc)
@@ -2451,7 +2496,6 @@ def classify_client_monitor(domain: str = "") -> str:
                 d = (domain or "").strip().lower()
                 if d.startswith("www."):
                     d = d[4:]
-                # Cold start: no sticky yet — AI product hosts still App (not Chrome).
                 _wv_ai = (
                     "copilot.microsoft.com",
                     "copilot.cloud.microsoft",
@@ -2467,19 +2511,23 @@ def classify_client_monitor(domain: str = "") -> str:
                 if d and any(d == h or d.endswith("." + h) for h in _wv_ai):
                     return "app"
                 return "browser"
+            # Real browser process — sticky must not override.
             if _proc_is_browser(proc):
                 return "browser"
-            # Electron desktop shells → App; curl/python/unknown → Browser.
-            if "electron" in pnorm or "electron" in (ua or "").lower() or _ua_desktop():
+            # Electron / unknown AI shell → App.
+            if "electron" in pnorm or "electron" in (ua or "").lower() or _ua_desktop() or _sticky_app():
                 return "app"
             return "browser"
+        # Mac: lsof miss is common — sticky/family before Chrome-like UA.
+        if _ua_desktop() or _sticky_app():
+            return "app"
     if _ua_desktop():
+        return "app"
+    # Desktop sticky BEFORE ua-browser: Mac ChatGPT/Claude UA looks like Chrome.
+    if _sticky_app():
         return "app"
     if _ua_is_browser(ua):
         return "browser"
-    # Unknown client only: sticky desktop foreground → App (never overrides browser above)
-    if _sticky_app():
-        return "app"
     return "browser"
 
 
