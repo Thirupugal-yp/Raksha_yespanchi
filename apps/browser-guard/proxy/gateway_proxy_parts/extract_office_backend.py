@@ -2161,10 +2161,46 @@ def current_client_ua() -> str:
 # through this proxy. Tag by who opened the TCP connection, not by "an app was used
 # recently" (that sticky flag tagged Chrome prompts as App).
 
+# Any process whose name contains these tokens → Monitor=Browser (Win + Mac).
+# Keep broad so new browsers (helpers, betas, GX, Mini, Canary) still classify.
+_BROWSER_NAME_TOKENS = (
+    "chrome", "chromium", "msedge", "edge", "brave", "firefox", "safari",
+    "opera", "operagx", "opera gx", "opera mini", "operamini", "vivaldi",
+    "arc", "dia", "yandex", "waterfox", "librewolf", "thorium", "iexplore",
+    "internet explorer", "tor browser", "torbrowser", "duckduckgo", "sidekick",
+    "whale", "maxthon", "avant", "ucbrowser", "uc browser", "samsung browser",
+    "webkit", "comet", "floorp", "zen browser", "orion", "sigmaos", "atlas",
+    "ghost browser", "srware", "iridium", "ungoogled", "slimjet", "cent", "seamonkey",
+    "pale moon", "basilisk", "netscape", "camino", "midori", "epiphany", "gnome web",
+)
+# Exact / basename allow-list (still used; tokens cover the rest).
 _BROWSER_PROCESSES = frozenset({
-    "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe",
-    "firefox.exe", "chromium.exe", "arc.exe", "yandex.exe", "browser.exe", "iexplore.exe",
-    "waterfox.exe", "librewolf.exe", "thorium.exe", "safari", "google chrome", "microsoft edge",
+    "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe", "opera_mini.exe",
+    "operamini.exe", "vivaldi.exe", "firefox.exe", "chromium.exe", "arc.exe", "yandex.exe",
+    "browser.exe", "iexplore.exe", "waterfox.exe", "librewolf.exe", "thorium.exe",
+    # NOTE: msedgewebview2.exe is NOT listed — Copilot/Gemini Ask host WebView2;
+    # classifying it as Browser mistags desktop App Prompt Logs.
+    "safari", "google chrome", "microsoft edge", "brave browser", "firefox", "opera",
+    "opera gx", "opera mini", "vivaldi", "chromium", "arc", "dia", "tor browser",
+    "duckduckgo", "orion", "safari technology preview",
+})
+# Desktop AI tokens → Monitor=App (Win + Mac). Helpers: "Claude Helper", "ChatGPT Helper".
+_DESKTOP_AI_NAME_TOKENS = (
+    "chatgpt", "codex", "claude", "anthropic", "gemini", "googleask", "google ask",
+    "google gemini", "copilot", "deepseek", "perplexity", "cursor", "antigravity",
+    "chatbox", "jan", "grok", "poe", "character.ai", "characterai", "pi.ai",
+    "you.com", "phind", "lmsys", "ollama", "lm studio", "lmstudio", "gpt4all",
+)
+_DESKTOP_AI_PROCESSES = frozenset({
+    "chatgpt.exe", "codex.exe", "claude.exe", "claude-code.exe", "claudecode.exe",
+    "gemini.exe", "googlegemini.exe", "google gemini.exe", "geminiapplauncher.exe",
+    "google.exe", "copilot.exe", "microsoftcopilot.exe", "deepseek.exe",
+    "deepseek harness.exe", "deepseek-harness.exe", "perplexity.exe",
+    "cursor.exe", "antigravity.exe", "antigravity ide.exe", "chatbox.exe", "jan.exe",
+    "chatgpt", "codex", "claude", "claudecode", "claude code", "claude helper",
+    "gemini", "google gemini", "google ask", "ask google", "gemini helper",
+    "copilot", "microsoft copilot", "deepseek", "deepseek harness",
+    "perplexity", "cursor", "antigravity", "antigravity ide", "chatbox", "jan",
 })
 _proc_cache: dict = {}  # port -> (name, ts)
 _proc_cache_lock = threading.Lock()
@@ -2185,9 +2221,89 @@ def bind_client_conn(flow) -> None:
         _client_ua_tls.port = 0
 
 
+def _norm_proc_name(name: str) -> str:
+    n = (name or "").strip().lower()
+    if n.endswith(".exe"):
+        return n
+    # macOS sometimes returns "Google Chrome Helper (Renderer)"
+    if "(" in n:
+        n = n.split("(", 1)[0].strip()
+    return n
+
+
+def _process_name_for_local_port_mac(port: int) -> str:
+    """macOS: owning process of the client socket via lsof / psutil (Windows TCP table parity)."""
+    if not port:
+        return ""
+    # Prefer psutil when bundled (fast, no subprocess).
+    try:
+        import psutil  # type: ignore
+
+        for c in psutil.net_connections(kind="tcp"):
+            try:
+                if not c.laddr or int(getattr(c.laddr, "port", 0) or 0) != int(port):
+                    continue
+                if c.status and str(c.status).upper() not in ("ESTABLISHED", "NONE", ""):
+                    # Still accept non-ESTABLISHED — proxy handshake may be brief
+                    pass
+                if not c.pid:
+                    continue
+                proc = psutil.Process(int(c.pid))
+                return _norm_proc_name(proc.name() or "")
+            except Exception:
+                continue
+    except Exception:
+        pass
+    try:
+        import subprocess
+
+        # -nP: numeric host/port; -iTCP:port filters; -sTCP:ESTABLISHED preferred
+        for args in (
+            ["lsof", "-nP", f"-iTCP:{int(port)}", "-sTCP:ESTABLISHED", "-Fpc"],
+            ["lsof", "-nP", f"-iTCP:{int(port)}", "-Fpc"],
+            ["lsof", "-nP", f"-i:{int(port)}", "-Fpc"],
+        ):
+            completed = subprocess.run(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            out = completed.stdout or ""
+            if not out.strip():
+                continue
+            cmd = ""
+            for line in out.splitlines():
+                if line.startswith("c") and len(line) > 1:
+                    cmd = line[1:].strip()
+                    if cmd:
+                        return _norm_proc_name(cmd)
+            # Tabular fallback (no -F): COMMAND PID ... NAME
+            completed2 = subprocess.run(
+                ["lsof", "-nP", f"-iTCP:{int(port)}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            for line in (completed2.stdout or "").splitlines()[1:]:
+                parts = line.split()
+                if parts:
+                    return _norm_proc_name(parts[0])
+        return ""
+    except Exception:
+        return ""
+
+
 def _process_name_for_local_port(port: int) -> str:
-    """Windows: owning process of the 127.0.0.1:<port> client socket ('' if unknown)."""
-    if not port or sys.platform != "win32":
+    """Owning process of the 127.0.0.1:<port> client socket ('' if unknown).
+
+    Windows: GetExtendedTcpTable. macOS: lsof. Same role for Monitor=App vs Browser.
+    """
+    if not port:
         return ""
     now = time.time()
     with _proc_cache_lock:
@@ -2195,44 +2311,84 @@ def _process_name_for_local_port(port: int) -> str:
         if hit and now - hit[1] < 30:
             return hit[0]
     name = ""
-    try:
-        import ctypes
-        from ctypes import wintypes
+    if sys.platform == "darwin":
+        name = _process_name_for_local_port_mac(port)
+    elif sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
 
-        iphlp = ctypes.windll.iphlpapi
-        size = wintypes.DWORD(0)
-        AF_INET, TCP_TABLE_OWNER_PID_ALL = 2, 5
-        iphlp.GetExtendedTcpTable(None, ctypes.byref(size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
-        buf = ctypes.create_string_buffer(size.value + 4096)
-        if iphlp.GetExtendedTcpTable(buf, ctypes.byref(size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) == 0:
-            count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[0]
-            row_size = 24  # state, local addr, local port, remote addr, remote port, pid
-            base = ctypes.addressof(buf) + 4
-            pid = 0
-            for i in range(count):
-                fields = (wintypes.DWORD * 6).from_address(base + i * row_size)
-                lport = ((fields[2] & 0xFF) << 8) | ((fields[2] >> 8) & 0xFF)
-                if lport == port and fields[0] == 5:  # ESTABLISHED
-                    pid = int(fields[5])
-                    break
-            if pid:
-                k32 = ctypes.windll.kernel32
-                h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-                if h:
-                    try:
-                        n = wintypes.DWORD(1024)
-                        out = ctypes.create_unicode_buffer(1024)
-                        if k32.QueryFullProcessImageNameW(h, 0, out, ctypes.byref(n)):
-                            name = os.path.basename(out.value).lower()
-                    finally:
-                        k32.CloseHandle(h)
-    except Exception:
-        name = ""
+            iphlp = ctypes.windll.iphlpapi
+            size = wintypes.DWORD(0)
+            AF_INET, TCP_TABLE_OWNER_PID_ALL = 2, 5
+            iphlp.GetExtendedTcpTable(None, ctypes.byref(size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
+            buf = ctypes.create_string_buffer(size.value + 4096)
+            if iphlp.GetExtendedTcpTable(buf, ctypes.byref(size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) == 0:
+                count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[0]
+                row_size = 24  # state, local addr, local port, remote addr, remote port, pid
+                base = ctypes.addressof(buf) + 4
+                pid = 0
+                for i in range(count):
+                    fields = (wintypes.DWORD * 6).from_address(base + i * row_size)
+                    lport = ((fields[2] & 0xFF) << 8) | ((fields[2] >> 8) & 0xFF)
+                    if lport == port and fields[0] == 5:  # ESTABLISHED
+                        pid = int(fields[5])
+                        break
+                if pid:
+                    k32 = ctypes.windll.kernel32
+                    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+                    if h:
+                        try:
+                            n = wintypes.DWORD(1024)
+                            out = ctypes.create_unicode_buffer(1024)
+                            if k32.QueryFullProcessImageNameW(h, 0, out, ctypes.byref(n)):
+                                name = os.path.basename(out.value).lower()
+                        finally:
+                            k32.CloseHandle(h)
+        except Exception:
+            name = ""
+    name = _norm_proc_name(name)
     with _proc_cache_lock:
         _proc_cache[port] = (name, now)
         if len(_proc_cache) > 2048:
             _proc_cache.clear()
     return name
+
+
+def _proc_is_desktop_ai(proc: str) -> bool:
+    """True for ChatGPT/Claude/Gemini Ask/… desktop shells (incl. Helper processes)."""
+    p = _norm_proc_name(proc)
+    if not p:
+        return False
+    # Desktop AI wins over browser-token collisions (e.g. never treat Claude as browser).
+    if p in _DESKTOP_AI_PROCESSES:
+        return True
+    for tok in _DESKTOP_AI_NAME_TOKENS:
+        if tok and tok in p:
+            return True
+    for a in _DESKTOP_AI_PROCESSES:
+        if p.startswith(a + " ") or p.startswith(a + " helper"):
+            return True
+    return False
+
+
+def _proc_is_browser(proc: str) -> bool:
+    """True for Chrome/Edge/Safari/Brave/Opera/Firefox/… including helpers & betas."""
+    p = _norm_proc_name(proc)
+    if not p:
+        return False
+    # Never classify AI desktop (Claude Helper, ChatGPT Helper) as Browser.
+    if _proc_is_desktop_ai(p):
+        return False
+    if p in _BROWSER_PROCESSES:
+        return True
+    for tok in _BROWSER_NAME_TOKENS:
+        if tok and tok in p:
+            return True
+    for b in _BROWSER_PROCESSES:
+        if p.startswith(b + " ") or p.startswith(b + " helper"):
+            return True
+    return False
 
 
 def _ua_is_browser(ua: str) -> bool:
@@ -2243,12 +2399,17 @@ def _ua_is_browser(ua: str) -> bool:
             "electron/",
             " electron",
             "chatgpt/",
+            "codex/",
             "claude/",
             "anthropic/",
             "perplexity/",
             "deepseek/",
             "gemini/",
+            "googlegemini/",
+            "googleask",
+            "google ask",
             "copilot/",
+            "microsoft copilot",
             "google app",
             "yp-raksha",
         )
@@ -2256,25 +2417,68 @@ def _ua_is_browser(ua: str) -> bool:
 
 
 def classify_client_monitor(domain: str = "") -> str:
-    """'browser' or 'app' for the request bound on this thread."""
+    """'browser' or 'app' for the request bound on this thread.
+
+    Windows + macOS same rules: client process wins (Chrome→Browser, ChatGPT/Gemini Ask→App).
+    Sticky desktop flag must NEVER override a known browser process.
+    """
     ua = str(getattr(_client_ua_tls, "ua", "") or "")
     peer_ip = str(getattr(_client_ua_tls, "peer_ip", "") or "")
     port = int(getattr(_client_ua_tls, "port", 0) or 0)
-    if peer_ip in ("127.0.0.1", "::1", "localhost"):
-        proc = _process_name_for_local_port(port)
-        if proc:
-            return "browser" if proc in _BROWSER_PROCESSES else "app"
     try:
         from guard_platform import detect_desktop_app_user_agent, is_desktop_monitor_active
     except Exception:
         detect_desktop_app_user_agent = None  # type: ignore
         is_desktop_monitor_active = None  # type: ignore
-    if detect_desktop_app_user_agent and detect_desktop_app_user_agent(ua):
+
+    def _ua_desktop() -> bool:
+        return bool(detect_desktop_app_user_agent and detect_desktop_app_user_agent(ua))
+
+    def _sticky_app() -> bool:
+        return bool(is_desktop_monitor_active and is_desktop_monitor_active(domain))
+
+    if peer_ip in ("127.0.0.1", "::1", "localhost"):
+        proc = _process_name_for_local_port(port)
+        if proc:
+            # Desktop AI first (Claude/ChatGPT/Gemini Ask) — never Browser.
+            if _proc_is_desktop_ai(proc):
+                return "app"
+            pnorm = _norm_proc_name(proc)
+            # WebView2 hosts Copilot/Gemini Ask — prefer App for known AI hosts.
+            if pnorm in ("msedgewebview2.exe", "msedgewebview2") or "webview2" in pnorm:
+                if _ua_desktop() or _sticky_app():
+                    return "app"
+                d = (domain or "").strip().lower()
+                if d.startswith("www."):
+                    d = d[4:]
+                # Cold start: no sticky yet — AI product hosts still App (not Chrome).
+                _wv_ai = (
+                    "copilot.microsoft.com",
+                    "copilot.cloud.microsoft",
+                    "copilot.com",
+                    "gemini.google.com",
+                    "bard.google.com",
+                    "chatgpt.com",
+                    "chat.openai.com",
+                    "claude.ai",
+                    "chat.deepseek.com",
+                    "perplexity.ai",
+                )
+                if d and any(d == h or d.endswith("." + h) for h in _wv_ai):
+                    return "app"
+                return "browser"
+            if _proc_is_browser(proc):
+                return "browser"
+            # Electron desktop shells → App; curl/python/unknown → Browser.
+            if "electron" in pnorm or "electron" in (ua or "").lower() or _ua_desktop():
+                return "app"
+            return "browser"
+    if _ua_desktop():
         return "app"
     if _ua_is_browser(ua):
         return "browser"
-    # Unknown client (no UA, non-local): fall back to "a desktop app was just active".
-    if is_desktop_monitor_active and is_desktop_monitor_active(domain):
+    # Unknown client only: sticky desktop foreground → App (never overrides browser above)
+    if _sticky_app():
         return "app"
     return "browser"
 

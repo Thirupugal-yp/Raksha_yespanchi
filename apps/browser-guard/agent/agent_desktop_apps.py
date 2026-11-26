@@ -807,10 +807,57 @@ _PLACEHOLDER_PROMPTS = {
 
 
 def _looks_like_transcript(text: str) -> bool:
-    if text.count("\n") > 25 and len(text) > 3500:
+    """True for chat history / multi-turn dump — never treat as the live composer."""
+    t = text or ""
+    if t.count("\n") > 25 and len(t) > 3500:
         return True
-    lowered = text.lower()
-    return "chatgpt said" in lowered and "you said" in lowered
+    if t.count("\n") > 12 and len(t) > 1200:
+        return True
+    lowered = t.lower()
+    if "chatgpt said" in lowered and "you said" in lowered:
+        return True
+    if "claude said" in lowered or ("human:" in lowered and "assistant:" in lowered):
+        return True
+    # Two prompts glued: long text with a clear turn break mid-buffer.
+    if len(t) > 200 and t.count("\n\n") >= 3:
+        return True
+    return False
+
+
+def _reconcile_composer_texts(typed: str, live: str) -> str:
+    """Merge key-buffer + UIA/AX without missing letters or joining two prompts.
+
+    - Live extends typed (IME / missed hook keys) → prefer live (fills gaps).
+    - Typed extends live (AX lag) → prefer typed.
+    - Live looks like transcript / unrelated → keep typed only.
+    - Never concatenate typed+live (that caused \"2 prompts as 1\").
+    """
+    t = (typed or "").strip()
+    l = (live or "").strip()
+    if t and _is_placeholder_prompt(t):
+        t = ""
+    if l and (_is_placeholder_prompt(l) or _looks_like_transcript(l) or _is_symbol_or_json_junk(l)):
+        l = ""
+    if not t and not l:
+        return ""
+    if not t:
+        return l if _usable_prompt(l) else ""
+    if not l:
+        return t if _usable_prompt(t) else ""
+    if t == l:
+        return t
+    # Live is typed + a few more chars (missed keystrokes / IME commit).
+    if l.startswith(t) and len(l) - len(t) <= 120 and not _looks_like_transcript(l):
+        return l
+    # Typed is ahead of lagging AX/UIA.
+    if t.startswith(l) and len(t) - len(l) <= 120:
+        return t
+    # Live contains typed but is much longer → chat history scraped; keep typed.
+    if t in l and len(l) > len(t) + 40:
+        return t
+    # Typed contains live as a short prefix already handled; otherwise prefer typed
+    # (Electron key buffer is ground truth for redact/send).
+    return t
 
 
 def _is_placeholder_prompt(text: str) -> bool:
@@ -4487,11 +4534,30 @@ def _send_hotkey(vk: int) -> None:
 
 
 def _replace_composer_text(uia: _UIAutomation | None, element, text: str) -> bool:
-    """Replace composer content without Electron set_value corruption (missing letters)."""
+    """Replace composer content without Electron set_value corruption (missing letters).
+
+    Browser-style redact: verify the composer actually shows the masked text
+    before Send (clipboard-only checks can false-pass while UI still has PII).
+    """
     body = text or ""
+    body_s = body.strip()
+    if not body_s:
+        return False
+
+    def _composer_shows_masked() -> bool:
+        if uia is None or element is None:
+            return False
+        try:
+            live = (uia.value_of(element) or "").strip()
+            if live and (live == body_s or body_s in live):
+                return True
+        except Exception:
+            pass
+        return False
+
     # Prefer clipboard paste — ValuePattern often truncates / garbles Electron apps.
     # Retry: ChatGPT.exe often ignores the first Ctrl+A/V if focus is late.
-    for _attempt in range(3):
+    for _attempt in range(4):
         if not _set_clipboard_text(body):
             break
         try:
@@ -4501,7 +4567,10 @@ def _replace_composer_text(uia: _UIAutomation | None, element, text: str) -> boo
             _send_hotkey(_VK_V)
             time.sleep(0.14)
             clipped = (_clipboard_text() or "").strip()
-            if clipped == body.strip() or (body and body.strip() in clipped):
+            clip_ok = clipped == body_s or (body_s and body_s in clipped)
+            if _composer_shows_masked():
+                return True
+            if clip_ok and _attempt >= 2 and uia is None:
                 return True
         except Exception as exc:
             print(f"[Gateway Guard] Desktop composer paste failed: {exc}", flush=True)
@@ -4509,42 +4578,47 @@ def _replace_composer_text(uia: _UIAutomation | None, element, text: str) -> boo
         try:
             if bool(uia.set_value(element, body)):
                 time.sleep(0.08)
-                return True
+                if _composer_shows_masked():
+                    return True
+                # set_value wrote; UIA sometimes lags — accept only if clip matches.
+                clipped = (_clipboard_text() or "").strip()
+                if clipped == body_s or body_s in clipped:
+                    return True
         except Exception:
             return False
     return False
 
 
 def _prompt_text(uia: _UIAutomation | None, host: str, hwnd: int = 0):
-    """Prefer the typed key buffer (ground truth for Electron). UIA often returns placeholders."""
+    """Prefer the typed key buffer; reconcile with UIA to fill missed letters (never merge 2 prompts)."""
     element = None
     uia_text = ""
     if uia is not None:
         element, uia_text = read_composer(uia, hwnd=int(hwnd or 0), host=host or "")
-        if _is_placeholder_prompt(uia_text) or not _usable_prompt(uia_text):
-            # Keep element for later replace/focus, but ignore placeholder / junk text.
+        if _is_placeholder_prompt(uia_text) or not _usable_prompt(uia_text) or _looks_like_transcript(uia_text):
+            # Keep element for later replace/focus, but ignore placeholder / junk / history.
             uia_text = ""
     typed = (typed_prompt(host) or "").strip()
     if _is_placeholder_prompt(typed):
         typed = ""
 
-    # Typed buffer wins when present — ChatGPT.exe rarely exposes the real composer value.
-    if typed and _usable_prompt(typed):
-        return element, typed
-    if uia_text and _usable_prompt(uia_text):
-        if _is_claude_desktop_host(host):
-            try:
-                with _typed_lock:
-                    if not (_typed.get(host) or "").strip():
-                        _store_typed(host, uia_text, False)
-            except Exception:
-                pass
-        return element, uia_text
-    if element and not typed and not uia_text:
-        # No usable text — release element so callers don't leak.
+    merged = _reconcile_composer_texts(typed, uia_text)
+    if merged and _usable_prompt(merged):
+        # Sync buffer forward when UIA filled missed keystrokes (prefix extend only).
+        try:
+            with _typed_lock:
+                cur = (_typed.get(host) or "").strip()
+                if merged != cur and (not cur or merged.startswith(cur)):
+                    # Never seed a transcript or a totally different second prompt.
+                    if not _looks_like_transcript(merged):
+                        _store_typed(host, merged, False)
+        except Exception:
+            pass
+        return element, merged
+    if element and not merged:
         _release(element)
         return None, ""
-    return element, typed or uia_text or ""
+    return element, merged or ""
 
 
 def _still_in_app(host: str) -> bool:
@@ -5411,15 +5485,20 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
     if text == last.get("predicted"):
         return
     last["predicted"] = text
-    # Keep typed buffer aligned with UIA text (mouse-paste / IME may skip key hooks).
-    if _usable_prompt(text):
+    # Align typed buffer with reconciled composer (fill missed keys only — never merge 2 prompts).
+    if _usable_prompt(text) and not _looks_like_transcript(text):
         with _typed_lock:
             cur = (_typed.get(host) or "").strip()
-            # If user has already typed in the buffer, DO NOT overwrite with stale UIA text!
-            # Only populate if typed buffer is empty, not recently sent, and text does not match last sent prompt.
-            if not cur and (now - _last_host_send_time.get(host, 0.0) >= 4.0):
-                if not last_sent_text or (text.strip() != last_sent_text and last_sent_text not in text.strip()):
+            if now - _last_host_send_time.get(host, 0.0) < 4.0:
+                pass
+            elif not cur:
+                if not last_sent_text or (
+                    text.strip() != last_sent_text and last_sent_text not in text.strip()
+                ):
                     _store_typed(host, text, False)
+            elif text.startswith(cur) and len(text) - len(cur) <= 120:
+                # UIA caught characters the key hook missed — extend buffer for accurate redact.
+                _store_typed(host, text, False)
     # Predict → local Guard log + Admin Prompt Log (evaluation_only).
     write_prompt_log("PROMPT PREDICT", url, text)
     try:
@@ -5654,14 +5733,24 @@ def _installed_mac_desktop_apps() -> dict[str, str]:
         ("Codex", os.path.join(home, "Applications/Codex.app/Contents/MacOS/Codex")),
         ("Claude", "/Applications/Claude.app/Contents/MacOS/Claude"),
         ("Claude", os.path.join(home, "Applications/Claude.app/Contents/MacOS/Claude")),
+        ("Claude", "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"),
         ("Claude Code", os.path.join(home, ".local/share/claude/ClaudeCode.app/Contents/MacOS/claude")),
         ("Claude Code", os.path.join(home, ".local/bin/claude")),
+        ("Claude Code", "/Applications/Claude Code.app/Contents/MacOS/Claude Code"),
         ("Gemini", "/Applications/Gemini.app/Contents/MacOS/Gemini"),
         ("Gemini", "/Applications/Google Gemini.app/Contents/MacOS/Google Gemini"),
+        ("Gemini", "/Applications/Gemini Ask.app/Contents/MacOS/Gemini Ask"),
+        ("Gemini", "/Applications/Google Ask.app/Contents/MacOS/Google Ask"),
         ("Gemini", os.path.join(home, "Applications/Gemini.app/Contents/MacOS/Gemini")),
+        ("Gemini", os.path.join(home, "Applications/Google Gemini.app/Contents/MacOS/Google Gemini")),
+        ("Gemini", os.path.join(home, "Applications/Gemini Ask.app/Contents/MacOS/Gemini Ask")),
         ("Google Ask", "/Applications/Google Ask.app/Contents/MacOS/Google Ask"),
+        ("Google Ask", "/Applications/Ask Google.app/Contents/MacOS/Ask Google"),
+        ("Google Ask", os.path.join(home, "Applications/Google Ask.app/Contents/MacOS/Google Ask")),
         ("Copilot", "/Applications/Copilot.app/Contents/MacOS/Copilot"),
         ("Copilot", "/Applications/Microsoft Copilot.app/Contents/MacOS/Microsoft Copilot"),
+        ("Copilot", os.path.join(home, "Applications/Copilot.app/Contents/MacOS/Copilot")),
+        ("Copilot", os.path.join(home, "Applications/Microsoft Copilot.app/Contents/MacOS/Microsoft Copilot")),
         ("DeepSeek", "/Applications/DeepSeek.app/Contents/MacOS/DeepSeek"),
         ("DeepSeek Harness", "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"),
         ("Perplexity", "/Applications/Perplexity.app/Contents/MacOS/Perplexity"),
@@ -8074,8 +8163,14 @@ def _mac_tree_composer(pid: int, host: str = "") -> str:
                 role_s = ""
             if role_s in ("AXTextArea", "AXTextField", "AXComboBox"):
                 text = _mac_ax_element_text(node)
-                if text and _usable_prompt(text) and not _is_placeholder_prompt(text):
-                    score = len(text)
+                if (
+                    text
+                    and _usable_prompt(text)
+                    and not _is_placeholder_prompt(text)
+                    and not _looks_like_transcript(text)
+                ):
+                    # Prefer compact composer boxes over long chat history (avoids 2-prompt merge).
+                    score = 500 - min(len(text), 400)
                     try:
                         _et, title = AXUIElementCopyAttributeValue(node, kAXTitleAttribute, None)
                         low = str(title or "").lower()
@@ -8083,8 +8178,8 @@ def _mac_tree_composer(pid: int, host: str = "") -> str:
                         low = ""
                     if any(tok in low for tok in tokens):
                         score += 400
-                    if text.count("\n") > 30 or len(text) > 8000:
-                        score -= 1000
+                    if text.count("\n") > 8 or len(text) > 2000:
+                        score -= 800
                     if score > best_score:
                         best, best_score = text, score
             if depth < 12:
@@ -8208,15 +8303,15 @@ def _mac_focused_text(pid: int = 0) -> str:
 
 
 def _mac_composer_text(host: str) -> str:
-    """Prefer typed key buffer; AX wake + tree-scan for all desktop AI hosts when empty.
+    """Prefer typed key buffer; reconcile AX to fill missed letters (never join 2 prompts).
 
     IMPORTANT: `_usable_prompt` returns bool — never assign it as the prompt string.
-    Never raises.
+    Never raises. Same contract as Windows `_prompt_text` for redact/send accuracy.
     """
     try:
         typed = (typed_prompt(host) or "").strip()
-        if typed and _usable_prompt(typed) and not _is_placeholder_prompt(typed):
-            return typed
+        if _is_placeholder_prompt(typed):
+            typed = ""
         pid = 0
         try:
             _n, _b, pid = _mac_frontmost_app_state()
@@ -8228,16 +8323,21 @@ def _mac_composer_text(host: str) -> str:
             except Exception:
                 pass
         ax = (_mac_focused_text(pid=pid) or "").strip()
-        if not ax or not _usable_prompt(ax) or _is_placeholder_prompt(ax):
+        if not ax or not _usable_prompt(ax) or _is_placeholder_prompt(ax) or _looks_like_transcript(ax):
             ax = (_mac_tree_composer(pid, host) or "").strip()
-        if ax and _usable_prompt(ax) and not _is_placeholder_prompt(ax):
+        if ax and (_looks_like_transcript(ax) or _is_placeholder_prompt(ax) or not _usable_prompt(ax)):
+            ax = ""
+        merged = _reconcile_composer_texts(typed, ax)
+        if merged and _usable_prompt(merged):
             try:
                 with _typed_lock:
-                    if not (_typed.get(host) or "").strip():
-                        _store_typed(host, ax, False)
+                    cur = (_typed.get(host) or "").strip()
+                    if merged != cur and (not cur or merged.startswith(cur)):
+                        if not _looks_like_transcript(merged):
+                            _store_typed(host, merged, False)
             except Exception:
                 pass
-            return ax
+            return merged
         return ""
     except Exception:
         return ""
@@ -8521,14 +8621,20 @@ def _mac_clear_composer() -> None:
 
 
 def _mac_replace_composer_text(text: str) -> bool:
-    """Replace composer via clipboard Cmd+A/V (Windows _replace_composer_text parity)."""
+    """Replace composer via clipboard Cmd+A/V (Windows redact-in-composer parity).
+
+    Retries + AX verify so sensitive tokens are actually replaced before Send
+    (browser-style Redact must not fail open with the original prompt).
+    """
     body = text or ""
+    body_s = body.strip()
+    if not body_s:
+        return False
     global _mac_injecting
-    for _attempt in range(3):
+    for _attempt in range(4):
         try:
             prev = _mac_injecting
             _mac_injecting = True
-            # Write clipboard
             p = subprocess.run(
                 ["pbcopy"],
                 input=body.encode("utf-8"),
@@ -8539,25 +8645,43 @@ def _mac_replace_composer_text(text: str) -> bool:
             if p.returncode != 0:
                 _mac_injecting = prev
                 continue
-            time.sleep(0.06 + (0.04 * _attempt))
+            time.sleep(0.08 + (0.05 * _attempt))
             subprocess.run(
                 [
                     "osascript",
                     "-e",
                     'tell application "System Events" to keystroke "a" using command down',
                     "-e",
-                    "delay 0.08",
+                    "delay 0.10",
                     "-e",
                     'tell application "System Events" to keystroke "v" using command down',
+                    "-e",
+                    "delay 0.12",
                 ],
                 capture_output=True,
-                timeout=3,
+                timeout=4,
                 check=False,
             )
-            time.sleep(0.12)
+            time.sleep(0.15)
             _mac_injecting = prev
             clipped = (_mac_clipboard_text() or "").strip()
-            if clipped == body.strip() or (body and body.strip() in clipped):
+            clip_ok = clipped == body_s or (body_s and body_s in clipped)
+            # Confirm composer shows redacted text (browser redact parity).
+            # Prefer AX; clipboard-alone is not enough when AX can read the field.
+            ax_ok = False
+            ax_readable = False
+            try:
+                live = (_mac_focused_text() or "").strip()
+                if live:
+                    ax_readable = True
+                    if live == body_s or body_s in live:
+                        ax_ok = True
+            except Exception:
+                pass
+            if ax_ok:
+                return True
+            # AX empty / unavailable: accept clipboard match only on final retry.
+            if clip_ok and not ax_readable and _attempt >= 3:
                 return True
         except Exception:
             _mac_injecting = False
@@ -8723,6 +8847,7 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         return False
 
     if act_l in ("redacted", "redact"):
+        # Browser parity: replace sensitive tokens in-composer, then allow Send once.
         masked = str(decision.get("redacted_prompt") or "").strip()
         if not masked or masked == (prompt or "").strip():
             try:
@@ -8762,20 +8887,20 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         try:
             with _typed_lock:
                 _store_typed(host, masked, False)
+            _last_sent_prompt[host] = (masked, time.monotonic())
+            _last_host_send_time[host] = time.monotonic()
         except Exception:
             pass
         _notify(
-            str(decision.get("rule") or "Data Redaction"),
+            f"YP-Raksha - Redacted: {str(decision.get('rule') or 'Data Redaction')}",
             str(decision.get("message") or "Sensitive details were hidden before sending."),
             modal=False,
             timeout_ms=5000,
         )
         print(f"[Gateway Guard] macOS {kind} redacted in-app | {host} | chars={len(masked)}", flush=True)
-        # Allow native Enter/click so the redacted text sends (Windows replay parity).
-        try:
-            clear_typed(host)
-        except Exception:
-            pass
+        # Brief settle so Electron commits paste before native Enter/click (browser parity).
+        time.sleep(0.14)
+        # Keep masked text in buffer until after send; clear on next allowed path.
         return True
 
     if act_l in ("warned", "warn", "alert"):
@@ -8832,7 +8957,11 @@ def _mac_looks_like_claude_code(name: str = "", bundle_id: str = "", pid: int = 
 
 
 def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str, str] | None:
-    """Resolve macOS front app → (host, url). Apps Monitor OFF ⇒ None."""
+    """Resolve macOS front app → (host, url). Apps Monitor OFF ⇒ None.
+
+    Claude / ChatGPT / Gemini Ask must resolve even when macOS reports Helper
+    process names or new Anthropic/Google bundle IDs.
+    """
     bid = (bundle_id or "").strip()
     if bid and bid in _DESKTOP_MAC_BUNDLES:
         return _require_apps_monitor(_DESKTOP_MAC_BUNDLES[bid])
@@ -8841,6 +8970,13 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
         for key, pair in _DESKTOP_MAC_BUNDLES.items():
             if key.lower() == low_bid:
                 return _require_apps_monitor(pair)
+        # Prefix match: com.anthropic.claude.* / com.openai.* helpers
+        if "anthropic" in low_bid and "claude" in low_bid:
+            return _require_apps_monitor(("claude.ai", "https://claude.ai/"))
+        if "openai" in low_bid and ("chatgpt" in low_bid or "codex" in low_bid or "chat" in low_bid):
+            return _require_apps_monitor(("chatgpt.com", "https://chatgpt.com/"))
+        if "gemini" in low_bid or ("google" in low_bid and "ask" in low_bid):
+            return _require_apps_monitor(("gemini.google.com", "https://gemini.google.com/"))
     if _mac_looks_like_claude_code(name, bid, pid):
         return _require_apps_monitor(("claude.ai", "https://claude.ai/"))
     raw = (name or "").strip()
@@ -8849,9 +8985,25 @@ def _mac_app_for_name(name: str, bundle_id: str = "", pid: int = 0) -> tuple[str
     if raw in _DESKTOP_MAC_APPS:
         return _require_apps_monitor(_DESKTOP_MAC_APPS[raw])
     low = raw.lower()
+    # Claude Helper / Claude (Renderer) / Anthropic Claude
+    if "claude" in low or "anthropic" in low:
+        return _require_apps_monitor(("claude.ai", "https://claude.ai/"))
+    if "chatgpt" in low or low == "codex" or low.startswith("codex "):
+        return _require_apps_monitor(("chatgpt.com", "https://chatgpt.com/"))
+    if "gemini" in low or "google ask" in low or "ask google" in low:
+        return _require_apps_monitor(("gemini.google.com", "https://gemini.google.com/"))
     for key, pair in _DESKTOP_MAC_APPS.items():
         if key.lower() == low or key.lower() in low or low in key.lower():
             return _require_apps_monitor(pair)
+    # Path-based: /Applications/Claude.app / …
+    path = _mac_pid_exec_path(pid).lower()
+    if path:
+        if "/claude.app/" in path or ("/claude/" in path and "anthropic" in path):
+            return _require_apps_monitor(("claude.ai", "https://claude.ai/"))
+        if "/chatgpt.app/" in path or "/codex.app/" in path:
+            return _require_apps_monitor(("chatgpt.com", "https://chatgpt.com/"))
+        if "/gemini.app/" in path or "/google gemini.app/" in path:
+            return _require_apps_monitor(("gemini.google.com", "https://gemini.google.com/"))
     return _require_apps_monitor(_apps_monitor_match_text(raw))
 
 
@@ -8911,13 +9063,26 @@ _MAC_BROWSER_KIND = {
     "com.google.Chrome": "chrome",
     "com.google.Chrome.canary": "chrome",
     "com.google.Chrome.beta": "chrome",
+    "com.google.Chrome.dev": "chrome",
     "com.microsoft.edgemac": "edge",
     "com.microsoft.edgemac.canary": "edge",
+    "com.microsoft.edgemac.beta": "edge",
     "com.brave.Browser": "brave",
     "com.brave.Browser.beta": "brave",
+    "com.brave.Browser.nightly": "brave",
     "com.operasoftware.Opera": "opera",
+    "com.operasoftware.OperaGX": "opera",
+    "com.opera.OperaAir": "opera",
+    "com.operasoftware.OperaMini": "opera",
     "company.thebrowser.Browser": "arc",
+    "company.thebrowser.dia": "arc",
     "org.mozilla.firefox": "firefox",
+    "org.mozilla.firefoxdeveloperedition": "firefox",
+    "org.mozilla.nightly": "firefox",
+    "com.vivaldi.Vivaldi": "vivaldi",
+    "com.kagi.kagimacOS": "orion",  # Orion
+    "com.duckduckgo.macos.browser": "duckduckgo",
+    "org.torproject.torbrowser": "tor",
 }
 _mac_browser_tab_cache: tuple[float, str, str] = (0.0, "", "")  # at, cache_key, host
 
@@ -8933,8 +9098,14 @@ def _mac_browser_kind(bundle_id: str, name: str = "") -> str:
         ("edge", "edge"),
         ("brave", "brave"),
         ("firefox", "firefox"),
+        ("opera mini", "opera"),
+        ("opera gx", "opera"),
         ("opera", "opera"),
+        ("vivaldi", "vivaldi"),
         ("arc", "arc"),
+        ("duckduckgo", "duckduckgo"),
+        ("tor", "tor"),
+        ("orion", "orion"),
     ):
         if token in low:
             return kind
@@ -9382,6 +9553,14 @@ def _mac_worker(stop_event: threading.Event) -> None:
             try:
                 _mac_arm_electron_a11y(fg_pid)
                 _mac_refresh_send_rects(fg_pid)
+            except Exception:
+                pass
+            # Sticky Monitor=App while desktop AI is focused (Mac MitM UA often looks
+            # like Chrome — without this, Prompt Logs show Browser instead of App).
+            try:
+                from guard_platform import mark_desktop_monitor_active
+
+                mark_desktop_monitor_active(host)
             except Exception:
                 pass
             try:

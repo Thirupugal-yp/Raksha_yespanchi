@@ -197,11 +197,33 @@ PLISTEOF
     cp -f "$CERT" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
     cp -f "$CERT" "$APP/Contents/Resources/mitmproxy-ca-cert.pem" 2>/dev/null || true
     chown "$CONSOLE_USER" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
-    # Root can write System.keychain trust without prompting the employee
+    # Root can write System.keychain trust without prompting the employee.
+    # Do not swallow add-trust failure — verify+thumb below still hard-fail the pkg.
+    _ADD_RC=0
     security add-trusted-cert -d -r trustRoot -p ssl -p basic \
-      -k /Library/Keychains/System.keychain "$CERT" >/dev/null 2>&1 || true
-    if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
-      echo "OK" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+      -k /Library/Keychains/System.keychain "$CERT" >/tmp/yp_raksha_ca_add.log 2>&1 || _ADD_RC=$?
+    if [[ "$_ADD_RC" -ne 0 ]]; then
+      echo "postinstall: add-trusted-cert rc=${_ADD_RC} (will still require verify+thumb)"
+      # Retry once (stale CN sometimes needs delete+add)
+      security add-trusted-cert -d -r trustRoot -p ssl -p basic \
+        -k /Library/Keychains/System.keychain "$CERT" >/tmp/yp_raksha_ca_add2.log 2>&1 || true
+    fi
+    _THUMB=""
+    if command -v openssl >/dev/null 2>&1; then
+      _THUMB="$(openssl x509 -in "$CERT" -outform DER 2>/dev/null | openssl dgst -sha1 -hex 2>/dev/null | awk '{print toupper($NF)}' | tr -d ':')"
+    fi
+    _THUMB_OK=0
+    if [[ -n "$_THUMB" ]]; then
+      if security find-certificate -a -Z /Library/Keychains/System.keychain 2>/dev/null | grep -qi "$_THUMB"; then
+        _THUMB_OK=1
+      fi
+    fi
+    if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1 && { [[ -z "$_THUMB" ]] || [[ "$_THUMB_OK" -eq 1 ]]; }; then
+      if [[ -n "$_THUMB" ]]; then
+        echo "OK thumb=${_THUMB}" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+      else
+        echo "OK" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+      fi
       chown "$CONSOLE_USER" "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
       echo "postinstall: SSL CA trusted in System keychain"
       # Node/Claude Code need session CA env (System keychain alone is not enough).
@@ -211,10 +233,19 @@ PLISTEOF
       done
       echo "postinstall: NODE_EXTRA_CA_CERTS set — Cmd+Q relaunch Claude Code / Claude.app / Cursor after install"
     else
-      echo "postinstall: WARNING — SSL CA verify still failed"
+      echo "FAILED: SSL trust not verified" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+      chown "$CONSOLE_USER" "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+      rm -f "$USER_DATA/update_in_progress.flag" 2>/dev/null || true
+      echo "postinstall: FAILED — SSL CA verify/thumbprint failed (fleet hard-fail, no PARTIAL)"
+      # Do not soft-continue as healthy install; MDM/pkg sees non-zero.
+      exit 1
     fi
   else
-    echo "postinstall: WARNING — mitmproxy CA not found yet; Guard will retry on start"
+    echo "FAILED: mitmproxy CA missing" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+    chown "$CONSOLE_USER" "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+    rm -f "$USER_DATA/update_in_progress.flag" 2>/dev/null || true
+    echo "postinstall: FAILED — mitmproxy CA not found (fleet hard-fail, no soft-continue)"
+    exit 1
   fi
 
   # Silent start — LaunchAgent only. Do NOT open Safari/Installer dialogs mid-update.

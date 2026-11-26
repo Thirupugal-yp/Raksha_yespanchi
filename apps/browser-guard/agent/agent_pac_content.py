@@ -159,10 +159,11 @@ def _local_bypass_pac_lines() -> list[str]:
         '        return "DIRECT";',
         "    }",
         "",
-        # NOTE: Copilot M365 (*.svc.cloud.microsoft) + Gemini Ask (googleapis) are NOT
-        # DIRECT — they must stay on Guard PROXY (see _expand_ai_companion_hosts).
-        # Desktop EXE 443 firewall + DIRECT = timeout/502. Control-plane paths are
-        # ignore-listed in the MitM addon so they pass through without DLP mutation.
+        # NOTE: Copilot M365 (*.svc.cloud.microsoft) + Gemini Ask chat APIs
+        # (generativelanguage / alkalimakersuite / …) stay Guard PROXY via companions.
+        # oauth2.googleapis.com is NOT a companion unless Gemini Ask is targeted —
+        # Antigravity-only fleets then get DIRECT OAuth (no MitM dial/cert pin).
+        # When Gemini Ask IS targeted, oauth2 joins companions (EXE 443 firewall).
     ]
 
 
@@ -212,8 +213,8 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
         ):
             _add(h)
 
-    # Gemini Ask desktop + Antigravity Code Assist share Google API hosts — keep on Guard.
-    if _has("gemini.google.com", "bard.google.com", "antigravity.google"):
+    # Gemini Ask chat + OAuth — Guard PROXY (EXE 443 firewall needs MitM path).
+    if _has("gemini.google.com", "bard.google.com"):
         for h in (
             "gemini.google.com",
             "bard.google.com",
@@ -226,8 +227,20 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
             "clients6.google.com",
             "ogads-pa.clients6.google.com",
             "oauth2.googleapis.com",
+            "accounts.google.com",
             "daily-cloudcode-pa.googleapis.com",
             "cloudcode-pa.googleapis.com",
+        ):
+            _add(h)
+
+    # Antigravity Code Assist product APIs — PROXY for DLP path; OAuth stays DIRECT.
+    if _has("antigravity.google"):
+        for h in (
+            "antigravity.google",
+            "daily-cloudcode-pa.googleapis.com",
+            "cloudcode-pa.googleapis.com",
+            "generativelanguage.googleapis.com",
+            "aitk.googleapis.com",
         ):
             _add(h)
 

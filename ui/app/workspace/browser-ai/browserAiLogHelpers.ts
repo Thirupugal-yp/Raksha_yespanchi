@@ -177,9 +177,15 @@ export function logMonitorLabel(log: BrowserAILogEntry): "Browser" | "App" {
 	if (
 		ua.includes("electron") ||
 		ua.includes("chatgpt/") ||
+		ua.includes("codex/") ||
 		ua.includes("claude/") ||
 		ua.includes("perplexity/") ||
-		ua.includes("deepseek/")
+		ua.includes("deepseek/") ||
+		ua.includes("gemini/") ||
+		ua.includes("googleask") ||
+		ua.includes("google ask") ||
+		ua.includes("copilot/") ||
+		ua.includes("antigravity")
 	) {
 		return "App";
 	}

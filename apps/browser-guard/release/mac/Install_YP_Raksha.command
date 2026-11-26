@@ -211,26 +211,57 @@ fi
 if [[ -n "$CERT" && -f "$CERT" ]]; then
   cp -f "$CERT" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
   cp -f "$CERT" "$DEST/Contents/Resources/mitmproxy-ca-cert.pem" 2>/dev/null || true
-  if ! security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
-    echo "Trusting YP Raksha CA in System keychain (admin password once)..."
+  # Always (re)trust System keychain at install — purge stale mitmproxy CAs first so
+  # Chrome/Safari/Claude never show NET::ERR_CERT / privacy errors from an old CA.
+  echo "Trusting YP Raksha CA in System keychain (admin password once — required, zero cert errors)..."
+  if [[ -x "$DIR/Trust_Certificate.command" ]]; then
+    # Do not swallow trust failure — fleet install must hard-fail below if verify fails.
+    bash "$DIR/Trust_Certificate.command" || true
+  else
     osascript <<EOF || true
 do shell script "security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain $(printf %q "$CERT")" with administrator privileges
 EOF
   fi
-  # Node/Claude Code / Cursor need session CA env (System keychain alone is not enough).
+  # Force agent trust path too (LaunchAgent CA env + status file).
+  GATEWAY_GUARD_SILENT_CA=1 "$BIN" --trust-ca >/dev/null 2>&1 || true
+  # Node/Claude Code / Cursor / ChatGPT Electron need session CA env.
+  STABLE_CERT="$USER_DATA/mitmproxy-ca-cert.pem"
+  [[ -f "$STABLE_CERT" ]] || STABLE_CERT="$CERT"
   for _n in NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE CURL_CA_BUNDLE; do
-    launchctl setenv "$_n" "$CERT" 2>/dev/null || true
+    launchctl setenv "$_n" "$STABLE_CERT" 2>/dev/null || true
   done
-  if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
-    echo "OK: SSL certificate trusted — browsers will not show MITM cert warnings."
-    echo "OK" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
-    echo "NOTE: Fully Quit Claude Code / Claude.app / Cursor (Cmd+Q) then reopen so Node trusts the CA."
+  # Fleet hard-fail: OK only when SSL verify AND current CA thumbprint are present.
+  _THUMB=""
+  if command -v openssl >/dev/null 2>&1; then
+    _THUMB="$(openssl x509 -in "$CERT" -outform DER 2>/dev/null | openssl dgst -sha1 -hex 2>/dev/null | awk '{print toupper($NF)}' | tr -d ':')"
+  fi
+  _THUMB_OK=0
+  if [[ -n "$_THUMB" ]]; then
+    if security find-certificate -a -Z /Library/Keychains/System.keychain 2>/dev/null | grep -qi "$_THUMB"; then
+      _THUMB_OK=1
+    elif security find-certificate -a -Z 2>/dev/null | grep -qi "$_THUMB"; then
+      _THUMB_OK=1
+    fi
+  fi
+  if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1 && { [[ -z "$_THUMB" ]] || [[ "$_THUMB_OK" -eq 1 ]]; }; then
+    echo "OK: SSL certificate trusted — browsers/apps will not show MITM cert warnings."
+    if [[ -n "$_THUMB" ]]; then
+      echo "OK thumb=${_THUMB}" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+    else
+      echo "OK" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+    fi
+    echo "NOTE: Fully Quit ChatGPT / Claude / Gemini Ask / Cursor (Cmd+Q) then reopen so Electron trusts the CA."
   else
-    echo "WARNING: SSL trust not verified. Run Trust_Certificate.command once, then Cmd+Q reopen Claude Code/browsers."
-    # Still continue install — Guard will retry on start
+    echo "FAILED: SSL trust not verified after install — refusing soft-continue (fleet zero-cert-error)."
+    echo "FAILED: SSL trust not verified — re-run Trust_Certificate.command" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+    osascript -e 'display dialog "YP Raksha install STOPPED: certificate is not trusted.\n\nRun Trust_Certificate.command (enter Mac password), then re-run Install.\n\nWithout System keychain trust, HTTPS errors will appear on every AI site/app." with title "YP Raksha — Certificate FAILED" buttons {"OK"} default button 1 with icon stop' || true
+    exit 1
   fi
 else
-  echo "WARNING: CA file not ready yet; Guard will finish trust on first start."
+  echo "FAILED: CA file not ready — cannot soft-continue (fleet zero-cert-error)."
+  echo "FAILED: mitmproxy CA missing after install" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
+  osascript -e 'display dialog "YP Raksha install STOPPED: CA file was not created.\nOpen YP_Raksha.app once, run Trust_Certificate.command, then re-run Install." with title "YP Raksha — Certificate FAILED" buttons {"OK"} default button 1 with icon stop' || true
+  exit 1
 fi
 
 # Silent start: LaunchAgent KeepAlive only — no dialogs, no Safari/open mid-update

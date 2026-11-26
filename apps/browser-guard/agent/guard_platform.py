@@ -869,7 +869,8 @@ def install_ca_certificate(status_path: str) -> bool:
                     except Exception:
                         pass
                 with open(status_path, "w", encoding="utf-8") as f:
-                    f.write("PARTIAL: installed but SSL trust not verified\n")
+                    # Fleet contract: never soft-OK as PARTIAL — installers treat this as FAILED.
+                    f.write("FAILED: installed but SSL trust not verified\n")
                 return False
             print(f"[Gateway Guard] Certificate trust step completed (thumb={thumb[:12] if thumb else '?'}…).")
             set_desktop_ai_environment(target_cert)
@@ -1855,7 +1856,11 @@ _desktop_monitor_mem: dict = {}
 
 
 def mark_desktop_monitor_active(domain: str = "", ttl_sec: float = _DESKTOP_MONITOR_TTL_SEC) -> None:
-    """Call when ChatGPT/Claude/etc desktop app is guarded — proxy then tags Monitor=App."""
+    """Call when ChatGPT/Claude/etc desktop app is guarded — proxy then tags Monitor=App.
+
+    Domain-scoped only (no global "*") so a prior desktop session cannot mistag
+    Chrome/Edge traffic as App for unrelated hosts.
+    """
     import time as _time
 
     now = _time.time()
@@ -1863,11 +1868,11 @@ def mark_desktop_monitor_active(domain: str = "", ttl_sec: float = _DESKTOP_MONI
     dom = (domain or "").strip().lower()
     if dom.startswith("www."):
         dom = dom[4:]
-    keys = ["*"]
-    if dom:
-        keys.append(dom)
-    for k in keys:
-        _desktop_monitor_mem[k] = exp
+    if not dom:
+        return
+    _desktop_monitor_mem[dom] = exp
+    # Drop stale wildcard leftovers from older builds.
+    _desktop_monitor_mem.pop("*", None)
     # Persist so mitmworker / agent threads in same EXE stay aligned after reloads.
     path = os.path.join(data_dir(), "desktop_monitor_active.json")
     try:
@@ -1881,14 +1886,13 @@ def mark_desktop_monitor_active(domain: str = "", ttl_sec: float = _DESKTOP_MONI
             except Exception:
                 pass
         payload["expires_at"] = max(float(payload.get("expires_at") or 0), exp)
-        if dom:
-            payload["domains"][dom] = exp
-        payload["domains"]["*"] = exp
+        payload["domains"][dom] = exp
+        payload["domains"].pop("*", None)
         # Drop expired
         payload["domains"] = {
             d: float(t)
             for d, t in payload["domains"].items()
-            if float(t or 0) >= now
+            if str(d) != "*" and float(t or 0) >= now
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(payload, f)
@@ -1904,16 +1908,17 @@ def is_desktop_monitor_active(domain: str = "") -> bool:
     dom = (domain or "").strip().lower()
     if dom.startswith("www."):
         dom = dom[4:]
-    # Memory first
-    for k in ((dom,) if dom else ()) + ("*",):
-        exp = float(_desktop_monitor_mem.get(k) or 0)
-        if exp >= now:
+    if not dom:
+        return False
+    # Memory first — exact / parent match only (never global "*")
+    exp = float(_desktop_monitor_mem.get(dom) or 0)
+    if exp >= now:
+        return True
+    for mk, mex in list(_desktop_monitor_mem.items()):
+        if mk == "*" or float(mex or 0) < now:
+            continue
+        if dom == mk or dom.endswith("." + mk) or mk.endswith("." + dom):
             return True
-        if dom and k == dom:
-            # parent match: chatgpt.com active covers ab.chatgpt.com request domain
-            for mk, mex in list(_desktop_monitor_mem.items()):
-                if mk != "*" and float(mex or 0) >= now and (dom == mk or dom.endswith("." + mk) or mk.endswith("." + dom)):
-                    return True
     # Disk fallback
     path = os.path.join(data_dir(), "desktop_monitor_active.json")
     try:
@@ -1925,16 +1930,13 @@ def is_desktop_monitor_active(domain: str = "") -> bool:
             return False
         domains = data.get("domains") or {}
         if not isinstance(domains, dict):
-            domains = {}
-        # legacy shape
-        if float(data.get("expires_at") or 0) >= now and not domains:
-            return True
+            return False
         for d, t in domains.items():
             if float(t or 0) < now:
                 continue
             dn = str(d or "").lower()
-            if dn == "*" or not dom:
-                return True
+            if not dn or dn == "*":
+                continue
             if dom == dn or dom.endswith("." + dn) or dn.endswith("." + dom):
                 return True
     except Exception:
@@ -1960,10 +1962,13 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
             "deepseek/",
             "gemini/",
             "googlegemini/",
+            "google gemini",
             "google app",
             "googleask",
+            "google ask",
             "copilot/",
             "microsoft copilot",
+            "antigravity",
             "yp-raksha",
         )
     ):
@@ -1979,6 +1984,8 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
         "perplexity",
         "codex",
         "google app",
+        "google ask",
+        "antigravity",
     )
     if any(b in u for b in brand_tokens) and "mozilla" in u and "edg/" not in u and "firefox/" not in u:
         if "chrome/" in u:

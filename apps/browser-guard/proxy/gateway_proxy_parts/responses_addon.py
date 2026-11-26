@@ -349,18 +349,31 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
     if method not in ("POST", "PUT", "PATCH"):
         return True
     path = (flow.request.path or "").lower().split("?", 1)[0]
+    host = (flow.request.pretty_host or "").lower()
+    full_path = (flow.request.path or "").lower()
+    # IGNORE / Midgard / serverFn FIRST — broad chat markers (/ask,/chat) must not
+    # buffer Copilot control-plane (that caused AppActionClientError HTTP 502).
+    if _path_has_ignore_pattern(path) or is_noise(path):
+        return True
+    if (
+        "/_serverfn" in full_path
+        or "/serverfn" in full_path
+        or "/hwav2" in full_path
+        or "/midgard" in full_path
+        or "loadcodeassist" in full_path
+        or host.endswith(".svc.cloud.microsoft")
+        or host.endswith("cloud.microsoft")
+        or host.endswith("onecdn.static.microsoft")
+    ):
+        return True
     if _path_looks_like_upload(path) or _path_has_chat_marker(path):
         return False
     if is_batchexecute_chat_submit(path, "") or is_event_send_chat_submit(path, "") or is_rest_sse_ask_submit(path, ""):
         return False
-    if _path_has_ignore_pattern(path) or is_noise(path):
-        return True
-    host = flow.request.pretty_host or ""
     is_target, _domain, _platform = detect_target(host)
     if is_target:
         # Fast streaming for Gemini: Google background batchexecute, telemetry, and keepalive calls stream directly
         if "gemini.google.com" in host or "bard.google.com" in host:
-            full_path = (flow.request.path or "").lower()
             if not _path_looks_like_upload(path) and not _path_has_chat_marker(path) and not is_batchexecute_chat_submit(full_path, ""):
                 return True
         # Unknown POST on a monitored host may be a custom chat API. Keep the body.
