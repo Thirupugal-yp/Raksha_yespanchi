@@ -51,6 +51,7 @@ export enum RbacResource {
 	BrowserAILogs = "BrowserAILogs",
 	BrowserAISearchLogs = "BrowserAISearchLogs",
 	BrowserAISetup = "BrowserAISetup",
+	BrowserAISettings = "BrowserAISettings",
 	BrowserAIAgents = "BrowserAIAgents",
 	BrowserAIInsights = "BrowserAIInsights",
 

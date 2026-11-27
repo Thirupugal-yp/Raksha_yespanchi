@@ -572,7 +572,13 @@ export const browserAiApi = baseApi.injectEndpoints({
 				failed?: number;
 				errors?: string[];
 			},
-			{ rules: Partial<BrowserGuardRule>[]; overwrite?: boolean }
+			{
+				rules: Partial<BrowserGuardRule>[];
+				overwrite?: boolean;
+				scope_type?: string;
+				scope_id?: string;
+				scope_label?: string;
+			}
 		>({
 			// Prefer bulk POST /rules/import. If the gateway build is older (405/404 from
 			// PUT /rules/{id} path collision), fall back to per-rule create/update so Import
@@ -830,7 +836,13 @@ export const browserAiApi = baseApi.injectEndpoints({
 
 		importBrowserAiTargets: builder.mutation<
 			BrowserAITargetImportResult,
-			{ targets: Partial<BrowserTargetWebsite>[]; overwrite?: boolean }
+			{
+				targets: Partial<BrowserTargetWebsite>[];
+				overwrite?: boolean;
+				scope_type?: string;
+				scope_id?: string;
+				scope_label?: string;
+			}
 		>({
 			async queryFn(arg, _api, _extraOptions, baseQuery) {
 				const bulk = await baseQuery({

@@ -64,7 +64,7 @@ func (h *BrowserAIHandler) getTargets(ctx *fasthttp.RequestCtx) {
 	}
 	scopeType := string(ctx.QueryArgs().Peek("scope_type"))
 	if scopeType != "" {
-		ids := strings.Split(string(ctx.QueryArgs().Peek("scope_ids")), ",")
+		ids := h.expandScopeFilterIDs(ctx, scopeType, strings.Split(string(ctx.QueryArgs().Peek("scope_ids")), ","))
 		filtered := make([]logstore.BrowserTargetWebsite, 0, len(targets))
 		for _, t := range targets {
 			if logstore.MatchGovernanceScopeFilter(t.ScopeType, t.ScopeID, scopeType, ids) {
@@ -150,8 +150,11 @@ func (h *BrowserAIHandler) deleteTarget(ctx *fasthttp.RequestCtx) {
 }
 
 type importTargetsPayload struct {
-	Targets   []importTargetItem `json:"targets"`
-	Overwrite bool               `json:"overwrite"`
+	Targets    []importTargetItem `json:"targets"`
+	Overwrite  bool               `json:"overwrite"`
+	ScopeType  string             `json:"scope_type,omitempty"`
+	ScopeID    string             `json:"scope_id,omitempty"`
+	ScopeLabel string             `json:"scope_label,omitempty"`
 }
 
 type importTargetItem struct {
@@ -175,15 +178,32 @@ func (h *BrowserAIHandler) importTargets(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "No targets provided for import")
 		return
 	}
+	if err := logstore.ValidateGovernanceScope(payload.ScopeType, payload.ScopeID); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		return
+	}
+	importScopeType, importScopeID := logstore.NormalizeGovernanceScope(payload.ScopeType, payload.ScopeID)
+	importScopeLabel := strings.TrimSpace(payload.ScopeLabel)
+	if importScopeType == logstore.ScopeCommon {
+		importScopeLabel = "Common"
+	} else if importScopeLabel == "" {
+		importScopeLabel = importScopeID
+	}
 
 	existingTargets, err := h.manager.GetTargets(safeCtx(ctx))
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return
 	}
+	// Uniqueness is (domain, scope_type, scope_id); keep a same-scope map for overwrite
+	// and a domain-only map for parent nesting within this import scope.
 	existingByDomain := make(map[string]logstore.BrowserTargetWebsite, len(existingTargets))
 	hasChildren := map[string]bool{}
 	for _, t := range existingTargets {
+		st, sid := logstore.NormalizeGovernanceScope(t.ScopeType, t.ScopeID)
+		if st != importScopeType || sid != importScopeID {
+			continue
+		}
 		existingByDomain[strings.ToLower(strings.TrimSpace(t.Domain))] = t
 		if pid := strings.TrimSpace(t.ParentID); pid != "" {
 			hasChildren[pid] = true
@@ -288,6 +308,9 @@ func (h *BrowserAIHandler) importTargets(ctx *fasthttp.RequestCtx) {
 					"block_site":           blockSite,
 					"apps_monitor_enabled": appsMonitor,
 					"status":               status,
+					"scope_type":           importScopeType,
+					"scope_id":             importScopeID,
+					"scope_label":          importScopeLabel,
 				}
 				if relinkTo != "" {
 					updateFields["parent_id"] = relinkTo
@@ -324,6 +347,9 @@ func (h *BrowserAIHandler) importTargets(ctx *fasthttp.RequestCtx) {
 				AppsMonitorEnabled: appsMonitor,
 				Status:             status,
 				ParentID:           importParentID(domainKey, platformName, hostRole, existingByDomain),
+				ScopeType:          importScopeType,
+				ScopeID:            importScopeID,
+				ScopeLabel:         importScopeLabel,
 			}
 			if err := h.manager.CreateTarget(safeCtx(ctx), &newTarget); err != nil {
 				failed++

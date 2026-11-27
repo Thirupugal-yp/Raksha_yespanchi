@@ -387,7 +387,9 @@ func browserAIResourceForPath(path string) string {
 		return "BrowserAISetup"
 	case strings.HasPrefix(path, "/api/browser-ai/insights"):
 		return "BrowserAIInsights"
-	case path == "/api/browser-ai/controls", path == "/api/browser-ai/fleet-config":
+	case path == "/api/browser-ai/controls":
+		return "BrowserAISettings"
+	case path == "/api/browser-ai/fleet-config":
 		return "BrowserAISetup"
 	default:
 		return "BrowserAIOverview"

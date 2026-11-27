@@ -109,8 +109,9 @@ function ScopeSection({
 				.map((u) => {
 					const name = String(u.username || "").trim() || String(u.email || "").trim() || u.id;
 					const email = String(u.email || "").trim();
-					// Matchable identity for Guard agent (email preferred, else username).
-					const id = (email || name).toLowerCase();
+					// Canonical governance user UUID so delete-user cascades purge by scope_id.
+					// Email/username stay in the label; ScopeAppliesToAgent still matches them.
+					const id = String(u.id || "").trim() || (email || name).toLowerCase();
 					const label = email ? `${name} · ${email}` : name;
 					return { id, label, title: name, subtitle: email || undefined };
 				});

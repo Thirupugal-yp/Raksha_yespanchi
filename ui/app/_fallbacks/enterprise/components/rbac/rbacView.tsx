@@ -83,6 +83,7 @@ const RESOURCE_TO_SECTION_MAP: Record<string, string[]> = {
 	BrowserAILogs: ["browser-ai/logs"],
 	BrowserAISearchLogs: ["browser-ai/search-logs"],
 	BrowserAISetup: ["browser-ai/setup"],
+	BrowserAISettings: ["browser-ai/settings"],
 	BrowserAIAgents: ["browser-ai/agents"],
 	BrowserAIInsights: ["browser-ai/telemetry"],
 
@@ -162,6 +163,7 @@ const RESOURCE_GROUPS: { title: string; resources: string[] }[] = [
 			"BrowserAILogs",
 			"BrowserAISearchLogs",
 			"BrowserAISetup",
+			"BrowserAISettings",
 			"BrowserAIAgents",
 			"BrowserAIInsights",
 		],
@@ -249,6 +251,7 @@ const RESOURCE_LABELS: Record<string, string> = {
 	BrowserAILogs: "Prompt Logs",
 	BrowserAISearchLogs: "Search Logs",
 	BrowserAISetup: "Setup",
+	BrowserAISettings: "Browser Settings",
 	BrowserAIAgents: "Guard Agents",
 	BrowserAIInsights: "Guard Insights",
 

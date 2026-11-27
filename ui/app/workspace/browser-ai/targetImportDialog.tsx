@@ -46,6 +46,10 @@ interface TargetImportDialogProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	onImportSuccess: () => void;
+	/** Current left-sidebar governance scope — stamped onto imported rows. */
+	scopeType?: string;
+	scopeId?: string;
+	scopeLabel?: string;
 }
 
 const DUPLICATE_IN_FILE = "Duplicate domain in file — will be skipped";
@@ -86,6 +90,9 @@ export function TargetImportDialog({
 	open,
 	onOpenChange,
 	onImportSuccess,
+	scopeType = "common",
+	scopeId = "",
+	scopeLabel = "Common",
 }: TargetImportDialogProps) {
 	const { toast } = useToast();
 	const fileInputRef = useRef<HTMLInputElement>(null);
@@ -269,6 +276,9 @@ export function TargetImportDialog({
 					status: t.block_site ? "BLOCKED" : !t.monitored ? "PAUSED" : "MONITORED",
 				})),
 				overwrite: overwriteExisting,
+				scope_type: scopeType,
+				scope_id: scopeId,
+				scope_label: scopeLabel,
 			}).unwrap();
 
 			const imp = res.imported || 0;

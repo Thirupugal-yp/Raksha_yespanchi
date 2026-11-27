@@ -3468,6 +3468,8 @@ func (h *GovernanceHandler) deleteTeam(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, 500, "Failed to delete team")
 		return
 	}
+	// Drop Browser AI Target Domains / Guard Rules / Browser Settings scoped to this team.
+	purgeBrowserAIGovernanceScope(ctx, h.configStore.DB(), "team", teamID)
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnTeamDeletedWithMembers(ctx, team, members); err != nil {
 			logger.Error("failed to archive Prompt Repository folder of deleted team %s: %v", team.ID, err)
@@ -3883,6 +3885,8 @@ func (h *GovernanceHandler) deleteCustomer(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, 500, "Failed to delete customer")
 		return
 	}
+	// Drop Browser AI Target Domains / Guard Rules / Browser Settings scoped to this customer.
+	purgeBrowserAIGovernanceScope(ctx, h.configStore.DB(), "customer", customerID)
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnCustomerDeletedWithTeams(ctx, customer, customerTeamIDs); err != nil {
 			logger.Error("failed to archive Prompt Repository folder of deleted customer %s: %v", customer.ID, err)

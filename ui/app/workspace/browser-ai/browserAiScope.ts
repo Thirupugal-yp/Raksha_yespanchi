@@ -32,9 +32,30 @@ export function isCommonScope(scopeType?: string | null, scopeId?: string | null
 	return normalizeScopeType(scopeType) === "common" || !String(scopeId || "").trim();
 }
 
+/** Tokens from a sidebar user label like "thru · thru@corp.com". */
+function userScopeAliasTokens(selection: BrowserAiScopeSelection, selectedId: string): string[] {
+	const label = String(selection.scopeLabels[selectedId] || "");
+	const out = new Set<string>();
+	const add = (v: string) => {
+		const t = String(v || "")
+			.trim()
+			.toLowerCase();
+		if (t) out.add(t);
+	};
+	add(selectedId);
+	for (const part of label.split(/[·|,]/)) {
+		add(part);
+		// "name · email" / bare email
+		if (part.includes("@")) add(part);
+	}
+	const emailMatch = label.match(/[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/i);
+	if (emailMatch) add(emailMatch[0]);
+	return Array.from(out);
+}
+
 /** Exact match for the sidebar selection (no Common inheritance). */
 export function rowMatchesScope(
-	row: { scope_type?: string | null; scope_id?: string | null },
+	row: { scope_type?: string | null; scope_id?: string | null; scope_label?: string | null },
 	selection: BrowserAiScopeSelection,
 ): boolean {
 	const rowType = normalizeScopeType(row.scope_type);
@@ -44,7 +65,18 @@ export function rowMatchesScope(
 	}
 	if (rowType !== selection.scopeType) return false;
 	if (selection.scopeIds.length === 0) return true;
-	return selection.scopeIds.includes(rowId);
+	if (selection.scopeIds.includes(rowId)) return true;
+	// User: sidebar stores UUID; legacy rows may use email/username as scope_id.
+	if (selection.scopeType === "user") {
+		const rowIdLower = rowId.toLowerCase();
+		const rowLabel = String(row.scope_label || "").toLowerCase();
+		for (const id of selection.scopeIds) {
+			const aliases = userScopeAliasTokens(selection, id);
+			if (aliases.includes(rowIdLower)) return true;
+			if (aliases.some((a) => a.includes("@") && rowLabel.includes(a))) return true;
+		}
+	}
+	return false;
 }
 
 /** True when this row is the shared Common default (inherited). */

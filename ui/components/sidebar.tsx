@@ -575,9 +575,27 @@ export default function AppSidebar() {
 	const hasPromptRepositoryAccess = useRbac(RbacResource.PromptRepository, RbacOperation.View);
 	const hasSkillsRepositoryAccess = useRbac(RbacResource.SkillsRepository, RbacOperation.View);
 	const hasAccessProfilesAccess = useRbac(RbacResource.AccessProfiles, RbacOperation.View);
-	// Browser AI APIs map to Logs RBAC; admins/sub_admins also reach it via workspace section grants.
+	// Browser AI: Logs legacy + dedicated Browser AI RBAC resources + admin/sub_admin.
+	// Workspace section grants further filter which Browser AI tabs appear.
+	const hasBrowserAiRbac = useRbacAny(
+		[
+			RbacResource.BrowserAIOverview,
+			RbacResource.BrowserAITargets,
+			RbacResource.BrowserAIRules,
+			RbacResource.BrowserAILogs,
+			RbacResource.BrowserAISearchLogs,
+			RbacResource.BrowserAISetup,
+			RbacResource.BrowserAISettings,
+			RbacResource.BrowserAIAgents,
+			RbacResource.BrowserAIInsights,
+		],
+		RbacOperation.View,
+	);
 	const hasBrowserAiAccess =
-		hasLogsAccess || authStatus?.role === "admin" || authStatus?.role === "sub_admin";
+		hasLogsAccess ||
+		hasBrowserAiRbac ||
+		authStatus?.role === "admin" ||
+		authStatus?.role === "sub_admin";
 	const hasAnyGovernanceAccess =
 		hasVirtualKeysAccess ||
 		hasTeamsAccess ||

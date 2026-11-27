@@ -98,14 +98,7 @@ func (h *BrowserAIHandler) getRules(ctx *fasthttp.RequestCtx) {
 	}
 	scopeType := string(ctx.QueryArgs().Peek("scope_type"))
 	if scopeType != "" {
-		rawIDs := strings.Split(string(ctx.QueryArgs().Peek("scope_ids")), ",")
-		ids := make([]string, 0, len(rawIDs))
-		for _, id := range rawIDs {
-			id = strings.TrimSpace(id)
-			if id != "" {
-				ids = append(ids, id)
-			}
-		}
+		ids := h.expandScopeFilterIDs(ctx, scopeType, strings.Split(string(ctx.QueryArgs().Peek("scope_ids")), ","))
 		filtered := make([]logstore.BrowserGuardRule, 0, len(rules))
 		for _, r := range rules {
 			if logstore.MatchGovernanceScopeFilter(r.ScopeType, r.ScopeID, scopeType, ids) {
@@ -244,8 +237,11 @@ func (h *BrowserAIHandler) deleteRule(ctx *fasthttp.RequestCtx) {
 }
 
 type importRulesPayload struct {
-	Rules     []importRuleItem `json:"rules"`
-	Overwrite bool             `json:"overwrite"`
+	Rules      []importRuleItem `json:"rules"`
+	Overwrite  bool             `json:"overwrite"`
+	ScopeType  string           `json:"scope_type,omitempty"`
+	ScopeID    string           `json:"scope_id,omitempty"`
+	ScopeLabel string           `json:"scope_label,omitempty"`
 }
 
 // importRuleItem accepts spreadsheet / API rows. Active defaults to true when omitted.
@@ -331,6 +327,17 @@ func (h *BrowserAIHandler) importRules(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "No rules provided for import")
 		return
 	}
+	if err := logstore.ValidateGovernanceScope(payload.ScopeType, payload.ScopeID); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		return
+	}
+	importScopeType, importScopeID := logstore.NormalizeGovernanceScope(payload.ScopeType, payload.ScopeID)
+	importScopeLabel := strings.TrimSpace(payload.ScopeLabel)
+	if importScopeType == logstore.ScopeCommon {
+		importScopeLabel = "Common"
+	} else if importScopeLabel == "" {
+		importScopeLabel = importScopeID
+	}
 
 	existingRules, err := h.manager.GetRules(ctx)
 	if err != nil {
@@ -340,6 +347,10 @@ func (h *BrowserAIHandler) importRules(ctx *fasthttp.RequestCtx) {
 	existingByName := make(map[string]logstore.BrowserGuardRule, len(existingRules))
 	existingByPattern := make(map[string]logstore.BrowserGuardRule, len(existingRules))
 	for _, r := range existingRules {
+		st, sid := logstore.NormalizeGovernanceScope(r.ScopeType, r.ScopeID)
+		if st != importScopeType || sid != importScopeID {
+			continue
+		}
 		existingByName[strings.ToLower(strings.TrimSpace(r.Name))] = r
 		if strings.TrimSpace(r.Pattern) != "" {
 			existingByPattern[strings.TrimSpace(r.Pattern)] = r
@@ -425,6 +436,9 @@ func (h *BrowserAIHandler) importRules(ctx *fasthttp.RequestCtx) {
 					"warning_message": warning,
 					"description":     description,
 					"active":          active,
+					"scope_type":      importScopeType,
+					"scope_id":        importScopeID,
+					"scope_label":     importScopeLabel,
 				}
 				if err := h.manager.UpdateRule(ctx, existing.ID, updateFields); err != nil {
 					failed++
@@ -451,6 +465,9 @@ func (h *BrowserAIHandler) importRules(ctx *fasthttp.RequestCtx) {
 			WarningMessage: warning,
 			Description:    description,
 			Active:         active,
+			ScopeType:      importScopeType,
+			ScopeID:        importScopeID,
+			ScopeLabel:     importScopeLabel,
 		}
 		if err := h.manager.CreateRule(ctx, &rule); err != nil {
 			failed++

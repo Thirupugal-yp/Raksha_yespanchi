@@ -16,6 +16,7 @@ import (
 	"github.com/gateway/gateway/framework/logstore"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/valyala/fasthttp"
+	"gorm.io/gorm"
 )
 
 type BrowserAIHandler struct {
@@ -39,6 +40,16 @@ func NewBrowserAIHandler(configStore configstore.ConfigStore, config *lib.Config
 		manager:     manager,
 	}
 	h.initDB()
+	registerBrowserAIScopePurger(func(ctx context.Context, db *gorm.DB, scopeType string, scopeIDs ...string) error {
+		if db == nil {
+			db = manager.GetDB()
+		}
+		_, err := logstore.PurgeBrowserAIGovernanceScope(ctx, db, scopeType, scopeIDs...)
+		if err == nil {
+			h.invalidateRulesCache()
+		}
+		return err
+	})
 	startBrowserAIAttachmentCleanup(manager)
 	startBrowserAILogRetentionCleanup(manager)
 	startBrowserAIAgentKeyDailyRotation(manager)

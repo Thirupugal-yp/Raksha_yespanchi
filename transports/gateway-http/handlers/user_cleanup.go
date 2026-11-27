@@ -7,6 +7,7 @@ import (
 
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/logstore"
 	"gorm.io/gorm"
 )
 
@@ -60,6 +61,11 @@ func purgeUserRelations(ctx context.Context, cs configstore.ConfigStore, lifecyc
 		}
 		if err := cs.DeleteModelConfigsForScope(ctx, tx, tables.ModelConfigScopeUser, user.ID); err != nil {
 			return fmt.Errorf("delete user-scoped model configs: %w", err)
+		}
+		// Browser AI Target Domains / Guard Rules / Browser Settings assigned to this user.
+		if _, err := logstore.PurgeBrowserAIGovernanceScope(ctx, tx, logstore.ScopeUser,
+			logstore.UserScopePurgeIDs(user.ID, user.Email, user.Username)...); err != nil {
+			return fmt.Errorf("delete user's browser AI assignments: %w", err)
 		}
 		if err := cs.DeleteSessionsByUsername(ctx, user.Username, tx); err != nil {
 			return fmt.Errorf("revoke user's sessions: %w", err)

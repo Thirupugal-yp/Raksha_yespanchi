@@ -42,6 +42,10 @@ interface GuardRuleImportDialogProps {
 	onOpenChange: (open: boolean) => void;
 	onImportSuccess: () => void;
 	getApiBaseUrl?: () => string;
+	/** Current left-sidebar governance scope — stamped onto imported rows. */
+	scopeType?: string;
+	scopeId?: string;
+	scopeLabel?: string;
 }
 
 /** Canonical Excel / CSV columns for Guard Rules import (also used by Export on Rules tab). */
@@ -173,6 +177,9 @@ export function GuardRuleImportDialog({
 	onOpenChange,
 	onImportSuccess,
 	getApiBaseUrl: _getApiBaseUrl,
+	scopeType = "common",
+	scopeId = "",
+	scopeLabel = "Common",
 }: GuardRuleImportDialogProps) {
 	const { toast } = useToast();
 	const fileInputRef = useRef<HTMLInputElement>(null);
@@ -394,6 +401,9 @@ export function GuardRuleImportDialog({
 					active: r.active,
 				})),
 				overwrite: overwriteExisting,
+				scope_type: scopeType,
+				scope_id: scopeId,
+				scope_label: scopeLabel,
 			}).unwrap();
 
 			const imported = data.imported || 0;

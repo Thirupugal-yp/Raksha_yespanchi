@@ -35,9 +35,8 @@ func NormalizeGovernanceScope(scopeType, scopeID string) (string, string) {
 	case ScopeCommon, "", "all", "global", "default":
 		return ScopeCommon, ""
 	default:
-		if sid == "" {
-			return ScopeCommon, ""
-		}
+		// Unknown type with empty id → Common. Non-empty id is kept as Common only
+		// for backward-compat reads; writers should call ValidateGovernanceScope.
 		return ScopeCommon, ""
 	}
 	if sid == "" {
@@ -50,6 +49,27 @@ func NormalizeGovernanceScope(scopeType, scopeID string) (string, string) {
 func IsCommonScope(scopeType, scopeID string) bool {
 	st, sid := NormalizeGovernanceScope(scopeType, scopeID)
 	return st == ScopeCommon || sid == ""
+}
+
+// ValidateGovernanceScope rejects unknown scope kinds on create/update so
+// assignments are not silently rewritten to Common.
+func ValidateGovernanceScope(scopeType, scopeID string) error {
+	raw := strings.ToLower(strings.TrimSpace(scopeType))
+	sid := strings.TrimSpace(scopeID)
+	switch raw {
+	case ScopeCustomer, "customers",
+		ScopeBusinessUnit, "bu", "business_units", "business-unit", "business-units",
+		ScopeTeam, "teams",
+		ScopeUser, "users":
+		if sid == "" {
+			return fmt.Errorf("scope_id is required for scope_type %q", raw)
+		}
+		return nil
+	case ScopeCommon, "", "all", "global", "default":
+		return nil
+	default:
+		return fmt.Errorf("unknown scope_type %q (use common, customer, business_unit, team, or user)", scopeType)
+	}
 }
 
 // ControlsIDForScope maps a governance scope to a BrowserControlSettings primary key.
@@ -101,12 +121,52 @@ func MatchGovernanceScopeFilter(rowType, rowID, filterType string, filterIDs []s
 	if len(filterIDs) == 0 {
 		return true
 	}
+	sidLower := strings.ToLower(sid)
 	for _, id := range filterIDs {
-		if strings.TrimSpace(id) == sid {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if id == sid || strings.EqualFold(id, sid) {
+			return true
+		}
+		// User scope: sidebar uses governance UUID while legacy rows may store
+		// email/username in scope_id — filterIDs may include those aliases.
+		if ft == ScopeUser && strings.EqualFold(id, sidLower) {
 			return true
 		}
 	}
 	return false
+}
+
+// ExpandUserScopeFilterIDs adds email/username aliases for each governance user id
+// so admin list filters match legacy email-scoped Browser AI rows.
+func ExpandUserScopeFilterIDs(ids []string, resolve func(id string) (email, username string)) []string {
+	if len(ids) == 0 || resolve == nil {
+		return ids
+	}
+	out := make([]string, 0, len(ids)*3)
+	seen := map[string]struct{}{}
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		key := strings.ToLower(v)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, v)
+	}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		add(id)
+		email, username := resolve(id)
+		add(email)
+		add(username)
+	}
+	return out
 }
 
 func scopeIdentityTokens(raw string) []string {

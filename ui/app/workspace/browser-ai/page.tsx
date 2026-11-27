@@ -5572,6 +5572,9 @@ export default function BrowserAiPage() {
 						open={ruleImportDialogOpen}
 						onOpenChange={setRuleImportDialogOpen}
 						onImportSuccess={refetchRules}
+						scopeType={scopePayloadFromSelection(governanceScope).scope_type}
+						scopeId={scopePayloadFromSelection(governanceScope).scope_id}
+						scopeLabel={scopePayloadFromSelection(governanceScope).scope_label}
 					/>
 						</div>
 					</div>
@@ -7207,6 +7210,9 @@ export default function BrowserAiPage() {
 						open={targetImportDialogOpen}
 						onOpenChange={setTargetImportDialogOpen}
 						onImportSuccess={refetchTargets}
+						scopeType={scopePayloadFromSelection(governanceScope).scope_type}
+						scopeId={scopePayloadFromSelection(governanceScope).scope_id}
+						scopeLabel={scopePayloadFromSelection(governanceScope).scope_label}
 					/>
 						</div>
 					</div>

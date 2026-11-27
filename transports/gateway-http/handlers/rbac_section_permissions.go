@@ -285,6 +285,9 @@ func resourcesForGrantedSections(grantedSections string) []string {
 	if hasGrant("browser-ai", "browser-ai/setup") {
 		add("BrowserAISetup")
 	}
+	if hasGrant("browser-ai", "browser-ai/settings") {
+		add("BrowserAISettings")
+	}
 	if hasGrant("browser-ai", "browser-ai/agents") {
 		add("BrowserAIAgents")
 	}
@@ -451,8 +454,10 @@ func browserAISectionForPath(path string) string {
 		return "browser-ai/targets"
 	case strings.HasPrefix(path, "/api/browser-ai/agents"):
 		return "browser-ai/agents"
+	case path == "/api/browser-ai/controls":
+		return "browser-ai/settings"
 	case strings.HasPrefix(path, "/api/browser-ai/setup"), strings.HasPrefix(path, "/api/browser-ai/license"),
-		path == "/api/browser-ai/controls", path == "/api/browser-ai/fleet-config":
+		path == "/api/browser-ai/fleet-config":
 		return "browser-ai/setup"
 	case strings.HasPrefix(path, "/api/browser-ai/insights"):
 		return "browser-ai/telemetry"

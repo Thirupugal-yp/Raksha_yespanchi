@@ -394,6 +394,10 @@ func (h *WorkspaceHandler) deleteBusinessUnit(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to delete business unit")
 		return
 	}
+	// Drop Browser AI Target Domains / Guard Rules / Browser Settings scoped to this BU.
+	if h.store != nil && h.store.ConfigStore != nil {
+		purgeBrowserAIGovernanceScope(ctx, h.store.ConfigStore.DB(), "business_unit", id)
+	}
 	h.deleteBusinessUnitMemory(ctx, id)
 	h.reloadBusinessUnitIndex(ctx)
 	if h.promptLifecycle != nil && row != nil {

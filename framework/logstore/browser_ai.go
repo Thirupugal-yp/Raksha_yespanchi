@@ -2870,6 +2870,9 @@ func (m *BrowserAIManager) CreateRule(ctx context.Context, rule *BrowserGuardRul
 	rule.WarningMessage = strings.TrimSpace(rule.WarningMessage)
 	rule.Action = NormalizeGuardRuleAction(rule.Action)
 	rule.Severity = NormalizeGuardRuleSeverity(rule.Severity)
+	if err := ValidateGovernanceScope(rule.ScopeType, rule.ScopeID); err != nil {
+		return err
+	}
 	rule.ScopeType, rule.ScopeID = NormalizeGovernanceScope(rule.ScopeType, rule.ScopeID)
 	rule.ScopeLabel = strings.TrimSpace(rule.ScopeLabel)
 	if rule.ScopeType == ScopeCommon {
@@ -2911,7 +2914,12 @@ func (m *BrowserAIManager) UpdateRule(ctx context.Context, id string, updates ma
 		filtered[k] = v
 	}
 	if _, hasT := filtered["scope_type"]; hasT || filtered["scope_id"] != nil {
-		st, sid := NormalizeGovernanceScope(fmt.Sprint(filtered["scope_type"]), fmt.Sprint(filtered["scope_id"]))
+		rawT := fmt.Sprint(filtered["scope_type"])
+		rawID := fmt.Sprint(filtered["scope_id"])
+		if err := ValidateGovernanceScope(rawT, rawID); err != nil {
+			return err
+		}
+		st, sid := NormalizeGovernanceScope(rawT, rawID)
 		filtered["scope_type"] = st
 		filtered["scope_id"] = sid
 		if st == ScopeCommon {
@@ -3158,6 +3166,9 @@ func (m *BrowserAIManager) UpdateControlsForScope(ctx context.Context, scopeType
 		return nil, fmt.Errorf("database not initialized")
 	}
 	m.ensureGovernanceScopeColumns(ctx)
+	if err := ValidateGovernanceScope(scopeType, scopeID); err != nil {
+		return nil, err
+	}
 	st, sid := NormalizeGovernanceScope(scopeType, scopeID)
 	id := ControlsIDForScope(st, sid)
 
@@ -3960,6 +3971,9 @@ func (m *BrowserAIManager) CreateTarget(ctx context.Context, target *BrowserTarg
 		return fmt.Errorf("invalid target domain")
 	}
 	m.ensureGovernanceScopeColumns(ctx)
+	if err := ValidateGovernanceScope(target.ScopeType, target.ScopeID); err != nil {
+		return err
+	}
 	target.ScopeType, target.ScopeID = NormalizeGovernanceScope(target.ScopeType, target.ScopeID)
 	target.ScopeLabel = strings.TrimSpace(target.ScopeLabel)
 	if target.ScopeType == ScopeCommon {
@@ -4115,7 +4129,12 @@ func (m *BrowserAIManager) UpdateTarget(ctx context.Context, id string, updates 
 		filtered[k] = v
 	}
 	if _, hasT := filtered["scope_type"]; hasT || filtered["scope_id"] != nil {
-		st, sid := NormalizeGovernanceScope(fmt.Sprint(filtered["scope_type"]), fmt.Sprint(filtered["scope_id"]))
+		rawT := fmt.Sprint(filtered["scope_type"])
+		rawID := fmt.Sprint(filtered["scope_id"])
+		if err := ValidateGovernanceScope(rawT, rawID); err != nil {
+			return err
+		}
+		st, sid := NormalizeGovernanceScope(rawT, rawID)
 		filtered["scope_type"] = st
 		filtered["scope_id"] = sid
 		if st == ScopeCommon {
@@ -6944,8 +6963,37 @@ func (m *BrowserAIManager) DeleteAgents(ctx context.Context, ids []string) (int6
 	if len(unique) == 0 {
 		return 0, fmt.Errorf("at least one agent id is required")
 	}
-	result := db.WithContext(ctx).Where("id IN ?", unique).Delete(&BrowserAIAgent{})
-	return result.RowsAffected, result.Error
+	var deleted int64
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Drop dependent audit/log rows first so agent_id FKs (logical) don't orphan.
+		if tx.Migrator().HasTable(&BrowserAILog{}) {
+			if err := tx.Where("agent_id IN ?", unique).Delete(&BrowserAILog{}).Error; err != nil {
+				return fmt.Errorf("delete agent prompt logs: %w", err)
+			}
+		}
+		if tx.Migrator().HasTable(&BrowserAISearchLog{}) {
+			if err := tx.Where("agent_id IN ?", unique).Delete(&BrowserAISearchLog{}).Error; err != nil {
+				return fmt.Errorf("delete agent search logs: %w", err)
+			}
+		}
+		if tx.Migrator().HasTable(&BrowserAIAgentExtensionStatusEvent{}) {
+			if err := tx.Where("agent_id IN ?", unique).Delete(&BrowserAIAgentExtensionStatusEvent{}).Error; err != nil {
+				return fmt.Errorf("delete agent extension history: %w", err)
+			}
+		}
+		if tx.Migrator().HasTable(&BrowserAIWarningEmailLog{}) {
+			if err := tx.Where("agent_id IN ?", unique).Delete(&BrowserAIWarningEmailLog{}).Error; err != nil {
+				return fmt.Errorf("delete agent warning emails: %w", err)
+			}
+		}
+		result := tx.Where("id IN ?", unique).Delete(&BrowserAIAgent{})
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = result.RowsAffected
+		return nil
+	})
+	return deleted, err
 }
 
 func preferEmail(primary, fallback string) string {

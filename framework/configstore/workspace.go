@@ -1094,7 +1094,7 @@ var RBACResourceNames = []string{
 
 	// Browser AI sub-features
 	"BrowserAIOverview", "BrowserAITargets", "BrowserAIRules", "BrowserAILogs",
-	"BrowserAISearchLogs", "BrowserAISetup", "BrowserAIAgents", "BrowserAIInsights",
+	"BrowserAISearchLogs", "BrowserAISetup", "BrowserAISettings", "BrowserAIAgents", "BrowserAIInsights",
 
 	// Models sub-features
 	"ModelCatalog", "BudgetsLimits", "ComplexityRouter", "PricingOverrides", "ModelSettings",
