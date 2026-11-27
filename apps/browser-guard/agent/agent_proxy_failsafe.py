@@ -369,16 +369,25 @@ def _start_macos_failsafe(pid: int, flag: str) -> None:
           rm -f "$FLAG"
           exit 0
         fi
-        sleep 0.8
-        if [[ -f "$AUTH" ]]; then
-          rm -f "$AUTH" "$FLAG"
-          exit 0
-        fi
-        if pgrep -f 'YP_Raksha.app/Contents/MacOS/YP_Raksha' >/dev/null 2>&1 \\
-           || pgrep -x YP_Raksha >/dev/null 2>&1; then
-          rm -f "$FLAG"
-          exit 0
-        fi
+        # An update / KeepAlive restart can take several seconds (old Guard's mitm
+        # teardown + launchd ThrottleInterval 5s). 0.8s was too short and wrote a
+        # false "Tampered" on every package update. Give a successor up to 20s.
+        for _ in $(seq 1 40); do
+          sleep 0.5
+          if [[ -f "$AUTH" ]]; then
+            rm -f "$AUTH" "$FLAG"
+            exit 0
+          fi
+          if [[ -f "$UPD" ]] && [[ -n "$(find "$UPD" -mmin -3 2>/dev/null)" ]]; then
+            rm -f "$FLAG"
+            exit 0
+          fi
+          if pgrep -f 'YP_Raksha.app/Contents/MacOS/YP_Raksha' >/dev/null 2>&1 \\
+             || pgrep -x YP_Raksha >/dev/null 2>&1; then
+            rm -f "$FLAG"
+            exit 0
+          fi
+        done
         # Unauthorized kill / remove → Tampered
         printf '%s\\n' 'Unauthorized process kill / remove attempt' > "$TAMPER" 2>/dev/null || true
         if [[ -f "$CONTACT" ]]; then

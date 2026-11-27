@@ -1829,6 +1829,9 @@ def os_label() -> str:
     return platform.platform()
 
 
+_mac_policy_denied_roots: set[str] = set()
+
+
 def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
     """Write Chromium managed policies on macOS (PAC + disable QUIC/DoH) so Chrome/Edge/Brave
     do not bypass Guard via HTTP/3. Also keep a support note."""
@@ -1865,7 +1868,13 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
         os.path.join(app_support, "BraveSoftware", "Brave-Browser", "policies", "managed"),
         os.path.join(app_support, "Chromium", "policies", "managed"),
     ]
+    # NOTE: macOS Chrome/Edge/Brave read policy from managed *preferences* (MDM /
+    # /Library/Managed Preferences), not these JSON folders — best effort only.
+    # macOS also denies writing here (EPERM). Retrying every ~12s produced 192
+    # warnings per 13 min per device: remember the failure and stop.
     for root in managed_roots:
+        if root in _mac_policy_denied_roots:
+            continue
         path = os.path.join(root, "gateway_guard.json")
         try:
             if enable:
@@ -1874,6 +1883,9 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
                     json.dump(policy, f, indent=2)
             elif os.path.isfile(path):
                 os.remove(path)
+        except PermissionError as e:
+            _mac_policy_denied_roots.add(root)
+            print(f"[Gateway Guard WARNING] Mac Chromium policy not writable ({root}): {e} — not retrying.")
         except Exception as e:
             print(f"[Gateway Guard WARNING] Mac Chromium policy write failed ({root}): {e}")
 

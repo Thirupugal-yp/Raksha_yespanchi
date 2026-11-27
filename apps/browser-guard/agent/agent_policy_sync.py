@@ -13,7 +13,12 @@ from __future__ import annotations
 import json
 import threading
 
-REFRESH_FALLBACK_SECONDS = 1.0  # Target/rules/settings must feel instant on admin edit
+# Admin edits arrive by PUSH (server "policy" event on /agents/wait-command → refresh
+# within ~0.2s). This loop is only the safety net. At 1s it pulled rules + targets
+# every second per device (~2,000 req/s for 1,000 devices) even when nothing changed.
+REFRESH_FALLBACK_SECONDS = 60.0  # push channel healthy
+REFRESH_FALLBACK_NO_PUSH_SECONDS = 10.0  # older server without wait-command (404)
+push_channel_ok = True
 WAIT_MAX_SECONDS = 20.0  # under the 30s idle limit of an MV3 extension service worker
 
 _cond = threading.Condition()
@@ -128,5 +133,5 @@ def refresh_loop(stop_event: threading.Event) -> None:
             refresh_now()
         except Exception as e:
             print(f"[Gateway Guard WARNING] Policy refresh failed: {e}")
-        _refresh_nudge.wait(REFRESH_FALLBACK_SECONDS)
+        _refresh_nudge.wait(REFRESH_FALLBACK_SECONDS if push_channel_ok else REFRESH_FALLBACK_NO_PUSH_SECONDS)
         _refresh_nudge.clear()

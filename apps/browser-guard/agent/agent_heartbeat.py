@@ -361,6 +361,7 @@ def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
         code, data = _http_json("POST", url, {"agent_id": agent_id}, timeout=COMMAND_WAIT_TIMEOUT)
         if code == 200:
             failures = 0
+            agent_policy_sync.push_channel_ok = True
             event = str((data or {}).get("event") or "").strip().lower() if isinstance(data, dict) else ""
             if event == "policy":
                 # Target Websites / rules / controls changed on the website: re-pull now.
@@ -391,6 +392,7 @@ def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
             continue
         if code == 404:
             # Older server without wait-command — heartbeat still delivers commands.
+            agent_policy_sync.push_channel_ok = False  # faster policy fallback poll
             stop_event.wait(600)
             continue
         failures += 1

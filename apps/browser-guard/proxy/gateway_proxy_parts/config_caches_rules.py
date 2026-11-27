@@ -962,8 +962,9 @@ def _ensure_background_config_refresh() -> None:
                 get_control_settings(force_network=True)
             except Exception as e:
                 print(f"[Gateway Proxy] bg controls refresh: {e}")
-            # 8s idle poll — wake.set() from policy watch still refreshes immediately.
-            wake.wait(8.0)
+            # Safety-net poll only: _watch_local_policy wakes this within ~1s of any admin
+            # edit (Guard version bump). 8s meant ~22 backend calls/min per idle device.
+            wake.wait(60.0)
             wake.clear()
 
     def _watch_local_policy() -> None:

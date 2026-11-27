@@ -220,10 +220,12 @@ def main() -> None:
             print("[Gateway Guard] Already running. Exit.")
             return
     # We are the Guard now — an update that stopped the old one is complete.
+    # Do NOT delete the marker yet: the old Guard's failsafe watcher checks it right
+    # after the old process exits; deleting it here raced that check and produced a
+    # false "Tampered". The watcher only honours markers < 3 min old, so it expires.
     try:
         _upd = os.path.join(data_dir(), "update_in_progress.flag")
         if os.path.isfile(_upd):
-            os.remove(_upd)
             print("[Gateway Guard] Update complete — took over from previous Guard.", flush=True)
     except Exception:
         pass

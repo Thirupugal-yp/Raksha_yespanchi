@@ -760,13 +760,21 @@ def _gemini_webchannel_parts(body: str) -> tuple[str, list[str]]:
                 continue
             for p, s in _pb_strings(raw):
                 t = s.strip()
-                if not t or not _GM_TEXT_RE.search(t):
+                if not t:
                     continue
+                if p[-len(_GM_PROMPT_PATH):] == _GM_PROMPT_PATH:
+                    # The typed message slot: take it exactly as typed. Number-only
+                    # prompts ("9876543210", "613002") have no letters and were dropped
+                    # by the ID filters below → no predict, no rule, no Redact/Block.
+                    typed.append(t)
+                    continue
+                if not _GM_TEXT_RE.search(t) and not _cc_re.search(r"\d{4,}", t):
+                    continue  # no letters and no long number → noise
                 if _GM_LANG_RE.match(t) or _GM_ID_RE.match(t):
                     continue  # en-US, uuids, tokens, conversation ids
                 if " " not in t and len(t) > 40:
                     continue  # opaque blob
-                (typed if p[-len(_GM_PROMPT_PATH):] == _GM_PROMPT_PATH else other).append(t)
+                other.append(t)
     if typed:
         _gm_context_seen.update(o for o in other if o not in typed)
         return max(typed, key=len), [o for o in other if o not in typed]

@@ -331,8 +331,9 @@ def is_internal_host(host: str) -> bool:
 
 
 # Admin Target add/remove must apply within ~1s on browser + desktop apps.
-_TARGETS_FRESH_SEC = 1.0
-_TARGETS_STALE_SEC = 90.0
+# Push (policy event → refresh_now) updates these instantly; the TTL is only a safety net.
+_TARGETS_FRESH_SEC = 60.0
+_TARGETS_STALE_SEC = 7 * 24 * 3600.0  # any cached copy beats a blocking network call
 _targets_refresh_lock = threading.Lock()
 _targets_refreshing = False
 
@@ -942,8 +943,10 @@ def get_governance_controls() -> dict:
     return dict(_governance_cache)
 
 
-_RULES_FRESH_SEC = 1.0
-_RULES_STALE_SEC = 90.0
+# Push updates instantly; serve cache to the extension without ever blocking on the network
+# (a >90s-old cache used to make /extension/rules wait ~3s on a live backend fetch).
+_RULES_FRESH_SEC = 60.0
+_RULES_STALE_SEC = 7 * 24 * 3600.0
 _rules_refresh_lock = threading.Lock()
 _rules_refreshing = False
 

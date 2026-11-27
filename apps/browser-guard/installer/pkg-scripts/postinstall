@@ -259,8 +259,17 @@ PLISTEOF
   else
     sudo -u "$CONSOLE_USER" open -g "$APP" 2>/dev/null || sudo -u "$CONSOLE_USER" open "$APP" || true
   fi
-  # Clear update marker; new Guard also clears on start
-  rm -f "$USER_DATA/update_in_progress.flag" 2>/dev/null || true
+  # Keep update_in_progress.flag: the OLD Guard's failsafe watcher checks it right after
+  # the old process exits, and only honours markers < 3 min old (self-expiring).
+  # Removing it here raced that check → false "Tampered" on every update.
+  # An older watcher (shipped before this fix) can still write that false flag during
+  # THIS install — drop it only if it is the kill/remove kind AND written in the last
+  # 3 minutes. Real tamper events outside the install window are never touched.
+  _TF="$USER_DATA/tamper.flag"
+  if [[ -f "$_TF" ]] && grep -q "Unauthorized process kill / remove attempt" "$_TF" 2>/dev/null \
+     && [[ -n "$(find "$_TF" -mmin -3 2>/dev/null)" ]]; then
+    rm -f "$_TF" 2>/dev/null || true
+  fi
 else
   open -g "$APP" 2>/dev/null || open "$APP" || true
 fi

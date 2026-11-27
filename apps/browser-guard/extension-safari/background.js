@@ -873,7 +873,9 @@ withGuardInstanceId(function () {
     });
   }
 
-  // Adaptive keepalive (Win+Mac): Connected → slower ping/sync; else fast for Mode B handoff.
+  // Adaptive keepalive (Win+Mac Chrome/Edge/Brave/Safari builds share this logic):
+  // Connected → slower ping/sync (less laptop CPU). Searching/Off path → fast so
+  // Guard Mode B engages quickly when the employee turns the extension off.
   var _pingTimer = null;
   var _syncTimer = null;
   function _linkStatus(done) {
@@ -899,6 +901,8 @@ withGuardInstanceId(function () {
     if (_syncTimer) clearTimeout(_syncTimer);
     try { syncBackgroundRules(); } catch (_) {}
     _linkStatus(function (st) {
+      // Connected: 5s is enough for admin Target updates without burning CPU.
+      // Not connected: 2s so policy is ready the moment Guard Mode B takes over.
       var ms = st === "connected" ? 5000 : 2000;
       _syncTimer = setTimeout(scheduleSync, ms);
     });
