@@ -246,7 +246,7 @@ export function detectGeneratableFiles(content: string) {
 	};
 }
 
-const LOGO_SRC = COMPANY_LOGO || "/yes-panchi-logo.png";
+const LOGO_SRC = COMPANY_LOGO || "/yp-raksha-logo.png";
 
 function logoDrawSize(logo: LogoAsset, maxW: number, maxH: number): { w: number; h: number } {
 	const aspect = (logo.width || 1) / (logo.height || 1);

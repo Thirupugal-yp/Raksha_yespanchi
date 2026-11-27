@@ -2490,6 +2490,9 @@ def classify_client_monitor(domain: str = "") -> str:
     Sticky desktop flag must NEVER override a known browser process.
     Mac Electron often sends Chrome-like UA — sticky/family must beat UA-browser.
     """
+    forced = str(getattr(_client_ua_tls, "force_monitor", "") or "")
+    if forced in ("app", "browser"):
+        return forced  # e.g. Ask Gemini panel inside Chrome → App
     ua = str(getattr(_client_ua_tls, "ua", "") or "")
     peer_ip = str(getattr(_client_ua_tls, "peer_ip", "") or "")
     port = int(getattr(_client_ua_tls, "port", 0) or 0)

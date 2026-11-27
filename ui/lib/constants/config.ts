@@ -369,8 +369,8 @@ export const PRODUCT_FULL_NAME =
 /** Dashboard & company branding — set GATEWAY_COMPANY_* in .env (no company hardcode). */
 export const COMPANY_NAME = gatewayEnv("COMPANY_NAME") || "Company";
 export const COMPANY_SHORT_NAME = gatewayEnv("COMPANY_SHORT_NAME") || COMPANY_NAME.split(/\s+/)[0] || "Company";
-/** Official company logo mark (default: /company-logo.png). */
-export const COMPANY_LOGO = gatewayEnv("COMPANY_LOGO") || "/company-logo.png";
+/** Official company logo mark (default: /yp-raksha-logo.png). */
+export const COMPANY_LOGO = gatewayEnv("COMPANY_LOGO") || "/yp-raksha-logo.png";
 
 /** Footer copyright text. */
 export const FOOTER_COPYRIGHT = gatewayEnv("FOOTER_COPYRIGHT");

@@ -42,7 +42,7 @@ export type LogoAsset = {
 export async function loadLogoAsset(logoSrc = LOGO_SRC): Promise<LogoAsset | null> {
 	const candidates = Array.from(
 		new Set(
-			[logoSrc, COMPANY_LOGO, "/yes-panchi-logo.png", "/logo.png"].filter(
+			[logoSrc, COMPANY_LOGO, "/yp-raksha-logo.png", "/company-logo.png", "/logo.png"].filter(
 				(s): s is string => Boolean(s && String(s).trim()),
 			),
 		),

@@ -1748,7 +1748,7 @@ export default function BrowserAiPage() {
 				try {
 					new Notification("🚨 AI Guard: Security Violation Blocked!", {
 						body: `[${platform}] ${reason}`,
-						icon: "/yes-panchi-logo.png",
+						icon: "/yp-raksha-logo.png",
 						tag: toastId,
 					});
 				} catch { }

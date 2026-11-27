@@ -101,7 +101,7 @@ export function ExportPopover({ onLoadData, onPdfExport, onPdfExportDone, disabl
 						subtitle: "Usage and ranking snapshot",
 						columns,
 						rows,
-						logoSrc: "/yes-panchi-logo.png",
+						logoSrc: "/yp-raksha-logo.png",
 					});
 				}
 			} catch (err) {
@@ -130,7 +130,7 @@ export function ExportPopover({ onLoadData, onPdfExport, onPdfExportDone, disabl
 
 			await generatePdf(sections, "dashboard-export", {
 				branding: {
-					logoSrc: "/yes-panchi-logo.png",
+					logoSrc: "/yp-raksha-logo.png",
 					text: "Powered by",
 				},
 			});

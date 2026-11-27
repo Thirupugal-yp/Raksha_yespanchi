@@ -651,6 +651,161 @@ def _handle_claude_code_messages(flow) -> None:
     )
 
 
+# ── Gemini web / Ask Gemini (Gemini in Chrome) WebChannel send ─────────────────
+# Prompts no longer go through StreamGenerate: they are WebChannel POSTs to
+# geminiweb-pa.clients6.google.com/v1/processSession with a form body
+#   count=N&ofs=0&req0___data__=<b64 protobuf>&req1___data__=<b64 protobuf>
+# The typed text is a protobuf string field inside one reqN. Guard never looked at
+# this host, so no Gemini prompt was ever captured/blocked.
+import base64 as _gm_b64
+import urllib.parse as _gm_url
+
+_gm_surface = {"glic": 0.0, "app": 0.0}  # last seen Ask-Gemini panel vs Gemini tab
+_GM_TEXT_RE = _cc_re.compile(r"[A-Za-z\u0080-￿]")
+_GM_LANG_RE = _cc_re.compile(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
+_GM_ID_RE = _cc_re.compile(r"^[0-9A-Fa-f-]{16,}$|^[A-Za-z0-9_\-!./+=]{24,}$|^c_[0-9a-f]+$|^r_[0-9a-f]+$|^rc_[0-9a-f]+$")
+_gm_recent: dict[str, tuple[float, tuple]] = {}
+
+
+def _note_gemini_surface(flow) -> None:
+    """batchexecute carries source-path=/glic (Ask Gemini panel) or /app (Gemini tab)."""
+    try:
+        if "gemini.google.com" not in (flow.request.pretty_host or "").lower():
+            return
+        q = _gm_url.parse_qs(_gm_url.urlparse(flow.request.url).query)
+        sp = (q.get("source-path") or [""])[0].lower()
+        if sp.startswith("/glic"):
+            _gm_surface["glic"] = _search_time.time()
+        elif sp.startswith("/app"):
+            _gm_surface["app"] = _search_time.time()
+    except Exception:
+        pass
+
+
+def _is_gemini_webchannel_send(flow) -> bool:
+    host = (flow.request.pretty_host or "").lower()
+    path = (flow.request.path or "").split("?", 1)[0].lower()
+    return (
+        (flow.request.method or "").upper() == "POST"
+        and host == "geminiweb-pa.clients6.google.com"
+        and path.startswith("/v1/processsession")
+    )
+
+
+def _pb_strings(buf: bytes, depth: int = 0, out: list | None = None) -> list:
+    """Walk protobuf wire format; collect UTF-8 strings from length-delimited fields."""
+    out = [] if out is None else out
+    i, n = 0, len(buf)
+    while i < n and depth < 12:
+        key, shift = 0, 0
+        while i < n:
+            b = buf[i]; i += 1
+            key |= (b & 0x7F) << shift; shift += 7
+            if not b & 0x80:
+                break
+        wt = key & 7
+        if wt == 0:
+            while i < n and buf[i] & 0x80:
+                i += 1
+            i += 1
+        elif wt == 1:
+            i += 8
+        elif wt == 5:
+            i += 4
+        elif wt == 2:
+            ln, shift = 0, 0
+            while i < n:
+                b = buf[i]; i += 1
+                ln |= (b & 0x7F) << shift; shift += 7
+                if not b & 0x80:
+                    break
+            chunk = buf[i:i + ln]; i += ln
+            if len(chunk) != ln:
+                return out
+            nested_before = len(out)
+            _pb_strings(chunk, depth + 1, out)
+            if len(out) == nested_before:  # not a (useful) sub-message → try as text
+                try:
+                    s = chunk.decode("utf-8")
+                    if s and all(c.isprintable() or c in "\n\t" for c in s):
+                        out.append(s)
+                except UnicodeDecodeError:
+                    pass
+        else:
+            return out  # not protobuf
+    return out
+
+
+def _gemini_webchannel_prompt(body: str) -> str:
+    try:
+        form = _gm_url.parse_qs(body or "", keep_blank_values=False)
+    except Exception:
+        return ""
+    texts: list[str] = []
+    for k, vals in form.items():
+        if not (k.startswith("req") and k.endswith("___data__")):
+            continue
+        for v in vals:
+            try:
+                raw = _gm_b64.b64decode(v + "=" * (-len(v) % 4))
+            except Exception:
+                continue
+            for s in _pb_strings(raw):
+                t = s.strip()
+                if not t or not _GM_TEXT_RE.search(t):
+                    continue
+                if _GM_LANG_RE.match(t) or _GM_ID_RE.match(t):
+                    continue  # en-US, uuids, tokens, conversation ids
+                if " " not in t and len(t) > 40:
+                    continue  # opaque blob
+                texts.append(t)
+    # The typed prompt is the human-looking string; prefer the longest one.
+    return max(texts, key=len) if texts else ""
+
+
+def _handle_gemini_webchannel(flow) -> None:
+    import json as _json
+
+    prompt = _gemini_webchannel_prompt(flow.request.get_text(strict=False) or "")
+    if not prompt:
+        return  # keep-alive / ack / session setup
+    now = _search_time.time()
+    hit = _gm_recent.get(prompt)
+    if hit and now - hit[0] < 30:
+        decision = hit[1]  # WebChannel retries the same send
+    else:
+        ask_panel = _gm_surface["glic"] > _gm_surface["app"] and now - _gm_surface["glic"] < 600
+        prev = getattr(_client_ua_tls, "force_monitor", "")
+        try:
+            if ask_panel:
+                _client_ua_tls.force_monitor = "app"  # Ask Gemini (Gemini in Chrome) = App
+            decision = send_to_backend(
+                "gemini", "gemini.google.com", prompt, get_client_ip(flow),
+                "https://gemini.google.com/glic" if ask_panel else "https://gemini.google.com/app", "POST",
+            )
+        except Exception as e:
+            print(f"[Gateway Proxy] Gemini eval failed (allowed): {e}")
+            return
+        finally:
+            _client_ua_tls.force_monitor = prev
+        _gm_recent[prompt] = (now, decision)
+        if len(_gm_recent) > 200:
+            _gm_recent.clear()
+        print(
+            f"[Gateway Proxy] GEMINI {'ASK (app)' if ask_panel else 'WEB'} | action={decision[2]} "
+            f"rule={decision[1] or '-'} | prompt={prompt[:80]!r}"
+        )
+    allowed, rule, _action, _red, reply, _err = decision
+    if allowed:
+        return
+    msg = reply or f"Blocked by YP-Raksha security policy ({rule or 'rule'})."
+    flow.response = http.Response.make(
+        403,
+        _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": f"YP-Raksha: {msg}"}}).encode("utf-8"),
+        {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
+    )
+
+
 class BrowserAIInterceptor:
 
     def requestheaders(self, flow: http.HTTPFlow) -> None:
@@ -671,6 +826,9 @@ class BrowserAIInterceptor:
                 pass
             if _h == "api.anthropic.com" or _h.endswith(".api.anthropic.com"):
                 flow.request.stream = not _is_claude_code_messages_call(flow)
+                return
+            if _is_gemini_webchannel_send(flow):
+                flow.request.stream = False  # need the body (small form POST)
                 return
             if is_site_status_request(flow):
                 flow.request.stream = False  # answered by request() below, never upstream
@@ -1887,6 +2045,14 @@ class BrowserAIInterceptor:
                 return
         except NameError:
             pass
+
+        # Gemini web / Ask Gemini: remember which surface is active, and check the
+        # real send (WebChannel processSession) — the generic path never saw it.
+        _note_gemini_surface(flow)
+        if _is_gemini_webchannel_send(flow):
+            _send_eval_state.evaluated = True
+            _handle_gemini_webchannel(flow)
+            return
 
         # Claude Code (api.anthropic.com/v1/messages): own isolated path — never the
         # generic extractors, which fall back to OLDER messages in the history.

@@ -246,8 +246,8 @@ console.log(response.choices[0].message.content);`
 							className="h-11 w-auto max-w-[220px] object-contain shrink-0"
 							onError={(e) => {
 								const target = e.currentTarget;
-								if (!target.src.endsWith("/yes-panchi-logo.png")) {
-									target.src = "/yes-panchi-logo.png";
+								if (!target.src.endsWith("/yp-raksha-logo.png")) {
+									target.src = "/yp-raksha-logo.png";
 								}
 							}}
 						/>
