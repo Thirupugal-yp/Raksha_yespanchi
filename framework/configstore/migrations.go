@@ -486,6 +486,12 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"add_rbac_permission_ids_to_governance_users"}, run: migrationAddRbacPermissionIDsToGovernanceUsers},
 	{IDs: []string{"add_outlook_fields_to_config_smtp"}, run: migrationAddOutlookFieldsToConfigSMTP},
 	{IDs: []string{"ensure_workspace_and_governance_tables_v1"}, run: migrationEnsureWorkspaceAndGovernanceTables},
+	// Multi-DB storage integrity: re-run widen/NOT NULL/uniques for Oracle/MySQL/SQL Server
+	// (earlier steps were Postgres-only no-ops that still marked migrations complete).
+	{IDs: []string{"widen_encrypted_varchar_columns_multidb_v2"}, run: migrationWidenEncryptedVarcharColumnsMultiDB},
+	{IDs: []string{"enforce_mcp_client_id_not_null_multidb"}, run: migrationEnforceMCPClientIDNotNullMultiDB},
+	{IDs: []string{"enforce_oauth_auth_mode_not_null_multidb"}, run: migrationEnforceOauthAuthModeNotNullMultiDB},
+	{IDs: []string{"oauth_user_tokens_unique_fallbacks_multidb"}, run: migrationOauthUserTokenUniqueFallbacksMultiDB},
 }
 
 // migrationWidenPromptMessageJSONMySQL turns prompt message_json columns into LONGTEXT on MySQL,
@@ -1949,11 +1955,9 @@ func migrationAddMCPClientIDColumn(ctx context.Context, db *gorm.DB, logger sche
 				if err := dbdialect.SafeExec(tx, "CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_client_id ON config_mcp_clients (client_id)").Error; err != nil {
 					return fmt.Errorf("failed to create unique index on client_id: %w", err)
 				}
-				// Enforce NOT NULL in Postgres to guarantee ID presence on new rows
-				if tx.Dialector.Name() == "postgres" {
-					if err := dbdialect.SafeExec(tx, "ALTER TABLE config_mcp_clients ALTER COLUMN client_id SET NOT NULL").Error; err != nil {
-						return fmt.Errorf("failed to set client_id NOT NULL: %w", err)
-					}
+				// Enforce NOT NULL so MCP client IDs are always present on every engine.
+				if err := setColumnNotNull(tx, "config_mcp_clients", "client_id", "VARCHAR(255)"); err != nil {
+					return fmt.Errorf("failed to set client_id NOT NULL: %w", err)
 				}
 			}
 
@@ -5672,8 +5676,8 @@ func migrationAddVLLMKeyConfigColumns(ctx context.Context, db *gorm.DB, logger s
 }
 
 // migrationWidenEncryptedVarcharColumns widens varchar columns that store AES-256-GCM
-// encrypted values to TEXT. Encryption adds ~28 bytes of overhead plus base64 expansion (4/3x),
-// so a varchar(255) can only hold ~153-char plaintext. Using TEXT removes any size constraints.
+// encrypted values to TEXT/CLOB/NVARCHAR(MAX). Encryption adds ~28 bytes of overhead plus
+// base64 expansion (4/3x), so a varchar(255) can only hold ~153-char plaintext.
 // SQLite does not enforce varchar(n) size constraints, so no migration is needed there.
 func migrationWidenEncryptedVarcharColumns(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
 	migrationName := "widen_encrypted_varchar_columns"
@@ -5683,34 +5687,28 @@ func migrationWidenEncryptedVarcharColumns(ctx context.Context, db *gorm.DB, log
 		ID: migrationName,
 		Migrate: func(tx *gorm.DB) error {
 			tx = tx.WithContext(ctx)
-			if tx.Dialector.Name() != "postgres" {
+			dial := strings.ToLower(tx.Dialector.Name())
+			if dial == "sqlite" {
 				return nil
 			}
-			// azure_api_version was removed in v1 API migration; only widen it if it
-			// still exists (existing DBs that haven't run the drop migration yet).
+			cols := []struct{ table, column string }{
+				{"config_keys", "azure_client_id"},
+				{"config_keys", "azure_tenant_id"},
+				{"config_keys", "vertex_project_id"},
+				{"config_keys", "vertex_project_number"},
+				{"config_keys", "vertex_region"},
+				{"config_keys", "bedrock_access_key"},
+				{"config_keys", "bedrock_region"},
+				{"sessions", "token"},
+				{"governance_virtual_keys", "value"},
+				{"oauth_configs", "code_verifier"},
+			}
+			// azure_api_version was removed in v1 API migration; only widen if present.
 			if tx.Migrator().HasColumn(&tables.TableKey{}, "azure_api_version") {
-				if err := dbdialect.SafeExec(tx, "ALTER TABLE config_keys ALTER COLUMN azure_api_version TYPE TEXT").Error; err != nil {
-					return fmt.Errorf("failed to widen column azure_api_version: %w", err)
-				}
+				cols = append([]struct{ table, column string }{{"config_keys", "azure_api_version"}}, cols...)
 			}
-
-			stmts := []string{
-				// config_keys table - all encrypted SecretVar fields
-				"ALTER TABLE config_keys ALTER COLUMN azure_client_id TYPE TEXT",
-				"ALTER TABLE config_keys ALTER COLUMN azure_tenant_id TYPE TEXT",
-				"ALTER TABLE config_keys ALTER COLUMN vertex_project_id TYPE TEXT",
-				"ALTER TABLE config_keys ALTER COLUMN vertex_project_number TYPE TEXT",
-				"ALTER TABLE config_keys ALTER COLUMN vertex_region TYPE TEXT",
-				"ALTER TABLE config_keys ALTER COLUMN bedrock_access_key TYPE TEXT",
-				"ALTER TABLE config_keys ALTER COLUMN bedrock_region TYPE TEXT",
-				// sessions table
-				"ALTER TABLE sessions ALTER COLUMN token TYPE TEXT",
-				// governance_virtual_keys table
-				"ALTER TABLE governance_virtual_keys ALTER COLUMN value TYPE TEXT",
-				// oauth_configs table
-				"ALTER TABLE oauth_configs ALTER COLUMN code_verifier TYPE TEXT",
-			}
-			logger.Info("[configstore] %s: processing %d stmts", migrationName, len(stmts))
+			stmts := widenEncryptedColumnStmts(dial, cols)
+			logger.Info("[configstore] %s: processing %d stmts (dialect=%s)", migrationName, len(stmts), dial)
 			for _, stmt := range stmts {
 				if err := dbdialect.SafeExec(tx, stmt).Error; err != nil {
 					return fmt.Errorf("failed to widen column (%s): %w", stmt, err)
@@ -8547,14 +8545,10 @@ func migrationAddOAuthAuthModeColumns(ctx context.Context, db *gorm.DB, logger s
 				if err := dbdialect.SafeExec(tx, `DELETE FROM oauth_user_tokens WHERE auth_mode IS NULL`).Error; err != nil {
 					return fmt.Errorf("delete identity-less oauth_user_tokens rows: %w", err)
 				}
-				// Tighten the constraint on Postgres now that every row has
-				// a value. SQLite doesn't support ALTER COLUMN SET NOT NULL;
-				// app-level validation (BeforeSave) enforces non-empty
-				// AuthMode there instead.
-				if tx.Dialector.Name() == "postgres" {
-					if err := dbdialect.SafeExec(tx, `ALTER TABLE oauth_user_tokens ALTER COLUMN auth_mode SET NOT NULL`).Error; err != nil {
-						return fmt.Errorf("set oauth_user_tokens.auth_mode NOT NULL: %w", err)
-					}
+				// Tighten NOT NULL now that every row has a value.
+				// SQLite: app-level BeforeSave enforces AuthMode (no ALTER COLUMN).
+				if err := setColumnNotNull(tx, "oauth_user_tokens", "auth_mode", "VARCHAR(32)"); err != nil {
+					return fmt.Errorf("set oauth_user_tokens.auth_mode NOT NULL: %w", err)
 				}
 				// Ensure status is populated for legacy rows.
 				if err := dbdialect.SafeExec(tx, `UPDATE oauth_user_tokens SET status = 'active' WHERE status IS NULL OR status = ''`).Error; err != nil {
@@ -8665,6 +8659,11 @@ func migrationAddOAuthAuthModeColumns(ctx context.Context, db *gorm.DB, logger s
 					if err := dbdialect.SafeExec(tx, stmt).Error; err != nil {
 						return fmt.Errorf("create partial unique index on oauth_user_tokens: %w", err)
 					}
+				}
+				// Oracle/MySQL skip partial indexes — fall back to non-partial uniques so
+				// duplicate identity×client bindings still cannot be stored.
+				if err := ensureOauthUserTokenUniqueFallbacks(tx, sessionCol); err != nil {
+					return err
 				}
 
 				// Partial index on orphaned rows to keep the sessions-tab "orphaned" query cheap.
