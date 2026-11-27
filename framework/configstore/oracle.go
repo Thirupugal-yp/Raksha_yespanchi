@@ -15,16 +15,17 @@ type OracleConfig = oracleconn.Config
 // oracleConfigFromAny accepts the shared env-shaped config used by Postgres
 // (config.json + env.DB_*) or an explicit OracleConfig.
 func oracleConfigFromAny(raw any) (*OracleConfig, error) {
+	var cfg *OracleConfig
 	switch c := raw.(type) {
 	case *OracleConfig:
-		return c, nil
+		cfg = c
 	case OracleConfig:
 		cp := c
-		return &cp, nil
+		cfg = &cp
 	case *PostgresConfig:
-		return oracleConfigFromPostgres(c), nil
+		cfg = oracleConfigFromPostgres(c)
 	case *MysqlConfig:
-		return &OracleConfig{
+		cfg = &OracleConfig{
 			Host:         c.Host,
 			Port:         c.Port,
 			User:         c.User,
@@ -34,17 +35,19 @@ func oracleConfigFromAny(raw any) (*OracleConfig, error) {
 			MaxIdleConns: c.MaxIdleConns,
 			MaxOpenConns: c.MaxOpenConns,
 			ConnMaxLifetime: c.ConnMaxLifetime,
-		}, nil
+		}
 	default:
 		return nil, fmt.Errorf("invalid oracle config: %T", raw)
 	}
+	oracleconn.ApplyServiceNameFromEnv(cfg)
+	return cfg, nil
 }
 
 func oracleConfigFromPostgres(pg *PostgresConfig) *OracleConfig {
 	if pg == nil {
 		return nil
 	}
-	return &OracleConfig{
+	cfg := &OracleConfig{
 		Host:         pg.Host,
 		Port:         pg.Port,
 		User:         pg.User,
@@ -55,15 +58,18 @@ func oracleConfigFromPostgres(pg *PostgresConfig) *OracleConfig {
 		MaxOpenConns: pg.MaxOpenConns,
 		ConnMaxLifetime: pg.ConnMaxLifetime,
 	}
+	oracleconn.ApplyServiceNameFromEnv(cfg)
+	return cfg
 }
 
 func newOracleConfigStore(ctx context.Context, config *OracleConfig, logger schemas.Logger) (ConfigStore, error) {
+	oracleconn.ApplyServiceNameFromEnv(config)
 	if err := oracleconn.Validate(config); err != nil {
 		return nil, err
 	}
 	dsn := oracleconn.BuildDSN(config)
 	logger.Debug("configstore: oracle target host=%s port=%s service=%s",
-		config.Host.GetValue(), config.Port.GetValue(), config.DBName.GetValue())
+		config.Host.GetValue(), config.Port.GetValue(), oracleconn.ServiceName(config))
 
 	logger.Info("configstore: opening oracle migration connection pool")
 	mDb, err := oracleconn.Open(dsn, newGormLogger(logger))

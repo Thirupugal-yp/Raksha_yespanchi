@@ -66,18 +66,27 @@ const (
 // This ensures the lock is held on the same connection throughout its lifetime,
 // preventing race conditions caused by GORM's connection pooling.
 type advisoryLock struct {
-	conn    *sql.Conn
-	lockKey int64
+	conn      *sql.Conn
+	lockKey   int64
+	tableLock *dbdialect.TableMigrationLock
 }
 
 // acquireAdvisoryLock gets a dedicated connection and acquires a PostgreSQL advisory lock
 // using pg_try_advisory_lock with retry + timeout. This prevents pods from
 // blocking indefinitely if a previous pod crashed without releasing the lock
 // (e.g., behind a connection proxy or with slow TCP keepalive detection).
-// For non-PostgreSQL databases, returns a no-op lock.
+// For non-PostgreSQL databases, uses a portable table-based lock.
 func acquireAdvisoryLock(ctx context.Context, db *gorm.DB, logger schemas.Logger, lockKey int64, label string) (*advisoryLock, error) {
 	if db.Dialector.Name() != "postgres" {
-		return &advisoryLock{}, nil
+		tl, err := dbdialect.AcquireTableMigrationLock(
+			ctx, db, fmt.Sprintf("logstore-%s-%d", label, lockKey),
+			advisoryLockTimeout, advisoryLockRetryInterval,
+			func(format string, args ...any) { logger.Info(format, args...) },
+		)
+		if err != nil {
+			return nil, err
+		}
+		return &advisoryLock{lockKey: lockKey, tableLock: tl}, nil
 	}
 
 	sqlDB, err := db.DB()
@@ -160,6 +169,13 @@ func acquireAdvisoryLock(ctx context.Context, db *gorm.DB, logger schemas.Logger
 
 // release unlocks and closes the dedicated connection.
 func (l *advisoryLock) release(ctx context.Context) {
+	if l == nil {
+		return
+	}
+	if l.tableLock != nil {
+		l.tableLock.Release(ctx)
+		return
+	}
 	if l.conn == nil {
 		return
 	}

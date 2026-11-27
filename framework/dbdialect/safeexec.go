@@ -259,13 +259,24 @@ func TextEqualsCondition(dialect, col string) string {
 	return fmt.Sprintf("%s = ?", col)
 }
 
+// LowerColumn returns a dialect-safe LOWER(col) expression. On Oracle, TEXT maps to
+// CLOB and LOWER(clob) raises ORA-00932, so we SUBSTR first (4000-char SQL limit).
+func LowerColumn(dialect, col string) string {
+	if dialect == "oracle" {
+		return fmt.Sprintf("LOWER(DBMS_LOB.SUBSTR(%s, 4000, 1))", col)
+	}
+	return fmt.Sprintf("LOWER(%s)", col)
+}
+
 // LowerTextEqualsCondition returns a portable case-insensitive parameterized equality
 // predicate safe for TEXT/CLOB columns on Oracle.
 func LowerTextEqualsCondition(dialect, col string) string {
-	if dialect == "oracle" {
-		return fmt.Sprintf("LOWER(DBMS_LOB.SUBSTR(%s, 2000, 1)) = ?", col)
-	}
-	return fmt.Sprintf("LOWER(%s) = ?", col)
+	return LowerColumn(dialect, col) + " = ?"
+}
+
+// LowerLikeCondition returns `LOWER(col) LIKE ?` (CLOB-safe on Oracle).
+func LowerLikeCondition(dialect, col string) string {
+	return LowerColumn(dialect, col) + " LIKE ?"
 }
 
 func rewriteBoolLiterals(sql string) string {

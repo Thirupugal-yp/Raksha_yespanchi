@@ -736,7 +736,24 @@ func (s *RDBConfigStore) UpdateProvidersConfig(ctx context.Context, providers ma
 		}
 
 		// Upsert provider (create or update if exists).
-		if err := txDB.WithContext(ctx).Clauses(
+		// Oracle/SQL Server MERGE only matches PKs — use name lookup instead.
+		if dialectNeedsManualUpsert(txDB) {
+			var existing tables.TableProvider
+			ferr := txDB.WithContext(ctx).Where("name = ?", dbProvider.Name).First(&existing).Error
+			if ferr == nil {
+				dbProvider.ID = existing.ID
+				dbProvider.CreatedAt = existing.CreatedAt
+				if err := txDB.WithContext(ctx).Save(&dbProvider).Error; err != nil {
+					return s.parseGormError(err)
+				}
+			} else if errors.Is(ferr, gorm.ErrRecordNotFound) {
+				if err := txDB.WithContext(ctx).Create(&dbProvider).Error; err != nil {
+					return s.parseGormError(err)
+				}
+			} else {
+				return s.parseGormError(ferr)
+			}
+		} else if err := txDB.WithContext(ctx).Clauses(
 			clause.OnConflict{
 				Columns:   []clause.Column{{Name: "name"}},
 				UpdateAll: true,
@@ -1940,6 +1957,28 @@ func (s *RDBConfigStore) UpsertMCPLibraryEntry(ctx context.Context, entry *table
 	// Sync resurrects soft-deleted remote rows that reappear in the catalog.
 	entry.DeletedAt = nil
 
+	if dialectNeedsManualUpsert(db) {
+		var existing tables.TableMCPLibrary
+		ferr := db.Where("slug = ?", entry.Slug).First(&existing).Error
+		if ferr == nil {
+			if existing.Source != "remote" {
+				return nil // never clobber org-custom entries
+			}
+			entry.ID = existing.ID
+			if err := db.Model(&existing).Select(mcpLibrarySyncUpdateColumns).Updates(entry).Error; err != nil {
+				return s.parseGormError(err)
+			}
+			return nil
+		}
+		if !errors.Is(ferr, gorm.ErrRecordNotFound) {
+			return s.parseGormError(ferr)
+		}
+		if err := db.Create(entry).Error; err != nil {
+			return s.parseGormError(err)
+		}
+		return nil
+	}
+
 	if err := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "slug"}},
 		DoUpdates: clause.AssignmentColumns(mcpLibrarySyncUpdateColumns),
@@ -2921,6 +2960,25 @@ func (s *RDBConfigStore) UpsertModelPrices(ctx context.Context, pricing *tables.
 	}
 	db := txDB.WithContext(ctx)
 
+	if dialectNeedsManualUpsert(db) {
+		var existing tables.TableModelPricing
+		ferr := db.Where("model = ? AND provider = ? AND mode = ?", pricing.Model, pricing.Provider, pricing.Mode).First(&existing).Error
+		if ferr == nil {
+			pricing.ID = existing.ID
+			if err := db.Model(&existing).Select(pricingSyncUpdateColumns).Updates(pricing).Error; err != nil {
+				return s.parseGormError(err)
+			}
+			return nil
+		}
+		if !errors.Is(ferr, gorm.ErrRecordNotFound) {
+			return s.parseGormError(ferr)
+		}
+		if err := db.Create(pricing).Error; err != nil {
+			return s.parseGormError(err)
+		}
+		return nil
+	}
+
 	if err := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "model"}, {Name: "provider"}, {Name: "mode"}},
 		DoUpdates: clause.AssignmentColumns(pricingSyncUpdateColumns),
@@ -2975,6 +3033,12 @@ func (s *RDBConfigStore) UpsertModelPricesBatch(ctx context.Context, pricing []t
 			return nil
 		}
 		for i := range pricing {
+			if dialectNeedsManualUpsert(tx) {
+				if err := s.UpsertModelPrices(ctx, &pricing[i], tx); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := tx.Clauses(onConflict).Create(&pricing[i]).Error; err != nil {
 				return s.parseGormError(err)
 			}
@@ -3224,6 +3288,25 @@ func (s *RDBConfigStore) UpsertModelParameters(ctx context.Context, params *tabl
 	}
 	db := txDB.WithContext(ctx)
 
+	if dialectNeedsManualUpsert(db) {
+		var existing tables.TableModelParameters
+		ferr := db.Where("model = ?", params.Model).First(&existing).Error
+		if ferr == nil {
+			params.ID = existing.ID
+			if err := db.Save(params).Error; err != nil {
+				return s.parseGormError(err)
+			}
+			return nil
+		}
+		if !errors.Is(ferr, gorm.ErrRecordNotFound) {
+			return s.parseGormError(ferr)
+		}
+		if err := db.Create(params).Error; err != nil {
+			return s.parseGormError(err)
+		}
+		return nil
+	}
+
 	if err := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "model"}},
 		UpdateAll: true,
@@ -3264,6 +3347,14 @@ func (s *RDBConfigStore) UpsertModelParametersBatch(ctx context.Context, params 
 		UpdateAll: true,
 	}
 	upsert := func(tx *gorm.DB) error {
+		if dialectNeedsManualUpsert(tx) {
+			for i := range deduped {
+				if err := s.UpsertModelParameters(ctx, &deduped[i], tx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		// Unlike TableModelPricing, TableModelParameters has no nullable default
 		// columns, so GORM's multi-row INSERT does not emit DEFAULT values that
 		// SQLite rejects.
@@ -3344,6 +3435,22 @@ func (s *RDBConfigStore) UpsertPlugin(ctx context.Context, plugin *tables.TableP
 		}
 	}
 	// Upsert plugin (create or update if exists based on unique name)
+	if dialectNeedsManualUpsert(txDB) {
+		if err == nil {
+			plugin.ID = existing.ID
+			if uerr := txDB.WithContext(ctx).Save(plugin).Error; uerr != nil {
+				return s.parseGormError(uerr)
+			}
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return s.parseGormError(err)
+		}
+		if cerr := txDB.WithContext(ctx).Create(plugin).Error; cerr != nil {
+			return s.parseGormError(cerr)
+		}
+		return nil
+	}
 	if err := txDB.WithContext(ctx).Clauses(
 		clause.OnConflict{
 			Columns:   []clause.Column{{Name: "name"}},

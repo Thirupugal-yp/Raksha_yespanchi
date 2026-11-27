@@ -53,8 +53,11 @@ func Validate(config *Config) error {
 	return nil
 }
 
-// serviceName prefers ServiceName / DB_SERVICE_NAME, then DB_NAME.
-func serviceName(config *Config) string {
+// ServiceName prefers Config.ServiceName, then DB_SERVICE_NAME env, then DB_NAME.
+func ServiceName(config *Config) string {
+	if config == nil {
+		return strings.TrimSpace(os.Getenv("DB_SERVICE_NAME"))
+	}
 	if config.ServiceName != nil {
 		if v := strings.TrimSpace(config.ServiceName.GetValue()); v != "" {
 			return v
@@ -67,6 +70,23 @@ func serviceName(config *Config) string {
 		return strings.TrimSpace(config.DBName.GetValue())
 	}
 	return ""
+}
+
+func serviceName(config *Config) string { return ServiceName(config) }
+
+// ApplyServiceNameFromEnv sets Config.ServiceName from DB_SERVICE_NAME when the
+// field is empty so Oracle opens use an explicit service even when the shared
+// Postgres-shaped config.json only carries DB_NAME.
+func ApplyServiceNameFromEnv(config *Config) {
+	if config == nil {
+		return
+	}
+	if config.ServiceName != nil && strings.TrimSpace(config.ServiceName.GetValue()) != "" {
+		return
+	}
+	if env := strings.TrimSpace(os.Getenv("DB_SERVICE_NAME")); env != "" {
+		config.ServiceName = &schemas.SecretVar{Val: env}
+	}
 }
 
 // BuildDSN builds a go-ora URL: oracle://user:pass@host:port/service
@@ -93,7 +113,7 @@ func BuildDSN(config *Config) string {
 	return oracle.BuildUrl(
 		config.Host.GetValue(),
 		port,
-		serviceName(config),
+		ServiceName(config),
 		config.User.GetValue(),
 		password,
 		options,

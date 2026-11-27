@@ -33,6 +33,19 @@ import (
 
 var bpeTokenRegex = regexp.MustCompile(`(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}|[^\s\p{L}\p{N}]+|\s+`)
 
+// dialName returns the GORM dialector name (postgres/oracle/mysql/sqlserver/sqlite).
+func dialName(db *gorm.DB) string {
+	if db == nil || db.Dialector == nil {
+		return ""
+	}
+	return strings.ToLower(db.Dialector.Name())
+}
+
+// lowerCol is LOWER(col) that stays valid when col is CLOB on Oracle.
+func lowerCol(db *gorm.DB, col string) string {
+	return dbdialect.LowerColumn(dialName(db), col)
+}
+
 // CountAccurateTokens performs subword BPE token estimation matching modern LLM tokenizers (tiktoken/cl100k/o200k).
 func CountAccurateTokens(text string) int {
 	text = strings.TrimSpace(text)
@@ -1471,7 +1484,7 @@ func (m *BrowserAIManager) GetLogs(ctx context.Context, platform, status, action
 		case "siteblocked", "site_blocked", "site blocked":
 			// Full-site lock logs (Target Websites → Block entire website), not DLP prompt blocks.
 			query = query.Where(
-				"LOWER(user_prompt_full) LIKE ? OR LOWER(user_prompt_preview) LIKE ? OR LOWER(rule_triggered) = ? OR LOWER(predicted_category) = ?",
+				lowerCol(db, "user_prompt_full")+" LIKE ? OR "+lowerCol(db, "user_prompt_preview")+" LIKE ? OR LOWER(rule_triggered) = ? OR LOWER(predicted_category) = ?",
 				"%[site blocked]%",
 				"%[site blocked]%",
 				"block entire website",
@@ -1479,11 +1492,11 @@ func (m *BrowserAIManager) GetLogs(ctx context.Context, platform, status, action
 			)
 		case "redacted", "redact":
 			query = query.Where(
-				"LOWER(action) IN ('redacted', 'redact') OR UPPER(user_prompt_full) LIKE '%[REDACTED]%' OR UPPER(user_prompt_preview) LIKE '%[REDACTED]%'",
+				"LOWER(action) IN ('redacted', 'redact') OR "+lowerCol(db, "user_prompt_full")+" LIKE '%[redacted]%' OR "+lowerCol(db, "user_prompt_preview")+" LIKE '%[redacted]%'",
 			)
 		case "allowed":
 			query = query.Where(
-				"LOWER(action) = 'allowed' AND UPPER(user_prompt_full) NOT LIKE '%[REDACTED]%' AND UPPER(user_prompt_preview) NOT LIKE '%[REDACTED]%'",
+				"LOWER(action) = 'allowed' AND "+lowerCol(db, "user_prompt_full")+" NOT LIKE '%[redacted]%' AND "+lowerCol(db, "user_prompt_preview")+" NOT LIKE '%[redacted]%'",
 			)
 		default:
 			query = query.Where("LOWER(action) = ?", strings.ToLower(action))
@@ -1491,7 +1504,10 @@ func (m *BrowserAIManager) GetLogs(ctx context.Context, platform, status, action
 	}
 	if search != "" {
 		s := "%" + strings.ToLower(search) + "%"
-		query = query.Where("LOWER(user_prompt_full) LIKE ? OR LOWER(platform) LIKE ? OR LOWER(domain) LIKE ? OR LOWER(client_ip) LIKE ? OR LOWER(rule_triggered) LIKE ? OR LOWER(agent_id) LIKE ? OR LOWER(agent_hostname) LIKE ? OR agent_id IN (?)", s, s, s, s, s, s, s, agentIDsMatchingIdentity(ctx, db, s))
+		query = query.Where(
+			lowerCol(db, "user_prompt_full")+" LIKE ? OR LOWER(platform) LIKE ? OR LOWER(domain) LIKE ? OR LOWER(client_ip) LIKE ? OR LOWER(rule_triggered) LIKE ? OR LOWER(agent_id) LIKE ? OR LOWER(agent_hostname) LIKE ? OR agent_id IN (?)",
+			s, s, s, s, s, s, s, agentIDsMatchingIdentity(ctx, db, s),
+		)
 	}
 
 	if err := query.Count(&total).Error; err != nil {
@@ -2540,8 +2556,8 @@ func (m *BrowserAIManager) GetSearchLogs(ctx context.Context, engine, browser, i
 
 	// Overall KPI metrics (unfiltered totals)
 	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where("is_incognito = ?", true).Count(&incognitoCount).Error
-	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where("query IS NOT NULL AND LENGTH(TRIM(query)) > 0").Count(&queriesCount).Error
-	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where("clicked_url IS NOT NULL AND LENGTH(TRIM(clicked_url)) > 0").Count(&clicksCount).Error
+	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where(dbdialect.NonEmptyColumn(dialName(db), "query")).Count(&queriesCount).Error
+	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where(dbdialect.NonEmptyColumn(dialName(db), "clicked_url")).Count(&clicksCount).Error
 
 	query := db.WithContext(ctx).Model(&BrowserAISearchLog{})
 
@@ -2558,7 +2574,10 @@ func (m *BrowserAIManager) GetSearchLogs(ctx context.Context, engine, browser, i
 	}
 	if search != "" {
 		s := "%" + strings.ToLower(search) + "%"
-		query = query.Where("LOWER(query) LIKE ? OR LOWER(clicked_url) LIKE ? OR LOWER(clicked_title) LIKE ? OR LOWER(agent_hostname) LIKE ? OR LOWER(client_ip) LIKE ? OR LOWER(browser) LIKE ? OR LOWER(engine) LIKE ? OR agent_id IN (?)", s, s, s, s, s, s, s, agentIDsMatchingIdentity(ctx, db, s))
+		query = query.Where(
+			lowerCol(db, "query")+" LIKE ? OR "+lowerCol(db, "clicked_url")+" LIKE ? OR "+lowerCol(db, "clicked_title")+" LIKE ? OR LOWER(agent_hostname) LIKE ? OR LOWER(client_ip) LIKE ? OR LOWER(browser) LIKE ? OR LOWER(engine) LIKE ? OR agent_id IN (?)",
+			s, s, s, s, s, s, s, agentIDsMatchingIdentity(ctx, db, s),
+		)
 	}
 
 	if err := query.Count(&total).Error; err != nil {

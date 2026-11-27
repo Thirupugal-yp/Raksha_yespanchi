@@ -121,6 +121,28 @@ func nonPostgresMultiValueDimensionFilterSQL(dialect, scalarCol, arrayCol string
 		}
 		return fmt.Sprintf("(%s IN ? OR (%s IS NOT NULL AND JSON_VALID(%s) AND (%s)))",
 			scalarCol, arrayCol, arrayCol, strings.Join(arrConds, " OR ")), args
+	case "oracle", "sqlserver":
+		// JSON array membership via JSON_EXISTS / OPENJSON; fall back to scalar IN.
+		arrConds := make([]string, 0, len(ids))
+		args := []interface{}{ids}
+		for _, id := range ids {
+			safe := strings.ReplaceAll(id, `'`, `''`)
+			if dialect == "oracle" {
+				arrConds = append(arrConds, fmt.Sprintf("JSON_EXISTS(%s, '$[*]?(@ == \"%s\")')", arrayCol, safe))
+			} else {
+				arrConds = append(arrConds, fmt.Sprintf("EXISTS (SELECT 1 FROM OPENJSON(%s) WITH (value nvarchar(255) '$') j WHERE j.value = ?)", arrayCol))
+				args = append(args, id)
+			}
+		}
+		if len(arrConds) == 0 {
+			return scalarCol + " IN ?", []interface{}{ids}
+		}
+		nullGuard := arrayCol + " IS NOT NULL"
+		if dialect == "oracle" {
+			nullGuard = arrayCol + " IS NOT NULL AND LENGTH(" + arrayCol + ") > 0"
+		}
+		return fmt.Sprintf("(%s IN ? OR (%s AND (%s)))",
+			scalarCol, nullGuard, strings.Join(arrConds, " OR ")), args
 	default:
 		return scalarCol + " IN ?", []interface{}{ids}
 	}
@@ -314,18 +336,8 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 			}
 		}
 		if len(valid) > 0 {
-			if s.db.Dialector.Name() == "postgres" {
-				// Match the same loose-JSON guard used by aggregateCacheHits so the regex extract is safe.
-				baseQuery = baseQuery.Where(
-					"cache_debug IS NOT NULL AND cache_debug <> '' AND cache_debug ~ '^\\s*\\{.*\\}\\s*$' AND substring(cache_debug from '\"hit_type\"[[:space:]]*:[[:space:]]*\"([^\"]+)\"') IN ?",
-					valid,
-				)
-			} else {
-				baseQuery = baseQuery.Where(
-					"cache_debug IS NOT NULL AND cache_debug != '' AND json_valid(cache_debug) AND json_extract(cache_debug, '$.hit_type') IN ?",
-					valid,
-				)
-			}
+			sql, args := cacheHitTypeFilterSQL(s.db.Dialector.Name(), valid)
+			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	if filters.ContentSearch != "" {
@@ -340,37 +352,13 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 	}
 	if len(filters.MetadataFilters) > 0 {
 		dialect := s.db.Dialector.Name()
-		// Guard must match the partial-index predicate so the planner uses the GIN index.
-		// SQLite does not support IS JSON OBJECT, so fall back to the equivalent json_type check.
-		if dialect == "postgres" {
-			baseQuery = baseQuery.Where("metadata IS NOT NULL AND metadata IS JSON OBJECT")
-		} else {
-			baseQuery = baseQuery.Where("metadata IS NOT NULL AND json_valid(metadata) AND json_type(metadata) = 'object'")
-		}
+		baseQuery = baseQuery.Where(metadataObjectPredicate(dialect))
 		for key, value := range filters.MetadataFilters {
 			if !isValidMetadataKey(key) {
 				continue
 			}
-			switch dialect {
-			case "postgres":
-				// Use @> containment operator to leverage GIN index on metadata::jsonb.
-				// Metadata values always originate from HTTP headers and are stored as JSON
-				// strings — always match as a string to avoid type mismatch with jsonb.
-				jsonFragment := fmt.Sprintf(`{%q: %q}`, key, value)
-				baseQuery = baseQuery.Where("metadata::jsonb @> ?::jsonb", jsonFragment)
-			default:
-				// SQLite: quote the member name so dots/hyphens stay part of the key
-				path := `$."` + key + `"`
-				if value == "true" {
-					// json_extract returns 1 for true, but json_type returns 'true'
-					baseQuery = baseQuery.Where("json_type(metadata, ?) = 'true'", path)
-				} else if value == "false" {
-					baseQuery = baseQuery.Where("json_type(metadata, ?) = 'false'", path)
-				} else {
-					// Numeric and string values: compare both as-is and as text
-					baseQuery = baseQuery.Where("json_extract(metadata, ?) = ? OR CAST(json_extract(metadata, ?) AS TEXT) = ?", path, value, path, value)
-				}
-			}
+			sql, args := metadataKeyEqualsSQL(dialect, key, value)
+			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	return baseQuery
@@ -3212,8 +3200,12 @@ func (s *RDBLogStore) applyLikeFilter(q *gorm.DB, column, search string) *gorm.D
 	case "postgres":
 		return q.Where(fmt.Sprintf("%s ILIKE ?", column), pattern)
 	case "oracle":
+		// CLOB-safe: LOWER(DBMS_LOB.SUBSTR(...)) LIKE LOWER(?)
+		return q.Where(fmt.Sprintf("LOWER(DBMS_LOB.SUBSTR(%s, 4000, 1)) LIKE LOWER(?)", column), pattern)
+	case "sqlserver":
 		return q.Where(fmt.Sprintf("LOWER(%s) LIKE LOWER(?)", column), pattern)
 	default:
+		// MySQL/SQLite: LIKE is typically case-insensitive for non-binary collations.
 		return q.Where(fmt.Sprintf("%s LIKE ?", column), pattern)
 	}
 }

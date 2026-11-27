@@ -986,6 +986,9 @@ func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath str
 		return
 	}
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv("DB_TYPE")))
+	if raw == "" {
+		return
+	}
 	var storeType configstore.ConfigStoreType
 	var logType logstore.LogStoreType
 	switch raw {
@@ -1005,6 +1008,7 @@ func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath str
 		storeType = configstore.ConfigStoreTypeSQLServer
 		logType = logstore.LogStoreTypeSQLServer
 	default:
+		logger.Warn("DB_TYPE=%q is not recognized; expected postgres|oracle|mysql|mariadb|sqlserver|mssql|sqlite — leaving config_store/logs_store types unchanged", raw)
 		return
 	}
 	if configData.ConfigStoreConfig != nil && configData.ConfigStoreConfig.Enabled {

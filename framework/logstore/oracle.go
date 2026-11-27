@@ -12,14 +12,15 @@ import (
 type OracleConfig = oracleconn.Config
 
 func oracleLogConfigFromAny(raw any) (*OracleConfig, error) {
+	var cfg *OracleConfig
 	switch c := raw.(type) {
 	case *OracleConfig:
-		return c, nil
+		cfg = c
 	case OracleConfig:
 		cp := c
-		return &cp, nil
+		cfg = &cp
 	case *PostgresConfig:
-		return &OracleConfig{
+		cfg = &OracleConfig{
 			Host:         c.Host,
 			Port:         c.Port,
 			User:         c.User,
@@ -29,9 +30,9 @@ func oracleLogConfigFromAny(raw any) (*OracleConfig, error) {
 			MaxIdleConns: c.MaxIdleConns,
 			MaxOpenConns: c.MaxOpenConns,
 			ConnMaxLifetime: c.ConnMaxLifetime,
-		}, nil
+		}
 	case *MysqlConfig:
-		return &OracleConfig{
+		cfg = &OracleConfig{
 			Host:         c.Host,
 			Port:         c.Port,
 			User:         c.User,
@@ -41,21 +42,24 @@ func oracleLogConfigFromAny(raw any) (*OracleConfig, error) {
 			MaxIdleConns: c.MaxIdleConns,
 			MaxOpenConns: c.MaxOpenConns,
 			ConnMaxLifetime: c.ConnMaxLifetime,
-		}, nil
+		}
 	default:
 		return nil, fmt.Errorf("invalid oracle logstore config: %T", raw)
 	}
+	oracleconn.ApplyServiceNameFromEnv(cfg)
+	return cfg, nil
 }
 
 // newOracleLogStore opens Oracle for logs. Postgres-only features (matviews, GIN
 // indexes, version gate) are skipped — core log CRUD/search still work.
 func newOracleLogStore(ctx context.Context, config *OracleConfig, logger schemas.Logger) (LogStore, error) {
+	oracleconn.ApplyServiceNameFromEnv(config)
 	if err := oracleconn.Validate(config); err != nil {
 		return nil, err
 	}
 	dsn := oracleconn.BuildDSN(config)
 	logger.Debug("logstore: oracle target host=%s port=%s service=%s",
-		config.Host.GetValue(), config.Port.GetValue(), config.DBName.GetValue())
+		config.Host.GetValue(), config.Port.GetValue(), oracleconn.ServiceName(config))
 
 	logger.Info("logstore: opening oracle migration connection pool")
 	mDb, err := oracleconn.Open(dsn, newGormLogger(logger))

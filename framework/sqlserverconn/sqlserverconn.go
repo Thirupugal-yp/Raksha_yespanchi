@@ -65,7 +65,13 @@ func BuildDSN(config *Config) string {
 	}
 	q := url.Values{}
 	q.Set("database", config.DBName.GetValue())
-	q.Set("encrypt", mapSQLServerEncrypt(config.SSLMode))
+	switch enc := mapSQLServerEncrypt(config.SSLMode); enc {
+	case "skip-verify":
+		q.Set("encrypt", "true")
+		q.Set("TrustServerCertificate", "true")
+	default:
+		q.Set("encrypt", enc)
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -77,10 +83,14 @@ func mapSQLServerEncrypt(ssl *schemas.SecretVar) string {
 	switch strings.ToLower(strings.TrimSpace(ssl.GetValue())) {
 	case "", "disable", "false", "0":
 		return "disable"
-	case "require", "true", "1":
+	case "require", "true", "1", "verify-full", "verify-ca":
+		// go-mssqldb: encrypt=true with TrustServerCertificate=false (default).
 		return "true"
 	case "skip-verify", "prefer":
-		return "disable"
+		// Encrypted connection without validating the server certificate.
+		// BuildDSN appends TrustServerCertificate via encrypt=true&TrustServerCertificate=true
+		// by returning this sentinel; callers of BuildDSN set both query params.
+		return "skip-verify"
 	default:
 		return "true"
 	}

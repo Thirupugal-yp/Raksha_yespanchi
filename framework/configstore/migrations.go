@@ -53,17 +53,26 @@ const (
 // This ensures the lock is held on the same connection throughout migrations,
 // preventing race conditions caused by GORM's connection pooling.
 type migrationLock struct {
-	conn *sql.Conn
+	conn      *sql.Conn
+	tableLock *dbdialect.TableMigrationLock
 }
 
 // acquireMigrationLock gets a dedicated connection and acquires an advisory lock
 // using pg_try_advisory_lock with retry + timeout. This prevents pods from
 // blocking indefinitely if a previous pod crashed without releasing the lock
 // (e.g., behind a connection proxy or with slow TCP keepalive detection).
-// For non-PostgreSQL databases, returns a no-op lock.
+// For non-PostgreSQL databases, uses a portable table-based lock.
 func acquireMigrationLock(ctx context.Context, db *gorm.DB, logger schemas.Logger) (*migrationLock, error) {
 	if db.Dialector.Name() != "postgres" {
-		return &migrationLock{}, nil
+		tl, err := dbdialect.AcquireTableMigrationLock(
+			ctx, db, "configstore",
+			advisoryLockTimeout, advisoryLockRetryInterval,
+			func(format string, args ...any) { logger.Info(format, args...) },
+		)
+		if err != nil {
+			return nil, err
+		}
+		return &migrationLock{tableLock: tl}, nil
 	}
 
 	sqlDB, err := db.DB()
@@ -146,6 +155,13 @@ func acquireMigrationLock(ctx context.Context, db *gorm.DB, logger schemas.Logge
 
 // release unlocks and closes the dedicated connection
 func (l *migrationLock) release(ctx context.Context) {
+	if l == nil {
+		return
+	}
+	if l.tableLock != nil {
+		l.tableLock.Release(ctx)
+		return
+	}
 	if l.conn == nil {
 		return
 	}
