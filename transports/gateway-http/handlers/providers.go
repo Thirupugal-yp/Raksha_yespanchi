@@ -122,6 +122,21 @@ type providerUpdatePayload struct {
 	OpenAIConfig             *schemas.OpenAIConfig            `json:"openai_config,omitempty"` // OpenAI-specific configuration
 }
 
+// liveProviderStatus reports the provider status the same way listProviders and
+// getProvider do: a provider is "active" only when the gateway client actually has
+// it loaded (e.g. a provider with no usable key is not). Mutating endpoints used to
+// hard-code "active", which disagreed with the very next GET.
+func (h *ProviderHandler) liveProviderStatus(provider schemas.ModelProvider) ProviderStatus {
+	if h.client == nil {
+		return ProviderStatusError
+	}
+	loaded, err := h.client.GetConfiguredProviders()
+	if err != nil || !slices.Contains(loaded, provider) {
+		return ProviderStatusError
+	}
+	return ProviderStatusActive
+}
+
 // RegisterRoutes registers all provider management routes
 func (h *ProviderHandler) RegisterRoutes(r *router.Router, middlewares ...schemas.GatewayHTTPMiddleware) {
 	// Provider CRUD operations
@@ -357,12 +372,12 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 			CustomProviderConfig:     config.CustomProviderConfig,
 			Status:                   config.Status,
 			Description:              config.Description,
-		}, ProviderStatusActive)
+		}, h.liveProviderStatus(payload.Provider))
 		SendJSON(ctx, response)
 		return
 	}
 
-	response := h.getProviderResponseFromConfig(payload.Provider, *redactedConfig, ProviderStatusActive)
+	response := h.getProviderResponseFromConfig(payload.Provider, *redactedConfig, h.liveProviderStatus(payload.Provider))
 
 	SendJSON(ctx, response)
 }
@@ -575,12 +590,12 @@ func (h *ProviderHandler) updateProvider(ctx *fasthttp.RequestCtx) {
 			CustomProviderConfig:     config.CustomProviderConfig,
 			Status:                   config.Status,
 			Description:              config.Description,
-		}, ProviderStatusActive)
+		}, h.liveProviderStatus(provider))
 		SendJSON(ctx, response)
 		return
 	}
 
-	response := h.getProviderResponseFromConfig(provider, *redactedConfig, ProviderStatusActive)
+	response := h.getProviderResponseFromConfig(provider, *redactedConfig, h.liveProviderStatus(provider))
 
 	SendJSON(ctx, response)
 }

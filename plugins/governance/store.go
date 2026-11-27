@@ -5497,10 +5497,13 @@ func (gs *LocalGovernanceStore) UpdateRoutingRuleInMemory(ctx context.Context, r
 
 	for _, key := range keys {
 		// Load existing rules for this scope
+		// Copy-on-write: the stored slice may be concurrently iterated by request threads,
+		// so never append to or sort it in place.
 		var rules []*configstoreTables.TableRoutingRule
 		if value, ok := gs.routingRules.Load(key); ok {
 			if existing, ok := value.([]*configstoreTables.TableRoutingRule); ok {
-				rules = existing
+				rules = make([]*configstoreTables.TableRoutingRule, len(existing), len(existing)+1)
+				copy(rules, existing)
 			}
 		}
 		// Add the rule to the scope

@@ -182,9 +182,17 @@ const PAGE_SIZE = 25;
 export default function ScopedPricingOverridesView() {
 	const location = useLocation();
 	const searchParams = useMemo(() => new URLSearchParams(location.searchStr), [location.searchStr]);
-	const canUpdate = useRbac(RbacResource.Settings, RbacOperation.Update);
-	const canCreate = useRbac(RbacResource.Settings, RbacOperation.Create) || canUpdate;
-	const canDelete = useRbac(RbacResource.Settings, RbacOperation.Delete) || canUpdate;
+	// The route layout grants view access via PricingOverrides, Settings or Governance, so
+	// write access must honour PricingOverrides too (not only Settings).
+	const overridesUpdate = useRbac(RbacResource.PricingOverrides, RbacOperation.Update);
+	const overridesCreate = useRbac(RbacResource.PricingOverrides, RbacOperation.Create);
+	const overridesDelete = useRbac(RbacResource.PricingOverrides, RbacOperation.Delete);
+	const settingsUpdate = useRbac(RbacResource.Settings, RbacOperation.Update);
+	const settingsCreate = useRbac(RbacResource.Settings, RbacOperation.Create);
+	const settingsDelete = useRbac(RbacResource.Settings, RbacOperation.Delete);
+	const canUpdate = overridesUpdate || settingsUpdate;
+	const canCreate = overridesCreate || settingsCreate || canUpdate;
+	const canDelete = overridesDelete || settingsDelete || canUpdate;
 
 	const [scopeKind, setScopeKind] = useState<ScopeFilter>(() => parseScopeKind(searchParams.get("scope_kind")));
 	const [virtualKeyID, setVirtualKeyID] = useState(() => (searchParams.get("virtual_key_id") || "").trim());

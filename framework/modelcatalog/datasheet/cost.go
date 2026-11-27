@@ -1073,6 +1073,13 @@ func (s *Store) resolvePricing(routingInfo schemas.RoutingInfo, requestType sche
 			continue
 		}
 		base, exists := s.getBasePricing(candidate, provider, requestType)
+		if !exists || base == nil {
+			// Custom providers (e.g. an OpenAI-compatible proxy) have no catalog rows of
+			// their own; price them like the standard provider they are built on.
+			if baseProvider := s.baseProviderOf(provider); baseProvider != "" {
+				base, exists = s.getBasePricing(candidate, baseProvider, requestType)
+			}
+		}
 		if exists && base != nil {
 			result, _ := s.applyPricingOverrides(overrideKey, requestType, *base, scopes)
 			return &result

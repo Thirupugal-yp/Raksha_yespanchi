@@ -1841,6 +1841,45 @@ func (p *GovernancePlugin) Cleanup() error {
 	return cleanupErr
 }
 
+// responseTotalTokens returns the provider-reported total token usage of a response
+// (0 when the response type carries no usage). Token rate limits and usage
+// tracking are driven by this, so every response type that reports usage must be
+// listed here or its tokens silently never count.
+func responseTotalTokens(result *schemas.GatewayResponse) int {
+	if result == nil {
+		return 0
+	}
+	switch {
+	case result.TextCompletionResponse != nil && result.TextCompletionResponse.Usage != nil:
+		return result.TextCompletionResponse.Usage.TotalTokens
+	case result.ChatResponse != nil && result.ChatResponse.Usage != nil:
+		return result.ChatResponse.Usage.TotalTokens
+	case result.ResponsesResponse != nil && result.ResponsesResponse.Usage != nil:
+		return result.ResponsesResponse.Usage.TotalTokens
+	case result.ResponsesStreamResponse != nil && result.ResponsesStreamResponse.Response != nil && result.ResponsesStreamResponse.Response.Usage != nil:
+		return result.ResponsesStreamResponse.Response.Usage.TotalTokens
+	case result.EmbeddingResponse != nil && result.EmbeddingResponse.Usage != nil:
+		return result.EmbeddingResponse.Usage.TotalTokens
+	case result.RerankResponse != nil && result.RerankResponse.Usage != nil:
+		return result.RerankResponse.Usage.TotalTokens
+	case result.ImageGenerationResponse != nil && result.ImageGenerationResponse.Usage != nil:
+		return result.ImageGenerationResponse.Usage.TotalTokens
+	case result.SpeechResponse != nil && result.SpeechResponse.Usage != nil:
+		return result.SpeechResponse.Usage.TotalTokens
+	case result.SpeechStreamResponse != nil && result.SpeechStreamResponse.Usage != nil:
+		return result.SpeechStreamResponse.Usage.TotalTokens
+	case result.TranscriptionResponse != nil && result.TranscriptionResponse.Usage != nil && result.TranscriptionResponse.Usage.TotalTokens != nil:
+		return *result.TranscriptionResponse.Usage.TotalTokens
+	case result.TranscriptionStreamResponse != nil && result.TranscriptionStreamResponse.Usage != nil && result.TranscriptionStreamResponse.Usage.TotalTokens != nil:
+		return *result.TranscriptionStreamResponse.Usage.TotalTokens
+	case result.PassthroughResponse != nil:
+		if su := result.PassthroughResponse.PassthroughUsage; su != nil && su.LLMUsage != nil {
+			return su.LLMUsage.TotalTokens
+		}
+	}
+	return 0
+}
+
 // postHookWorker is a worker function that processes the response and updates usage tracking
 // It is used to avoid blocking the main thread when updating usage tracking
 // Handles both cases: with virtual key and without virtual key (empty string)
@@ -1885,30 +1924,7 @@ func (p *GovernancePlugin) postHookWorker(result *schemas.GatewayResponse, gatew
 			}
 		}
 		if result != nil {
-			switch {
-			case result.TextCompletionResponse != nil && result.TextCompletionResponse.Usage != nil:
-				tokensUsed = result.TextCompletionResponse.Usage.TotalTokens
-			case result.ChatResponse != nil && result.ChatResponse.Usage != nil:
-				tokensUsed = result.ChatResponse.Usage.TotalTokens
-			case result.ResponsesResponse != nil && result.ResponsesResponse.Usage != nil:
-				tokensUsed = result.ResponsesResponse.Usage.TotalTokens
-			case result.ResponsesStreamResponse != nil && result.ResponsesStreamResponse.Response != nil && result.ResponsesStreamResponse.Response.Usage != nil:
-				tokensUsed = result.ResponsesStreamResponse.Response.Usage.TotalTokens
-			case result.EmbeddingResponse != nil && result.EmbeddingResponse.Usage != nil:
-				tokensUsed = result.EmbeddingResponse.Usage.TotalTokens
-			case result.SpeechResponse != nil && result.SpeechResponse.Usage != nil:
-				tokensUsed = result.SpeechResponse.Usage.TotalTokens
-			case result.SpeechStreamResponse != nil && result.SpeechStreamResponse.Usage != nil:
-				tokensUsed = result.SpeechStreamResponse.Usage.TotalTokens
-			case result.TranscriptionResponse != nil && result.TranscriptionResponse.Usage != nil && result.TranscriptionResponse.Usage.TotalTokens != nil:
-				tokensUsed = *result.TranscriptionResponse.Usage.TotalTokens
-			case result.TranscriptionStreamResponse != nil && result.TranscriptionStreamResponse.Usage != nil && result.TranscriptionStreamResponse.Usage.TotalTokens != nil:
-				tokensUsed = *result.TranscriptionStreamResponse.Usage.TotalTokens
-			case result.PassthroughResponse != nil:
-				if su := result.PassthroughResponse.PassthroughUsage; su != nil && su.LLMUsage != nil {
-					tokensUsed = su.LLMUsage.TotalTokens
-				}
-			}
+			tokensUsed = responseTotalTokens(result)
 		}
 
 		// Create usage update for tracker (business logic)

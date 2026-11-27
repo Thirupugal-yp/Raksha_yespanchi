@@ -4271,6 +4271,16 @@ func initFrameworkConfig(ctx context.Context, config *Config, configData *Config
 		logger.Fatal("failed to initialize pricing manager: %v", err)
 	}
 	config.ModelCatalog = pricingManager
+	// Custom providers (OpenAI-compatible proxies etc.) have no pricing rows of their own;
+	// let cost calculation fall back to the standard provider they are based on.
+	pricingManager.SetBaseProviderResolver(func(provider string) string {
+		config.Mu.RLock()
+		defer config.Mu.RUnlock()
+		if pc, ok := config.Providers[schemas.ModelProvider(provider)]; ok && pc.CustomProviderConfig != nil {
+			return string(pc.CustomProviderConfig.BaseProviderType)
+		}
+		return ""
+	})
 
 	// Initialize MCP catalog
 	// Merge file-based pricing into mcpPricingConfig (DB data already loaded above).

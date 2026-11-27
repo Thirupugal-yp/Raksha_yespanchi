@@ -19,7 +19,7 @@ export interface RoutingRule {
 	cel_expression: string;
 	targets: RoutingTarget[];
 	fallbacks?: string[];
-	scope: "global" | "team" | "customer" | "virtual_key";
+	scope: "global" | "business_unit" | "team" | "customer" | "virtual_key" | "user";
 	scope_id?: string;
 	priority: number;
 	enabled: boolean;

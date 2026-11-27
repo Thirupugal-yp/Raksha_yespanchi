@@ -4153,6 +4153,11 @@ func (h *GovernanceHandler) createModelConfig(ctx *fasthttp.RequestCtx) {
 		}
 		return nil
 	}); err != nil {
+		var badReqErr *badRequestError
+		if errors.As(err, &badReqErr) {
+			SendError(ctx, 400, fmt.Sprintf("Failed to create model config: %v", err))
+			return
+		}
 		logger.Error("failed to create model config: %v", err)
 		SendError(ctx, 500, fmt.Sprintf("Failed to create model config: %v", err))
 		return
@@ -4271,6 +4276,11 @@ func (h *GovernanceHandler) updateModelConfig(ctx *fasthttp.RequestCtx) {
 
 		return nil
 	}); err != nil {
+		var badReqErr *badRequestError
+		if errors.As(err, &badReqErr) {
+			SendError(ctx, 400, fmt.Sprintf("Failed to update model config: %v", err))
+			return
+		}
 		logger.Error("failed to update model config: %v", err)
 		SendError(ctx, 500, fmt.Sprintf("Failed to update model config: %v", err))
 		return
@@ -4810,6 +4820,11 @@ func (h *GovernanceHandler) createRoutingRule(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	if err := governance.ValidateRoutingCELExpression(req.CelExpression); err != nil {
+		SendError(ctx, 400, err.Error())
+		return
+	}
+
 	// Validate targets
 	if len(req.Targets) == 0 {
 		SendError(ctx, 400, "at least one target is required")
@@ -4883,6 +4898,10 @@ func (h *GovernanceHandler) createRoutingRule(ctx *fasthttp.RequestCtx) {
 
 	// Create in database
 	if err := h.configStore.CreateRoutingRule(ctx, rule); err != nil {
+		if isRoutingPriorityConflict(err) {
+			SendError(ctx, 409, fmt.Sprintf("Failed to create routing rule: %v", err))
+			return
+		}
 		SendError(ctx, 500, fmt.Sprintf("Failed to create routing rule: %v", err))
 		return
 	}
@@ -4897,6 +4916,12 @@ func (h *GovernanceHandler) createRoutingRule(ctx *fasthttp.RequestCtx) {
 		"message": "Routing rule created successfully",
 		"rule":    rule,
 	})
+}
+
+// isRoutingPriorityConflict reports whether err is the store's "priority already used in
+// this scope" rejection. That is a client conflict (HTTP 409), not a server fault.
+func isRoutingPriorityConflict(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "routing rule with priority") && strings.Contains(err.Error(), "already exists")
 }
 
 // updateRoutingRule updates an existing routing rule
@@ -4935,6 +4960,10 @@ func (h *GovernanceHandler) updateRoutingRule(ctx *fasthttp.RequestCtx) {
 		rule.ChainRule = *req.ChainRule
 	}
 	if req.CelExpression != nil {
+		if err := governance.ValidateRoutingCELExpression(*req.CelExpression); err != nil {
+			SendError(ctx, 400, err.Error())
+			return
+		}
 		rule.CelExpression = *req.CelExpression
 	}
 	if req.Targets != nil {
@@ -4992,6 +5021,10 @@ func (h *GovernanceHandler) updateRoutingRule(ctx *fasthttp.RequestCtx) {
 
 	// Update in database
 	if err := h.configStore.UpdateRoutingRule(ctx, rule); err != nil {
+		if isRoutingPriorityConflict(err) {
+			SendError(ctx, 409, fmt.Sprintf("Failed to update routing rule in database: %v", err))
+			return
+		}
 		SendError(ctx, 500, fmt.Sprintf("Failed to update routing rule in database: %v", err))
 		return
 	}

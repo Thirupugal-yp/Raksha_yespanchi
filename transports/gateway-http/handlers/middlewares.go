@@ -852,7 +852,7 @@ func (m *AuthMiddleware) enrichInferenceFromDashboardSession(ctx *fasthttp.Reque
 			}
 		}
 		if hasBudgetRow && currentUsage >= dbUser.Budget {
-			return fmt.Sprintf("Your personal budget is used up ($%.2f of $%.2f used). Requests are blocked until it resets or an admin raises it.", currentUsage, dbUser.Budget)
+			return fmt.Sprintf("Your personal budget is used up (%s of %s used). Requests are blocked until it resets or an admin raises it.", governance.FormatBudgetUSD(currentUsage), governance.FormatBudgetUSD(dbUser.Budget))
 		}
 	}
 

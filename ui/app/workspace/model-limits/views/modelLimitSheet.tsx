@@ -48,14 +48,14 @@ const formSchema = z
 			.array(
 				z.object({
 					id: z.string().optional(),
-					max_limit: z.number().nonnegative().optional(),
+					max_limit: z.number().positive("Must be greater than 0").optional(),
 					reset_duration: z.string().optional(),
 				}),
 			)
 			.optional(),
-		tokenMaxLimit: z.number().int().nonnegative().optional(),
+		tokenMaxLimit: z.number().int().positive("Must be greater than 0").optional(),
 		tokenResetDuration: z.string().optional(),
-		requestMaxLimit: z.number().int().nonnegative().optional(),
+		requestMaxLimit: z.number().int().positive("Must be greater than 0").optional(),
 		requestResetDuration: z.string().optional(),
 	})
 	.refine((data) => data.scope !== "virtual_key" || !!data.scopeId, {

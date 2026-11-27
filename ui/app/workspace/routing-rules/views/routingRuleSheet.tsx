@@ -264,7 +264,7 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 		// Validate scope_id is required when scope is not global
 		if (data.scope !== "global" && !data.scope_id?.trim()) {
 			toast.error(
-				`${data.scope === "team" ? "Team" : data.scope === "customer" ? "Customer" : data.scope === "user" ? "User" : "Virtual Key"} is required`,
+				`${data.scope === "team" ? "Team" : data.scope === "business_unit" ? "Business Unit" : data.scope === "customer" ? "Customer" : data.scope === "user" ? "User" : "Virtual Key"} is required`,
 			);
 			return;
 		}

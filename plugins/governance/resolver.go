@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/gateway/gateway/core/schemas"
@@ -568,6 +570,20 @@ func isBudgetViolation(decision Decision) bool {
 	return decision == DecisionBudgetExceeded
 }
 
+// FormatBudgetUSD renders a dollar amount for user-facing budget messages. Normal amounts keep
+// the familiar two decimals ("$10.00"); sub-cent amounts keep their significant digits instead
+// of collapsing to "$0.00" ("$0.002"), which made small budgets look unset in block messages.
+func FormatBudgetUSD(v float64) string {
+	if v == 0 || math.Abs(v) >= 0.01 {
+		return fmt.Sprintf("$%.2f", v)
+	}
+	s := strings.TrimRight(fmt.Sprintf("%.6f", v), "0")
+	if strings.HasSuffix(s, ".") || s == "" || s == "-" || s == "-0" || s == "0" {
+		return "$0.00" // too small to show even at 6 decimals
+	}
+	return "$" + s
+}
+
 // budgetExhaustedReason is the caller-facing message for a budget block: which budget ran
 // out and whether switching to another virtual key can help.
 func budgetExhaustedReason(err error, decision Decision) string {
@@ -575,7 +591,7 @@ func budgetExhaustedReason(err error, decision Decision) string {
 	if !errors.As(err, &exceeded) {
 		return fmt.Sprintf("Budget is used up (%s). Please use another virtual key.", reasonFromErr(err, decision))
 	}
-	used := fmt.Sprintf("$%.2f of $%.2f used", exceeded.Usage, exceeded.Limit)
+	used := fmt.Sprintf("%s of %s used", FormatBudgetUSD(exceeded.Usage), FormatBudgetUSD(exceeded.Limit))
 	switch exceeded.Level() {
 	case "User":
 		return fmt.Sprintf("Your personal budget is used up (%s). Requests are blocked until it resets or an admin raises it.", used)

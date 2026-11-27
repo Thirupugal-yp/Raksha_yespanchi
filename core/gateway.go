@@ -7367,6 +7367,9 @@ func (p *PluginPipeline) RunPreRequestHooks(ctx *schemas.GatewayContext, req *sc
 	if skipPluginPipeline, ok := ctx.Value(schemas.GatewayContextKeySkipPluginPipeline).(bool); ok && skipPluginPipeline {
 		return
 	}
+	// Remember the provider the caller asked for so we can tell whether a plugin (routing
+	// rule, circuit-breaker failover, ...) moved the request to a different provider.
+	providerBeforeHooks, _, _ := req.GetRequestFields()
 	ctx.BlockRestrictedWrites()
 	for _, plugin := range p.llmPlugins {
 		pluginName := plugin.GetName()
@@ -7430,9 +7433,28 @@ func (p *PluginPipeline) RunPreRequestHooks(ctx *schemas.GatewayContext, req *sc
 	// after unblocking, so key selection reads a single canonical pin. A non-empty routing pin
 	// overrides a caller-supplied pin: the routing rule is authoritative server-side policy and
 	// has typically already rewritten provider/model for this request.
+	routingPinned := false
 	if pin, ok := ctx.Value(schemas.GatewayContextKeyRoutingPinnedAPIKeyID).(string); ok {
 		if pin = strings.TrimSpace(pin); pin != "" {
 			ctx.SetValue(schemas.GatewayContextKeyAPIKeyID, pin)
+			routingPinned = true
+		}
+	}
+
+	// A caller/prompt key pin (x-uf-api-key-id or API key name) belongs to the provider the
+	// caller selected. If the plugins re-routed the request to a different provider and no
+	// routing target pinned a key there, that pin can never match and would turn a valid
+	// re-route into a hard "no supported key found" error. Drop it, exactly like fallback
+	// attempts do (clearCtxForFallback), so normal key selection runs on the new provider.
+	if !routingPinned {
+		if providerAfterHooks, _, _ := req.GetRequestFields(); providerBeforeHooks != "" && providerAfterHooks != "" && providerAfterHooks != providerBeforeHooks {
+			droppedID, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyID).(string)
+			droppedName, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyName).(string)
+			if strings.TrimSpace(droppedID) != "" || strings.TrimSpace(droppedName) != "" {
+				ctx.ClearValue(schemas.GatewayContextKeyAPIKeyID)
+				ctx.ClearValue(schemas.GatewayContextKeyAPIKeyName)
+				ctx.AppendRoutingEngineLog(schemas.RoutingEngineCore, schemas.LogLevelInfo, fmt.Sprintf("Request re-routed from provider %s to %s; ignoring caller-selected provider key because it belongs to %s", providerBeforeHooks, providerAfterHooks, providerBeforeHooks))
+			}
 		}
 	}
 }

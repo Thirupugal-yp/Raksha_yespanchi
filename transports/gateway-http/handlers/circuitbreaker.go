@@ -77,6 +77,9 @@ func validateCircuitBreakerPolicy(policy *circuitBreakerPolicyPayload) string {
 	if policy.FallbackProvider == "" || policy.FallbackModel == "" {
 		return "fallback_provider and fallback_model are required"
 	}
+	if strings.EqualFold(policy.PrimaryProvider, policy.FallbackProvider) && strings.EqualFold(policy.PrimaryModel, policy.FallbackModel) {
+		return "fallback must differ from the primary provider/model; failing over to the same target has no effect"
+	}
 	if len(policy.Condition.Signals) == 0 {
 		return "condition.signals is required"
 	}

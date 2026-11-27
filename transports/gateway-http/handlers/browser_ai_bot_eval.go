@@ -174,6 +174,7 @@ func (h *BrowserAIHandler) generateRegexFromPolicy(ctx *fasthttp.RequestCtx) {
 			}
 		} else {
 			providerName, modelName := resolveGuardBotModel(provider, model)
+			providerName = h.canonicalGuardBotProvider(providerName)
 			provider = string(providerName)
 			model = modelName
 		}
@@ -814,6 +815,38 @@ func parseGeneratedRegexPayload(raw string) (pattern, focus, notes string) {
 	return "", "", ""
 }
 
+// canonicalGuardBotProvider maps a provider name typed by an admin (resolveGuardBotModel
+// lower-cases it) back to the exact name the provider was configured under. Custom
+// providers keep whatever case they were created with (e.g. "MockC"), and provider
+// lookups are case-sensitive, so without this the Reply Bot / regex generator could
+// never reach them.
+func (h *BrowserAIHandler) canonicalGuardBotProvider(name schemas.ModelProvider) schemas.ModelProvider {
+	if h == nil || h.client == nil || strings.TrimSpace(string(name)) == "" {
+		return name
+	}
+	configured, err := h.client.GetConfiguredProviders()
+	if err != nil {
+		return name
+	}
+	return canonicalizeProviderName(name, configured)
+}
+
+// canonicalizeProviderName returns the entry of configured that equals name
+// ignoring case, or name unchanged when there is none (an exact match wins).
+func canonicalizeProviderName(name schemas.ModelProvider, configured []schemas.ModelProvider) schemas.ModelProvider {
+	for _, c := range configured {
+		if c == name {
+			return c
+		}
+	}
+	for _, c := range configured {
+		if strings.EqualFold(string(c), string(name)) {
+			return c
+		}
+	}
+	return name
+}
+
 func resolveGuardBotModel(provider, model string) (schemas.ModelProvider, string) {
 	provider = strings.TrimSpace(provider)
 	model = strings.TrimSpace(model)
@@ -954,6 +987,7 @@ func stripEvalMarkdown(raw string) string {
 func (h *BrowserAIHandler) generateReplyBotText(ctx *fasthttp.RequestCtx, provider, model, platform, ruleTriggered, userPrompt, kind string) (string, error) {
 	provider, model = applyGuardBotDefaults(provider, model)
 	providerName, modelName := resolveGuardBotModel(provider, model)
+	providerName = h.canonicalGuardBotProvider(providerName)
 
 	systemPrompt := `You are Gateway Guard, an enterprise security assistant embedded in browser AI chats.
 A user tried to send sensitive or policy-violating content to a public AI website.

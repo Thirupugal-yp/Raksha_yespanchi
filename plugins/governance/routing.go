@@ -11,6 +11,7 @@ import (
 	"github.com/google/cel-go/common/types"
 	"github.com/gateway/gateway/core/schemas"
 	configstoreTables "github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/routing"
 	"github.com/gateway/gateway/plugins/governance/complexity"
 )
 
@@ -725,4 +726,32 @@ func createCELEnvironment() (*cel.Env, error) {
 		// variable as CEL unknown so complexity-dependent predicates do not match.
 		cel.Variable("complexity_tier", cel.StringType),
 	)
+}
+
+// ValidateRoutingCELExpression reports whether expr would be accepted by the routing
+// engine at request time. It applies the same normalisation, validation and type
+// check as rule compilation, so an expression that passes here will actually be
+// evaluated (and one that fails would otherwise be silently skipped on every request).
+// An empty expression is valid: it matches every request.
+func ValidateRoutingCELExpression(expr string) error {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return nil
+	}
+	expr = routing.NormalizeMapKeysInCEL(expr)
+	if err := routing.ValidateCELExpression(expr); err != nil {
+		return fmt.Errorf("invalid CEL expression: %w", err)
+	}
+	env, err := createCELEnvironment()
+	if err != nil {
+		return fmt.Errorf("failed to initialise CEL environment: %w", err)
+	}
+	ast, issues := env.Compile(expr)
+	if issues != nil && issues.Err() != nil {
+		return fmt.Errorf("CEL compile error: %s", issues.Err().Error())
+	}
+	if t := ast.OutputType(); t != cel.BoolType && t != cel.DynType {
+		return fmt.Errorf("CEL expression must evaluate to a boolean, got %s", t.String())
+	}
+	return nil
 }

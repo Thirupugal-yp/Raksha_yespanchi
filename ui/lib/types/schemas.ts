@@ -1201,7 +1201,7 @@ export const routingRuleSchema = z
 		provider: z.string().min(1, "Provider is required"),
 		model: z.string().optional(),
 		fallbacks: z.array(z.string()).optional().default([]),
-		scope: z.enum(["global", "team", "customer", "virtual_key"]),
+		scope: z.enum(["global", "business_unit", "team", "customer", "virtual_key", "user"]),
 		scope_id: z.string().optional(),
 		priority: z.number().min(0, "Priority must be 0 or greater").max(1000, "Priority must be 1000 or less"),
 		enabled: z.boolean().default(true),

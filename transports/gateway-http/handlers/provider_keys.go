@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 
 	"github.com/bytedance/sonic"
@@ -12,6 +13,16 @@ import (
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/valyala/fasthttp"
 )
+
+// validateProviderKeyWeight rejects key weights that would corrupt weighted key
+// selection. A zero weight is allowed (the key is only used when every key has
+// weight 0); negative, NaN and infinite weights are not.
+func validateProviderKeyWeight(weight float64) error {
+	if math.IsNaN(weight) || math.IsInf(weight, 0) || weight < 0 {
+		return fmt.Errorf("Key weight must be a finite number greater than or equal to 0")
+	}
+	return nil
+}
 
 // ListProviderKeysResponse represents the response for listing keys for a provider.
 type ListProviderKeysResponse struct {
@@ -100,6 +111,11 @@ func (h *ProviderHandler) createProviderKey(ctx *fasthttp.RequestCtx) {
 
 	if !gateway.CanProviderKeyValueBeEmpty(baseProvider) && key.Value.GetValue() == "" {
 		SendError(ctx, fasthttp.StatusBadRequest, "Key value must not be empty")
+		return
+	}
+
+	if err := validateProviderKeyWeight(key.Weight); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -219,6 +235,11 @@ func (h *ProviderHandler) updateProviderKey(ctx *fasthttp.RequestCtx) {
 
 	if !gateway.CanProviderKeyValueBeEmpty(baseProvider) && mergedKey.Value.GetValue() == "" {
 		SendError(ctx, fasthttp.StatusBadRequest, "Key value must not be empty")
+		return
+	}
+
+	if err := validateProviderKeyWeight(mergedKey.Weight); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
 

@@ -96,9 +96,9 @@ const providerConfigSchema = z.object({
 	// Provider-level rate limits
 	rate_limit: z
 		.object({
-			token_max_limit: z.number().int().nonnegative().optional(),
+			token_max_limit: z.number().int().positive("Must be greater than 0").optional(),
 			token_reset_duration: z.string().optional(),
-			request_max_limit: z.number().int().nonnegative().optional(),
+			request_max_limit: z.number().int().positive("Must be greater than 0").optional(),
 			request_reset_duration: z.string().optional(),
 		})
 		.optional(),
@@ -148,10 +148,10 @@ const formSchema = z
 				});
 			}),
 		// Token limits
-		tokenMaxLimit: z.number().int().nonnegative().optional(),
+		tokenMaxLimit: z.number().int().positive("Must be greater than 0").optional(),
 		tokenResetDuration: z.string().optional(),
 		// Request limits
-		requestMaxLimit: z.number().int().nonnegative().optional(),
+		requestMaxLimit: z.number().int().positive("Must be greater than 0").optional(),
 		requestResetDuration: z.string().optional(),
 	});
 

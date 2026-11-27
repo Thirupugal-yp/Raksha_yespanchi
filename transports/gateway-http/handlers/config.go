@@ -23,6 +23,7 @@ import (
 	"github.com/gateway/gateway/framework/encrypt"
 	"github.com/gateway/gateway/framework/logstore"
 	"github.com/gateway/gateway/framework/modelcatalog"
+	"github.com/gateway/gateway/framework/modelcatalog/datasheet"
 	"github.com/gateway/gateway/framework/vectorstore"
 	"github.com/gateway/gateway/plugins/compat"
 	"github.com/gateway/gateway/plugins/semanticcache"
@@ -787,7 +788,10 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 			return
 		}
 		// Reloading pricing manager
-		h.configManager.UpdateSyncConfig(ctx)
+		if err := h.configManager.UpdateSyncConfig(ctx); err != nil {
+			// Settings are saved; surface why the pricing reload failed instead of dropping it.
+			logger.Warn("framework configuration saved but pricing sync reload failed: %v", err)
+		}
 	}
 	// Checking auth config and trying to update if required
 	if payload.AuthConfig != nil {
@@ -1320,7 +1324,11 @@ func checkURLAccessibility(rawURL string) error {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
 	if parsed.Scheme == "file" {
-		info, err := os.Stat(parsed.Path)
+		resolved, err := datasheet.ResolveLocalFile(parsed)
+		if err != nil {
+			return fmt.Errorf("file not accessible: %w", err)
+		}
+		info, err := os.Stat(resolved)
 		if err != nil {
 			return fmt.Errorf("file not accessible: %w", err)
 		}

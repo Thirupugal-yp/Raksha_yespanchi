@@ -35,9 +35,9 @@ const budgetLineSchema = z.object({
 const formSchema = z.object({
 	budgets: z.array(budgetLineSchema),
 	calendarAligned: z.boolean(),
-	tokenMaxLimit: z.number().int().nonnegative().optional(),
+	tokenMaxLimit: z.number().int().positive("Must be greater than 0").optional(),
 	tokenResetDuration: z.string().optional(),
-	requestMaxLimit: z.number().int().nonnegative().optional(),
+	requestMaxLimit: z.number().int().positive("Must be greater than 0").optional(),
 	requestResetDuration: z.string().optional(),
 });
 

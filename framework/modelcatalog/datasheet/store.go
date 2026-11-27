@@ -74,6 +74,7 @@ type Store struct {
 	// URL accessors in sync.go. The composer's ticker reads SyncInterval()
 	// and LastSyncedAt() to schedule.
 	syncCfgMu          sync.RWMutex
+	baseProviderFn     func(provider string) string
 	url                string
 	modelParametersURL string
 	syncInterval       time.Duration
@@ -108,6 +109,33 @@ func (s *Store) UpdateSyncConfig(cfg Config) {
 	s.modelParametersURL = cfg.ModelParametersURL
 	s.syncInterval = cfg.SyncInterval
 	s.syncCfgMu.Unlock()
+}
+
+// SetBaseProviderResolver installs a lookup that maps a custom provider name
+// (e.g. "my-openai-proxy") to the standard provider it is built on (e.g. "openai").
+// Pricing falls back to the base provider's catalog rows when a custom provider has
+// none of its own, so cost (and therefore cost budgets) work for custom providers.
+// The resolver must return "" for providers that are not custom.
+func (s *Store) SetBaseProviderResolver(fn func(provider string) string) {
+	s.syncCfgMu.Lock()
+	s.baseProviderFn = fn
+	s.syncCfgMu.Unlock()
+}
+
+// baseProviderOf returns the standard provider a custom provider is based on, or ""
+// when provider is not custom / no resolver is installed.
+func (s *Store) baseProviderOf(provider string) string {
+	s.syncCfgMu.RLock()
+	fn := s.baseProviderFn
+	s.syncCfgMu.RUnlock()
+	if fn == nil {
+		return ""
+	}
+	base := fn(provider)
+	if base == provider {
+		return ""
+	}
+	return base
 }
 
 // URL returns a snapshot of the pricing URL.

@@ -132,3 +132,69 @@ func TestRunPreRequestHooks_PromptPinsRespectCallerAndRoutingPrecedence(t *testi
 		}
 	})
 }
+
+func chatReq(provider schemas.ModelProvider, model string) *schemas.GatewayRequest {
+	return &schemas.GatewayRequest{
+		RequestType: schemas.ChatCompletionRequest,
+		ChatRequest: &schemas.GatewayChatRequest{Provider: provider, Model: model},
+	}
+}
+
+func TestRunPreRequestHooks_CallerKeyPinDroppedWhenRoutedToAnotherProvider(t *testing.T) {
+	reroute := func(provider schemas.ModelProvider, model string) *pinningTestPlugin {
+		return &pinningTestPlugin{
+			name: "governance",
+			onPreRequest: func(_ *schemas.GatewayContext, req *schemas.GatewayRequest) {
+				req.SetProvider(provider)
+				req.SetModel(model)
+			},
+		}
+	}
+
+	t.Run("provider changed: caller key id and name pins are dropped", func(t *testing.T) {
+		ctx := schemas.NewGatewayContext(context.Background(), time.Time{})
+		ctx.SetValue(schemas.GatewayContextKeyAPIKeyID, "openai-key-1")
+		ctx.SetValue(schemas.GatewayContextKeyAPIKeyName, "my-openai-key")
+		newTestPipeline(reroute("anthropic", "claude")).RunPreRequestHooks(ctx, chatReq("openai", "gpt-4o"))
+		if got, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyID).(string); got != "" {
+			t.Fatalf("expected key id pin dropped after cross-provider re-route, got %q", got)
+		}
+		if got, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyName).(string); got != "" {
+			t.Fatalf("expected key name pin dropped after cross-provider re-route, got %q", got)
+		}
+	})
+
+	t.Run("same provider, different model: pin is kept", func(t *testing.T) {
+		ctx := schemas.NewGatewayContext(context.Background(), time.Time{})
+		ctx.SetValue(schemas.GatewayContextKeyAPIKeyID, "openai-key-1")
+		newTestPipeline(reroute("openai", "gpt-4o-mini")).RunPreRequestHooks(ctx, chatReq("openai", "gpt-4o"))
+		if got, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyID).(string); got != "openai-key-1" {
+			t.Fatalf("pin must survive a same-provider re-route, got %q", got)
+		}
+	})
+
+	t.Run("no plugin changes anything: pin is kept", func(t *testing.T) {
+		ctx := schemas.NewGatewayContext(context.Background(), time.Time{})
+		ctx.SetValue(schemas.GatewayContextKeyAPIKeyID, "openai-key-1")
+		newTestPipeline(&pinningTestPlugin{name: "noop"}).RunPreRequestHooks(ctx, chatReq("openai", "gpt-4o"))
+		if got, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyID).(string); got != "openai-key-1" {
+			t.Fatalf("pin must survive when nothing re-routes, got %q", got)
+		}
+	})
+
+	t.Run("routing target pins a key on the new provider: that pin wins", func(t *testing.T) {
+		stage := &pinningTestPlugin{
+			name: "governance",
+			onPreRequest: func(ctx *schemas.GatewayContext, req *schemas.GatewayRequest) {
+				req.SetProvider("anthropic")
+				ctx.SetValue(schemas.GatewayContextKeyRoutingPinnedAPIKeyID, "anthropic-key-9")
+			},
+		}
+		ctx := schemas.NewGatewayContext(context.Background(), time.Time{})
+		ctx.SetValue(schemas.GatewayContextKeyAPIKeyID, "openai-key-1")
+		newTestPipeline(stage).RunPreRequestHooks(ctx, chatReq("openai", "gpt-4o"))
+		if got, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyID).(string); got != "anthropic-key-9" {
+			t.Fatalf("expected routing pin to win, got %q", got)
+		}
+	})
+}

@@ -285,6 +285,12 @@ func (mc *ModelCatalog) ReloadPricing(ctx context.Context) error {
 	return mc.datasheet.LoadFromDB(ctx)
 }
 
+// SetBaseProviderResolver lets cost calculation price a custom provider like the
+// standard provider it is based on. See datasheet.Store.SetBaseProviderResolver.
+func (mc *ModelCatalog) SetBaseProviderResolver(fn func(provider string) string) {
+	mc.datasheet.SetBaseProviderResolver(fn)
+}
+
 // UpdateSyncConfig updates the pricing/params URLs and sync interval,
 // restarts the background sync worker, then runs a full sync cycle.
 func (mc *ModelCatalog) UpdateSyncConfig(ctx context.Context, config *Config) error {

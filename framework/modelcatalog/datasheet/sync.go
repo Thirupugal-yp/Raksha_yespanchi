@@ -156,6 +156,33 @@ func (s *Store) applyPricingData(pricingData map[string]Entry) {
 //
 // Relative paths resolve against the process working directory, matching how the
 // sqlite config store treats a relative "path" value.
+// FilePathFromURL resolves a file:// URL to the local path the sync loader will read.
+// Exported so API validation checks the exact same path the loader uses.
+func FilePathFromURL(parsed *url.URL) string { return filePathFromURL(parsed) }
+
+// ResolveLocalFile returns the path the sync loader would actually read for a
+// file:// URL: the URL's own path when it exists, otherwise the same
+// configs/<basename> fallbacks the loader tries. Returns the os.Stat error for the
+// URL's own path when nothing is found.
+func ResolveLocalFile(parsed *url.URL) (string, error) {
+	target := filePathFromURL(parsed)
+	if _, err := os.Stat(target); err == nil {
+		return target, nil
+	} else {
+		base := filepath.Base(target)
+		for _, candidate := range []string{
+			filepath.Join("configs", base),
+			filepath.Join("..", "configs", base),
+			filepath.Join("..", "..", "configs", base),
+		} {
+			if _, e := os.Stat(candidate); e == nil {
+				return candidate, nil
+			}
+		}
+		return "", err
+	}
+}
+
 func filePathFromURL(parsed *url.URL) string {
 	if parsed.Opaque != "" {
 		return parsed.Opaque
