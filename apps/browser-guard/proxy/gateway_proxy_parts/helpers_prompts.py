@@ -1581,9 +1581,17 @@ def _clean_prompt_text(text: str) -> str | None:
         return None
     if cleaned.lower() in ("null", "undefined"):
         return None
+    # A bare locale/language code is app settings, never something a user typed:
+    # Claude app {"displayLanguage":"en-US"} became Prompt Log rows "en-US";
+    # Chrome hints became "en-GB". Needs the region part so "hi"/"ok" still count.
+    if _LOCALE_CODE_RE.fullmatch(cleaned):
+        return None
     if not looks_like_user_prompt(cleaned):
         return None
     return cleaned
+
+
+_LOCALE_CODE_RE = re.compile(r"[a-z]{2,3}[-_][A-Za-z]{2,4}(?:[-_][A-Za-z0-9]{2,8})?")
 
 
 DEDUPE_TTL = 0.8

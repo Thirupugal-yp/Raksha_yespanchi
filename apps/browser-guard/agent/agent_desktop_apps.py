@@ -5867,12 +5867,15 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
             msg = str(decision.get("message") or "Notice: Sensitive tokens will be redacted before sending.")
             print(f"[Gateway Guard] Desktop predict REDACT | {host} | {msg[:120]}", flush=True)
             _notify(str(decision.get("rule") or "Sensitive Data Detected"), msg, modal=False, timeout_ms=3000)
-    try:
-        _publish_prompt_predict_log(
-            host, url, text, action=action, rule=str(decision.get("rule") or "")
-        )
-    except Exception:
-        pass
+    # Admin predict row only when predict FOUND something (Windows parity with Mac):
+    # Allowed partials ("1.ipa nadha", "1.ipa anda", …) flooded Prompt Logs.
+    if action.lower() not in ("allowed", "allow", ""):
+        try:
+            _publish_prompt_predict_log(
+                host, url, text, action=action, rule=str(decision.get("rule") or "")
+            )
+        except Exception:
+            pass
 
 
 def _composer_cache_set(text: str) -> None:
@@ -10569,8 +10572,10 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 last["text"] = text
                 last["since"] = now
                 last["app"] = app_name
-            # Fast predict (Win parity): notify within ~1s — Admin publish never blocks UX.
-            predict_settle = 0.12
+            # Predict after a real typing pause. 0.12s ran a backend check (and an Admin
+            # Prompt Log row) on nearly every keystroke: one message became 10–20 partial
+            # "Allowed" rows ("1.ipa nadha", "1.ipa anda", …). ~0.9s still warns within ~1s.
+            predict_settle = 0.9
             if (
                 text
                 and text != last.get("predicted")
@@ -10651,16 +10656,19 @@ def _mac_worker(stop_event: threading.Event) -> None:
                                 )
                             except Exception:
                                 pass
-                    try:
-                        _publish_prompt_predict_log(
-                            host,
-                            url,
-                            text,
-                            action=action,
-                            rule=str(decision.get("rule") or ""),
-                        )
-                    except Exception:
-                        pass
+                    # Admin row only when predict FOUND something; Allowed text is logged
+                    # once, in full, by the Send row.
+                    if action.lower() not in ("allowed", "allow", ""):
+                        try:
+                            _publish_prompt_predict_log(
+                                host,
+                                url,
+                                text,
+                                action=action,
+                                rule=str(decision.get("rule") or ""),
+                            )
+                        except Exception:
+                            pass
                 except Exception as exc:
                     print(f"[Gateway Guard] macOS desktop predict failed: {exc}", flush=True)
             try:

@@ -692,8 +692,8 @@ def _is_gemini_webchannel_send(flow) -> bool:
     )
 
 
-def _pb_strings(buf: bytes, depth: int = 0, out: list | None = None) -> list:
-    """Walk protobuf wire format; collect UTF-8 strings from length-delimited fields."""
+def _pb_strings(buf: bytes, depth: int = 0, out: list | None = None, path: tuple = ()) -> list:
+    """Walk protobuf wire format; collect (field_path, utf8_string) from length-delimited fields."""
     out = [] if out is None else out
     i, n = 0, len(buf)
     while i < n and depth < 12:
@@ -703,7 +703,7 @@ def _pb_strings(buf: bytes, depth: int = 0, out: list | None = None) -> list:
             key |= (b & 0x7F) << shift; shift += 7
             if not b & 0x80:
                 break
-        wt = key & 7
+        wt, field = key & 7, key >> 3
         if wt == 0:
             while i < n and buf[i] & 0x80:
                 i += 1
@@ -722,13 +722,13 @@ def _pb_strings(buf: bytes, depth: int = 0, out: list | None = None) -> list:
             chunk = buf[i:i + ln]; i += ln
             if len(chunk) != ln:
                 return out
-            nested_before = len(out)
-            _pb_strings(chunk, depth + 1, out)
-            if len(out) == nested_before:  # not a (useful) sub-message → try as text
+            before = len(out)
+            _pb_strings(chunk, depth + 1, out, path + (field,))
+            if len(out) == before:  # not a (useful) sub-message → try as text
                 try:
-                    s = chunk.decode("utf-8")
-                    if s and all(c.isprintable() or c in "\n\t" for c in s):
-                        out.append(s)
+                    txt = chunk.decode("utf-8")
+                    if txt and all(c.isprintable() or c in "\n\t" for c in txt):
+                        out.append((path + (field,), txt))
                 except UnicodeDecodeError:
                     pass
         else:
@@ -736,12 +736,20 @@ def _pb_strings(buf: bytes, depth: int = 0, out: list | None = None) -> list:
     return out
 
 
-def _gemini_webchannel_prompt(body: str) -> str:
+# Typed text sits at field path …2 → 9 → 1 in the send message (seen live).
+# Ask Gemini ALSO attaches page context in the same send (tab title, "screenshot.png");
+# picking the longest string logged the title and let "pin 613002" through.
+_GM_PROMPT_PATH = (2, 9, 1)
+
+
+def _gemini_webchannel_parts(body: str) -> tuple[str, list[str]]:
+    """(typed_prompt, other_human_strings) from a processSession send."""
     try:
         form = _gm_url.parse_qs(body or "", keep_blank_values=False)
     except Exception:
-        return ""
-    texts: list[str] = []
+        return "", []
+    typed: list[str] = []
+    other: list[str] = []
     for k, vals in form.items():
         if not (k.startswith("req") and k.endswith("___data__")):
             continue
@@ -750,7 +758,7 @@ def _gemini_webchannel_prompt(body: str) -> str:
                 raw = _gm_b64.b64decode(v + "=" * (-len(v) % 4))
             except Exception:
                 continue
-            for s in _pb_strings(raw):
+            for p, s in _pb_strings(raw):
                 t = s.strip()
                 if not t or not _GM_TEXT_RE.search(t):
                     continue
@@ -758,17 +766,166 @@ def _gemini_webchannel_prompt(body: str) -> str:
                     continue  # en-US, uuids, tokens, conversation ids
                 if " " not in t and len(t) > 40:
                     continue  # opaque blob
-                texts.append(t)
-    # The typed prompt is the human-looking string; prefer the longest one.
-    return max(texts, key=len) if texts else ""
+                (typed if p[-len(_GM_PROMPT_PATH):] == _GM_PROMPT_PATH else other).append(t)
+    if typed:
+        _gm_context_seen.update(o for o in other if o not in typed)
+        return max(typed, key=len), [o for o in other if o not in typed]
+    # No typed text: Ask Gemini sends page context on panel open / tab change
+    # ("chrome://newtab/", "screenshot.png", "browser_agent", the tab title).
+    # Not a prompt — return it all as context only (silent rule check, no log row).
+    return "", other
+
+
+_gm_context_seen: set = set()
+
+
+def _pb_varint(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def _pb_replace(buf: bytes, old: bytes, new: bytes, depth: int = 0) -> tuple[bytes, bool]:
+    """Replace a length-delimited string == old with new, fixing every enclosing length."""
+    out = bytearray()
+    i, n, changed = 0, len(buf), False
+    while i < n:
+        start = i
+        key, shift = 0, 0
+        while i < n:
+            b = buf[i]; i += 1
+            key |= (b & 0x7F) << shift; shift += 7
+            if not b & 0x80:
+                break
+        wt = key & 7
+        if wt == 0:
+            while i < n and buf[i] & 0x80:
+                i += 1
+            i += 1
+            out += buf[start:i]
+        elif wt == 1:
+            i += 8; out += buf[start:i]
+        elif wt == 5:
+            i += 4; out += buf[start:i]
+        elif wt == 2:
+            key_bytes = buf[start:i]
+            ln, shift = 0, 0
+            while i < n:
+                b = buf[i]; i += 1
+                ln |= (b & 0x7F) << shift; shift += 7
+                if not b & 0x80:
+                    break
+            chunk = buf[i:i + ln]; i += ln
+            if len(chunk) != ln:
+                return buf, False
+            if chunk == old:
+                chunk, sub = new, True
+            elif depth < 12:
+                chunk, sub = _pb_replace(chunk, old, new, depth + 1)
+            else:
+                sub = False
+            changed = changed or sub
+            out += key_bytes + _pb_varint(len(chunk)) + chunk
+        else:
+            return buf, False  # not protobuf — leave untouched
+    return (bytes(out), True) if changed else (buf, False)
+
+
+def _gemini_rewrite_prompt(body: str, old: str, new: str) -> str | None:
+    """Return the form body with the typed prompt replaced (Redact), or None."""
+    try:
+        pairs = _gm_url.parse_qsl(body or "", keep_blank_values=True)
+    except Exception:
+        return None
+    done = False
+    rebuilt = []
+    for k, v in pairs:
+        if k.endswith("___data__") and not done:
+            try:
+                raw = _gm_b64.b64decode(v + "=" * (-len(v) % 4))
+                nb, ok = _pb_replace(raw, old.encode("utf-8"), new.encode("utf-8"))
+                if ok:
+                    v, done = _gm_b64.b64encode(nb).decode("ascii"), True
+            except Exception:
+                pass
+        rebuilt.append((k, v))
+    return _gm_url.urlencode(rebuilt) if done else None
+
+
+def _gemini_webchannel_prompt(body: str) -> str:
+    return _gemini_webchannel_parts(body)[0]
+
+
+def _local_block_hit(texts: list[str]):
+    """Admin BLOCK rules over page-context strings (no extra log row)."""
+    try:
+        for r in get_guard_rules():
+            if (r.get("action") or "BLOCK").upper() != "BLOCK":
+                continue
+            for t in texts:
+                if rule_matches_prompt(r, t):
+                    return r
+    except Exception:
+        pass
+    return None
+
+
+_gm_blocked: dict[bytes, float] = {}  # blocked text → time (catch WebChannel re-sends)
+
+
+def _gm_resend_of_blocked(body: str) -> bool:
+    now = _search_time.time()
+    for k in [k for k, t in _gm_blocked.items() if now - t > 120]:
+        _gm_blocked.pop(k, None)
+    if not _gm_blocked:
+        return False
+    try:
+        form = _gm_url.parse_qs(body or "")
+    except Exception:
+        return False
+    for key, vals in form.items():
+        if not key.endswith("___data__"):
+            continue
+        for v in vals:
+            try:
+                raw = _gm_b64.b64decode(v + "=" * (-len(v) % 4))
+            except Exception:
+                continue
+            if any(b in raw for b in _gm_blocked):
+                return True
+    return False
+
+
+def _gm_block_response(flow, msg: str) -> None:
+    import json as _json
+
+    flow.response = http.Response.make(
+        403,
+        _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": f"YP-Raksha: {msg}"}}).encode("utf-8"),
+        {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
+    )
 
 
 def _handle_gemini_webchannel(flow) -> None:
     import json as _json
 
-    prompt = _gemini_webchannel_prompt(flow.request.get_text(strict=False) or "")
+    body = flow.request.get_text(strict=False) or ""
+    if _gm_resend_of_blocked(body):
+        print("[Gateway Proxy] GEMINI re-send of a blocked prompt — blocked again")
+        _gm_block_response(flow, "This prompt was blocked by company security policy.")
+        return
+    prompt, context = _gemini_webchannel_parts(body)
     if not prompt:
-        return  # keep-alive / ack / session setup
+        # Context-only send: no Prompt Log row, but never let a BLOCK value slip by.
+        hit_rule = _local_block_hit(context) if context else None
+        if hit_rule is not None:
+            print(f"[Gateway Proxy] GEMINI page context blocked | rule={hit_rule.get('name', 'rule')}")
+            _gm_block_response(flow, _security_reply_text(hit_rule.get("name", "rule"), hit_rule.get("warning_message", "")))
+        return  # keep-alive / ack / session setup / page context
     now = _search_time.time()
     hit = _gm_recent.get(prompt)
     if hit and now - hit[0] < 30:
@@ -782,7 +939,15 @@ def _handle_gemini_webchannel(flow) -> None:
             decision = send_to_backend(
                 "gemini", "gemini.google.com", prompt, get_client_ip(flow),
                 "https://gemini.google.com/glic" if ask_panel else "https://gemini.google.com/app", "POST",
+                extracted_text="\n".join(context),
             )
+            if decision[0] and context:
+                hit_rule = _local_block_hit(context)
+                if hit_rule is not None:
+                    decision = (
+                        False, hit_rule.get("name", "rule"), "Blocked", prompt,
+                        _security_reply_text(hit_rule.get("name", "rule"), hit_rule.get("warning_message", "")), "",
+                    )
         except Exception as e:
             print(f"[Gateway Proxy] Gemini eval failed (allowed): {e}")
             return
@@ -794,16 +959,22 @@ def _handle_gemini_webchannel(flow) -> None:
         print(
             f"[Gateway Proxy] GEMINI {'ASK (app)' if ask_panel else 'WEB'} | action={decision[2]} "
             f"rule={decision[1] or '-'} | prompt={prompt[:80]!r}"
+            + (f" | context={len(context)}" if context else "")
         )
     allowed, rule, _action, _red, reply, _err = decision
     if allowed:
-        return
-    msg = reply or f"Blocked by YP-Raksha security policy ({rule or 'rule'})."
-    flow.response = http.Response.make(
-        403,
-        _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": f"YP-Raksha: {msg}"}}).encode("utf-8"),
-        {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
-    )
+        if str(_action).lower().startswith("redact") and _red and _red != prompt:
+            new_body = _gemini_rewrite_prompt(body, prompt, _red)
+            if new_body is not None:
+                flow.request.set_text(new_body)
+                print(f"[Gateway Proxy] GEMINI redacted in-flight | {len(prompt)}→{len(_red)} chars")
+            else:
+                # Could not rewrite safely → never leak the raw sensitive text.
+                _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
+                _gm_block_response(flow, reply or "Sensitive details could not be hidden — message blocked.")
+        return  # Allowed / Warned pass through (Warned is logged by the backend)
+    _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
+    _gm_block_response(flow, reply or f"Blocked by YP-Raksha security policy ({rule or 'rule'}).")
 
 
 class BrowserAIInterceptor:
@@ -2052,6 +2223,13 @@ class BrowserAIInterceptor:
         if _is_gemini_webchannel_send(flow):
             _send_eval_state.evaluated = True
             _handle_gemini_webchannel(flow)
+            return
+        # Gemini page background calls (batchexecute) are not sends any more — real
+        # sends are processSession above. The generic send/file path read promo
+        # image URLs in them as 4 "attached files" and Pin-matched digits in the
+        # image hashes → Blocked file rows on every Gemini page load.
+        if (host or "").lower() == "gemini.google.com" and "/data/batchexecute" in (flow.request.path or ""):
+            _send_eval_state.evaluated = True
             return
 
         # Claude Code (api.anthropic.com/v1/messages): own isolated path — never the
