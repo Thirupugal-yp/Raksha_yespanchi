@@ -11,6 +11,9 @@ export interface SessionUser {
 	budget_id?: string | null;
 	rate_limit_id?: string | null;
 	budget_current_usage?: number;
+	rate_limit_current_usage?: number;
+	token_current_usage?: number;
+	request_current_usage?: number;
 	allowed_prompt_repos?: string;
 	allowed_sections?: string;
 	/** Per-user RBAC raises (comma-separated permission catalog IDs). */

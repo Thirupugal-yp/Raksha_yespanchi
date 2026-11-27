@@ -1346,7 +1346,13 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 					assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
 					apiKeyId: execApiKeyId,
 				});
-				const content = await executeToolCall(toolCall, { apiKeyId: execApiKeyId, virtualKeyId: execVkId, customHeaders });
+				const content = await executeToolCall(toolCall, {
+					apiKeyId: execApiKeyId,
+					virtualKeyId: execVkId,
+					promptId: selectedPromptId ?? undefined,
+					mcpIncludeTools: mcpIncludeTools ?? undefined,
+					customHeaders,
+				});
 				await handleSubmitToolResult(afterIndex, toolCall.id, content);
 			} catch (err) {
 				if (err instanceof MCPAuthRequiredError) throw err;
@@ -1355,7 +1361,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				});
 			}
 		},
-		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, customHeaders, handleSubmitToolResult],
+		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders, handleSubmitToolResult],
 	);
 
 	const handleSubmitAllToolResults = useCallback(
@@ -1536,9 +1542,29 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				return undefined;
 			}
 
+			let execApiKeyId = apiKeyId;
+			if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
+				execApiKeyId = allowedApiKeys[0];
+			}
+			const execVkId = resolveExecVirtualKey({
+				virtualKeyId,
+				allowedVirtualKeys,
+				virtualKeys: virtualKeysData?.virtual_keys,
+				isUserRole,
+				assignedMemberVkValue,
+				assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
+				apiKeyId: execApiKeyId,
+			});
+
 			const settled = await Promise.allSettled(
 				toolCalls.map(async (tc) => {
-					const content = await executeToolCall(tc, { apiKeyId, customHeaders });
+					const content = await executeToolCall(tc, {
+						apiKeyId: execApiKeyId,
+						virtualKeyId: execVkId,
+						promptId: selectedPromptId ?? undefined,
+						mcpIncludeTools: mcpIncludeTools ?? undefined,
+						customHeaders,
+					});
 					return { toolCallId: tc.id, content };
 				}),
 			);
@@ -1569,7 +1595,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 
 			return successes.length > 0 ? successes : undefined;
 		},
-		[apiKeyId, customHeaders, handleExecuteToolCall, handleSubmitAllToolResults],
+		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders, handleExecuteToolCall, handleSubmitAllToolResults],
 	);
 
 	const handleStopStreaming = useCallback(() => {
@@ -1581,9 +1607,28 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 
 	const fetchToolResult = useCallback(
 		async (toolCall: ToolCall): Promise<string> => {
-			return executeToolCall(toolCall, { apiKeyId, customHeaders });
+			let execApiKeyId = apiKeyId;
+			if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
+				execApiKeyId = allowedApiKeys[0];
+			}
+			const execVkId = resolveExecVirtualKey({
+				virtualKeyId,
+				allowedVirtualKeys,
+				virtualKeys: virtualKeysData?.virtual_keys,
+				isUserRole,
+				assignedMemberVkValue,
+				assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
+				apiKeyId: execApiKeyId,
+			});
+			return executeToolCall(toolCall, {
+				apiKeyId: execApiKeyId,
+				virtualKeyId: execVkId,
+				promptId: selectedPromptId ?? undefined,
+				mcpIncludeTools: mcpIncludeTools ?? undefined,
+				customHeaders,
+			});
 		},
-		[apiKeyId, customHeaders],
+		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders],
 	);
 
 	const teammateConflict = useMemo(() => {

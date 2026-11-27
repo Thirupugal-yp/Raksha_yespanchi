@@ -34,7 +34,7 @@ export function useVirtualKeyUsage(vk: VirtualKey | null | undefined): {
 	const assignedUsers = vkUsersData?.users ?? [];
 	const directUsers = assignedUsers.filter((u) => !u.origin || u.origin === "direct");
 
-	const managingUserId = directUsers[0]?.id;
+	const managingUserId = directUsers[0]?.id || vk?.user_ids?.[0];
 	const [apPollMs, setApPollMs] = useState(managingUserId ? AP_POLLING_INTERVAL : 0);
 	const { data: userAPsData, isError: apUsageFailed } = useGetUserAccessProfilesQuery(managingUserId ?? "", {
 		skip: !managingUserId,
@@ -52,13 +52,16 @@ export function useVirtualKeyUsage(vk: VirtualKey | null | undefined): {
 	const isManagedByProfile = managingProfile !== undefined;
 
 	const displayBudgets: Budget[] | undefined = managingProfile
-		? (managingProfile.budgets ?? []).map((line, idx) => ({
-				id: line.id || `ap-budget-${managingProfile.id}-${idx}`,
-				max_limit: line.max_limit ?? 0,
-				reset_duration: line.reset_duration ?? "",
-				current_usage: line.current_usage ?? 0,
-				last_reset: line.last_reset ?? "",
-			}))
+		? (managingProfile.budgets ?? []).map((line, idx) => {
+				const liveMatch = vk?.budgets?.find((vb) => vb.reset_duration === (line.reset_duration ?? ""));
+				return {
+					id: liveMatch?.id || line.id || `ap-budget-${managingProfile.id}-${idx}`,
+					max_limit: line.max_limit ?? liveMatch?.max_limit ?? 0,
+					reset_duration: line.reset_duration ?? "",
+					current_usage: liveMatch?.current_usage ?? line.current_usage ?? 0,
+					last_reset: liveMatch?.last_reset || line.last_reset || "",
+				};
+			})
 		: vk?.budgets;
 
 	const apRL = managingProfile?.rate_limit;
@@ -68,15 +71,15 @@ export function useVirtualKeyUsage(vk: VirtualKey | null | undefined): {
 	const displayRateLimit: RateLimit | undefined = managingProfile
 		? hasApRateLimit
 			? {
-					id: "",
+					id: vk?.rate_limit?.id || "",
 					token_max_limit: apRL?.token_max_limit,
 					token_reset_duration: apRL?.token_reset_duration,
-					token_current_usage: apRL?.token_current_usage ?? 0,
-					token_last_reset: apRL?.token_last_reset ?? "",
+					token_current_usage: vk?.rate_limit?.token_current_usage ?? apRL?.token_current_usage ?? 0,
+					token_last_reset: vk?.rate_limit?.token_last_reset || apRL?.token_last_reset || "",
 					request_max_limit: apRL?.request_max_limit,
 					request_reset_duration: apRL?.request_reset_duration,
-					request_current_usage: apRL?.request_current_usage ?? 0,
-					request_last_reset: apRL?.request_last_reset ?? "",
+					request_current_usage: vk?.rate_limit?.request_current_usage ?? apRL?.request_current_usage ?? 0,
+					request_last_reset: vk?.rate_limit?.request_last_reset || apRL?.request_last_reset || "",
 				}
 			: undefined
 		: vk?.rate_limit;

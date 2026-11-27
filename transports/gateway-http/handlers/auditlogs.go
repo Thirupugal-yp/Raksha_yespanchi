@@ -20,6 +20,7 @@ type auditSettingsPayload struct {
 	AutoDelete      bool   `json:"auto_delete"`
 	RetentionPeriod string `json:"retention_period"`
 	HMACKey         string `json:"hmac_key,omitempty"`
+	HasHMACKey      bool   `json:"has_hmac_key,omitempty"`
 }
 
 var (
@@ -298,8 +299,9 @@ func (h *WorkspaceHandler) getAuditSettings(ctx *fasthttp.RequestCtx) {
 			settings.RetentionPeriod = "30d"
 		}
 	}
-	if settings.AutoDelete {
-		_ = RunAuditLogRetentionSweep(ctx, store)
+	if settings.HMACKey != "" {
+		settings.HasHMACKey = true
+		settings.HMACKey = ""
 	}
 	SendJSON(ctx, settings)
 }
@@ -318,6 +320,16 @@ func (h *WorkspaceHandler) updateAuditSettings(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "retention_days cannot be negative")
 		return
 	}
+	// Preserve existing HMAC key if omitted or masked in update payload.
+	if payload.HMACKey == "" || payload.HMACKey == "<redacted>" {
+		if row, err := store.GetWorkspaceSetting(ctx, configstore.WorkspaceSettingAudit); err == nil && row != nil && row.Data != "" {
+			var existing auditSettingsPayload
+			if json.Unmarshal([]byte(row.Data), &existing) == nil && existing.HMACKey != "" {
+				payload.HMACKey = existing.HMACKey
+			}
+		}
+	}
+	payload.HasHMACKey = false
 	if payload.RetentionPeriod != "" {
 		switch strings.ToLower(strings.TrimSpace(payload.RetentionPeriod)) {
 		case "1d", "24h":
@@ -349,5 +361,10 @@ func (h *WorkspaceHandler) updateAuditSettings(ctx *fasthttp.RequestCtx) {
 	if payload.AutoDelete {
 		_ = RunAuditLogRetentionSweep(ctx, store)
 	}
-	SendJSON(ctx, payload)
+	resp := payload
+	if resp.HMACKey != "" {
+		resp.HasHMACKey = true
+		resp.HMACKey = ""
+	}
+	SendJSON(ctx, resp)
 }

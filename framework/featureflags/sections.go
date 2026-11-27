@@ -23,6 +23,7 @@ func init() {
 		{ID: "section.business-units", DisplayName: "Business Units", Description: "Business unit organizational grouping and team management.", Default: true},
 	}
 	for _, def := range defs {
+		def.BuiltIn = true
 		MustRegister(def)
 	}
 }

@@ -2,6 +2,7 @@ package guardrails
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/google/cel-go/cel"
 )
@@ -10,6 +11,21 @@ import (
 func ValidateConfig(cfg *Config) error {
 	if cfg == nil {
 		return nil
+	}
+
+	enabledProviders := make(map[int]struct{}, len(cfg.GuardrailProviders))
+	for _, providerCfg := range cfg.GuardrailProviders {
+		switch strings.TrimSpace(providerCfg.ProviderName) {
+		case "regex":
+			if _, err := NewRegexProvider(providerCfg); err != nil {
+				return fmt.Errorf("invalid regex provider config %d: %w", providerCfg.ID, err)
+			}
+		default:
+			return fmt.Errorf("unsupported guardrail provider type %q for provider %d", providerCfg.ProviderName, providerCfg.ID)
+		}
+		if providerCfg.Enabled {
+			enabledProviders[providerCfg.ID] = struct{}{}
+		}
 	}
 
 	plugin := &GuardrailsPlugin{
@@ -22,14 +38,16 @@ func ValidateConfig(cfg *Config) error {
 		return err
 	}
 
-	enabledProviders := make(map[int]struct{}, len(cfg.GuardrailProviders))
-	for _, providerCfg := range cfg.GuardrailProviders {
-		if providerCfg.Enabled {
-			enabledProviders[providerCfg.ID] = struct{}{}
-		}
-	}
-
 	for _, rule := range cfg.GuardrailRules {
+		switch strings.ToLower(strings.TrimSpace(rule.ApplyTo)) {
+		case "input", "output", "both":
+		default:
+			name := rule.Name
+			if name == "" {
+				name = fmt.Sprintf("%d", rule.ID)
+			}
+			return fmt.Errorf("rule %q has invalid apply_to %q (must be input, output, or both)", name, rule.ApplyTo)
+		}
 		if !rule.Enabled {
 			continue
 		}

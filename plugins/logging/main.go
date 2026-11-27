@@ -151,20 +151,36 @@ func applyMCPGovernanceFieldsToEntry(ctx *schemas.GatewayContext, entry *logstor
 		return
 	}
 	userID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyUserID)
+	userName := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyUserName)
 	teamID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamID)
+	teamName := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamName)
 	customerID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceCustomerID)
+	customerName := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceCustomerName)
 	businessUnitID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceBusinessUnitID)
+	businessUnitName := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceBusinessUnitName)
 	if userID != "" {
 		entry.UserID = &userID
+	}
+	if userName != "" {
+		entry.UserName = &userName
 	}
 	if teamID != "" {
 		entry.TeamID = &teamID
 	}
+	if teamName != "" {
+		entry.TeamName = &teamName
+	}
 	if customerID != "" {
 		entry.CustomerID = &customerID
 	}
+	if customerName != "" {
+		entry.CustomerName = &customerName
+	}
 	if businessUnitID != "" {
 		entry.BusinessUnitID = &businessUnitID
+	}
+	if businessUnitName != "" {
+		entry.BusinessUnitName = &businessUnitName
 	}
 }
 
@@ -872,6 +888,8 @@ func (p *LoggerPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *schemas.
 	selectedPromptName := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeySelectedPromptName)
 	selectedPromptVersion := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeySelectedPromptVersion)
 	selectedPromptID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeySelectedPromptID)
+	skillID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeySelectedSkillID)
+	skillName := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeySelectedSkillName)
 	teamID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamID)
 	teamName := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamName)
 	customerID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceCustomerID)
@@ -931,7 +949,7 @@ func (p *LoggerPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *schemas.
 			if nodeID, _ := p.clusterNodeID.Load().(string); nodeID != "" {
 				entry.ClusterNodeID = &nodeID
 			}
-			applyOutputFieldsToEntry(entry, selectedKeyID, selectedKeyName, virtualKeyID, virtualKeyName, routingRuleID, routingRuleName, selectedPromptID, selectedPromptName, selectedPromptVersion, teamID, teamName, customerID, customerName, userID, userName, businessUnitID, businessUnitName, numberOfRetries, 0, attemptTrail)
+			applyOutputFieldsToEntry(entry, selectedKeyID, selectedKeyName, virtualKeyID, virtualKeyName, routingRuleID, routingRuleName, selectedPromptID, selectedPromptName, selectedPromptVersion, skillID, skillName, teamID, teamName, customerID, customerName, userID, userName, businessUnitID, businessUnitName, numberOfRetries, 0, attemptTrail)
 			applyLargePayloadPreviewsToEntry(ctx, entry, contentLoggingEnabled)
 			p.storeOrEnqueueEntry(ctx, entry, p.makePostWriteCallback(nil))
 		} else {
@@ -1005,7 +1023,7 @@ func (p *LoggerPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *schemas.
 	} else if gatewayErr != nil {
 		latency = gatewayErr.ExtraFields.Latency
 	}
-	applyOutputFieldsToEntry(entry, selectedKeyID, selectedKeyName, virtualKeyID, virtualKeyName, routingRuleID, routingRuleName, selectedPromptID, selectedPromptName, selectedPromptVersion, teamID, teamName, customerID, customerName, userID, userName, businessUnitID, businessUnitName, numberOfRetries, latency, attemptTrail)
+	applyOutputFieldsToEntry(entry, selectedKeyID, selectedKeyName, virtualKeyID, virtualKeyName, routingRuleID, routingRuleName, selectedPromptID, selectedPromptName, selectedPromptVersion, skillID, skillName, teamID, teamName, customerID, customerName, userID, userName, businessUnitID, businessUnitName, numberOfRetries, latency, attemptTrail)
 	applyResolvedAliasInfo(entry, resolvedKeyAlias)
 	// Attach cluster governance metadata for disconnected node usage recovery
 	if nodeID, _ := p.clusterNodeID.Load().(string); nodeID != "" {

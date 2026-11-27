@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -435,6 +436,9 @@ func (h *WorkspaceHandler) adAssignUserToTeam(ctx *fasthttp.RequestCtx, teamName
 	}
 
 	if err := ws.AddTeamMember(ctx, team.ID, userID); err == nil {
+		if refresher, ok := h.governanceManager.(interface{ RefreshUserTeams(context.Context, string) }); ok {
+			refresher.RefreshUserTeams(ctx, userID)
+		}
 		if h.promptLifecycle != nil {
 			if hookErr := h.promptLifecycle.OnTeamMemberAdded(ctx, team.ID, userID); hookErr != nil {
 				syncErr = errors.Join(syncErr, fmt.Errorf("sync Prompt Repository for team '%s': %w", teamName, hookErr))

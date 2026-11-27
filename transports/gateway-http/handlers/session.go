@@ -265,6 +265,13 @@ func (h *SessionHandler) isAuthEnabled(ctx *fasthttp.RequestCtx) {
 	userBudget := 0.0
 	budgetUsage := 0.0
 	userRateLimit := 0
+	var rateLimitUsage int64
+	var tokenUsage int64
+	var requestUsage int64
+	var tokenMaxLimit *int64
+	var requestMaxLimit *int64
+	var tokenResetDuration *string
+	var requestResetDuration *string
 	mustChangePassword := false
 	if token != "" {
 		session, err := h.configStore.GetSession(ctx, token)
@@ -287,15 +294,44 @@ func (h *SessionHandler) isAuthEnabled(ctx *fasthttp.RequestCtx) {
 						userBudget = dbUser.Budget
 						userRateLimit = dbUser.RateLimit
 						if dbUser.BudgetID != nil && *dbUser.BudgetID != "" {
+							budgetFound := false
 							if h.userGovernance != nil {
 								if usage, ok := h.userGovernance.GetBudgetUsage(ctx, *dbUser.BudgetID); ok {
 									budgetUsage = usage
+									budgetFound = true
 								}
 							}
-							if budgetUsage == 0 {
-								if b, err := h.configStore.GetBudget(ctx, *dbUser.BudgetID); err == nil && b != nil {
+							if b, err := h.configStore.GetBudget(ctx, *dbUser.BudgetID); err == nil && b != nil {
+								if !budgetFound {
 									budgetUsage = b.CurrentUsage
 								}
+								if tables.IsCalendarAlignableDuration(b.ResetDuration) && tables.GetCalendarPeriodStart(b.ResetDuration, time.Now()).After(b.LastReset) {
+									budgetUsage = 0
+								}
+							}
+						}
+						if dbUser.RateLimitID != nil && *dbUser.RateLimitID != "" {
+							var rl *tables.TableRateLimit
+							if getter, ok := h.userGovernance.(interface {
+								GetRateLimitUsage(ctx context.Context, rateLimitID string) (*tables.TableRateLimit, bool)
+							}); ok {
+								if live, ok := getter.GetRateLimitUsage(ctx, *dbUser.RateLimitID); ok && live != nil {
+									rl = live
+								}
+							}
+							if rl == nil {
+								if dbRL, err := h.configStore.GetRateLimit(ctx, *dbUser.RateLimitID); err == nil && dbRL != nil {
+									rl = dbRL
+								}
+							}
+							if rl != nil {
+								tokenUsage = rl.TokenCurrentUsage
+								requestUsage = rl.RequestCurrentUsage
+								rateLimitUsage = rl.RequestCurrentUsage
+								tokenMaxLimit = rl.TokenMaxLimit
+								requestMaxLimit = rl.RequestMaxLimit
+								tokenResetDuration = rl.TokenResetDuration
+								requestResetDuration = rl.RequestResetDuration
 							}
 						}
 					}
@@ -308,18 +344,25 @@ func (h *SessionHandler) isAuthEnabled(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	SendJSON(ctx, map[string]any{
-		"is_auth_enabled":      authConfig.IsEnabled,
-		"has_valid_token":      hasValidToken,
-		"auth_type":            dashboardAuthType(authConfig.IsEnabled),
-		"role":                 role,
-		"username":             username,
-		"email":                email,
-		"user_id":              userID,
-		"allowed_sections":     allowedSections,
-		"budget":               userBudget,
-		"budget_current_usage": budgetUsage,
-		"rate_limit":           userRateLimit,
-		"must_change_password": mustChangePassword,
+		"is_auth_enabled":                   authConfig.IsEnabled,
+		"has_valid_token":                   hasValidToken,
+		"auth_type":                         dashboardAuthType(authConfig.IsEnabled),
+		"role":                              role,
+		"username":                          username,
+		"email":                             email,
+		"user_id":                           userID,
+		"allowed_sections":                  allowedSections,
+		"budget":                            userBudget,
+		"budget_current_usage":              budgetUsage,
+		"rate_limit":                        userRateLimit,
+		"rate_limit_current_usage":          rateLimitUsage,
+		"token_current_usage":               tokenUsage,
+		"request_current_usage":             requestUsage,
+		"rate_limit_token_max_limit":        tokenMaxLimit,
+		"rate_limit_request_max_limit":      requestMaxLimit,
+		"rate_limit_token_reset_duration":   tokenResetDuration,
+		"rate_limit_request_reset_duration": requestResetDuration,
+		"must_change_password":              mustChangePassword,
 	})
 }
 
@@ -1010,6 +1053,26 @@ func (h *SessionHandler) getUsers(ctx *fasthttp.RequestCtx) {
 			}
 			item["budget_current_usage"] = currentUsage
 		}
+		if u.RateLimitID != nil && *u.RateLimitID != "" {
+			var rl *tables.TableRateLimit
+			if getter, ok := h.userGovernance.(interface {
+				GetRateLimitUsage(ctx context.Context, rateLimitID string) (*tables.TableRateLimit, bool)
+			}); ok {
+				if live, ok := getter.GetRateLimitUsage(ctx, *u.RateLimitID); ok && live != nil {
+					rl = live
+				}
+			}
+			if rl == nil {
+				if dbRL, err := h.configStore.GetRateLimit(ctx, *u.RateLimitID); err == nil && dbRL != nil {
+					rl = dbRL
+				}
+			}
+			if rl != nil {
+				item["rate_limit_current_usage"] = rl.RequestCurrentUsage
+				item["token_current_usage"] = rl.TokenCurrentUsage
+				item["request_current_usage"] = rl.RequestCurrentUsage
+			}
+		}
 		visible = append(visible, item)
 	}
 	SendJSON(ctx, visible)
@@ -1170,6 +1233,14 @@ func (h *SessionHandler) createUser(ctx *fasthttp.RequestCtx) {
 			return
 		}
 		payload.Password = generated
+	}
+	if payload.Budget < 0 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Budget cannot be negative")
+		return
+	}
+	if payload.RateLimit < 0 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Rate limit cannot be negative")
+		return
 	}
 	if len(payload.Username) > 128 || len(payload.Password) > 128 || len(payload.Email) > 254 {
 		SendError(ctx, fasthttp.StatusBadRequest, "Username, email, or password exceeds maximum allowed length")
@@ -2473,9 +2544,17 @@ func (h *SessionHandler) updateUser(ctx *fasthttp.RequestCtx) {
 	// Partial updates (e.g. Roles & Permissions only sends role/allowed_sections)
 	// must not reset budget or rate limit to zero.
 	if payload.Budget != nil {
+		if *payload.Budget < 0 {
+			SendError(ctx, fasthttp.StatusBadRequest, "Budget cannot be negative")
+			return
+		}
 		existingUser.Budget = *payload.Budget
 	}
 	if payload.RateLimit != nil {
+		if *payload.RateLimit < 0 {
+			SendError(ctx, fasthttp.StatusBadRequest, "Rate limit cannot be negative")
+			return
+		}
 		existingUser.RateLimit = *payload.RateLimit
 	}
 	if payload.AllowedPromptRepos != nil {

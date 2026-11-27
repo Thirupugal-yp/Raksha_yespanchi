@@ -26,6 +26,7 @@ import (
 	configstoreTables "github.com/gateway/gateway/framework/configstore/tables"
 	"github.com/gateway/gateway/framework/logstore"
 	"github.com/gateway/gateway/framework/modelcatalog"
+	"github.com/gateway/gateway/framework/rbac"
 	"github.com/gateway/gateway/plugins/governance"
 	"github.com/gateway/gateway/plugins/governance/complexity"
 	"github.com/gateway/gateway/plugins/logging"
@@ -360,6 +361,13 @@ func budgetLastReset(calendarAligned bool, resetDuration string) time.Time {
 	return time.Now()
 }
 
+func rateLimitLastReset(calendarAligned bool, resetDuration *string) time.Time {
+	if calendarAligned && resetDuration != nil && configstoreTables.IsCalendarAlignableDuration(*resetDuration) {
+		return configstoreTables.GetCalendarPeriodStart(*resetDuration, time.Now())
+	}
+	return time.Now()
+}
+
 // budgetUsageResetter is implemented by governance managers that can zero live budget counters.
 type budgetUsageResetter interface {
 	ResetBudgetUsageInMemory(ctx context.Context, budgetIDs []string) error
@@ -412,7 +420,7 @@ func resetVKBudgetUsageInTx(tx *gorm.DB, vk *configstoreTables.TableVirtualKey) 
 		if vk.CalendarAligned && configstoreTables.IsCalendarAlignableDuration(b.ResetDuration) {
 			lastReset = configstoreTables.GetCalendarPeriodStart(b.ResetDuration, now)
 		}
-		if err := tx.Model(&configstoreTables.TableBudget{}).Where("id = ?", b.ID).
+		if err := tx.Session(&gorm.Session{SkipHooks: true}).Model(&configstoreTables.TableBudget{}).Where("id = ?", b.ID).
 			Updates(map[string]any{"current_usage": 0, "last_reset": lastReset}).Error; err != nil {
 			return nil, err
 		}
@@ -804,8 +812,8 @@ func (h *GovernanceHandler) reconcileVKModelConfig(ctx context.Context, tx *gorm
 				TokenResetDuration:   d.rateLimit.TokenResetDuration,
 				RequestMaxLimit:      d.rateLimit.RequestMaxLimit,
 				RequestResetDuration: d.rateLimit.RequestResetDuration,
-				TokenLastReset:       time.Now(),
-				RequestLastReset:     time.Now(),
+				TokenLastReset:       rateLimitLastReset(vk.CalendarAligned, d.rateLimit.TokenResetDuration),
+				RequestLastReset:     rateLimitLastReset(vk.CalendarAligned, d.rateLimit.RequestResetDuration),
 			}
 			if err := validateRateLimit(&rl); err != nil {
 				return err
@@ -916,17 +924,136 @@ func vkModelConfigIndexKey(scopeID string, provider *string) string {
 // The reverse of syncVKGovernanceToModelConfigs.
 func applyVKGovernanceFromModelConfigs(vk *configstoreTables.TableVirtualKey, byKey map[string]*configstoreTables.TableModelConfig) {
 	if mc := byKey[vkModelConfigIndexKey(vk.ID, nil)]; mc != nil {
-		vk.Budgets = mc.Budgets
-		vk.RateLimit = mc.RateLimit
-		vk.RateLimitID = mc.RateLimitID
+		if len(mc.Budgets) > 0 || len(vk.Budgets) == 0 {
+			vk.Budgets = mc.Budgets
+		}
+		if mc.RateLimit != nil || vk.RateLimitID == nil {
+			vk.RateLimit = mc.RateLimit
+			vk.RateLimitID = mc.RateLimitID
+		}
 	}
 	for i := range vk.ProviderConfigs {
 		pc := &vk.ProviderConfigs[i]
 		if mc := byKey[vkModelConfigIndexKey(vk.ID, &pc.Provider)]; mc != nil {
-			pc.Budgets = mc.Budgets
-			pc.RateLimit = mc.RateLimit
-			pc.RateLimitID = mc.RateLimitID
+			if len(mc.Budgets) > 0 || len(pc.Budgets) == 0 {
+				pc.Budgets = mc.Budgets
+			}
+			if mc.RateLimit != nil || pc.RateLimitID == nil {
+				pc.RateLimit = mc.RateLimit
+				pc.RateLimitID = mc.RateLimitID
+			}
 		}
+	}
+}
+
+func cloneAndOverlayBudgets(budgets []configstoreTables.TableBudget, liveBudgets map[string]*configstoreTables.TableBudget) []configstoreTables.TableBudget {
+	if len(budgets) == 0 || len(liveBudgets) == 0 {
+		return budgets
+	}
+	out := make([]configstoreTables.TableBudget, len(budgets))
+	copy(out, budgets)
+	for i := range out {
+		if live, ok := liveBudgets[out[i].ID]; ok && live != nil {
+			out[i].CurrentUsage = live.CurrentUsage
+			out[i].LastReset = live.LastReset
+		}
+	}
+	return out
+}
+
+func cloneAndOverlayRateLimit(rl *configstoreTables.TableRateLimit, liveRLs map[string]*configstoreTables.TableRateLimit) *configstoreTables.TableRateLimit {
+	if rl == nil || len(liveRLs) == 0 {
+		return rl
+	}
+	live, ok := liveRLs[rl.ID]
+	if !ok || live == nil {
+		return rl
+	}
+	cp := *rl
+	cp.TokenCurrentUsage = live.TokenCurrentUsage
+	cp.TokenLastReset = live.TokenLastReset
+	cp.RequestCurrentUsage = live.RequestCurrentUsage
+	cp.RequestLastReset = live.RequestLastReset
+	return &cp
+}
+
+func (h *GovernanceHandler) overlayLiveVKGovernance(vk *configstoreTables.TableVirtualKey, data *governance.GovernanceData) {
+	if vk == nil || data == nil {
+		return
+	}
+	vk.Budgets = cloneAndOverlayBudgets(vk.Budgets, data.Budgets)
+	vk.RateLimit = cloneAndOverlayRateLimit(vk.RateLimit, data.RateLimits)
+	if len(vk.ProviderConfigs) > 0 {
+		pcs := make([]configstoreTables.TableVirtualKeyProviderConfig, len(vk.ProviderConfigs))
+		copy(pcs, vk.ProviderConfigs)
+		for i := range pcs {
+			pcs[i].Budgets = cloneAndOverlayBudgets(pcs[i].Budgets, data.Budgets)
+			pcs[i].RateLimit = cloneAndOverlayRateLimit(pcs[i].RateLimit, data.RateLimits)
+		}
+		vk.ProviderConfigs = pcs
+	}
+	if vk.Team != nil {
+		t := *vk.Team
+		t.Budgets = cloneAndOverlayBudgets(t.Budgets, data.Budgets)
+		t.RateLimit = cloneAndOverlayRateLimit(t.RateLimit, data.RateLimits)
+		vk.Team = &t
+	}
+	if len(vk.Teams) > 0 {
+		teams := make([]configstoreTables.TableTeam, len(vk.Teams))
+		copy(teams, vk.Teams)
+		for i := range teams {
+			teams[i].Budgets = cloneAndOverlayBudgets(teams[i].Budgets, data.Budgets)
+			teams[i].RateLimit = cloneAndOverlayRateLimit(teams[i].RateLimit, data.RateLimits)
+		}
+		vk.Teams = teams
+	}
+	if vk.Customer != nil {
+		c := *vk.Customer
+		c.Budgets = cloneAndOverlayBudgets(c.Budgets, data.Budgets)
+		c.RateLimit = cloneAndOverlayRateLimit(c.RateLimit, data.RateLimits)
+		vk.Customer = &c
+	}
+	if len(vk.Customers) > 0 {
+		custs := make([]configstoreTables.TableCustomer, len(vk.Customers))
+		copy(custs, vk.Customers)
+		for i := range custs {
+			custs[i].Budgets = cloneAndOverlayBudgets(custs[i].Budgets, data.Budgets)
+			custs[i].RateLimit = cloneAndOverlayRateLimit(custs[i].RateLimit, data.RateLimits)
+		}
+		vk.Customers = custs
+	}
+	if len(vk.BusinessUnits) > 0 {
+		bus := make([]configstoreTables.TableBusinessUnit, len(vk.BusinessUnits))
+		copy(bus, vk.BusinessUnits)
+		for i := range bus {
+			if liveB, ok := data.Budgets["bu_"+bus[i].ID]; ok && liveB != nil {
+				copied := make(map[string]any, len(bus[i].ParsedBudget)+2)
+				for k, v := range bus[i].ParsedBudget {
+					copied[k] = v
+				}
+				copied["current_usage"] = liveB.CurrentUsage
+				if !liveB.LastReset.IsZero() {
+					copied["last_reset"] = liveB.LastReset.UTC().Format(time.RFC3339Nano)
+				}
+				bus[i].ParsedBudget = copied
+			}
+			if liveRL, ok := data.RateLimits["bu_rl_"+bus[i].ID]; ok && liveRL != nil {
+				copied := make(map[string]any, len(bus[i].ParsedRateLimit)+4)
+				for k, v := range bus[i].ParsedRateLimit {
+					copied[k] = v
+				}
+				copied["token_current_usage"] = liveRL.TokenCurrentUsage
+				copied["request_current_usage"] = liveRL.RequestCurrentUsage
+				if !liveRL.TokenLastReset.IsZero() {
+					copied["token_last_reset"] = liveRL.TokenLastReset.UTC().Format(time.RFC3339Nano)
+				}
+				if !liveRL.RequestLastReset.IsZero() {
+					copied["request_last_reset"] = liveRL.RequestLastReset.UTC().Format(time.RFC3339Nano)
+				}
+				bus[i].ParsedRateLimit = copied
+			}
+		}
+		vk.BusinessUnits = bus
 	}
 }
 
@@ -954,6 +1081,11 @@ func (h *GovernanceHandler) hydrateVKGovernance(ctx context.Context, vk *configs
 		add(&prov)
 	}
 	applyVKGovernanceFromModelConfigs(vk, byKey)
+	if h.governanceManager != nil {
+		if data := h.governanceManager.GetGovernanceData(ctx); data != nil {
+			h.overlayLiveVKGovernance(vk, data)
+		}
+	}
 	populateVKEntityIDs(vk)
 }
 
@@ -1084,8 +1216,13 @@ func (h *GovernanceHandler) hydrateVKListGovernance(ctx context.Context, vks []c
 			byKey[vkModelConfigIndexKey(*mc.ScopeID, mc.Provider)] = mc
 		}
 	}
+	var liveData *governance.GovernanceData
+	if h.governanceManager != nil {
+		liveData = h.governanceManager.GetGovernanceData(ctx)
+	}
 	for i := range vks {
 		applyVKGovernanceFromModelConfigs(&vks[i], byKey)
+		h.overlayLiveVKGovernance(&vks[i], liveData)
 		populateVKEntityIDs(&vks[i])
 	}
 }
@@ -1470,6 +1607,7 @@ func (h *GovernanceHandler) getVirtualKeys(ctx *fasthttp.RequestCtx) {
 			copy(pcs, vk.ProviderConfigs)
 			clone.ProviderConfigs = pcs
 			applyVKGovernanceFromModelConfigs(&clone, byKey)
+			h.overlayLiveVKGovernance(&clone, data)
 			populateVKEntityIDs(&clone)
 			hydratedVKs[i] = &clone
 		}
@@ -1889,6 +2027,7 @@ func (h *GovernanceHandler) getVirtualKey(ctx *fasthttp.RequestCtx) {
 				copy(pcs, vk.ProviderConfigs)
 				clone.ProviderConfigs = pcs
 				applyVKGovernanceFromModelConfigs(&clone, byKey)
+				h.overlayLiveVKGovernance(&clone, data)
 				populateVKEntityIDs(&clone)
 				SendJSON(ctx, map[string]interface{}{
 					"virtual_key": &clone,
@@ -1989,8 +2128,11 @@ func (h *GovernanceHandler) updateVirtualKey(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	var resetBudgetIDs []string
+	var snappedBudgetIDs, snappedRateLimitIDs []string
 	if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
 		resetBudgetIDs = nil
+		snappedBudgetIDs = nil
+		snappedRateLimitIDs = nil
 		var rateLimitIDToDelete string
 		var providerBudgetIDsToDelete []string
 		var providerRateLimitIDsToDelete []string
@@ -2082,9 +2224,11 @@ func (h *GovernanceHandler) updateVirtualKey(ctx *fasthttp.RequestCtx) {
 		if req.ExpiresAt != nil {
 			vk.ExpiresAt = newExpiresAt
 		}
+		wasCalendarAligned := vk.CalendarAligned
 		if req.CalendarAligned != nil {
 			vk.CalendarAligned = *req.CalendarAligned
 		}
+		calendarAlignmentJustEnabled := !wasCalendarAligned && vk.CalendarAligned
 		// VK top-level and per-provider budgets/rate-limits are stored in VK-scoped model
 		// configs (the single source of truth), written by syncVKGovernanceToModelConfigs
 		// below. Per-provider desired state is accumulated while reconciling provider config rows.
@@ -2280,6 +2424,68 @@ func (h *GovernanceHandler) updateVirtualKey(ctx *fasthttp.RequestCtx) {
 		if err := h.syncVKGovernanceToModelConfigs(ctx, tx, vk, top, vkGovProviders, req.ProviderConfigs != nil); err != nil {
 			return err
 		}
+		if calendarAlignmentJustEnabled {
+			now := time.Now()
+			mcIDsSubquery := tx.Model(&configstoreTables.TableModelConfig{}).Select("id").
+				Where("scope = ? AND scope_id = ?", configstoreTables.ModelConfigScopeVirtualKey, vk.ID)
+			var vkBudgets []configstoreTables.TableBudget
+			if err := tx.Where("virtual_key_id = ? OR model_config_id IN (?)", vk.ID, mcIDsSubquery).Find(&vkBudgets).Error; err != nil {
+				return err
+			}
+			for i := range vkBudgets {
+				b := &vkBudgets[i]
+				if !configstoreTables.IsCalendarAlignableDuration(b.ResetDuration) {
+					continue
+				}
+				b.LastReset = configstoreTables.GetCalendarPeriodStart(b.ResetDuration, now)
+				b.CurrentUsage = 0
+				if err := h.configStore.UpdateBudget(ctx, b, tx); err != nil {
+					return fmt.Errorf("failed to snap virtual key budget %s on calendar-align enable: %w", b.ID, err)
+				}
+				snappedBudgetIDs = append(snappedBudgetIDs, b.ID)
+			}
+			var vkMCs []configstoreTables.TableModelConfig
+			if err := tx.Preload("RateLimit").
+				Where("scope = ? AND scope_id = ?", configstoreTables.ModelConfigScopeVirtualKey, vk.ID).
+				Find(&vkMCs).Error; err != nil {
+				return err
+			}
+			rlIDSeen := map[string]bool{}
+			snapRL := func(rl *configstoreTables.TableRateLimit) error {
+				if rl == nil || rlIDSeen[rl.ID] {
+					return nil
+				}
+				rlIDSeen[rl.ID] = true
+				snapped := false
+				if rl.TokenResetDuration != nil && configstoreTables.IsCalendarAlignableDuration(*rl.TokenResetDuration) {
+					rl.TokenLastReset = configstoreTables.GetCalendarPeriodStart(*rl.TokenResetDuration, now)
+					rl.TokenCurrentUsage = 0
+					snapped = true
+				}
+				if rl.RequestResetDuration != nil && configstoreTables.IsCalendarAlignableDuration(*rl.RequestResetDuration) {
+					rl.RequestLastReset = configstoreTables.GetCalendarPeriodStart(*rl.RequestResetDuration, now)
+					rl.RequestCurrentUsage = 0
+					snapped = true
+				}
+				if snapped {
+					if err := h.configStore.UpdateRateLimit(ctx, rl, tx); err != nil {
+						return fmt.Errorf("failed to snap virtual key rate limit %s on calendar-align enable: %w", rl.ID, err)
+					}
+					snappedRateLimitIDs = append(snappedRateLimitIDs, rl.ID)
+				}
+				return nil
+			}
+			if vk.RateLimit != nil {
+				if err := snapRL(vk.RateLimit); err != nil {
+					return err
+				}
+			}
+			for i := range vkMCs {
+				if err := snapRL(vkMCs[i].RateLimit); err != nil {
+					return err
+				}
+			}
+		}
 		if req.ResetBudgetUsage != nil && *req.ResetBudgetUsage {
 			ids, err := resetVKBudgetUsageInTx(tx, vk)
 			if err != nil {
@@ -2412,6 +2618,7 @@ func (h *GovernanceHandler) updateVirtualKey(ctx *fasthttp.RequestCtx) {
 			}
 		}
 	}
+	h.snapLiveUsageToCalendar(ctx, snappedBudgetIDs, snappedRateLimitIDs)
 	// Reverse-map governance from VK-scoped model configs for display.
 	h.hydrateVKGovernance(ctx, preloadedVk)
 	if _, err := h.governanceManager.ReloadVirtualKey(ctx, vk.ID); err != nil {
@@ -2595,16 +2802,12 @@ func (h *GovernanceHandler) overlayLiveTeamGovernance(ctx context.Context, teams
 		return
 	}
 	data := h.governanceManager.GetGovernanceData(ctx)
-	if data == nil || len(data.Budgets) == 0 {
+	if data == nil {
 		return
 	}
 	for i := range teams {
-		for j := range teams[i].Budgets {
-			bID := teams[i].Budgets[j].ID
-			if live, ok := data.Budgets[bID]; ok && live != nil {
-				teams[i].Budgets[j].CurrentUsage = live.CurrentUsage
-			}
-		}
+		teams[i].Budgets = cloneAndOverlayBudgets(teams[i].Budgets, data.Budgets)
+		teams[i].RateLimit = cloneAndOverlayRateLimit(teams[i].RateLimit, data.RateLimits)
 	}
 }
 
@@ -2613,15 +2816,11 @@ func (h *GovernanceHandler) overlaySingleTeamGovernance(ctx context.Context, tea
 		return
 	}
 	data := h.governanceManager.GetGovernanceData(ctx)
-	if data == nil || len(data.Budgets) == 0 {
+	if data == nil {
 		return
 	}
-	for j := range team.Budgets {
-		bID := team.Budgets[j].ID
-		if live, ok := data.Budgets[bID]; ok && live != nil {
-			team.Budgets[j].CurrentUsage = live.CurrentUsage
-		}
-	}
+	team.Budgets = cloneAndOverlayBudgets(team.Budgets, data.Budgets)
+	team.RateLimit = cloneAndOverlayRateLimit(team.RateLimit, data.RateLimits)
 }
 
 func (h *GovernanceHandler) overlayLiveCustomerGovernance(ctx context.Context, customers []configstoreTables.TableCustomer) {
@@ -2629,16 +2828,12 @@ func (h *GovernanceHandler) overlayLiveCustomerGovernance(ctx context.Context, c
 		return
 	}
 	data := h.governanceManager.GetGovernanceData(ctx)
-	if data == nil || len(data.Budgets) == 0 {
+	if data == nil {
 		return
 	}
 	for i := range customers {
-		for j := range customers[i].Budgets {
-			bID := customers[i].Budgets[j].ID
-			if live, ok := data.Budgets[bID]; ok && live != nil {
-				customers[i].Budgets[j].CurrentUsage = live.CurrentUsage
-			}
-		}
+		customers[i].Budgets = cloneAndOverlayBudgets(customers[i].Budgets, data.Budgets)
+		customers[i].RateLimit = cloneAndOverlayRateLimit(customers[i].RateLimit, data.RateLimits)
 	}
 }
 
@@ -2647,15 +2842,11 @@ func (h *GovernanceHandler) overlaySingleCustomerGovernance(ctx context.Context,
 		return
 	}
 	data := h.governanceManager.GetGovernanceData(ctx)
-	if data == nil || len(data.Budgets) == 0 {
+	if data == nil {
 		return
 	}
-	for j := range customer.Budgets {
-		bID := customer.Budgets[j].ID
-		if live, ok := data.Budgets[bID]; ok && live != nil {
-			customer.Budgets[j].CurrentUsage = live.CurrentUsage
-		}
-	}
+	customer.Budgets = cloneAndOverlayBudgets(customer.Budgets, data.Budgets)
+	customer.RateLimit = cloneAndOverlayRateLimit(customer.RateLimit, data.RateLimits)
 }
 
 // getTeams handles GET /api/governance/teams - Get all teams
@@ -2741,12 +2932,6 @@ func (h *GovernanceHandler) createTeam(ctx *fasthttp.RequestCtx) {
 			return
 		}
 	}
-	if req.CustomerID != nil && *req.CustomerID != "" && len(req.Budgets) > 0 {
-		if err := h.checkCustomerBudgetAllocation(ctx, *req.CustomerID, "", requestedLimitsByPeriod(req.Budgets), nil); err != nil {
-			sendBudgetAllocationError(ctx, err)
-			return
-		}
-	}
 	// The business unit must exist and belong to the team's customer.
 	requestedBU := strPtrValue(req.BusinessUnitID)
 	if requestedBU != "" {
@@ -2760,6 +2945,11 @@ func (h *GovernanceHandler) createTeam(ctx *fasthttp.RequestCtx) {
 	// Creating team in database
 	var team configstoreTables.TableTeam
 	if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
+		if req.CustomerID != nil && *req.CustomerID != "" && len(req.Budgets) > 0 {
+			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, *req.CustomerID, "", requestedLimitsByPeriod(req.Budgets), nil); err != nil {
+				return err
+			}
+		}
 		team = configstoreTables.TableTeam{
 			ID:              uuid.NewString(),
 			Name:            req.Name,
@@ -2774,8 +2964,8 @@ func (h *GovernanceHandler) createTeam(ctx *fasthttp.RequestCtx) {
 				TokenResetDuration:   req.RateLimit.TokenResetDuration,
 				RequestMaxLimit:      req.RateLimit.RequestMaxLimit,
 				RequestResetDuration: req.RateLimit.RequestResetDuration,
-				TokenLastReset:       time.Now(),
-				RequestLastReset:     time.Now(),
+				TokenLastReset:       rateLimitLastReset(req.CalendarAligned, req.RateLimit.TokenResetDuration),
+				RequestLastReset:     rateLimitLastReset(req.CalendarAligned, req.RateLimit.RequestResetDuration),
 			}
 			if err := h.configStore.CreateRateLimit(ctx, &rateLimit, tx); err != nil {
 				return err
@@ -2937,16 +3127,6 @@ func (h *GovernanceHandler) updateTeam(ctx *fasthttp.RequestCtx) {
 		targetCustomerID = *req.CustomerID
 	}
 	customerChanged := oldCustomerID == nil && targetCustomerID != "" || oldCustomerID != nil && *oldCustomerID != targetCustomerID
-	if targetCustomerID != "" && (req.Budgets != nil || customerChanged) {
-		teamLimits := budgetLimitsByPeriod(team.Budgets)
-		if req.Budgets != nil {
-			teamLimits = requestedLimitsByPeriod(req.Budgets)
-		}
-		if err := h.checkCustomerBudgetAllocation(ctx, targetCustomerID, team.ID, teamLimits, nil); err != nil {
-			sendBudgetAllocationError(ctx, err)
-			return
-		}
-	}
 	if targetCustomerID != "" && customerChanged {
 		if ws, ok := configstore.AsWorkspaceStore(h.configStore); ok && ws != nil {
 			members, err := ws.ListTeamMembers(ctx, team.ID)
@@ -3000,6 +3180,24 @@ func (h *GovernanceHandler) updateTeam(ctx *fasthttp.RequestCtx) {
 
 	// Updating team in database
 	if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
+		// Re-load locked team row and check customer budget allocation atomically inside the transaction.
+		var lockedTeam configstoreTables.TableTeam
+		if err := dbForUpdate(tx.WithContext(ctx)).Preload("Budgets").Preload("RateLimit").First(&lockedTeam, "id = ?", teamID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return configstore.ErrNotFound
+			}
+			return err
+		}
+		team = &lockedTeam
+		if targetCustomerID != "" && (req.Budgets != nil || customerChanged) {
+			teamLimits := budgetLimitsByPeriod(team.Budgets)
+			if req.Budgets != nil {
+				teamLimits = requestedLimitsByPeriod(req.Budgets)
+			}
+			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, targetCustomerID, team.ID, teamLimits, nil); err != nil {
+				return err
+			}
+		}
 		// Track rate-limit ID to delete after updating the team (to avoid FK constraint)
 		var rateLimitIDToDelete string
 
@@ -3401,8 +3599,8 @@ func (h *GovernanceHandler) createCustomer(ctx *fasthttp.RequestCtx) {
 				TokenResetDuration:   req.RateLimit.TokenResetDuration,
 				RequestMaxLimit:      req.RateLimit.RequestMaxLimit,
 				RequestResetDuration: req.RateLimit.RequestResetDuration,
-				TokenLastReset:       time.Now(),
-				RequestLastReset:     time.Now(),
+				TokenLastReset:       rateLimitLastReset(customer.CalendarAligned, req.RateLimit.TokenResetDuration),
+				RequestLastReset:     rateLimitLastReset(customer.CalendarAligned, req.RateLimit.RequestResetDuration),
 			}
 			if err := h.configStore.CreateRateLimit(ctx, &rateLimit, tx); err != nil {
 				return err
@@ -3484,15 +3682,16 @@ func (h *GovernanceHandler) updateCustomer(ctx *fasthttp.RequestCtx) {
 	oldCustomerName := customer.Name
 	var snappedBudgetIDs, snappedRateLimitIDs []string
 
-	if req.Budgets != nil {
-		if err := h.checkCustomerBudgetAllocation(ctx, customer.ID, "", nil, requestedLimitsByPeriod(*req.Budgets)); err != nil {
-			sendBudgetAllocationError(ctx, err)
-			return
-		}
-	}
-
 	// Updating customer in database
 	if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
+		var lockedCust configstoreTables.TableCustomer
+		if err := dbForUpdate(tx.WithContext(ctx)).Preload("Budgets").Preload("RateLimit").First(&lockedCust, "id = ?", customerID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return configstore.ErrNotFound
+			}
+			return err
+		}
+		customer = &lockedCust
 		var rateLimitIDToDelete string
 
 		// Update fields if provided
@@ -3520,6 +3719,9 @@ func (h *GovernanceHandler) updateCustomer(ctx *fasthttp.RequestCtx) {
 			}
 		}
 		if effectiveBudgets != nil {
+			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, customer.ID, "", nil, requestedLimitsByPeriod(*effectiveBudgets)); err != nil {
+				return err
+			}
 			if err := h.reconcileCustomerBudgets(ctx, tx, customer, *effectiveBudgets); err != nil {
 				return err
 			}
@@ -3810,7 +4012,105 @@ func budgetValidationError(budget *configstoreTables.TableBudget) error {
 // Model Config CRUD Operations
 
 // getModelConfigs handles GET /api/governance/model-configs - Get all model configs
+func callerHasAnyPermission(ctx *fasthttp.RequestCtx, store configstore.ConfigStore, required ...[2]string) bool {
+	if store == nil {
+		return true
+	}
+	session := callerSession(ctx, store)
+	if session == nil {
+		return true
+	}
+	ws, ok := configstore.AsWorkspaceStore(store)
+	if !ok || ws == nil {
+		return isWorkspaceAdminRole(session.Role)
+	}
+	var grantedSections string
+	var userRbacIDs string
+	if session.Username != "" {
+		if user, err := store.GetUserByUsername(ctx, session.Username); err == nil && user != nil {
+			grantedSections = effectiveAllowedSections(ctx, store, user)
+			userRbacIDs = user.RbacPermissionIDs
+		}
+	}
+	if strings.EqualFold(session.Role, "admin") && strings.TrimSpace(userRbacIDs) == "" && strings.TrimSpace(grantedSections) == "" {
+		return true
+	}
+	if strings.EqualFold(session.Role, "sub_admin") && strings.TrimSpace(grantedSections) == "" && strings.TrimSpace(userRbacIDs) == "" {
+		return false
+	}
+	var perms rbac.PermissionSet
+	if strings.EqualFold(session.Role, "user") {
+		// Built-in "user" carries View/Read across all resources in the role table so
+		// sidebar views can open once enabled; effective feature visibility is bounded by
+		// Workspace Access sections (defaulting to prompt-repository) + per-user RBAC raises.
+		perms = rbac.PermissionSet{}
+		applyUserRolePermissions(perms, ensureUserRoleAllowedSections("user", grantedSections), userRbacIDs)
+	} else if strings.TrimSpace(userRbacIDs) != "" {
+		perms = rbac.PermissionSet{}
+		applyRbacPermissionIDs(perms, parseRbacPermissionIDs(userRbacIDs))
+	} else if strings.EqualFold(session.Role, "sub_admin") {
+		perms = rbac.PermissionSet{}
+		applySectionFullPermissions(perms, grantedSections)
+	} else if grantedSections != "" && strings.EqualFold(session.Role, "admin") {
+		perms = rbac.PermissionSet{}
+		applySectionFullPermissions(perms, grantedSections)
+	} else {
+		var err error
+		perms, err = rbac.ResolvePermissions(ctx, ws, session.Role)
+		if err != nil {
+			return isWorkspaceAdminRole(session.Role)
+		}
+		if strings.TrimSpace(grantedSections) != "" {
+			sectionAllowed := make(map[string]bool)
+			for _, res := range resourcesForGrantedSections(grantedSections) {
+				sectionAllowed[res] = true
+			}
+			for res := range perms {
+				if !sectionAllowed[res] {
+					delete(perms, res)
+				}
+			}
+		}
+	}
+	for _, perm := range required {
+		if rbac.HasPermission(perms, perm[0], perm[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *GovernanceHandler) callerHasFullModelConfigAccess(ctx *fasthttp.RequestCtx) bool {
+	if h == nil {
+		return true
+	}
+	return callerHasAnyPermission(ctx, h.configStore, [2]string{"BudgetsLimits", "View"}, [2]string{"Governance", "View"})
+}
+
+func isModelConfigVisibleToCaller(mc *configstoreTables.TableModelConfig, allowedVKs map[string]bool, callerUserID string) bool {
+	if mc == nil {
+		return false
+	}
+	switch mc.Scope {
+	case "", configstoreTables.ModelConfigScopeGlobal:
+		return true
+	case configstoreTables.ModelConfigScopeVirtualKey:
+		return mc.ScopeID != nil && allowedVKs[*mc.ScopeID]
+	case configstoreTables.ModelConfigScopeUser:
+		return mc.ScopeID != nil && callerUserID != "" && *mc.ScopeID == callerUserID
+	default:
+		return false
+	}
+}
+
 func (h *GovernanceHandler) getModelConfigs(ctx *fasthttp.RequestCtx) {
+	fullAccess := h.callerHasFullModelConfigAccess(ctx)
+	var allowedVKs map[string]bool
+	var callerUserID string
+	if !fullAccess {
+		allowedVKs, _ = h.allowedVKIDsForCaller(ctx)
+		callerUserID = requestSessionUserID(ctx, h.configStore)
+	}
 	fromMemory := string(ctx.QueryArgs().Peek("from_memory")) == "true"
 	if fromMemory {
 		data := h.governanceManager.GetGovernanceData(ctx)
@@ -3826,6 +4126,9 @@ func (h *GovernanceHandler) getModelConfigs(ctx *fasthttp.RequestCtx) {
 		all := make([]configstoreTables.TableModelConfig, 0, len(data.ModelConfigs))
 		for _, mc := range data.ModelConfigs {
 			if mc == nil {
+				continue
+			}
+			if !fullAccess && !isModelConfigVisibleToCaller(mc, allowedVKs, callerUserID) {
 				continue
 			}
 			if search != "" && !strings.Contains(strings.ToLower(mc.ModelName), strings.ToLower(search)) {
@@ -3897,7 +4200,7 @@ func (h *GovernanceHandler) getModelConfigs(ctx *fasthttp.RequestCtx) {
 	scope := string(ctx.QueryArgs().Peek("scope"))
 	provider := string(ctx.QueryArgs().Peek("provider"))
 
-	if limitStr != "" || offsetStr != "" || search != "" || scope != "" || provider != "" {
+	if fullAccess && (limitStr != "" || offsetStr != "" || search != "" || scope != "" || provider != "") {
 		// Paginated path
 		params := configstore.ModelConfigsQueryParams{
 			Search:   search,
@@ -3947,20 +4250,69 @@ func (h *GovernanceHandler) getModelConfigs(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	// Non-paginated path: return all model configs
+	// Non-paginated path (or non-admin scoped path): return visible model configs
 	modelConfigs, err := h.configStore.GetModelConfigs(ctx)
 	if err != nil {
 		logger.Error("failed to retrieve model configs: %v", err)
 		SendError(ctx, 500, "Failed to retrieve model configs")
 		return
 	}
+	if !fullAccess || search != "" || scope != "" || provider != "" {
+		filtered := make([]configstoreTables.TableModelConfig, 0, len(modelConfigs))
+		for i := range modelConfigs {
+			mc := &modelConfigs[i]
+			if !fullAccess && !isModelConfigVisibleToCaller(mc, allowedVKs, callerUserID) {
+				continue
+			}
+			if search != "" && !strings.Contains(strings.ToLower(mc.ModelName), strings.ToLower(search)) {
+				continue
+			}
+			if scope != "" && mc.Scope != scope {
+				continue
+			}
+			if provider != "" && (mc.Provider == nil || *mc.Provider != provider) {
+				continue
+			}
+			filtered = append(filtered, *mc)
+		}
+		modelConfigs = filtered
+	}
+	totalCount := len(modelConfigs)
+	offset := 0
+	limit := totalCount
+	if offsetStr != "" {
+		n, err := strconv.Atoi(offsetStr)
+		if err != nil || n < 0 {
+			SendError(ctx, 400, "Invalid offset parameter")
+			return
+		}
+		offset = n
+	}
+	if limitStr != "" {
+		n, err := strconv.Atoi(limitStr)
+		if err != nil || n < 0 {
+			SendError(ctx, 400, "Invalid limit parameter")
+			return
+		}
+		limit = n
+	}
+	if offsetStr != "" || limitStr != "" {
+		if offset > totalCount {
+			offset = totalCount
+		}
+		end := offset + limit
+		if limit == 0 || end > totalCount {
+			end = totalCount
+		}
+		modelConfigs = modelConfigs[offset:end]
+	}
 	h.enrichModelConfigScopeNames(ctx, modelConfigs)
 	SendJSON(ctx, map[string]any{
 		"model_configs": modelConfigs,
 		"count":         len(modelConfigs),
-		"total_count":   len(modelConfigs),
-		"limit":         len(modelConfigs),
-		"offset":        0,
+		"total_count":   totalCount,
+		"limit":         limit,
+		"offset":        offset,
 	})
 }
 
@@ -3975,6 +4327,14 @@ func (h *GovernanceHandler) getModelConfig(ctx *fasthttp.RequestCtx) {
 		}
 		SendError(ctx, 500, "Failed to retrieve model config")
 		return
+	}
+	if !h.callerHasFullModelConfigAccess(ctx) {
+		allowedVKs, _ := h.allowedVKIDsForCaller(ctx)
+		callerUserID := requestSessionUserID(ctx, h.configStore)
+		if !isModelConfigVisibleToCaller(mc, allowedVKs, callerUserID) {
+			SendError(ctx, 404, "Model config not found")
+			return
+		}
 	}
 	h.resolveModelConfigScopeName(ctx, mc, map[string]string{})
 	SendJSON(ctx, map[string]interface{}{

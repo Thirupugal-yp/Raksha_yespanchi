@@ -1068,9 +1068,13 @@ export interface MCPToolLogEntry {
 	virtual_key_id?: string;
 	virtual_key_name?: string;
 	user_id?: string;
+	user_name?: string;
 	team_id?: string;
+	team_name?: string;
 	customer_id?: string;
+	customer_name?: string;
 	business_unit_id?: string;
+	business_unit_name?: string;
 	arguments?: Record<string, unknown> | string; // JSON parsed tool arguments
 	result?: Record<string, unknown> | string; // JSON parsed tool result
 	error_details?: GatewayError;

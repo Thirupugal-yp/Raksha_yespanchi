@@ -30,7 +30,8 @@ import (
 const PluginName = "governance"
 
 const (
-	governanceRejectedContextKey schemas.GatewayContextKey = "gateway-governance-rejected"
+	governanceRejectedContextKey      schemas.GatewayContextKey = "gateway-governance-rejected"
+	mcpToolGroupProviderContextKey    schemas.GatewayContextKey = "gateway-governance-mcp-tool-group-provider"
 
 	VirtualKeyPrefix = "sk-uf-"
 
@@ -433,6 +434,10 @@ func (p *GovernancePlugin) runPreRequestRouting(ctx *schemas.GatewayContext, vir
 		if err := p.loadBalanceProvider(ctx, synthetic, virtualKey); err != nil {
 			return modelIn, err
 		}
+		p.applyAdaptiveRouteKeySelection(ctx, synthetic, virtualKey)
+		if routedProvider, _, _ := synthetic.GetRequestFields(); routedProvider != "" {
+			ctx.SetValue(mcpToolGroupProviderContextKey, string(routedProvider))
+		}
 
 		// A caller-provided include-tools list can only narrow the virtual key's
 		// tool grant, never expand it — prune entries the key does not allow.
@@ -486,14 +491,6 @@ func (p *GovernancePlugin) loadBalanceProvider(ctx *schemas.GatewayContext, req 
 	}
 
 	lbCfg := loadbalancer.Default.ConfigSnapshot()
-	// Direction selection = provider-level weighted pick. When adaptive LB is on
-	// but direction selection is off, skip provider LB (key pin still may run later
-	// only after a provider is already known).
-	if lbCfg.Enabled && !lbCfg.DirectionSelectionEnabled {
-		ctx.AppendRoutingEngineLog(schemas.RoutingEngineGovernance, schemas.LogLevelInfo, fmt.Sprintf("Adaptive direction selection disabled — skipping provider load balancing for model %s", modelStr))
-		return nil
-	}
-
 	ctx.AppendRoutingEngineLog(schemas.RoutingEngineGovernance, schemas.LogLevelInfo, fmt.Sprintf("Load balancing provider for model %s", modelStr))
 
 	// Get provider configs for this virtual key
@@ -591,16 +588,31 @@ func (p *GovernancePlugin) loadBalanceProvider(ctx *schemas.GatewayContext, req 
 		return nil
 	}
 
+	// When adaptive direction selection + pruning are active, steer primary selection away from
+	// recently-failed directions if healthy weighted providers remain.
+	primaryPool := weightedConfigs
+	if lbCfg.Enabled && lbCfg.DirectionSelectionEnabled && lbCfg.PruneFailedFallbacks {
+		healthyPool := make([]configstoreTables.TableVirtualKeyProviderConfig, 0, len(weightedConfigs))
+		for _, config := range weightedConfigs {
+			if !loadbalancer.Default.ShouldPruneProvider(config.Provider) {
+				healthyPool = append(healthyPool, config)
+			}
+		}
+		if len(healthyPool) > 0 {
+			primaryPool = healthyPool
+		}
+	}
+
 	var selectedProvider schemas.ModelProvider
 	totalWeight := 0.0
-	for _, config := range weightedConfigs {
+	for _, config := range primaryPool {
 		totalWeight += getWeight(config.Weight)
 	}
 	// Generate random number between 0 and totalWeight
 	randomValue := rand.Float64() * totalWeight
 	// Select provider based on weighted random selection
 	currentWeight := 0.0
-	for _, config := range weightedConfigs {
+	for _, config := range primaryPool {
 		currentWeight += getWeight(config.Weight)
 		if randomValue <= currentWeight {
 			selectedProvider = schemas.ModelProvider(config.Provider)
@@ -609,7 +621,7 @@ func (p *GovernancePlugin) loadBalanceProvider(ctx *schemas.GatewayContext, req 
 	}
 	// Fallback: if no provider was selected (shouldn't happen but guard against FP issues)
 	if selectedProvider == "" {
-		selectedProvider = schemas.ModelProvider(weightedConfigs[0].Provider)
+		selectedProvider = schemas.ModelProvider(primaryPool[0].Provider)
 	}
 
 	p.logger.Debug("[governance] Selected provider: %s", selectedProvider)
@@ -627,11 +639,6 @@ func (p *GovernancePlugin) loadBalanceProvider(ctx *schemas.GatewayContext, req 
 
 	req.SetProvider(selectedProvider)
 	req.SetModel(refinedModel)
-
-	if keyID, ok := loadbalancer.Default.SelectProviderKey(string(selectedProvider), refinedModel); ok && keyID != "" {
-		ctx.SetValue(schemas.GatewayContextKeyRoutingPinnedAPIKeyID, keyID)
-		ctx.AppendRoutingEngineLog(schemas.RoutingEngineGovernance, schemas.LogLevelInfo, fmt.Sprintf("Adaptive routing pinned API key %s for provider %s", keyID, selectedProvider))
-	}
 
 	schemas.AppendToContextList(ctx, schemas.GatewayContextKeyRoutingEnginesUsed, schemas.RoutingEngineGovernance)
 
@@ -982,6 +989,7 @@ func (p *GovernancePlugin) filterMCPIncludeToolsByGroups(ctx *schemas.GatewayCon
 		UserID:       userID,
 		TeamID:       gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamID),
 		CustomerID:   customerID,
+		ProviderName: gateway.GetStringFromContext(ctx, mcpToolGroupProviderContextKey),
 	})
 }
 
@@ -1406,6 +1414,13 @@ func (p *GovernancePlugin) PreRequestHook(ctx *schemas.GatewayContext, req *sche
 			_, failoverModel, _ := req.GetRequestFields()
 			p.publishRoutingAllowlist(ctx, virtualKey, failoverModel)
 		}
+	}
+	p.applyAdaptiveRouteKeySelection(ctx, req, virtualKey)
+	if routedProvider, _, _ := req.GetRequestFields(); routedProvider != "" {
+		ctx.SetValue(mcpToolGroupProviderContextKey, string(routedProvider))
+	}
+
+	if virtualKey != nil {
 
 		// A caller-provided include-tools list can only narrow the virtual key's
 		// tool grant, never expand it — prune entries the key does not allow.
@@ -1427,6 +1442,48 @@ func (p *GovernancePlugin) PreRequestHook(ctx *schemas.GatewayContext, req *sche
 	}
 
 	return nil
+}
+
+// applyAdaptiveRouteKeySelection pins a weighted API key via adaptive route selection
+// once the target provider is known, unless a routing rule or caller/prompt key pin
+// already selected a key. When virtualKey restricts keys on the provider, selection is
+// constrained to those allowed keys.
+func (p *GovernancePlugin) applyAdaptiveRouteKeySelection(ctx *schemas.GatewayContext, req *schemas.GatewayRequest, virtualKey *configstoreTables.TableVirtualKey) {
+	if ctx == nil || req == nil {
+		return
+	}
+	if pin, _ := ctx.Value(schemas.GatewayContextKeyRoutingPinnedAPIKeyID).(string); strings.TrimSpace(pin) != "" {
+		return
+	}
+	if pin, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyID).(string); strings.TrimSpace(pin) != "" {
+		return
+	}
+	if pin, _ := ctx.Value(schemas.GatewayContextKeyAPIKeyName).(string); strings.TrimSpace(pin) != "" {
+		return
+	}
+	if pin, _ := ctx.Value(schemas.GatewayContextKeyPromptPinnedAPIKeyID).(string); strings.TrimSpace(pin) != "" {
+		return
+	}
+	provider, model, _ := req.GetRequestFields()
+	if strings.TrimSpace(string(provider)) == "" {
+		return
+	}
+	var allowedKeyIDs map[string]bool
+	if virtualKey != nil {
+		for _, cfg := range virtualKey.ProviderConfigs {
+			if strings.EqualFold(strings.TrimSpace(cfg.Provider), strings.TrimSpace(string(provider))) && !cfg.AllowAllKeys {
+				allowedKeyIDs = make(map[string]bool, len(cfg.Keys))
+				for _, k := range cfg.Keys {
+					allowedKeyIDs[k.KeyID] = true
+				}
+				break
+			}
+		}
+	}
+	if keyID, ok := loadbalancer.Default.SelectProviderKeyAllowed(string(provider), model, allowedKeyIDs); ok && keyID != "" {
+		ctx.SetValue(schemas.GatewayContextKeyRoutingPinnedAPIKeyID, keyID)
+		ctx.AppendRoutingEngineLog(schemas.RoutingEngineGovernance, schemas.LogLevelInfo, fmt.Sprintf("Adaptive routing pinned API key %s for provider %s", keyID, provider))
+	}
 }
 
 // PreLLMHook intercepts requests before they are processed (governance decision point)
@@ -1672,6 +1729,7 @@ func (p *GovernancePlugin) PreMCPHook(ctx *schemas.GatewayContext, req *schemas.
 			UserID:       userID,
 			TeamID:       gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamID),
 			CustomerID:   customerID,
+			ProviderName: gateway.GetStringFromContext(ctx, mcpToolGroupProviderContextKey),
 		}) {
 			ctx.SetValue(governanceRejectedContextKey, true)
 			return req, &schemas.MCPPluginShortCircuit{Error: &schemas.GatewayError{

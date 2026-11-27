@@ -207,6 +207,10 @@ func readRequirement(path string) *PathRequirement {
 		}
 	case strings.HasPrefix(path, "/api/plugins"):
 		return &PathRequirement{Resource: "Plugins", Operation: "View", AnyOfResources: []string{"Plugins", "Observability"}}
+	case path == "/metrics":
+		return &PathRequirement{Resource: "Metrics", Operation: "View", AnyOfResources: []string{"Metrics", "Observability", "Dashboard"}}
+	case strings.HasPrefix(path, "/api/alert-channels"):
+		return &PathRequirement{Resource: "AlertChannels", Operation: "View", AnyOfResources: []string{"AlertChannels", "Observability"}}
 	case strings.HasPrefix(path, "/api/connectors"):
 		return &PathRequirement{Resource: "Observability", Operation: "View"}
 	case strings.HasPrefix(path, "/api/feature-flags"):
@@ -231,6 +235,8 @@ func readRequirement(path string) *PathRequirement {
 		return mcpPathRequirement(path, "View")
 	case strings.HasPrefix(path, "/api/oauth/config"), strings.HasPrefix(path, "/api/oauth2/sessions"):
 		return mcpPathRequirement(path, "View")
+	case strings.HasPrefix(path, "/api/governance/virtual-keys/billing-blocks"):
+		return &PathRequirement{Resource: "BudgetsLimits", Operation: "View", AnyOfResources: []string{"BudgetsLimits", "Governance"}}
 	case strings.HasPrefix(path, "/api/governance/virtual-keys"):
 		if strings.HasSuffix(path, "/users") {
 			return &PathRequirement{Resource: "VirtualKeys", Operation: "View", AnyOfResources: []string{"VirtualKeys", "APIKeys", "Users", "Governance"}}
@@ -263,7 +269,7 @@ func readRequirement(path string) *PathRequirement {
 	case strings.HasPrefix(path, "/api/prompt-deployments"):
 		return &PathRequirement{Resource: "PromptDeploymentStrategy", Operation: "View"}
 	case strings.HasPrefix(path, "/api/skills"):
-		return &PathRequirement{Resource: "SkillsRepository", Operation: "View"}
+		return &PathRequirement{Resource: "SkillsRepository", Operation: "View", AnyOfResources: []string{"SkillsRepository", "PromptRepository"}}
 	case strings.HasPrefix(path, "/api/models/catalog"):
 		return &PathRequirement{Resource: "ModelCatalog", Operation: "View", AnyOfResources: []string{"ModelCatalog", "ModelProvider"}}
 	case strings.HasPrefix(path, "/api/providers"), strings.HasPrefix(path, "/api/keys"), strings.HasPrefix(path, "/api/models"):
@@ -334,7 +340,8 @@ func governanceRequirement(path, op string) *PathRequirement {
 		dedicated = "ComplexityRouter"
 	case strings.HasPrefix(path, "/api/governance/pricing-overrides"):
 		dedicated = "PricingOverrides"
-	case strings.HasPrefix(path, "/api/governance/billing-blocks"):
+	case strings.HasPrefix(path, "/api/governance/virtual-keys/billing-blocks"),
+		strings.HasPrefix(path, "/api/governance/billing-blocks"):
 		dedicated = "BudgetsLimits"
 	case strings.HasPrefix(path, "/api/governance/model-configs"):
 		dedicated = "BudgetsLimits"
@@ -428,6 +435,11 @@ func writeRequirement(method, path string) *PathRequirement {
 		}
 	case strings.HasPrefix(path, "/api/plugins"):
 		return &PathRequirement{Resource: "Plugins", Operation: "Update", AnyOfResources: []string{"Plugins", "Observability"}}
+	case strings.HasPrefix(path, "/api/alert-channels"):
+		if method == "POST" && strings.HasSuffix(path, "/test") {
+			op = "Update"
+		}
+		return &PathRequirement{Resource: "AlertChannels", Operation: op, AnyOfResources: []string{"AlertChannels", "Observability"}}
 	case strings.HasPrefix(path, "/api/connectors"):
 		return &PathRequirement{Resource: "Observability", Operation: "Update"}
 	case strings.HasPrefix(path, "/api/feature-flags"):
@@ -469,6 +481,8 @@ func writeRequirement(method, path string) *PathRequirement {
 		return mcpPathRequirement(path, op)
 	case strings.HasPrefix(path, "/api/oauth/config"), strings.HasPrefix(path, "/api/oauth2/sessions"):
 		return mcpPathRequirement(path, op)
+	case strings.HasPrefix(path, "/api/governance/virtual-keys/billing-blocks"):
+		return &PathRequirement{Resource: "BudgetsLimits", Operation: op, AnyOfResources: []string{"BudgetsLimits", "Governance"}}
 	case strings.HasPrefix(path, "/api/governance/virtual-keys"):
 		if strings.HasSuffix(path, "/rotate") || path == "/api/governance/virtual-keys/rotate" {
 			return &PathRequirement{Resource: "VirtualKeys", Operation: "Update", AnyOfResources: []string{"VirtualKeys", "APIKeys", "Governance"}}

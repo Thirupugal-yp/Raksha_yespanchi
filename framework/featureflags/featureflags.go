@@ -66,6 +66,7 @@ type FlagStatus struct {
 	Locked         bool   `json:"locked"`
 	Registered     bool   `json:"registered"`
 	EnterpriseOnly bool   `json:"enterprise_only"`
+	BuiltIn        bool   `json:"built_in"`
 	UpdatedAt      int64  `json:"updated_at,omitempty"`
 }
 
@@ -361,6 +362,7 @@ func (s *Store) statusForLocked(def FlagDef, registered bool) FlagStatus {
 		Source:         SourceDefault,
 		Registered:     registered,
 		EnterpriseOnly: def.EnterpriseOnly,
+		BuiltIn:        def.BuiltIn,
 	}
 	if e, ok := s.entries[def.ID]; ok {
 		status.Enabled = e.enabled

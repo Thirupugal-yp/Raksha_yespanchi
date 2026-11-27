@@ -27,6 +27,7 @@ export interface FeatureFlagStatus {
 	// but is gated. In enterprise builds the flag toggles normally and
 	// this field is informational.
 	enterprise_only: boolean;
+	built_in?: boolean;
 	updated_at?: number;
 }
 

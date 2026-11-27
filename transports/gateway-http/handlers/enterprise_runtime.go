@@ -52,28 +52,89 @@ func propagateAccessProfile(ctx context.Context, configStore configstore.ConfigS
 			_ = configStore.ReconcileOauthAfterVKChange(ctx, vk.ID)
 			_ = configStore.ReconcileMCPHeadersAfterVKChange(ctx, vk.ID)
 		}
+		if rateLimitSpec != nil || len(budgets) > 0 {
+			if err := migrateTopVKModelConfigToVK(ctx, configStore, vk); err != nil {
+				return fmt.Errorf("migrate virtual key %s governance: %w", vkID, err)
+			}
+		}
 		if rateLimitSpec != nil {
-			if err := applyAccessProfileRateLimit(ctx, configStore, profile.ID, vk, rateLimitSpec); err != nil {
+			if err := applyAccessProfileRateLimit(ctx, configStore, profile.ID, vk, rateLimitSpec, profile.CalendarAligned); err != nil {
 				return fmt.Errorf("update virtual key %s rate limit: %w", vkID, err)
 			}
 		}
 		if len(budgets) > 0 {
-			if err := applyAccessProfileBudgets(ctx, configStore, profile.ID, vk.ID, budgets); err != nil {
+			if err := applyAccessProfileBudgets(ctx, configStore, profile.ID, vk.ID, budgets, profile.CalendarAligned); err != nil {
 				return fmt.Errorf("update virtual key %s budgets: %w", vkID, err)
 			}
-			if vk.CalendarAligned != profile.CalendarAligned {
-				vk.CalendarAligned = profile.CalendarAligned
-				if err := configStore.UpdateVirtualKey(ctx, vk); err != nil {
-					return fmt.Errorf("update virtual key %s calendar alignment: %w", vkID, err)
-				}
+		}
+		if (rateLimitSpec != nil || len(budgets) > 0) && vk.CalendarAligned != profile.CalendarAligned {
+			vk.CalendarAligned = profile.CalendarAligned
+			if err := configStore.UpdateVirtualKey(ctx, vk); err != nil {
+				return fmt.Errorf("update virtual key %s calendar alignment: %w", vkID, err)
 			}
 		}
 	}
 	return nil
 }
 
+// migrateTopVKModelConfigToVK folds any existing top-level VK-scoped all-models model config
+// (created via the Virtual Keys API) directly onto the VK row before an access profile writes
+// budgets or rate limits to vk.Budgets / vk.RateLimitID, preventing double enforcement & billing.
+func migrateTopVKModelConfigToVK(ctx context.Context, store configstore.ConfigStore, vk *tables.TableVirtualKey) error {
+	if store == nil || vk == nil {
+		return nil
+	}
+	mc, err := store.GetModelConfig(ctx, tables.ModelConfigScopeVirtualKey, &vk.ID, tables.ModelConfigAllModels, nil)
+	if err != nil {
+		if errors.Is(err, configstore.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if mc == nil {
+		return nil
+	}
+	existingByDur := make(map[string]bool, len(vk.Budgets))
+	for _, b := range vk.Budgets {
+		existingByDur[b.ResetDuration] = true
+	}
+	for i := range mc.Budgets {
+		b := mc.Budgets[i]
+		if existingByDur[b.ResetDuration] {
+			_ = store.DeleteBudget(ctx, b.ID)
+			continue
+		}
+		b.VirtualKeyID = &vk.ID
+		b.ModelConfigID = nil
+		if err := store.UpdateBudget(ctx, &b); err != nil {
+			return err
+		}
+		vk.Budgets = append(vk.Budgets, b)
+		existingByDur[b.ResetDuration] = true
+	}
+	if mc.RateLimitID != nil && *mc.RateLimitID != "" {
+		if vk.RateLimitID == nil || *vk.RateLimitID == "" {
+			rlID := *mc.RateLimitID
+			vk.RateLimitID = &rlID
+			vk.RateLimit = mc.RateLimit
+			if err := store.UpdateVirtualKey(ctx, vk); err != nil {
+				return err
+			}
+			mc.RateLimitID = nil
+			mc.RateLimit = nil
+			if err := store.UpdateModelConfig(ctx, mc); err != nil {
+				return err
+			}
+		}
+	}
+	if err := store.DeleteModelConfig(ctx, mc.ID); err != nil && !errors.Is(err, configstore.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
 func applyAccessProfileProviders(ctx context.Context, store configstore.ConfigStore, vkID string, items []map[string]any) error {
-	desired := providerConfigsFromSpec(items, vkID)
+	desired := providerConfigsFromSpecWithStore(ctx, store, items, vkID)
 	existing, err := store.GetVirtualKeyProviderConfigs(ctx, vkID)
 	if err != nil {
 		return err
@@ -88,6 +149,8 @@ func applyAccessProfileProviders(ctx context.Context, store configstore.ConfigSt
 		if cur, ok := byProvider[pc.Provider]; ok {
 			cur.AllowedModels = pc.AllowedModels
 			cur.Weight = pc.Weight
+			cur.AllowAllKeys = pc.AllowAllKeys
+			cur.Keys = pc.Keys
 			if err := store.UpdateVirtualKeyProviderConfig(ctx, &cur); err != nil {
 				return err
 			}
@@ -182,7 +245,8 @@ func resolveMCPClientID(ctx context.Context, store configstore.ConfigStore, item
 	return client.ID, nil
 }
 
-func applyAccessProfileRateLimit(ctx context.Context, store configstore.ConfigStore, profileID uint, vk *tables.TableVirtualKey, spec map[string]any) error {
+func applyAccessProfileRateLimit(ctx context.Context, store configstore.ConfigStore, profileID uint, vk *tables.TableVirtualKey, spec map[string]any, calendarAligned ...bool) error {
+	aligned := len(calendarAligned) > 0 && calendarAligned[0]
 	rl := rateLimitFromSpec(spec, vk.RateLimitID)
 	if vk.RateLimitID != nil && *vk.RateLimitID != "" {
 		existing, err := store.GetRateLimit(ctx, *vk.RateLimitID)
@@ -204,6 +268,15 @@ func applyAccessProfileRateLimit(ctx context.Context, store configstore.ConfigSt
 			if rl.TokenResetDuration != nil {
 				existing.TokenResetDuration = rl.TokenResetDuration
 			}
+			if aligned {
+				now := time.Now().UTC()
+				if existing.TokenResetDuration != nil && tables.IsCalendarAlignableDuration(*existing.TokenResetDuration) && existing.TokenLastReset.IsZero() {
+					existing.TokenLastReset = tables.GetCalendarPeriodStart(*existing.TokenResetDuration, now)
+				}
+				if existing.RequestResetDuration != nil && tables.IsCalendarAlignableDuration(*existing.RequestResetDuration) && existing.RequestLastReset.IsZero() {
+					existing.RequestLastReset = tables.GetCalendarPeriodStart(*existing.RequestResetDuration, now)
+				}
+			}
 			existing.UpdatedAt = time.Now().UTC()
 			return store.UpdateRateLimit(ctx, existing)
 		}
@@ -215,6 +288,14 @@ func applyAccessProfileRateLimit(ctx context.Context, store configstore.ConfigSt
 	now := time.Now().UTC()
 	rl.TokenLastReset = now
 	rl.RequestLastReset = now
+	if aligned {
+		if rl.TokenResetDuration != nil && tables.IsCalendarAlignableDuration(*rl.TokenResetDuration) {
+			rl.TokenLastReset = tables.GetCalendarPeriodStart(*rl.TokenResetDuration, now)
+		}
+		if rl.RequestResetDuration != nil && tables.IsCalendarAlignableDuration(*rl.RequestResetDuration) {
+			rl.RequestLastReset = tables.GetCalendarPeriodStart(*rl.RequestResetDuration, now)
+		}
+	}
 	if err := store.CreateRateLimit(ctx, rl); err != nil {
 		return err
 	}
@@ -222,8 +303,9 @@ func applyAccessProfileRateLimit(ctx context.Context, store configstore.ConfigSt
 	return store.UpdateVirtualKey(ctx, vk)
 }
 
-func applyAccessProfileBudgets(ctx context.Context, store configstore.ConfigStore, profileID uint, vkID string, items []map[string]any) error {
-	desired := budgetsFromSpec(items, vkID)
+func applyAccessProfileBudgets(ctx context.Context, store configstore.ConfigStore, profileID uint, vkID string, items []map[string]any, calendarAligned ...bool) error {
+	aligned := len(calendarAligned) > 0 && calendarAligned[0]
+	desired := budgetsFromSpec(items, vkID, aligned)
 	vk, err := store.GetVirtualKey(ctx, vkID)
 	if err != nil || vk == nil {
 		return err
@@ -403,6 +485,10 @@ func rateLimitMatchesSpec(rl *tables.TableRateLimit, spec map[string]any) bool {
 }
 
 func providerConfigsFromSpec(items []map[string]any, vkID string) []tables.TableVirtualKeyProviderConfig {
+	return providerConfigsFromSpecWithStore(context.Background(), nil, items, vkID)
+}
+
+func providerConfigsFromSpecWithStore(ctx context.Context, store configstore.ConfigStore, items []map[string]any, vkID string) []tables.TableVirtualKeyProviderConfig {
 	out := make([]tables.TableVirtualKeyProviderConfig, 0, len(items))
 	for _, item := range items {
 		provider := firstString(item, "provider", "provider_name")
@@ -421,6 +507,11 @@ func providerConfigsFromSpec(items []map[string]any, vkID string) []tables.Table
 		}
 		if keyIDs := stringSliceFromAny(item["key_ids"]); len(keyIDs) > 0 && !(len(keyIDs) == 1 && keyIDs[0] == "*") {
 			cfg.AllowAllKeys = false
+			if store != nil {
+				if keys, err := store.GetKeysByIDs(ctx, keyIDs); err == nil {
+					cfg.Keys = keys
+				}
+			}
 		}
 		if weight, ok := item["weight"].(float64); ok {
 			cfg.Weight = &weight
@@ -453,7 +544,8 @@ func rateLimitFromSpec(spec map[string]any, existingID *string) *tables.TableRat
 	return rl
 }
 
-func budgetsFromSpec(items []map[string]any, vkID string) []tables.TableBudget {
+func budgetsFromSpec(items []map[string]any, vkID string, calendarAligned ...bool) []tables.TableBudget {
+	aligned := len(calendarAligned) > 0 && calendarAligned[0]
 	out := make([]tables.TableBudget, 0, len(items))
 	for _, item := range items {
 		b := tables.TableBudget{
@@ -470,6 +562,9 @@ func budgetsFromSpec(items []map[string]any, vkID string) []tables.TableBudget {
 		// A budget without a limit or period cannot be enforced or reset.
 		if b.MaxLimit <= 0 || b.ResetDuration == "" {
 			continue
+		}
+		if aligned && tables.IsCalendarAlignableDuration(b.ResetDuration) {
+			b.LastReset = tables.GetCalendarPeriodStart(b.ResetDuration, time.Now().UTC())
 		}
 		out = append(out, b)
 	}

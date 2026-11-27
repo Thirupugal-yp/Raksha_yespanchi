@@ -3776,9 +3776,17 @@ func (s *RDBConfigStore) CreateVirtualKey(ctx context.Context, virtualKey *table
 	} else {
 		txDB = s.DB()
 	}
+	origValue := virtualKey.Value
+	origEncryptionStatus := virtualKey.EncryptionStatus
 	if err := txDB.WithContext(ctx).Create(virtualKey).Error; err != nil {
+		virtualKey.Value = origValue
+		virtualKey.EncryptionStatus = origEncryptionStatus
 		return s.parseGormError(err)
 	}
+	// Restore in-memory plaintext SecretVar so subsequent calls on the same pointer
+	// (e.g. follow-up UpdateVirtualKey calls) never re-encrypt or hash ciphertext.
+	virtualKey.Value = origValue
+	virtualKey.EncryptionStatus = origEncryptionStatus
 	return nil
 }
 
@@ -3802,17 +3810,28 @@ func (s *RDBConfigStore) UpdateVirtualKey(ctx context.Context, virtualKey *table
 		return s.parseGormError(err)
 	}
 
+	origValue := virtualKey.Value
+	origEncryptionStatus := virtualKey.EncryptionStatus
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		if err := txDB.WithContext(ctx).Create(virtualKey).Error; err != nil {
+			virtualKey.Value = origValue
+			virtualKey.EncryptionStatus = origEncryptionStatus
 			return s.parseGormError(err)
 		}
+		virtualKey.Value = origValue
+		virtualKey.EncryptionStatus = origEncryptionStatus
 	} else {
 		virtualKey.ID = existing.ID
+		// Operate on a shallow copy so TableVirtualKey.BeforeSave encrypting Value
+		// cannot mutate the caller's plaintext Value (which would double-encrypt on
+		// consecutive updates in the same request, e.g. AP rate_limit + calendar_aligned).
+		rowCopy := *virtualKey
 		if err := txDB.WithContext(ctx).
 			Select("name", "description", "value", "is_active", "expires_at", "team_id", "customer_id", "rate_limit_id", "calendar_aligned", "config_hash", "updated_at", "encryption_status", "value_hash").
-			Updates(virtualKey).Error; err != nil {
+			Updates(&rowCopy).Error; err != nil {
 			return s.parseGormError(err)
 		}
+		virtualKey.UpdatedAt = rowCopy.UpdatedAt
 	}
 	return nil
 }
@@ -3968,6 +3987,12 @@ func (s *RDBConfigStore) DeleteVirtualKey(ctx context.Context, id string, tx ...
 		// Delete customer assignments
 		if txDB.Migrator().HasTable(&tables.TableVirtualKeyCustomer{}) {
 			if err := txDB.WithContext(ctx).Where("virtual_key_id = ?", id).Delete(&tables.TableVirtualKeyCustomer{}).Error; err != nil {
+				return err
+			}
+		}
+		// Delete business unit assignments
+		if txDB.Migrator().HasTable(&tables.TableVirtualKeyBusinessUnit{}) {
+			if err := txDB.WithContext(ctx).Where("virtual_key_id = ?", id).Delete(&tables.TableVirtualKeyBusinessUnit{}).Error; err != nil {
 				return err
 			}
 		}
@@ -8156,4 +8181,21 @@ func (s *RDBConfigStore) GetOAuth2SessionByID(ctx context.Context, id string) (*
 		return nil, fmt.Errorf("get oauth2 session: %w", err)
 	}
 	return &rt, nil
+}
+
+// IsOAuth2SessionActive reports whether a refresh-token session row is still active
+// (exists and revoked_at IS NULL). Uses the unscoped DB so /mcp bearer JWT validation
+// without a dashboard QueryScope can enforce live session revocation immediately.
+func (s *RDBConfigStore) IsOAuth2SessionActive(ctx context.Context, id string) (bool, error) {
+	if strings.TrimSpace(id) == "" {
+		return false, nil
+	}
+	var count int64
+	if err := s.DB().WithContext(ctx).
+		Model(&tables.TableOAuth2RefreshToken{}).
+		Where("id = ? AND revoked_at IS NULL", id).
+		Count(&count).Error; err != nil {
+		return false, fmt.Errorf("check oauth2 session active: %w", err)
+	}
+	return count > 0, nil
 }

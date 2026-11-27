@@ -6096,6 +6096,29 @@ func executeRequestWithRetries[T any](
 		if userName, ok := ctx.Value(schemas.GatewayContextKeyUserName).(string); ok && userName != "" {
 			tracer.SetAttribute(handle, schemas.AttrGatewayUserName, userName)
 		}
+		if routingRuleID, ok := ctx.Value(schemas.GatewayContextKeyGovernanceRoutingRuleID).(string); ok && routingRuleID != "" {
+			tracer.SetAttribute(handle, schemas.AttrRoutingRuleID, routingRuleID)
+			tracer.SetAttribute(handle, schemas.AttrGatewayRoutingRuleID, routingRuleID)
+		}
+		if routingRuleName, ok := ctx.Value(schemas.GatewayContextKeyGovernanceRoutingRuleName).(string); ok && routingRuleName != "" {
+			tracer.SetAttribute(handle, schemas.AttrRoutingRuleName, routingRuleName)
+			tracer.SetAttribute(handle, schemas.AttrGatewayRoutingRuleName, routingRuleName)
+		}
+		if promptID, ok := ctx.Value(schemas.GatewayContextKeySelectedPromptID).(string); ok && promptID != "" {
+			tracer.SetAttribute(handle, schemas.AttrGatewayPromptID, promptID)
+		}
+		if promptName, ok := ctx.Value(schemas.GatewayContextKeySelectedPromptName).(string); ok && promptName != "" {
+			tracer.SetAttribute(handle, schemas.AttrGatewayPromptName, promptName)
+		}
+		if promptVersion, ok := ctx.Value(schemas.GatewayContextKeySelectedPromptVersion).(string); ok && promptVersion != "" {
+			tracer.SetAttribute(handle, schemas.AttrGatewayPromptVersion, promptVersion)
+		}
+		if skillID, ok := ctx.Value(schemas.GatewayContextKeySelectedSkillID).(string); ok && skillID != "" {
+			tracer.SetAttribute(handle, schemas.AttrGatewaySkillID, skillID)
+		}
+		if skillName, ok := ctx.Value(schemas.GatewayContextKeySelectedSkillName).(string); ok && skillName != "" {
+			tracer.SetAttribute(handle, schemas.AttrGatewaySkillName, skillName)
+		}
 		if fallbackIndex, ok := ctx.Value(schemas.GatewayContextKeyFallbackIndex).(int); ok {
 			tracer.SetAttribute(handle, schemas.AttrFallbackIndex, fallbackIndex) // legacy: gen_ai.* placement of gateway-internal attr
 			tracer.SetAttribute(handle, schemas.AttrGatewayFallbackIndex, fallbackIndex)

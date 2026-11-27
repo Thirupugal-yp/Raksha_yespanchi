@@ -1,4 +1,5 @@
 import { QueryErrorBanner } from "@/components/queryErrorBanner";
+import { DataTablePagination } from "@/components/table/dataTablePagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -7,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getErrorMessage } from "@/lib/store";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import {
 	useCreateAlertChannelMutation,
 	useDeleteAlertChannelMutation,
@@ -15,10 +17,25 @@ import {
 	useUpdateAlertChannelMutation,
 } from "@enterprise/lib/store/apis/alertChannelsApi";
 import { AlertChannel } from "@enterprise/lib/types/workspace";
-import { Bell, Plus, Send, Trash2 } from "lucide-react";
+import { Bell, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { DataTablePagination } from "@/components/table/dataTablePagination";
+
+function configKeyForType(type: string): "url" | "address" | "routing_key" {
+	if (type === "email") return "address";
+	if (type === "pagerduty") return "routing_key";
+	return "url";
+}
+
+function configValueForType(type: string, config?: Record<string, any>): string {
+	if (!config) return "";
+	const key = configKeyForType(type);
+	return String(config[key] ?? config.url ?? config.address ?? config.routing_key ?? "");
+}
+
+function configForType(type: string, value: string): Record<string, string> {
+	return { [configKeyForType(type)]: value };
+}
 
 const emptyChannel = (): Omit<AlertChannel, "id"> => ({
 	name: "",
@@ -28,7 +45,12 @@ const emptyChannel = (): Omit<AlertChannel, "id"> => ({
 });
 
 export default function AlertChannelsView() {
+	const hasCreateAccess = useRbacAny([RbacResource.AlertChannels, RbacResource.Observability], RbacOperation.Create);
+	const hasUpdateAccess = useRbacAny([RbacResource.AlertChannels, RbacResource.Observability], RbacOperation.Update);
+	const hasDeleteAccess = useRbacAny([RbacResource.AlertChannels, RbacResource.Observability], RbacOperation.Delete);
+
 	const [open, setOpen] = useState(false);
+	const [editingChannel, setEditingChannel] = useState<AlertChannel | null>(null);
 	const [form, setForm] = useState(emptyChannel());
 	const [offset, setOffset] = useState(0);
 	const [limit, setLimit] = useState(10);
@@ -40,11 +62,47 @@ export default function AlertChannelsView() {
 	const channels = data?.channels || [];
 	const pagedChannels = channels.slice(offset, offset + limit);
 
+	const openCreate = () => {
+		setEditingChannel(null);
+		setForm(emptyChannel());
+		setOpen(true);
+	};
+
+	const openEdit = (channel: AlertChannel) => {
+		setEditingChannel(channel);
+		const value = configValueForType(channel.type, channel.config);
+		setForm({
+			name: channel.name,
+			type: channel.type,
+			enabled: channel.enabled,
+			config: configForType(channel.type, value),
+		});
+		setOpen(true);
+	};
+
 	const save = async () => {
+		const normalizedConfig = configForType(form.type, configValueForType(form.type, form.config));
 		try {
-			await createChannel(form).unwrap();
-			toast.success("Alert channel created");
+			if (editingChannel) {
+				await updateChannel({
+					id: editingChannel.id,
+					name: form.name,
+					type: form.type,
+					enabled: form.enabled,
+					config: normalizedConfig,
+				}).unwrap();
+				toast.success("Alert channel updated");
+			} else {
+				await createChannel({
+					name: form.name,
+					type: form.type,
+					enabled: form.enabled,
+					config: normalizedConfig,
+				}).unwrap();
+				toast.success("Alert channel created");
+			}
 			setOpen(false);
+			setEditingChannel(null);
 			setForm(emptyChannel());
 		} catch (err) {
 			toast.error(getErrorMessage(err));
@@ -61,8 +119,12 @@ export default function AlertChannelsView() {
 
 	const test = async (id: number) => {
 		try {
-			const data = await testChannel(id).unwrap();
-			toast.success(data.message);
+			const res = await testChannel(id).unwrap();
+			if (res.ok) {
+				toast.success(res.message || "Test alert delivered");
+			} else {
+				toast.error(res.message || "Test alert failed");
+			}
 		} catch (err) {
 			toast.error(getErrorMessage(err));
 		}
@@ -77,6 +139,8 @@ export default function AlertChannelsView() {
 		}
 	};
 
+	const targetValue = configValueForType(form.type, form.config);
+
 	return (
 		<div className="flex w-full flex-col gap-6 p-1">
 			<div className="flex items-center justify-between">
@@ -86,14 +150,16 @@ export default function AlertChannelsView() {
 						Alert Channels
 					</h1>
 					<p className="text-muted-foreground mt-1 text-sm">
-						Webhook, Slack, email, or PagerDuty destinations. Enabled channels receive circuit breaker trips, exhausted budgets and
-						rate-limit hits (each incident at most once per 10 minutes).
+						Webhook, Slack, email, or PagerDuty destinations. Enabled channels receive circuit breaker trips, exhausted budgets,
+						guardrail blocks, and rate-limit hits (each incident at most once per 10 minutes).
 					</p>
 				</div>
-				<Button onClick={() => setOpen(true)}>
-					<Plus className="h-4 w-4" />
-					Add channel
-				</Button>
+				{hasCreateAccess && (
+					<Button onClick={openCreate}>
+						<Plus className="h-4 w-4" />
+						Add channel
+					</Button>
+				)}
 			</div>
 
 			{isError ? (
@@ -129,15 +195,24 @@ export default function AlertChannelsView() {
 										<Badge variant="secondary">{channel.type}</Badge>
 									</TableCell>
 									<TableCell>
-										<Switch checked={channel.enabled} onCheckedChange={() => void toggle(channel)} />
+										<Switch checked={channel.enabled} disabled={!hasUpdateAccess} onCheckedChange={() => void toggle(channel)} />
 									</TableCell>
 									<TableCell className="text-right">
-										<Button size="icon" variant="ghost" onClick={() => void test(channel.id)}>
-											<Send className="h-4 w-4" />
-										</Button>
-										<Button size="icon" variant="ghost" onClick={() => void remove(channel.id)}>
-											<Trash2 className="h-4 w-4" />
-										</Button>
+										{hasUpdateAccess && (
+											<>
+												<Button size="icon" variant="ghost" title="Edit" onClick={() => openEdit(channel)}>
+													<Pencil className="h-4 w-4" />
+												</Button>
+												<Button size="icon" variant="ghost" title="Send test alert" onClick={() => void test(channel.id)}>
+													<Send className="h-4 w-4" />
+												</Button>
+											</>
+										)}
+										{hasDeleteAccess && (
+											<Button size="icon" variant="ghost" title="Delete" onClick={() => void remove(channel.id)}>
+												<Trash2 className="h-4 w-4" />
+											</Button>
+										)}
 									</TableCell>
 								</TableRow>
 							))}
@@ -159,10 +234,19 @@ export default function AlertChannelsView() {
 				</div>
 			)}
 
-			<Dialog open={open} onOpenChange={setOpen}>
+			<Dialog
+				open={open}
+				onOpenChange={(nextOpen) => {
+					setOpen(nextOpen);
+					if (!nextOpen) {
+						setEditingChannel(null);
+						setForm(emptyChannel());
+					}
+				}}
+			>
 				<DialogContent>
 					<DialogHeader>
-						<DialogTitle>New alert channel</DialogTitle>
+						<DialogTitle>{editingChannel ? "Edit alert channel" : "New alert channel"}</DialogTitle>
 					</DialogHeader>
 					<div className="space-y-3 py-2">
 						<div className="space-y-1">
@@ -173,7 +257,14 @@ export default function AlertChannelsView() {
 							<Label>Type</Label>
 							<select
 								value={form.type}
-								onChange={(e) => setForm({ ...form, type: e.target.value })}
+								onChange={(e) => {
+									const nextType = e.target.value;
+									setForm({
+										...form,
+										type: nextType,
+										config: configForType(nextType, targetValue === "<redacted>" ? "" : targetValue),
+									});
+								}}
 								className="border-input bg-background h-9 w-full rounded-md border px-3 text-sm"
 							>
 								<option value="webhook">Webhook</option>
@@ -185,8 +276,8 @@ export default function AlertChannelsView() {
 						<div className="space-y-1">
 							<Label>{form.type === "email" ? "Email address" : form.type === "pagerduty" ? "Routing key" : "URL"}</Label>
 							<Input
-								value={form.config.url || form.config.address || form.config.routing_key || ""}
-								onChange={(e) => setForm({ ...form, config: { url: e.target.value, address: e.target.value, routing_key: e.target.value } })}
+								value={targetValue}
+								onChange={(e) => setForm({ ...form, config: configForType(form.type, e.target.value) })}
 							/>
 						</div>
 					</div>
@@ -194,7 +285,7 @@ export default function AlertChannelsView() {
 						<Button variant="outline" onClick={() => setOpen(false)}>
 							Cancel
 						</Button>
-						<Button onClick={() => void save()}>Create</Button>
+						<Button onClick={() => void save()}>{editingChannel ? "Save" : "Create"}</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -241,8 +242,14 @@ func (h *WorkspaceHandler) createBusinessUnit(ctx *fasthttp.RequestCtx) {
 		ID: newEntityID(), Name: strings.TrimSpace(body.Name), CustomerID: custID,
 		ParsedTeamIDs: []string{}, CreatedAt: now, UpdatedAt: now,
 	}
-	applyBusinessUnitBudget(&row, body.Budget)
-	applyBusinessUnitRateLimit(&row, body.RateLimit)
+	if err := applyBusinessUnitBudget(&row, body.Budget); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		return
+	}
+	if err := applyBusinessUnitRateLimit(&row, body.RateLimit); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		return
+	}
 	if err := store.CreateBusinessUnit(ctx, &row); err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to save business unit")
 		return
@@ -323,10 +330,16 @@ func (h *WorkspaceHandler) updateBusinessUnit(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	if body.Budget != nil {
-		applyBusinessUnitBudget(row, *body.Budget)
+		if err := applyBusinessUnitBudget(row, *body.Budget); err != nil {
+			SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if body.RateLimit != nil {
-		applyBusinessUnitRateLimit(row, *body.RateLimit)
+		if err := applyBusinessUnitRateLimit(row, *body.RateLimit); err != nil {
+			SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	row.UpdatedAt = time.Now().UTC()
 	if err := store.UpdateBusinessUnit(ctx, row); err != nil {
@@ -562,11 +575,17 @@ func (h *WorkspaceHandler) updateBusinessUnitGovernance(ctx *fasthttp.RequestCtx
 		return
 	}
 	if len(body.Budget) > 0 {
-		applyBusinessUnitBudget(row, body.Budget)
+		if err := applyBusinessUnitBudget(row, body.Budget); err != nil {
+			SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+			return
+		}
 	} else {
 		row.ParsedBudget = nil
 	}
-	applyBusinessUnitRateLimit(row, body.RateLimit)
+	if err := applyBusinessUnitRateLimit(row, body.RateLimit); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		return
+	}
 	row.UpdatedAt = time.Now().UTC()
 	if err := store.UpdateBusinessUnit(ctx, row); err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to update governance")
@@ -578,20 +597,38 @@ func (h *WorkspaceHandler) updateBusinessUnitGovernance(ctx *fasthttp.RequestCtx
 	SendJSON(ctx, map[string]any{"business_unit": businessUnitFromRow(updatedRows[0])})
 }
 
-func applyBusinessUnitBudget(row *tables.TableBusinessUnit, budget map[string]any) {
+func applyBusinessUnitBudget(row *tables.TableBusinessUnit, budget map[string]any) error {
 	if row == nil {
-		return
+		return nil
 	}
-	maxLimit, ok := businessUnitNumber(budget["max_limit"])
-	if !ok || maxLimit <= 0 {
+	if len(budget) == 0 {
 		row.ParsedBudget = nil
-		return
+		return nil
 	}
-	reset, _ := budget["reset_duration"].(string)
+	rawMax, hasMax := budget["max_limit"]
+	if !hasMax || rawMax == nil {
+		row.ParsedBudget = nil
+		return nil
+	}
+	maxLimit, ok := businessUnitNumber(rawMax)
+	if !ok {
+		return fmt.Errorf("invalid budget max_limit")
+	}
+	if maxLimit < 0 {
+		return fmt.Errorf("budget max_limit cannot be negative")
+	}
+	if maxLimit == 0 {
+		row.ParsedBudget = nil
+		return nil
+	}
+	reset := strings.TrimSpace(fmt.Sprint(budget["reset_duration"]))
+	if _, hasDur := budget["reset_duration"]; !hasDur || reset == "" || reset == "<nil>" {
+		reset = "1M"
+	}
 	switch reset {
 	case "1h", "1d", "1w", "1M":
 	default:
-		reset = "1M"
+		return fmt.Errorf("invalid budget reset_duration %q (must be 1h, 1d, 1w, or 1M)", reset)
 	}
 	current := 0.0
 	lastReset := ""
@@ -612,17 +649,40 @@ func applyBusinessUnitBudget(row *tables.TableBusinessUnit, budget map[string]an
 	if lastReset != "" {
 		row.ParsedBudget["last_reset"] = lastReset
 	}
+	return nil
 }
 
-func applyBusinessUnitRateLimit(row *tables.TableBusinessUnit, rate map[string]any) {
+func applyBusinessUnitRateLimit(row *tables.TableBusinessUnit, rate map[string]any) error {
 	if row == nil {
-		return
+		return nil
 	}
-	tokenMax, tokenOK := businessUnitNumber(rate["token_max_limit"])
-	requestMax, requestOK := businessUnitNumber(rate["request_max_limit"])
+	if len(rate) == 0 {
+		row.ParsedRateLimit = nil
+		return nil
+	}
+	var tokenMax, requestMax float64
+	var tokenOK, requestOK bool
+	if raw, has := rate["token_max_limit"]; has && raw != nil {
+		tokenMax, tokenOK = businessUnitNumber(raw)
+		if !tokenOK {
+			return fmt.Errorf("invalid token_max_limit")
+		}
+		if tokenMax < 0 {
+			return fmt.Errorf("token_max_limit cannot be negative")
+		}
+	}
+	if raw, has := rate["request_max_limit"]; has && raw != nil {
+		requestMax, requestOK = businessUnitNumber(raw)
+		if !requestOK {
+			return fmt.Errorf("invalid request_max_limit")
+		}
+		if requestMax < 0 {
+			return fmt.Errorf("request_max_limit cannot be negative")
+		}
+	}
 	if (!tokenOK || tokenMax <= 0) && (!requestOK || requestMax <= 0) {
 		row.ParsedRateLimit = nil
-		return
+		return nil
 	}
 	out := map[string]any{}
 	prev := row.ParsedRateLimit
@@ -648,9 +708,16 @@ func applyBusinessUnitRateLimit(row *tables.TableBusinessUnit, rate map[string]a
 		}
 	}()
 	if tokenOK && tokenMax > 0 {
-		reset, _ := rate["token_reset_duration"].(string)
+		reset := "1h"
+		if rawDur, has := rate["token_reset_duration"]; has && rawDur != nil {
+			if s, ok := rawDur.(string); ok && strings.TrimSpace(s) != "" {
+				reset = strings.TrimSpace(s)
+			} else if !ok {
+				return fmt.Errorf("invalid token_reset_duration")
+			}
+		}
 		if _, err := tables.ParseDuration(reset); err != nil {
-			reset = "1h"
+			return fmt.Errorf("invalid token_reset_duration %q", reset)
 		}
 		out["token_max_limit"] = tokenMax
 		out["token_reset_duration"] = reset
@@ -659,9 +726,16 @@ func applyBusinessUnitRateLimit(row *tables.TableBusinessUnit, rate map[string]a
 		}
 	}
 	if requestOK && requestMax > 0 {
-		reset, _ := rate["request_reset_duration"].(string)
+		reset := "1h"
+		if rawDur, has := rate["request_reset_duration"]; has && rawDur != nil {
+			if s, ok := rawDur.(string); ok && strings.TrimSpace(s) != "" {
+				reset = strings.TrimSpace(s)
+			} else if !ok {
+				return fmt.Errorf("invalid request_reset_duration")
+			}
+		}
 		if _, err := tables.ParseDuration(reset); err != nil {
-			reset = "1h"
+			return fmt.Errorf("invalid request_reset_duration %q", reset)
 		}
 		out["request_max_limit"] = requestMax
 		out["request_reset_duration"] = reset
@@ -670,6 +744,7 @@ func applyBusinessUnitRateLimit(row *tables.TableBusinessUnit, rate map[string]a
 		}
 	}
 	row.ParsedRateLimit = out
+	return nil
 }
 
 func businessUnitNumber(value any) (float64, bool) {

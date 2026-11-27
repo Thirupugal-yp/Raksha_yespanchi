@@ -96,6 +96,11 @@ func (r *Runtime) ConfigSnapshot() Config {
 // Only keys allowed to serve model are candidates: pinning a key that cannot serve the model
 // makes the request fail outright instead of letting normal key selection pick one.
 func (r *Runtime) SelectProviderKey(provider, model string) (string, bool) {
+	return r.SelectProviderKeyAllowed(provider, model, nil)
+}
+
+// SelectProviderKeyAllowed picks a weighted provider key restricted to allowedIDs when non-nil.
+func (r *Runtime) SelectProviderKeyAllowed(provider, model string, allowedIDs map[string]bool) (string, bool) {
 	r.mu.RLock()
 	cfg := r.cfg
 	keys := append([]ProviderKey(nil), r.keys...)
@@ -109,6 +114,9 @@ func (r *Runtime) SelectProviderKey(provider, model string) (string, bool) {
 		if key.Provider != provider || !key.Enabled || key.Weight <= 0 || !key.servesModel(model) {
 			continue
 		}
+		if allowedIDs != nil && !allowedIDs[key.ID] {
+			continue
+		}
 		if cfg.PruneFailedFallbacks && failed[key.Provider] {
 			continue
 		}
@@ -118,6 +126,9 @@ func (r *Runtime) SelectProviderKey(provider, model string) (string, bool) {
 		// Retry without prune so a previously-failed direction can be reused.
 		for _, key := range keys {
 			if key.Provider != provider || !key.Enabled || key.Weight <= 0 || !key.servesModel(model) {
+				continue
+			}
+			if allowedIDs != nil && !allowedIDs[key.ID] {
 				continue
 			}
 			candidates = append(candidates, key)
@@ -142,6 +153,21 @@ func (r *Runtime) SelectProviderKey(provider, model string) (string, bool) {
 		}
 	}
 	return candidates[0].ID, true
+}
+
+// IsProviderFailed reports whether provider currently has a recent failure recorded (within the 5m TTL).
+func (r *Runtime) IsProviderFailed(provider string) bool {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return false
+	}
+	r.mu.RLock()
+	failed := r.failedProviders[provider]
+	r.mu.RUnlock()
+	if failed.IsZero() {
+		return false
+	}
+	return time.Since(failed) < 5*time.Minute
 }
 
 // MarkProviderFailed records a provider failure for prune/reroute decisions.

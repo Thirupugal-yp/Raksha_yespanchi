@@ -828,3 +828,58 @@ func TestBusinessUnitLiveUsageOverlayAndDeleteEviction(t *testing.T) {
 		t.Fatalf("expected deleteBusinessUnit to evict BU %s and reload index, got deleted=%+v reloads=%d", buID, govMgr.deletedBUs, govMgr.reloadedBUIndex)
 	}
 }
+
+func TestResetVKBudgetUsageSkipsBeforeSaveValidation(t *testing.T) {
+	store := newRegressionSQLiteStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	govMgr := newRegressionGovMgr()
+	gh, err := NewGovernanceHandler(govMgr, store, nil)
+	if err != nil {
+		t.Fatalf("NewGovernanceHandler: %v", err)
+	}
+
+	vkID := "vk-" + uuid.NewString()[:8]
+	mcID := "mc-" + uuid.NewString()[:8]
+	bID := "b-" + uuid.NewString()[:8]
+	isActive := true
+	if err := store.CreateVirtualKey(ctx, &tables.TableVirtualKey{
+		ID:       vkID,
+		Name:     "reset-test-vk",
+		Value:    *schemas.NewSecretVar("sk-uf-" + uuid.NewString()),
+		IsActive: &isActive,
+	}); err != nil {
+		t.Fatalf("CreateVirtualKey: %v", err)
+	}
+	if err := store.CreateModelConfig(ctx, &tables.TableModelConfig{
+		ID:        mcID,
+		ModelName: "*",
+		Scope:     tables.ModelConfigScopeVirtualKey,
+		ScopeID:   &vkID,
+		Budgets: []tables.TableBudget{{
+			ID:            bID,
+			MaxLimit:      10,
+			CurrentUsage:  5.5,
+			ResetDuration: "1d",
+			LastReset:     now.Add(-time.Hour),
+			ModelConfigID: &mcID,
+		}},
+	}); err != nil {
+		t.Fatalf("CreateModelConfig: %v", err)
+	}
+
+	req := newRegHTTPCtx("PUT", "/api/governance/virtual-keys/"+vkID, []byte(`{"reset_budget_usage":true}`))
+	req.SetUserValue("vk_id", vkID)
+	gh.updateVirtualKey(req)
+	if req.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("expected 200 resetting VK budget usage, got %d (%s)", req.Response.StatusCode(), req.Response.Body())
+	}
+	updated, err := store.GetBudget(ctx, bID)
+	if err != nil {
+		t.Fatalf("GetBudget: %v", err)
+	}
+	if updated.CurrentUsage != 0 {
+		t.Fatalf("expected budget current_usage 0 after reset, got %v", updated.CurrentUsage)
+	}
+}

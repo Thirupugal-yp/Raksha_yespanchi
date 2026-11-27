@@ -39,6 +39,12 @@ type ProfileFormState = {
 	requestReset: string;
 	tokenMax: string;
 	tokenReset: string;
+	calendarAligned: boolean;
+	extraProviderConfigs: NonNullable<AccessProfile["provider_configs"]>;
+	extraBudgets: NonNullable<AccessProfile["budgets"]>;
+	mcpToolGroups?: AccessProfile["mcp_tool_groups"];
+	mcpToolOverrides?: AccessProfile["mcp_tool_overrides"];
+	roleIds?: AccessProfile["role_ids"];
 };
 
 const emptyForm = (): ProfileFormState => ({
@@ -55,18 +61,23 @@ const emptyForm = (): ProfileFormState => ({
 	requestReset: "1m",
 	tokenMax: "",
 	tokenReset: "1m",
+	calendarAligned: false,
+	extraProviderConfigs: [],
+	extraBudgets: [],
 });
 
 function buildPayload(form: ProfileFormState) {
-	const budgets =
-		form.budgetMax.trim() !== ""
+	const budgets = [
+		...(form.budgetMax.trim() !== ""
 			? [
 					{
 						max_limit: Number(form.budgetMax),
 						reset_duration: form.budgetReset.trim() || "1M",
 					},
 				]
-			: [];
+			: []),
+		...form.extraBudgets,
+	];
 	const rate_limit =
 		form.requestMax.trim() || form.tokenMax.trim()
 			? {
@@ -96,20 +107,27 @@ function buildPayload(form: ProfileFormState) {
 			.split(",")
 			.map((tag) => tag.trim())
 			.filter(Boolean),
-		provider_configs: form.providerName
-			? [
-					{
-						provider_name: form.providerName.trim(),
-						all_models_allowed: allowAll,
-						allowed_models: allowedModels,
-					},
-				]
-			: [],
+		calendar_aligned: form.calendarAligned,
+		provider_configs: [
+			...(form.providerName
+				? [
+						{
+							provider_name: form.providerName.trim(),
+							all_models_allowed: allowAll,
+							allowed_models: allowedModels,
+						},
+					]
+				: []),
+			...form.extraProviderConfigs,
+		],
 		virtual_key_ids: form.selectedVkIds,
 		mcp_servers: form.selectedMcpNames.map((name) => ({
 			mcp_client_name: name,
 			tools_to_execute: ["*"],
 		})),
+		...(form.mcpToolGroups ? { mcp_tool_groups: form.mcpToolGroups } : {}),
+		...(form.mcpToolOverrides ? { mcp_tool_overrides: form.mcpToolOverrides } : {}),
+		...(form.roleIds ? { role_ids: form.roleIds } : {}),
 		budgets,
 		rate_limit,
 	};
@@ -189,8 +207,27 @@ export default function AccessProfilesIndexView() {
 			requestReset: rl?.request_reset_duration || "1m",
 			tokenMax: rl?.token_max_limit != null ? String(rl.token_max_limit) : "",
 			tokenReset: rl?.token_reset_duration || "1m",
+			calendarAligned: Boolean(profile.calendar_aligned),
+			extraProviderConfigs: (profile.provider_configs || []).slice(1),
+			extraBudgets: (profile.budgets || []).slice(1),
+			mcpToolGroups: profile.mcp_tool_groups,
+			mcpToolOverrides: profile.mcp_tool_overrides,
+			roleIds: profile.role_ids,
 		});
 		setEditOpen(true);
+	};
+
+	const validateFormLimits = (): string | null => {
+		if (form.budgetMax.trim() !== "" && (!(Number(form.budgetMax) > 0) || !Number.isFinite(Number(form.budgetMax)))) {
+			return "Budget max must be greater than 0";
+		}
+		if (form.requestMax.trim() !== "" && (!(Number(form.requestMax) > 0) || !Number.isFinite(Number(form.requestMax)))) {
+			return "Request max limit must be greater than 0";
+		}
+		if (form.tokenMax.trim() !== "" && (!(Number(form.tokenMax) > 0) || !Number.isFinite(Number(form.tokenMax)))) {
+			return "Token max limit must be greater than 0";
+		}
+		return null;
 	};
 
 	const toggleVk = (id: string) => {
@@ -214,6 +251,11 @@ export default function AccessProfilesIndexView() {
 			toast.error("Name is required");
 			return;
 		}
+		const limitErr = validateFormLimits();
+		if (limitErr) {
+			toast.error(limitErr);
+			return;
+		}
 		try {
 			await createProfile({ ...buildPayload(form), is_active: true }).unwrap();
 			toast.success("Access profile created and applied to selected virtual keys");
@@ -228,6 +270,11 @@ export default function AccessProfilesIndexView() {
 		if (!editing) return;
 		if (!form.name.trim()) {
 			toast.error("Name is required");
+			return;
+		}
+		const limitErr = validateFormLimits();
+		if (limitErr) {
+			toast.error(limitErr);
 			return;
 		}
 		try {
@@ -335,6 +382,16 @@ export default function AccessProfilesIndexView() {
 					<Label>Token reset</Label>
 					<Input value={form.tokenReset} onChange={(e) => setForm((p) => ({ ...p, tokenReset: e.target.value }))} placeholder="1m" />
 				</div>
+			</div>
+			<div className="flex items-center justify-between rounded-md border px-3 py-2">
+				<div>
+					<Label>Calendar-aligned resets</Label>
+					<p className="text-muted-foreground text-xs">Align budget and rate-limit windows to calendar boundaries.</p>
+				</div>
+				<Switch
+					checked={form.calendarAligned}
+					onCheckedChange={(checked) => setForm((p) => ({ ...p, calendarAligned: checked }))}
+				/>
 			</div>
 			<div className="space-y-1">
 				<Label>MCP servers to grant</Label>

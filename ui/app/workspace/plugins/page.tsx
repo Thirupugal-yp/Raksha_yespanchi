@@ -100,8 +100,8 @@ export default function PluginsPage() {
 		setSelectedPluginId(selectedPlugin?.name ?? "");
 	}, [visiblePlugins]);
 
-	const catalogLoading = isLoading && builtinsLoading;
-	const catalogError = isError && builtinsError && visiblePlugins.length === 0;
+	const catalogLoading = isLoading || builtinsLoading;
+	const catalogError = (isError || builtinsError) && visiblePlugins.length === 0;
 
 	if (catalogError && !catalogLoading) {
 		return (
@@ -170,8 +170,12 @@ export default function PluginsPage() {
 									</div>
 									<div
 										className={cn(
-											"ml-auto h-2 w-2 animate-pulse rounded-full",
-											plugin.status?.status === "active" ? "bg-green-800 dark:bg-green-200" : "bg-red-800 dark:bg-red-400",
+											"ml-auto h-2 w-2 rounded-full",
+											plugin.status?.status === "active"
+												? "animate-pulse bg-green-800 dark:bg-green-200"
+												: plugin.status?.status === "disabled"
+													? "bg-zinc-400 dark:bg-zinc-600"
+													: "animate-pulse bg-red-800 dark:bg-red-400",
 										)}
 									/>
 								</button>

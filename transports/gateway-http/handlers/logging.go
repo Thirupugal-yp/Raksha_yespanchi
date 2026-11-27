@@ -15,6 +15,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/fasthttp/router"
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/configstore/tables"
 	"github.com/gateway/gateway/framework/logstore"
 	"github.com/gateway/gateway/framework/queryscope"
@@ -1100,11 +1101,11 @@ func (h *LoggingHandler) getModelRankings(ctx *fasthttp.RequestCtx) {
 func (h *LoggingHandler) getDimensionRankings(ctx *fasthttp.RequestCtx) {
 	dim := logstore.RankingDimension(string(ctx.QueryArgs().Peek("dimension")))
 	if dim == "" {
-		SendError(ctx, fasthttp.StatusBadRequest, "Missing required query parameter: dimension. Valid values: team, customer, business_unit, user")
+		SendError(ctx, fasthttp.StatusBadRequest, "Missing required query parameter: dimension. Valid values: team, customer, business_unit, user, virtual_key")
 		return
 	}
 	if !logstore.ValidRankingDimensions[dim] {
-		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid dimension: %s. Valid values: team, customer, business_unit, user", dim))
+		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid dimension: %s. Valid values: team, customer, business_unit, user, virtual_key", dim))
 		return
 	}
 
@@ -2229,12 +2230,13 @@ func (h *LoggingHandler) getMCPLogs(ctx *fasthttp.RequestCtx) {
 
 	redactedVirtualKeys := h.redactedKeysManager.GetAllRedactedVirtualKeys(ctx, toSlice(virtualKeyIDs))
 
-	// Add virtual key to the result
+	// Add virtual key to the result and backfill missing entity names
 	for i, log := range result.Logs {
 		if log.VirtualKeyID != nil && log.VirtualKeyName != nil && *log.VirtualKeyID != "" && *log.VirtualKeyName != "" {
 			result.Logs[i].VirtualKey = findRedactedVirtualKey(redactedVirtualKeys, *log.VirtualKeyID, *log.VirtualKeyName)
 		}
 	}
+	h.hydrateMCPLogEntityNames(ctx, result.Logs)
 
 	SendJSON(ctx, result)
 }
@@ -2261,8 +2263,114 @@ func (h *LoggingHandler) getMCPLogByID(ctx *fasthttp.RequestCtx) {
 		redactedVirtualKeys := h.redactedKeysManager.GetAllRedactedVirtualKeys(ctx, []string{*log.VirtualKeyID})
 		log.VirtualKey = findRedactedVirtualKey(redactedVirtualKeys, *log.VirtualKeyID, *log.VirtualKeyName)
 	}
+	single := []logstore.MCPToolLog{*log}
+	h.hydrateMCPLogEntityNames(ctx, single)
+	*log = single[0]
 
 	SendJSON(ctx, log)
+}
+
+func (h *LoggingHandler) hydrateMCPLogEntityNames(ctx context.Context, logs []logstore.MCPToolLog) {
+	if h == nil || h.config == nil || h.config.ConfigStore == nil || len(logs) == 0 {
+		return
+	}
+	cs := h.config.ConfigStore
+	ws, _ := configstore.AsWorkspaceStore(cs)
+
+	var needUsers, needTeams, needCustomers, needBUs bool
+	for i := range logs {
+		l := &logs[i]
+		if l.UserID != nil && *l.UserID != "" && (l.UserName == nil || *l.UserName == "") {
+			needUsers = true
+		}
+		if l.TeamID != nil && *l.TeamID != "" && (l.TeamName == nil || *l.TeamName == "") {
+			needTeams = true
+		}
+		if l.CustomerID != nil && *l.CustomerID != "" && (l.CustomerName == nil || *l.CustomerName == "") {
+			needCustomers = true
+		}
+		if l.BusinessUnitID != nil && *l.BusinessUnitID != "" && (l.BusinessUnitName == nil || *l.BusinessUnitName == "") {
+			needBUs = true
+		}
+	}
+	if !needUsers && !needTeams && !needCustomers && !needBUs {
+		return
+	}
+
+	userNames := map[string]string{}
+	if needUsers {
+		if users, err := cs.GetUsers(ctx); err == nil {
+			for _, u := range users {
+				if u != nil && u.ID != "" {
+					name := strings.TrimSpace(u.Username)
+					if name == "" {
+						name = strings.TrimSpace(u.Email)
+					}
+					if name != "" {
+						userNames[u.ID] = name
+					}
+				}
+			}
+		}
+	}
+	teamNames := map[string]string{}
+	if needTeams {
+		if teams, err := cs.GetTeams(ctx, ""); err == nil {
+			for _, t := range teams {
+				if t.ID != "" && t.Name != "" {
+					teamNames[t.ID] = t.Name
+				}
+			}
+		}
+	}
+	customerNames := map[string]string{}
+	if needCustomers {
+		if customers, err := cs.GetCustomers(ctx); err == nil {
+			for _, c := range customers {
+				if c.ID != "" && c.Name != "" {
+					customerNames[c.ID] = c.Name
+				}
+			}
+		}
+	}
+	buNames := map[string]string{}
+	if needBUs && ws != nil {
+		if bus, err := ws.ListBusinessUnits(ctx); err == nil {
+			for _, b := range bus {
+				if b.ID != "" && b.Name != "" {
+					buNames[b.ID] = b.Name
+				}
+			}
+		}
+	}
+
+	for i := range logs {
+		l := &logs[i]
+		if l.UserID != nil && *l.UserID != "" && (l.UserName == nil || *l.UserName == "") {
+			if name, ok := userNames[*l.UserID]; ok {
+				n := name
+				l.UserName = &n
+			}
+		}
+		if l.TeamID != nil && *l.TeamID != "" && (l.TeamName == nil || *l.TeamName == "") {
+			if name, ok := teamNames[*l.TeamID]; ok {
+				n := name
+				l.TeamName = &n
+			}
+		}
+		if l.CustomerID != nil && *l.CustomerID != "" && (l.CustomerName == nil || *l.CustomerName == "") {
+			if name, ok := customerNames[*l.CustomerID]; ok {
+				n := name
+				l.CustomerName = &n
+			}
+		}
+		if l.BusinessUnitID != nil && *l.BusinessUnitID != "" && (l.BusinessUnitName == nil || *l.BusinessUnitName == "") {
+			if name, ok := buNames[*l.BusinessUnitID]; ok {
+				n := name
+				l.BusinessUnitName = &n
+			}
+		}
+	}
 }
 
 // getMCPLogsStats handles GET /api/mcp-logs/stats - Get statistics for MCP tool logs with filtering

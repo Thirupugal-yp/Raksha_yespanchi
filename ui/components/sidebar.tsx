@@ -1,6 +1,7 @@
 import {
 	Activity,
 	ArrowUpRight,
+	Bell,
 	BookOpenText,
 	BookUser,
 	Boxes,
@@ -313,7 +314,7 @@ const SidebarItemView = ({
 					className={`h-4 w-4 transition-transform duration-200 group-data-[collapsible=icon]:hidden ${isExpanded ? "rotate-90" : ""}`}
 				/>
 			)}
-			{!hasSubItems && item.url === "/logs" && isWebSocketConnected && (
+			{!hasSubItems && item.url === "/workspace/logs" && isWebSocketConnected && (
 				<div className="h-2 w-2 animate-pulse rounded-full bg-green-800 dark:bg-green-200" />
 			)}
 			{isExternal && <ArrowUpRight className="text-muted-foreground h-4 w-4 group-data-[collapsible=icon]:hidden" size={16} />}
@@ -524,6 +525,7 @@ export default function AppSidebar() {
 	const [cookies, setCookie] = useCookies([PRODUCTION_SETUP_DISMISSED_COOKIE]);
 	const hasLogsAccess = useRbac(RbacResource.Logs, RbacOperation.View);
 	const hasObservabilityAccess = useRbac(RbacResource.Observability, RbacOperation.View);
+	const hasAlertChannelsAccess = useRbacAny([RbacResource.AlertChannels, RbacResource.Observability], RbacOperation.View);
 	const hasDashboardAccess = useRbac(RbacResource.Dashboard, RbacOperation.View);
 	const hasModelProvidersAccess = useRbac(RbacResource.ModelProvider, RbacOperation.View);
 	const hasModelCatalogAccess = useRbacAny([RbacResource.ModelCatalog, RbacResource.ModelProvider], RbacOperation.View);
@@ -636,6 +638,13 @@ export default function AppSidebar() {
 						icon: ChevronsLeftRightEllipsis,
 						description: "Log connectors",
 						hasAccess: hasObservabilityAccess,
+					},
+					{
+						title: "Alert Channels",
+						url: "/workspace/alert-channels",
+						icon: Bell,
+						description: "Alert notification channels",
+						hasAccess: hasAlertChannelsAccess,
 					},
 					{
 						title: "Logs Settings",
@@ -1127,6 +1136,7 @@ export default function AppSidebar() {
 		hasBrowserAiAccess,
 		hasAPIKeyAccess,
 		hasObservabilityAccess,
+		hasAlertChannelsAccess,
 		hasDashboardAccess,
 		hasModelProvidersAccess,
 		hasModelCatalogAccess,

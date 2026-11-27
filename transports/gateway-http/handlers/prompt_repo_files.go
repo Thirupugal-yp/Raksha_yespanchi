@@ -25,6 +25,7 @@ import (
 	"github.com/fasthttp/router"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/gateway/gateway/plugins/prompts"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
@@ -61,6 +62,7 @@ type promptRepoFileRequest struct {
 	Kind               string                `json:"kind"`
 	Provider           string                `json:"provider"`
 	Model              string                `json:"model"`
+	PromptID           string                `json:"prompt_id,omitempty"`
 	Instruction        string                `json:"instruction"`
 	Context            string                `json:"context,omitempty"`
 	Files              []promptRepoFileInput `json:"files,omitempty"`
@@ -150,6 +152,27 @@ func (h *PromptRepoFileHandler) generate(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	defer cancel()
+	// Propagate prompt/skill headers because /api/prompt-repo/files/generate bypasses TransportPluginMiddleware.
+	promptID := strings.TrimSpace(request.PromptID)
+	if promptID == "" {
+		promptID = strings.TrimSpace(string(ctx.Request.Header.Peek(prompts.PromptIDHeader)))
+	}
+	if promptID != "" {
+		gatewayCtx.SetValue(prompts.PromptIDKey, promptID)
+		gatewayCtx.SetValue(schemas.GatewayContextKeySelectedPromptID, promptID)
+	}
+	if v := strings.TrimSpace(string(ctx.Request.Header.Peek(prompts.PromptVersionHeader))); v != "" {
+		gatewayCtx.SetValue(prompts.PromptVersionKey, v)
+	}
+	if env := strings.TrimSpace(string(ctx.Request.Header.Peek(prompts.PromptEnvironmentHeader))); env != "" {
+		gatewayCtx.SetValue(prompts.PromptEnvironmentKey, env)
+	}
+	if inject := strings.TrimSpace(string(ctx.Request.Header.Peek(prompts.PromptInjectHeader))); inject != "" {
+		gatewayCtx.SetValue(prompts.PromptInjectKey, inject)
+	}
+	if skillID := strings.TrimSpace(string(ctx.Request.Header.Peek(prompts.SkillIDHeader))); skillID != "" {
+		gatewayCtx.SetValue(prompts.SkillIDKey, skillID)
+	}
 	workCtx, workCancel := schemas.NewGatewayContextWithTimeout(gatewayCtx, 4*time.Minute)
 	defer workCancel()
 

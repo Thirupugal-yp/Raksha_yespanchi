@@ -30,6 +30,7 @@ func init() {
 		},
 	}
 	for _, def := range defs {
+		def.BuiltIn = true
 		MustRegister(def)
 	}
 }

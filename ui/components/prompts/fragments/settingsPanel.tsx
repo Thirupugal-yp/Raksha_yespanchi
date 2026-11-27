@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getProviderLabel } from "@/lib/constants/logs";
 import { Input } from "@/components/ui/input";
-import { getErrorMessage, useGetVirtualKeysQuery, useGetProviderGovernanceQuery, useGetVirtualKeyBillingBlocksQuery, useGetTeamsQuery } from "@/lib/store";
+import { getErrorMessage, useGetVirtualKeysQuery, useGetProviderGovernanceQuery, useGetModelConfigsQuery, useGetVirtualKeyBillingBlocksQuery, useGetTeamsQuery } from "@/lib/store";
 import { toast } from "sonner";
 import { useListSkillsQuery } from "@/lib/store/apis/skillsApi";
 import { useGetMCPClientsQuery } from "@/lib/store/apis/mcpApi";
@@ -148,6 +148,7 @@ export function SettingsPanel() {
 	const { data: teamsData, refetch: refetchTeams } = useGetTeamsQuery(undefined, { skip: isMemberOnly });
 	const { data: sessionUsers, refetch: refetchSessionUsers } = useGetSessionUsersQuery(undefined, { skip: isMemberOnly });
 	const { refetch: refetchProvGov } = useGetProviderGovernanceQuery({ fromMemory: true }, { skip: false });
+	const { refetch: refetchModelConfigs } = useGetModelConfigsQuery({ fromMemory: true }, { skip: false });
 	const { data: billingBlocks, refetch: refetchBilling } = useGetVirtualKeyBillingBlocksQuery(undefined, { skip: !isMemberOnly });
 
 	const [isRefreshingBudgets, setIsRefreshingBudgets] = useState(false);
@@ -161,6 +162,7 @@ export function SettingsPanel() {
 				refetchSessionUsers?.(),
 				refetchTeams?.(),
 				refetchProvGov?.(),
+				refetchModelConfigs?.(),
 				refetchBilling?.(),
 			]);
 			toast.success("Budgets updated live");
@@ -169,7 +171,7 @@ export function SettingsPanel() {
 		} finally {
 			setTimeout(() => setIsRefreshingBudgets(false), 500);
 		}
-	}, [refetchAuth, refetchVk, refetchFocusUserKeys, refetchSessionUsers, refetchTeams, refetchProvGov, refetchBilling]);
+	}, [refetchAuth, refetchVk, refetchFocusUserKeys, refetchSessionUsers, refetchTeams, refetchProvGov, refetchModelConfigs, refetchBilling]);
 	const targetUser = useMemo(() => {
 		if (isMemberOnly || !sessionUsers) return undefined;
 		if (focusUserId) {
@@ -241,8 +243,9 @@ export function SettingsPanel() {
 	const { data: featureFlags } = useListFeatureFlagsQuery();
 	const isMCPEnabled = isSectionFlagEnabled(featureFlags?.flags, "mcp-gateway");
 	const isSkillsEnabled = isSectionFlagEnabled(featureFlags?.flags, "skills-repository");
-	const canLoadMCPClients = hasMCPAccess && isMCPEnabled;
-	const canLoadSkills = hasSkillsAccess && isSkillsEnabled;
+	// Logged-in Prompt Repo members have scoped read access to /api/mcp/clients even without MCP Gateway admin permission.
+	const canLoadMCPClients = (hasMCPAccess || isMemberOnly) && isMCPEnabled;
+	const canLoadSkills = (hasSkillsAccess || isMemberOnly) && isSkillsEnabled;
 
 	const { data: providers, isLoading: isLoadingProviders, isError: providersFailed, error: providersError } = useGetProvidersQuery();
 	const { data: allKeys, isSuccess: hasLoadedAllKeys, isError: keysFailed, error: keysError } = useGetAllKeysQuery();
@@ -1094,6 +1097,9 @@ export function SettingsPanel() {
 				providerLabel={getProviderLabel(provider)}
 				targetUserBudget={targetUserBudget}
 				targetUserUsage={targetUserUsage}
+				targetUserRateLimit={isMemberOnly ? undefined : (targetUser?.rate_limit !== undefined ? Number(targetUser.rate_limit) : undefined)}
+				targetUserRequestUsage={isMemberOnly ? undefined : (targetUser?.request_current_usage ?? targetUser?.rate_limit_current_usage)}
+				targetUserTokenUsage={isMemberOnly ? undefined : targetUser?.token_current_usage}
 				targetUserLabel={targetUserLabel}
 				onRefreshBudgets={handleRefreshBudgets}
 				isRefreshingBudgets={isRefreshingBudgets}
@@ -1259,7 +1265,7 @@ export function SettingsPanel() {
 										No virtual key or API key is available for this prompt.
 									</p>
 								)}
-								{isVkSelected && (!isMemberOnly || (mcpIncludeTools && mcpIncludeTools.length > 0)) && (
+								{isVkSelected && (!isMemberOnly || mcpIncludeTools === null || mcpIncludeTools.length > 0) && (
 									<div className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/20 p-2" data-testid="settings-mcp-status">
 										<div className="flex items-center justify-between">
 											<div className="flex items-center gap-1.5">
@@ -1300,25 +1306,39 @@ export function SettingsPanel() {
 										<p className="text-muted-foreground text-xs">
 											Injects the skill markdown as a system message for this playground run.
 										</p>
-										<div className="flex flex-col gap-1.5">
-											<Label className="text-xs text-muted-foreground font-medium">Allowed skills</Label>
-											<ComboboxSelect
-												multiple
-												compactTrigger
-												options={skillOptions}
-												value={allowedSkills ?? (skillId ? [skillId] : [])}
-												onValueChange={(next) => {
-													setAllowedSkills(next);
-													setSkillId(next[0] || "");
-												}}
-												placeholder={skillOptions.length === 0 ? "No skills available" : "Select skills"}
-												searchPlaceholder="Search skills..."
-												selectAllValue="*"
-												selectAllLabel="Select all"
-												disabled={!canUpdate}
-												data-testid="settings-allowed-skills-select"
-											/>
-										</div>
+										{isMemberOnly ? (
+											<div className="flex flex-col gap-1.5">
+												<Label className="text-xs text-muted-foreground font-medium">Active skill</Label>
+												<ComboboxSelect
+													options={skillOptions}
+													value={skillId || null}
+													onValueChange={(next) => setSkillId(next || "")}
+													placeholder={skillOptions.length === 0 ? "No skills available" : "Select a skill"}
+													searchPlaceholder="Search skills..."
+													data-testid="settings-member-skill-select"
+												/>
+											</div>
+										) : (
+											<div className="flex flex-col gap-1.5">
+												<Label className="text-xs text-muted-foreground font-medium">Allowed skills</Label>
+												<ComboboxSelect
+													multiple
+													compactTrigger
+													options={skillOptions}
+													value={allowedSkills ?? (skillId ? [skillId] : [])}
+													onValueChange={(next) => {
+														setAllowedSkills(next);
+														setSkillId(next[0] || "");
+													}}
+													placeholder={skillOptions.length === 0 ? "No skills available" : "Select skills"}
+													searchPlaceholder="Search skills..."
+													selectAllValue="*"
+													selectAllLabel="Select all"
+													disabled={!canUpdate}
+													data-testid="settings-allowed-skills-select"
+												/>
+											</div>
+										)}
 									</div>
 								)}
 

@@ -1337,6 +1337,9 @@ func (h *WorkspaceHandler) scimAddMembers(ctx context.Context, ws configstore.Wo
 			return fmt.Errorf("add member %s: %w", uid, err)
 		}
 		current[uid] = true
+		if refresher, ok := h.governanceManager.(interface{ RefreshUserTeams(context.Context, string) }); ok {
+			refresher.RefreshUserTeams(ctx, uid)
+		}
 		if h.promptLifecycle != nil {
 			// The membership is already saved and an IdP retry skips existing members, so failing
 			// the group request would not repair this; it would only block the remaining members.
@@ -1362,6 +1365,9 @@ func (h *WorkspaceHandler) scimRemoveMembers(ctx context.Context, ws configstore
 			return fmt.Errorf("remove member %s: %w", uid, err)
 		}
 		delete(current, uid)
+		if refresher, ok := h.governanceManager.(interface{ RefreshUserTeams(context.Context, string) }); ok {
+			refresher.RefreshUserTeams(ctx, uid)
+		}
 		if h.promptLifecycle != nil {
 			_ = h.promptLifecycle.OnTeamMemberRemoved(ctx, teamID, uid)
 		}
@@ -1663,7 +1669,10 @@ func (h *WorkspaceHandler) scimPatchGroup(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	team.UpdatedAt = time.Now().UTC()
-	_ = h.store.ConfigStore.UpdateTeam(ctx, team)
+	if err := h.store.ConfigStore.UpdateTeam(ctx, team); err != nil {
+		scimError(ctx, fasthttp.StatusInternalServerError, "failed to update group: "+err.Error())
+		return
+	}
 
 	var members []tables.TableTeamMember
 	if ws != nil {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rsa"
 	"fmt"
 	"slices"
@@ -116,6 +117,21 @@ func verifyMCPJWT(ctx *fasthttp.RequestCtx, rawToken string, store *lib.Config, 
 	aud, err := claims.GetAudience()
 	if err != nil || !slices.Contains(aud, resource) {
 		return nil, fmt.Errorf("token audience does not match this resource")
+	}
+
+	// Enforce live session revocation when the JWT carries a refresh-token session ID (jti).
+	if claims.ID != "" && store != nil && store.ConfigStore != nil {
+		if checker, ok := store.ConfigStore.(interface {
+			IsOAuth2SessionActive(context.Context, string) (bool, error)
+		}); ok {
+			active, activeErr := checker.IsOAuth2SessionActive(ctx, claims.ID)
+			if activeErr != nil {
+				return nil, fmt.Errorf("failed to verify token session: %w", activeErr)
+			}
+			if !active {
+				return nil, fmt.Errorf("token session has been revoked")
+			}
+		}
 	}
 
 	return claims, nil

@@ -25,7 +25,7 @@ export function validateSkillName(name: string): string | null {
 	if (!SKILL_NAME_REGEX.test(name)) {
 		return "Name must be lowercase alphanumeric with hyphens only (no leading/trailing/consecutive hyphens)";
 	}
-	const reservedNames = ["all-skills", "all", "codex", "claude-code"];
+	const reservedNames = ["all-skills", "all", "codex", "claude-code", "cursor", "antigravity"];
 	if (reservedNames.includes(name)) {
 		return `"${name}" is a reserved name used by the skills serving layer`;
 	}

@@ -73,6 +73,7 @@ const RESOURCE_TO_SECTION_MAP: Record<string, string[]> = {
 	Logs: ["observability/llm-logs"],
 	MCPLogs: ["observability/mcp-logs"],
 	Observability: ["observability/connectors"],
+	AlertChannels: ["observability/alert-channels"],
 	LogsSettings: ["observability/logs-settings"],
 
 	// Browser AI
@@ -150,7 +151,7 @@ const RESOURCE_TO_SECTION_MAP: Record<string, string[]> = {
 const RESOURCE_GROUPS: { title: string; resources: string[] }[] = [
 	{
 		title: "Observability",
-		resources: ["Dashboard", "Logs", "MCPLogs", "Observability", "LogsSettings"],
+		resources: ["Dashboard", "Logs", "MCPLogs", "Observability", "AlertChannels", "LogsSettings"],
 	},
 	{
 		title: "Browser AI",
@@ -238,6 +239,7 @@ const RESOURCE_LABELS: Record<string, string> = {
 	Logs: "LLM Log",
 	MCPLogs: "MCP Logs",
 	Observability: "Connectors",
+	AlertChannels: "Alert Channels",
 	LogsSettings: "Logs Settings",
 
 	// Browser AI

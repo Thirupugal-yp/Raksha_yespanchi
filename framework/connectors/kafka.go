@@ -43,6 +43,26 @@ func kafkaWriter(cfg Settings) (*kafka.Writer, error) {
 	}, nil
 }
 
+func exportKafkaWithRuntime(ctx context.Context, rt *Runtime, cfg Settings, trace *schemas.Trace) error {
+	if rt == nil {
+		return exportKafka(ctx, cfg, trace)
+	}
+	client, err := rt.acquireKafkaWriter(cfg)
+	if err != nil {
+		return err
+	}
+	defer client.wg.Done()
+	body, err := encodeEvent(traceEvent(trace))
+	if err != nil {
+		return err
+	}
+	return client.writer.WriteMessages(ctx, kafka.Message{
+		Key:   []byte(trace.RequestID),
+		Value: body,
+		Time:  time.Now().UTC(),
+	})
+}
+
 func exportKafka(ctx context.Context, cfg Settings, trace *schemas.Trace) error {
 	writer, err := kafkaWriter(cfg)
 	if err != nil {

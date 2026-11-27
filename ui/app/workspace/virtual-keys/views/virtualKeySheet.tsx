@@ -250,9 +250,9 @@ export default function VirtualKeySheet({ virtualKey, teams, customers, defaultT
 
 	const hasCreateAccess = useRbac(RbacResource.VirtualKeys, RbacOperation.Create);
 	const hasUpdateAccess = useRbac(RbacResource.VirtualKeys, RbacOperation.Update);
-	// VK↔user assign hits PUT /api/governance/virtual-keys/.../users (Governance Update).
-	const hasGovernanceUpdate = useRbac(RbacResource.Governance, RbacOperation.Update);
-	const canAssignUser = hasUpdateAccess && hasGovernanceUpdate;
+	// VK↔user assign accepts VirtualKeys, Users, or Governance Update permissions (mirrors enforce.go).
+	const hasUserAssignAccess = useRbacAny([RbacResource.VirtualKeys, RbacResource.Users, RbacResource.Governance], RbacOperation.Update);
+	const canAssignUser = (isEditing ? hasUpdateAccess : hasCreateAccess) && hasUserAssignAccess;
 	const canSubmit = isEditing ? hasUpdateAccess : hasCreateAccess;
 
 	const { data: authStatus } = useIsAuthEnabledQuery();
@@ -2025,7 +2025,8 @@ export default function VirtualKeySheet({ virtualKey, teams, customers, defaultT
 													</li>
 													<li>
 														<span className="text-foreground font-medium">Business unit</span> — every team inside that unit, and every
-														user in those teams, gets this key. Usage counts against that user&apos;s budget and their team&apos;s budget.
+														user in those teams, gets this key. Usage counts against that user&apos;s budget, their team&apos;s budget, and the
+														business unit&apos;s budget.
 													</li>
 												</ul>
 											</div>

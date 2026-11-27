@@ -58,14 +58,56 @@ func (m *MCPManager) RunWithPluginPipeline(
 		if req.ClientName != "" {
 			spanName = fmt.Sprintf("%s.%s", spanName, req.ClientName)
 		}
-		_, spanHandle = tracer.StartSpan(ctx, spanName, schemas.SpanKindMCPClient)
+		spanKind := schemas.SpanKindMCPClient
+		if req != nil && req.RequestType.IsExecuteTool() {
+			spanKind = schemas.SpanKindMCPTool
+		}
+		_, spanHandle = tracer.StartSpan(ctx, spanName, spanKind)
 		// Emit OTel GenAI tool-execution attributes on execute-tool spans so downstream
 		// backends can correlate tool calls with their requesting llm.call.
 		if req != nil && req.RequestType.IsExecuteTool() {
 			tracer.SetAttribute(spanHandle, schemas.AttrOperationName, schemas.OTelOperationNameExecuteTool)
 			tracer.SetAttribute(spanHandle, schemas.AttrToolType, "function")
+			if req.ClientName != "" {
+				tracer.SetAttribute(spanHandle, schemas.AttrGatewayProviderName, req.ClientName)
+				tracer.SetAttribute(spanHandle, schemas.AttrProviderName, req.ClientName)
+			}
 			if name := req.GetToolName(); name != "" {
 				tracer.SetAttribute(spanHandle, schemas.AttrToolName, name)
+			}
+			for ctxKey, attrKey := range map[schemas.GatewayContextKey]string{
+				schemas.GatewayContextKeyGovernanceVirtualKeyID:   schemas.AttrGatewayVirtualKeyID,
+				schemas.GatewayContextKeyGovernanceVirtualKeyName: schemas.AttrGatewayVirtualKeyName,
+				schemas.GatewayContextKeyGovernanceTeamID:         schemas.AttrGatewayTeamID,
+				schemas.GatewayContextKeyGovernanceTeamName:       schemas.AttrGatewayTeamName,
+				schemas.GatewayContextKeyGovernanceCustomerID:     schemas.AttrGatewayCustomerID,
+				schemas.GatewayContextKeyGovernanceCustomerName:   schemas.AttrGatewayCustomerName,
+				schemas.GatewayContextKeyGovernanceBusinessUnitID:   schemas.AttrGatewayBusinessUnitID,
+				schemas.GatewayContextKeyGovernanceBusinessUnitName: schemas.AttrGatewayBusinessUnitName,
+				schemas.GatewayContextKeyUserID:                   schemas.AttrGatewayUserID,
+				schemas.GatewayContextKeyUserName:                 schemas.AttrGatewayUserName,
+			} {
+				if v, ok := ctx.Value(ctxKey).(string); ok && v != "" {
+					tracer.SetAttribute(spanHandle, attrKey, v)
+				}
+			}
+			if v, ok := ctx.Value(schemas.GatewayContextKeyGovernanceVirtualKeyID).(string); ok && v != "" {
+				tracer.SetAttribute(spanHandle, schemas.AttrVirtualKeyID, v)
+			}
+			if v, ok := ctx.Value(schemas.GatewayContextKeyGovernanceVirtualKeyName).(string); ok && v != "" {
+				tracer.SetAttribute(spanHandle, schemas.AttrVirtualKeyName, v)
+			}
+			if v, ok := ctx.Value(schemas.GatewayContextKeyGovernanceTeamID).(string); ok && v != "" {
+				tracer.SetAttribute(spanHandle, schemas.AttrTeamID, v)
+			}
+			if v, ok := ctx.Value(schemas.GatewayContextKeyGovernanceTeamName).(string); ok && v != "" {
+				tracer.SetAttribute(spanHandle, schemas.AttrTeamName, v)
+			}
+			if v, ok := ctx.Value(schemas.GatewayContextKeyGovernanceCustomerID).(string); ok && v != "" {
+				tracer.SetAttribute(spanHandle, schemas.AttrCustomerID, v)
+			}
+			if v, ok := ctx.Value(schemas.GatewayContextKeyGovernanceCustomerName).(string); ok && v != "" {
+				tracer.SetAttribute(spanHandle, schemas.AttrCustomerName, v)
 			}
 			// GetToolArguments returns interface{}; the Responses branch boxes a
 			// *string, so a nil pointer survives the != nil guard. Unwrap and skip

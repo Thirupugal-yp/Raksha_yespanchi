@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/gateway/gateway/framework/circuitbreaker"
 	"github.com/gateway/gateway/framework/cluster"
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/loadbalancer"
@@ -54,6 +56,12 @@ func normalizeClusterPeer(peer string) (string, error) {
 	}
 	if u.Port() == "" && !strings.HasPrefix(peer, "http") {
 		return "", fmt.Errorf("peer %q: port is required (host:port)", peer)
+	}
+	if portStr := u.Port(); portStr != "" {
+		portNum, convErr := strconv.Atoi(portStr)
+		if convErr != nil || portNum < 1 || portNum > 65535 {
+			return "", fmt.Errorf("peer %q: port must be between 1 and 65535", peer)
+		}
 	}
 	return strings.TrimRight(peer, "/"), nil
 }
@@ -175,6 +183,26 @@ func (h *WorkspaceHandler) updateClusterConfig(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "add at least one peer when cluster mode is enabled")
 		return
 	}
+	if payload.Gossip != nil && (payload.Gossip.Port < 1 || payload.Gossip.Port > 65535) {
+		SendError(ctx, fasthttp.StatusBadRequest, "gossip port must be between 1 and 65535")
+		return
+	}
+	if payload.GRPC != nil && (payload.GRPC.Port < 1 || payload.GRPC.Port > 65535) {
+		SendError(ctx, fasthttp.StatusBadRequest, "gRPC port must be between 1 and 65535")
+		return
+	}
+	gossipPort := 7946
+	if payload.Gossip != nil {
+		gossipPort = payload.Gossip.Port
+	}
+	grpcPort := 10102
+	if payload.GRPC != nil {
+		grpcPort = payload.GRPC.Port
+	}
+	if gossipPort == grpcPort {
+		SendError(ctx, fasthttp.StatusBadRequest, "gossip port and gRPC port must be different")
+		return
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to save cluster config")
@@ -275,17 +303,38 @@ func (h *WorkspaceHandler) getLoadBalancerRoutes(ctx *fasthttp.RequestCtx) {
 			for _, provider := range providers {
 				keys, keyErr := h.store.ConfigStore.GetProviderKeys(ctx, schemas.ModelProvider(provider.Name))
 				keyCount := 0
+				anyWeighted := false
+				anyActiveWeighted := false
+				anyEnabled := false
 				if keyErr == nil {
 					keyCount = len(keys)
 					for _, key := range keys {
+						if key.Weight > 0 {
+							anyWeighted = true
+							break
+						}
+					}
+					for _, key := range keys {
 						enabled := key.Enabled == nil || *key.Enabled
+						if enabled {
+							anyEnabled = true
+						}
 						status := "healthy"
+						weight := key.Weight
 						if !enabled {
 							status = "disabled"
+						} else if weight <= 0 {
+							if anyWeighted {
+								status = "drained"
+							} else {
+								weight = 1
+								anyActiveWeighted = true
+							}
+						} else {
+							anyActiveWeighted = true
 						}
-						weight := key.Weight
-						if weight <= 0 {
-							weight = 1
+						if status == "healthy" && (loadbalancer.Default.IsProviderFailed(provider.Name) || circuitbreaker.Default.IsProviderOpen(provider.Name)) {
+							status = "degraded"
 						}
 						routes = append(routes, map[string]any{
 							"provider": provider.Name, "key_id": key.ID, "key_name": key.Name,
@@ -295,17 +344,14 @@ func (h *WorkspaceHandler) getLoadBalancerRoutes(ctx *fasthttp.RequestCtx) {
 				}
 				status := "not_configured"
 				if keyCount > 0 {
-					anyEnabled := false
-					for _, key := range keys {
-						if key.Enabled == nil || *key.Enabled {
-							anyEnabled = true
-							break
-						}
-					}
-					if anyEnabled {
-						status = "healthy"
-					} else {
+					if !anyEnabled {
 						status = "disabled"
+					} else if !anyActiveWeighted {
+						status = "drained"
+					} else if loadbalancer.Default.IsProviderFailed(provider.Name) || circuitbreaker.Default.IsProviderOpen(provider.Name) {
+						status = "degraded"
+					} else {
+						status = "healthy"
 					}
 				}
 				directions = append(directions, map[string]any{

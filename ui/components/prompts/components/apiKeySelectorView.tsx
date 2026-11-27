@@ -4,9 +4,9 @@ import { Label } from "@/components/ui/label";
 import { ComboboxSelect } from "@/components/ui/combobox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getErrorMessage } from "@/lib/store";
-import { useGetProviderGovernanceQuery, useGetVirtualKeyBillingBlocksQuery } from "@/lib/store/apis/governanceApi";
+import { useGetModelConfigsQuery, useGetProviderGovernanceQuery, useGetVirtualKeyBillingBlocksQuery } from "@/lib/store/apis/governanceApi";
 import { useIsAuthEnabledQuery } from "@/lib/store/apis/sessionApi";
-import type { Budget, DBKey, VirtualKey } from "@/lib/types/governance";
+import type { Budget, DBKey, ModelConfig, RateLimit, VirtualKey } from "@/lib/types/governance";
 import { AlertTriangle, KeyRound, RotateCw, Shield } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { isPromptMemberRole } from "../utils/memberRole";
@@ -28,6 +28,9 @@ export function ApiKeySelectorView({
 	disabled,
 	targetUserBudget,
 	targetUserUsage,
+	targetUserRateLimit,
+	targetUserRequestUsage,
+	targetUserTokenUsage,
 	targetUserLabel,
 	placeholder,
 	onRefreshBudgets,
@@ -52,6 +55,9 @@ export function ApiKeySelectorView({
 	disabled?: boolean;
 	targetUserBudget?: number;
 	targetUserUsage?: number;
+	targetUserRateLimit?: number;
+	targetUserRequestUsage?: number;
+	targetUserTokenUsage?: number;
 	targetUserLabel?: string;
 	placeholder?: string;
 	onRefreshBudgets?: () => void;
@@ -63,6 +69,7 @@ export function ApiKeySelectorView({
 	const [authPollMs, setAuthPollMs] = useState(POLL_MS);
 	const [billingPollMs, setBillingPollMs] = useState(POLL_MS);
 	const [provGovPollMs, setProvGovPollMs] = useState(POLL_MS);
+	const [modelConfigPollMs, setModelConfigPollMs] = useState(POLL_MS);
 	const { data: authStatus, error: authError } = useIsAuthEnabledQuery(undefined, { pollingInterval: authPollMs });
 
 	const isMember = isPromptMemberRole(authStatus?.role);
@@ -77,6 +84,11 @@ export function ApiKeySelectorView({
 		pollingInterval: provGovPollMs,
 	});
 
+	const { data: modelConfigsData, error: modelConfigError } = useGetModelConfigsQuery(
+		{ fromMemory: true },
+		{ pollingInterval: modelConfigPollMs },
+	);
+
 	useEffect(() => {
 		setAuthPollMs(authError ? 0 : POLL_MS);
 	}, [authError]);
@@ -86,6 +98,9 @@ export function ApiKeySelectorView({
 	useEffect(() => {
 		setProvGovPollMs(providerGovError ? 0 : POLL_MS);
 	}, [providerGovError]);
+	useEffect(() => {
+		setModelConfigPollMs(modelConfigError ? 0 : POLL_MS);
+	}, [modelConfigError]);
 	const blocks = billingBlocks?.blocks;
 
 	// Resolve effective Virtual Key selection
@@ -233,6 +248,13 @@ export function ApiKeySelectorView({
 
 	const effectiveUserBudget = targetUserBudget !== undefined ? targetUserBudget : authStatus?.budget;
 	const effectiveUserUsage = targetUserUsage !== undefined ? targetUserUsage : (authStatus?.budget_current_usage ?? 0);
+	const effectiveUserRateLimit = targetUserRateLimit !== undefined ? targetUserRateLimit : authStatus?.rate_limit;
+	const effectiveUserRequestUsage = targetUserRequestUsage !== undefined
+		? targetUserRequestUsage
+		: (authStatus?.request_current_usage ?? authStatus?.rate_limit_current_usage ?? 0);
+	const effectiveUserTokenUsage = targetUserTokenUsage !== undefined
+		? targetUserTokenUsage
+		: (authStatus?.token_current_usage ?? 0);
 	const cleanUserDisplayName = useMemo(() => {
 		if (targetUserLabel) {
 			const stripped = targetUserLabel
@@ -276,39 +298,56 @@ export function ApiKeySelectorView({
 	}, [providerGovData, targetProvider]);
 
 	const entityBudgetGroups = useMemo(() => {
-		if (!selectedVK) return [] as { id: string; label: string; budgets: Budget[] }[];
-		const groups = new Map<string, { id: string; label: string; budgets: Budget[] }>();
+		if (!selectedVK) return [] as { id: string; label: string; budgets: Budget[]; rateLimit?: Partial<RateLimit> }[];
+		const groups = new Map<string, { id: string; label: string; budgets: Budget[]; rateLimit?: Partial<RateLimit> }>();
+		const hasRL = (rl?: Partial<RateLimit>) =>
+			Boolean(rl && ((rl.request_max_limit ?? 0) > 0 || (rl.token_max_limit ?? 0) > 0));
 		const teams = new Map<string, NonNullable<VirtualKey["team"]>>();
 		for (const team of [...(selectedVK.teams ?? []), ...(selectedVK.team ? [selectedVK.team] : [])]) teams.set(team.id, team);
 		const customers = new Map<string, NonNullable<VirtualKey["customer"]>>();
 		for (const customer of [...(selectedVK.customers ?? []), ...(selectedVK.customer ? [selectedVK.customer] : [])]) customers.set(customer.id, customer);
 		for (const team of teams.values()) {
-			if (team.budgets?.length) groups.set(`team:${team.id}`, { id: `team:${team.id}`, label: `Team Budget (${team.name})`, budgets: team.budgets });
+			if (team.budgets?.length || hasRL(team.rate_limit)) {
+				groups.set(`team:${team.id}`, {
+					id: `team:${team.id}`,
+					label: `Team Budget (${team.name})`,
+					budgets: team.budgets ?? [],
+					rateLimit: team.rate_limit,
+				});
+			}
 			if (team.customer) customers.set(team.customer.id, team.customer);
 		}
 		for (const customer of customers.values()) {
-			if (customer.budgets?.length) groups.set(`customer:${customer.id}`, { id: `customer:${customer.id}`, label: `Customer Budget (${customer.name})`, budgets: customer.budgets });
+			if (customer.budgets?.length || hasRL(customer.rate_limit)) {
+				groups.set(`customer:${customer.id}`, {
+					id: `customer:${customer.id}`,
+					label: `Customer Budget (${customer.name})`,
+					budgets: customer.budgets ?? [],
+					rateLimit: customer.rate_limit,
+				});
+			}
 		}
 		for (const unit of selectedVK.business_units ?? []) {
 			const budget = unit.budget;
 			const maxLimit = Number(budget?.max_limit ?? 0);
-			if (maxLimit > 0) {
+			if (maxLimit > 0 || hasRL(unit.rate_limit)) {
 				groups.set(`business-unit:${unit.id}`, {
 					id: `business-unit:${unit.id}`,
 					label: `Business Unit Budget (${unit.name})`,
-					budgets: [{
+					budgets: maxLimit > 0 ? [{
 						id: `business-unit:${unit.id}`,
 						max_limit: maxLimit,
 						current_usage: Number(budget?.current_usage ?? 0),
 						reset_duration: budget?.reset_duration || "1M",
 						last_reset: budget?.last_reset || "",
-					}],
+					}] : [],
+					rateLimit: unit.rate_limit,
 				});
 			}
 		}
 		const matchingConfigs = (selectedVK.provider_configs ?? []).filter((config) => {
 			const configProvider = config.provider.trim().toLowerCase();
-			return config.budgets?.length && (configProvider === targetProvider || configProvider === "*");
+			return (config.budgets?.length || hasRL(config.rate_limit)) && (configProvider === targetProvider || configProvider === "*");
 		});
 		for (const config of matchingConfigs) {
 			const configProvider = config.provider === "*" ? (providerLabel || "all providers") : (providerLabel || config.provider);
@@ -316,6 +355,7 @@ export function ApiKeySelectorView({
 				id: `vk-provider:${config.provider}`,
 				label: `Key Provider Budget (${selectedVK.name} · ${configProvider})`,
 				budgets: config.budgets ?? [],
+				rateLimit: config.rate_limit,
 			});
 		}
 		return [...groups.values()];
@@ -338,15 +378,6 @@ export function ApiKeySelectorView({
 	const hasVirtualKeysToShow = !isMember || virtualKeys.length > 0;
 	const showProviderKeySection = !isMember || providerKeys.length > 0;
 
-	const apiKeyOptions = useMemo(
-		() =>
-			providerKeys.map((key) => {
-				const prov = key.provider ? `${key.provider} --- ` : "";
-				return { label: `${prov}${key.name}`, value: key.key_id };
-			}),
-		[providerKeys],
-	);
-
 	const activeMode = useMemo<"vk" | "api">(() => {
 		if (userPreferredMode) return userPreferredMode;
 		if (resolvedApiKeyValue && resolvedApiKeyValue !== "__auto__" && resolvedApiKeyValue !== "__none__") {
@@ -359,6 +390,94 @@ export function ApiKeySelectorView({
 		if (providerKeys.length > 0) return "api";
 		return "vk";
 	}, [userPreferredMode, resolvedApiKeyValue, resolvedVkValue, virtualKeys, providerKeys]);
+
+	const targetModel = (model || "").trim();
+	const targetBaseModel = targetModel.includes("/") ? targetModel.split("/").slice(1).join("/") : targetModel;
+	const matchingModelConfigs = useMemo(() => {
+		if (!targetModel) return [] as { config: ModelConfig; scopeLabel: string }[];
+		const lowerTarget = targetModel.toLowerCase();
+		const lowerBase = targetBaseModel.toLowerCase();
+		const out: { config: ModelConfig; scopeLabel: string }[] = [];
+		for (const mc of modelConfigsData?.model_configs ?? []) {
+			if (!mc || mc.model_name === "*") continue;
+			const mcModel = mc.model_name.trim().toLowerCase();
+			if (mcModel !== lowerTarget && mcModel !== lowerBase) continue;
+			if (mc.provider && targetProvider && mc.provider.trim().toLowerCase() !== targetProvider) continue;
+			const scope = mc.scope || "global";
+			if (scope === "global") {
+				out.push({ config: mc, scopeLabel: "Global Model" });
+			} else if (scope === "user" && authStatus?.user_id && mc.scope_id === authStatus.user_id) {
+				out.push({ config: mc, scopeLabel: "User Model" });
+			} else if (scope === "virtual_key" && (!isMember || activeMode === "vk") && selectedVK && mc.scope_id === selectedVK.id) {
+				out.push({ config: mc, scopeLabel: `VK Model (${selectedVK.name})` });
+			}
+		}
+		return out;
+	}, [modelConfigsData, targetModel, targetBaseModel, targetProvider, authStatus?.user_id, isMember, activeMode, selectedVK]);
+	const showModelBudget = Boolean(targetModel && (hasSelectedApiKey || hasSelectedVk));
+
+	const apiKeyOptions = useMemo(
+		() =>
+			providerKeys.map((key) => {
+				const prov = key.provider ? `${key.provider} --- ` : "";
+				return { label: `${prov}${key.name}`, value: key.key_id };
+			}),
+		[providerKeys],
+	);
+
+	const fmtCount = (n?: number) => Number(n ?? 0).toLocaleString();
+	const renderRateLimitMeters = (rl?: Partial<RateLimit>, accent = "bg-blue-500") => {
+		if (!rl) return null;
+		const reqMax = Number(rl.request_max_limit ?? 0);
+		const reqCur = Number(rl.request_current_usage ?? 0);
+		const tokMax = Number(rl.token_max_limit ?? 0);
+		const tokCur = Number(rl.token_current_usage ?? 0);
+		if (reqMax <= 0 && tokMax <= 0) return null;
+		return (
+			<div className="space-y-1.5 pt-1 border-t border-border/40">
+				{reqMax > 0 && (
+					<div className="space-y-0.5">
+						<div className="flex items-center justify-between text-[11px]">
+							<span className="text-muted-foreground font-medium">Requests:</span>
+							<span className="font-mono">
+								{fmtCount(reqCur)} / {fmtCount(reqMax)}
+							</span>
+						</div>
+						<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+							<div
+								className={`h-full transition-all ${reqCur >= reqMax ? "bg-rose-500" : reqCur / reqMax > 0.8 ? "bg-amber-500" : accent}`}
+								style={{ width: `${Math.min(100, Math.max(0, (reqCur / reqMax) * 100))}%` }}
+							/>
+						</div>
+						<div className="text-muted-foreground flex justify-between text-[10px]">
+							<span>Reset: {fmtReset(rl.request_reset_duration)}</span>
+							<span>{Math.round((reqCur / reqMax) * 100)}% used</span>
+						</div>
+					</div>
+				)}
+				{tokMax > 0 && (
+					<div className="space-y-0.5">
+						<div className="flex items-center justify-between text-[11px]">
+							<span className="text-muted-foreground font-medium">Tokens:</span>
+							<span className="font-mono">
+								{fmtCount(tokCur)} / {fmtCount(tokMax)}
+							</span>
+						</div>
+						<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+							<div
+								className={`h-full transition-all ${tokCur >= tokMax ? "bg-rose-500" : tokCur / tokMax > 0.8 ? "bg-amber-500" : accent}`}
+								style={{ width: `${Math.min(100, Math.max(0, (tokCur / tokMax) * 100))}%` }}
+							/>
+						</div>
+						<div className="text-muted-foreground flex justify-between text-[10px]">
+							<span>Reset: {fmtReset(rl.token_reset_duration)}</span>
+							<span>{Math.round((tokCur / tokMax) * 100)}% used</span>
+						</div>
+					</div>
+				)}
+			</div>
+		);
+	};
 
 	const switchToVk = () => {
 		setUserPreferredMode("vk");
@@ -560,6 +679,96 @@ export function ApiKeySelectorView({
 									</div>
 								</div>
 							)}
+							{renderRateLimitMeters(activeProviderGov?.rate_limit, "bg-blue-500")}
+						</div>
+					)}
+
+					{/* MODEL BUDGET & RATE LIMIT CARD — Below Provider Budget */}
+					{showModelBudget && (
+						<div className="bg-muted/20 border-border/50 mt-1 space-y-1.5 rounded-md border p-2 text-xs" data-testid="model-budget-card">
+							<div className="flex items-center justify-between text-[11px]">
+								<span className="text-muted-foreground font-medium flex items-center gap-1.5">
+									<span className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" />
+									Model Limits ({targetModel}):
+								</span>
+								{matchingModelConfigs.length === 0 ? (
+									<div className="flex items-center gap-1.5">
+										<span className="text-muted-foreground">Unlimited</span>
+										{onRefreshBudgets && (
+											<button
+												type="button"
+												onClick={onRefreshBudgets}
+												disabled={isRefreshingBudgets}
+												className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
+												title="Refresh live budget"
+											>
+												<RotateCw className={`h-3 w-3 ${isRefreshingBudgets ? "animate-spin text-primary" : ""}`} />
+											</button>
+										)}
+									</div>
+								) : onRefreshBudgets ? (
+									<button
+										type="button"
+										onClick={onRefreshBudgets}
+										disabled={isRefreshingBudgets}
+										className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
+										title="Refresh live budget"
+									>
+										<RotateCw className={`h-3 w-3 ${isRefreshingBudgets ? "animate-spin text-primary" : ""}`} />
+									</button>
+								) : null}
+							</div>
+							{matchingModelConfigs.map(({ config, scopeLabel }) => {
+								const mcBudgets = config.budgets?.length ? config.budgets : config.budget ? [config.budget] : [];
+								return (
+									<div key={config.id} className="space-y-1 border-t border-border/40 pt-1">
+										<div className="text-[10px] font-medium text-muted-foreground">
+											{scopeLabel}
+											{config.provider ? ` · ${config.provider}` : ""}
+										</div>
+										{mcBudgets.length > 0 ? (
+											mcBudgets.map((b) => (
+												<div key={`mc-${config.id}-${b.id || b.reset_duration}`} className="space-y-0.5">
+													<div className="flex items-center justify-between text-[11px]">
+														<span className="text-muted-foreground font-medium">Budget:</span>
+														<span className="font-mono">
+															{fmt(b.current_usage)} / {fmtLimit(b.max_limit)}
+														</span>
+													</div>
+													{b.max_limit > 0 && (
+														<div className="space-y-0.5">
+															<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+																<div
+																	className={`h-full transition-all ${
+																		(b.current_usage ?? 0) >= b.max_limit
+																			? "bg-rose-500"
+																			: (b.current_usage ?? 0) / b.max_limit > 0.8
+																				? "bg-amber-500"
+																				: "bg-indigo-500"
+																	}`}
+																	style={{
+																		width: `${Math.min(100, Math.max(0, ((b.current_usage ?? 0) / b.max_limit) * 100))}%`,
+																	}}
+																/>
+															</div>
+															<div className="text-muted-foreground flex justify-between text-[10px]">
+																<span>Reset: {fmtReset(b.reset_duration)}</span>
+																<span>{Math.round(((b.current_usage ?? 0) / b.max_limit) * 100)}% used</span>
+															</div>
+														</div>
+													)}
+												</div>
+											))
+										) : (
+											<div className="flex items-center justify-between text-[11px]">
+												<span className="text-muted-foreground font-medium">Budget:</span>
+												<span className="text-muted-foreground">Unlimited</span>
+											</div>
+										)}
+										{renderRateLimitMeters(config.rate_limit, "bg-indigo-500")}
+									</div>
+								);
+							})}
 						</div>
 					)}
 
@@ -604,6 +813,32 @@ export function ApiKeySelectorView({
 										<span>Reset: monthly</span>
 										<span>{Math.round((effectiveUserUsage / effectiveUserBudget) * 100)}% used</span>
 									</div>
+								</div>
+							) : null}
+							{effectiveUserRateLimit && effectiveUserRateLimit > 0 ? (
+								<div className="space-y-0.5 pt-1 border-t border-border/40">
+									<div className="flex items-center justify-between text-[11px]">
+										<span className="text-muted-foreground font-medium">Requests:</span>
+										<span className="font-mono">
+											{fmtCount(effectiveUserRequestUsage)} / {fmtCount(effectiveUserRateLimit)}
+										</span>
+									</div>
+									<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+										<div
+											className={`h-full transition-all ${
+												effectiveUserRequestUsage >= effectiveUserRateLimit ? "bg-rose-500" : effectiveUserRequestUsage / effectiveUserRateLimit > 0.8 ? "bg-amber-500" : "bg-emerald-500"
+											}`}
+											style={{
+												width: `${Math.min(100, Math.max(0, (effectiveUserRequestUsage / effectiveUserRateLimit) * 100))}%`,
+											}}
+										/>
+									</div>
+									{effectiveUserTokenUsage > 0 && (
+										<div className="text-muted-foreground flex justify-between text-[10px]">
+											<span>Tokens used</span>
+											<span className="font-mono">{fmtCount(effectiveUserTokenUsage)}</span>
+										</div>
+									)}
 								</div>
 							) : null}
 						</div>
@@ -732,6 +967,7 @@ export function ApiKeySelectorView({
 										<span className="text-muted-foreground">Unlimited</span>
 									</div>
 								)}
+								{renderRateLimitMeters(selectedVK.rate_limit, "bg-teal-500")}
 							</div>
 						);
 					})()}
@@ -779,6 +1015,32 @@ export function ApiKeySelectorView({
 									</div>
 								</div>
 							) : null}
+							{effectiveUserRateLimit && effectiveUserRateLimit > 0 ? (
+								<div className="space-y-0.5 pt-1 border-t border-border/40">
+									<div className="flex items-center justify-between text-[11px]">
+										<span className="text-muted-foreground font-medium">Requests:</span>
+										<span className="font-mono">
+											{fmtCount(effectiveUserRequestUsage)} / {fmtCount(effectiveUserRateLimit)}
+										</span>
+									</div>
+									<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+										<div
+											className={`h-full transition-all ${
+												effectiveUserRequestUsage >= effectiveUserRateLimit ? "bg-rose-500" : effectiveUserRequestUsage / effectiveUserRateLimit > 0.8 ? "bg-amber-500" : "bg-emerald-500"
+											}`}
+											style={{
+												width: `${Math.min(100, Math.max(0, (effectiveUserRequestUsage / effectiveUserRateLimit) * 100))}%`,
+											}}
+										/>
+									</div>
+									{effectiveUserTokenUsage > 0 && (
+										<div className="text-muted-foreground flex justify-between text-[10px]">
+											<span>Tokens used</span>
+											<span className="font-mono">{fmtCount(effectiveUserTokenUsage)}</span>
+										</div>
+									)}
+								</div>
+							) : null}
 						</div>
 					)}
 				</div>
@@ -802,6 +1064,7 @@ export function ApiKeySelectorView({
 									<span className="font-mono text-foreground">{fmt(budget.current_usage)} / {fmtLimit(budget.max_limit)}</span>
 								</div>
 							))}
+							{renderRateLimitMeters(group.rateLimit, "bg-emerald-500")}
 						</div>
 					))}
 				</div>

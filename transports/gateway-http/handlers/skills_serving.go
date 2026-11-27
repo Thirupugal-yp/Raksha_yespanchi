@@ -1316,10 +1316,37 @@ func (h *SkillsServingHandler) allSkillsZipDownload(ctx *fasthttp.RequestCtx) {
 
 // genericZipDownload serves GET /api/skills/serve/{skill-name}/download.zip
 // Returns a raw Agent Skills directory zip without the plugin wrapper.
+// Supports optional ?version=X.Y.Z query parameter to download a specific version snapshot.
 func (h *SkillsServingHandler) genericZipDownload(ctx *fasthttp.RequestCtx) {
 	skill, ok := h.lookupSkillByPathParam(ctx)
 	if !ok {
 		return
+	}
+
+	if versionParam := strings.TrimSpace(string(ctx.QueryArgs().Peek("version"))); versionParam != "" {
+		found, err := h.store.GetSkillVersion(ctx, skill.ID, versionParam)
+		if err != nil {
+			if errors.Is(err, configstore.ErrNotFound) {
+				SendError(ctx, fasthttp.StatusNotFound, fmt.Sprintf("version %q not found", versionParam))
+				return
+			}
+			logger.Error("failed to get skill version for zip download: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
+			return
+		}
+		// Copy skill to avoid mutating cached/shared pointer and overlay version snapshot.
+		versioned := *skill
+		versioned.SkillMDBody = found.SkillMDBody
+		versioned.LatestVersion = found.Version
+		fields := configstore.ExtractSkillFieldsFromFrontmatter(found.FrontmatterSnapshot)
+		versioned.Description = fields.Description
+		versioned.License = fields.License
+		versioned.Compatibility = fields.Compatibility
+		versioned.AllowedTools = fields.AllowedTools
+		versioned.Metadata = fields.Metadata
+		versioned.ExtraFrontmatter = fields.ExtraFrontmatter
+		versioned.Files = found.Files
+		skill = &versioned
 	}
 
 	ctx.SetContentType("application/zip")

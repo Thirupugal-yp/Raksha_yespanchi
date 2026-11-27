@@ -41,10 +41,27 @@ func shouldSkipWorkspaceAudit(method, path string) bool {
 
 func auditActionForMethod(method, path string) string {
 	p := strings.ToLower(path)
-	if strings.HasSuffix(p, "/activate") || strings.HasSuffix(p, "/deactivate") {
+	switch {
+	case strings.HasSuffix(p, "/bulk-delete"), strings.HasSuffix(p, "/clear"), strings.HasSuffix(p, "/cleanup"):
+		return "delete"
+	case strings.HasSuffix(p, "/activate"),
+		strings.HasSuffix(p, "/deactivate"),
+		strings.HasSuffix(p, "/reset"),
+		strings.HasSuffix(p, "/rotate"),
+		strings.HasSuffix(p, "/revoke"),
+		strings.HasSuffix(p, "/reauth"),
+		strings.HasSuffix(p, "/reconnect"),
+		strings.HasSuffix(p, "/test"),
+		strings.HasSuffix(p, "/sync"),
+		strings.HasSuffix(p, "/force-sync"),
+		strings.HasSuffix(p, "/approve"),
+		strings.HasSuffix(p, "/reject"),
+		strings.HasSuffix(p, "/block"),
+		strings.HasSuffix(p, "/unblock"),
+		strings.HasSuffix(p, "/recalculate-cost"),
+		strings.HasSuffix(p, "/complete-oauth"):
 		return "update"
-	}
-	if strings.HasSuffix(p, "/clone") {
+	case strings.HasSuffix(p, "/clone"):
 		return "create"
 	}
 	switch method {
@@ -192,10 +209,94 @@ func auditTargetForRequest(path, method string, payload map[string]any) string {
 				return "Plugin: " + parts[2]
 			}
 			return "Plugins"
+		case "connectors":
+			if len(parts) >= 3 {
+				return "Connector: " + parts[2]
+			}
+			return "Connectors"
+		case "alert-channels":
+			if len(parts) >= 3 {
+				return "Alert Channel: #" + parts[2]
+			}
+			if name, ok := payload["name"].(string); ok && strings.TrimSpace(name) != "" {
+				return "Alert Channel: " + strings.TrimSpace(name)
+			}
+			return "Alert Channels"
+		case "cluster":
+			return "Cluster Config"
+		case "load-balancer":
+			return "Adaptive Routing"
 		case "mcp":
 			return "MCP Gateway"
+		case "oauth", "oauth2":
+			return "OAuth Config"
+		case "scim":
+			return "SCIM User Provisioning"
 		case "adaptive-routing":
 			return "Adaptive Routing"
+		case "prompt-repo":
+			if len(parts) >= 4 {
+				return "Prompt Repo: " + parts[2] + "/" + parts[3]
+			}
+			if len(parts) >= 3 {
+				return "Prompt Repo: " + parts[2]
+			}
+			return "Prompt Repository"
+		case "prompt-deployments":
+			return "Prompt Deployments"
+		case "skills":
+			if len(parts) >= 3 {
+				return "Skill: " + parts[2]
+			}
+			return "Skills Repository"
+		case "providers":
+			if len(parts) >= 3 {
+				return "Provider: " + parts[2]
+			}
+			return "Model Providers"
+		case "keys":
+			if len(parts) >= 3 {
+				return "API Key: " + parts[2]
+			}
+			return "API Keys"
+		case "models":
+			if len(parts) >= 3 {
+				return "Model: " + parts[2]
+			}
+			return "Models"
+		case "circuit-breaker":
+			if len(parts) >= 3 {
+				return "Circuit Breaker: " + parts[2]
+			}
+			return "Circuit Breaker"
+		case "cache":
+			return "Semantic Cache"
+		case "governance":
+			if len(parts) >= 3 {
+				sub := parts[2]
+				switch sub {
+				case "virtual-keys":
+					return "Virtual Key"
+				case "teams":
+					return "Team"
+				case "customers":
+					return "Customer"
+				case "business-units":
+					return "Business Unit"
+				case "routing-rules":
+					return "Routing Rule"
+				case "model-configs":
+					return "Model Budget/Limit"
+				case "pricing-overrides":
+					return "Pricing Override"
+				case "complexity-analyzer-config":
+					return "Complexity Router"
+				case "billing-blocks":
+					return "Billing Blocks"
+				}
+				return "Governance: " + sub
+			}
+			return "Governance"
 		case "config":
 			if len(parts) >= 3 {
 				return "Config: " + parts[2]
@@ -215,8 +316,14 @@ func auditTargetForRequest(path, method string, payload map[string]any) string {
 			return "Proxy Config"
 		case "pricing":
 			return "Pricing Config"
-		case "smtp":
+		case "smtp", "smtp-config":
 			return "SMTP Config"
+		case "logs":
+			return "LLM Logs"
+		case "mcp-logs":
+			return "MCP Logs"
+		case "audit-logs":
+			return "Audit Logs"
 		case "session":
 			if len(parts) >= 3 {
 				return "Session: " + parts[2]
@@ -227,6 +334,54 @@ func auditTargetForRequest(path, method string, payload map[string]any) string {
 		return "SCIM Directory"
 	}
 	return path
+}
+
+var auditSensitiveKeys = map[string]struct{}{
+	"password":          {},
+	"value":             {},
+	"secret":            {},
+	"token":             {},
+	"admin_password":    {},
+	"api_key":           {},
+	"private_key":       {},
+	"client_secret":     {},
+	"hmac_key":          {},
+	"signing_secret":    {},
+	"webhook_url":       {},
+	"routing_key":       {},
+	"integration_key":   {},
+	"credentials_json":  {},
+	"authorization":     {},
+	"auth_token":        {},
+	"access_token":      {},
+	"refresh_token":     {},
+	"bind_password":     {},
+	"encryption_key":    {},
+	"passphrase":        {},
+	"connection_string": {},
+	"dsn":               {},
+}
+
+func redactAuditValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for k, val := range typed {
+			if _, sensitive := auditSensitiveKeys[strings.ToLower(strings.TrimSpace(k))]; sensitive {
+				continue
+			}
+			out[k] = redactAuditValue(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = redactAuditValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // WorkspaceAuditMiddleware records every mutating /api/* dashboard action
@@ -259,21 +414,17 @@ func WorkspaceAuditMiddleware(store configstore.ConfigStore) schemas.GatewayHTTP
 				outcome = "failure"
 			}
 
-			// Sanitize request body if JSON to record non-sensitive audit details (SOC-2 compliance)
+			// Sanitize request body recursively to record non-sensitive audit details (SOC-2 compliance)
 			var detail string
 			var payload map[string]any
 			if body := ctx.PostBody(); len(body) > 0 {
 				if err := json.Unmarshal(body, &payload); err == nil {
-					delete(payload, "password")
-					delete(payload, "value")
-					delete(payload, "secret")
-					delete(payload, "token")
-					delete(payload, "admin_password")
-					delete(payload, "api_key")
-					if sanitizedBytes, err := json.Marshal(payload); err == nil && len(sanitizedBytes) > 2 {
-						detail = string(sanitizedBytes)
-						if len(detail) > 1024 {
-							detail = detail[:1024]
+					if sanitizedMap, ok := redactAuditValue(payload).(map[string]any); ok {
+						if sanitizedBytes, err := json.Marshal(sanitizedMap); err == nil && len(sanitizedBytes) > 2 {
+							detail = string(sanitizedBytes)
+							if len(detail) > 1024 {
+								detail = detail[:1024]
+							}
 						}
 					}
 				}

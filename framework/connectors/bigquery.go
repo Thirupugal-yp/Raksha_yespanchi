@@ -41,11 +41,26 @@ func bigqueryService(ctx context.Context, cfg Settings) (*bigquery.Service, stri
 	return svc, projectID, dataset, table, nil
 }
 
+func exportBigQueryWithRuntime(ctx context.Context, rt *Runtime, cfg Settings, trace *schemas.Trace) error {
+	if rt == nil {
+		return exportBigQuery(ctx, cfg, trace)
+	}
+	client, err := rt.getBigQueryClient(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	return insertBigQueryRow(ctx, client.svc, client.projectID, client.dataset, client.table, trace)
+}
+
 func exportBigQuery(ctx context.Context, cfg Settings, trace *schemas.Trace) error {
 	svc, projectID, dataset, table, err := bigqueryService(ctx, cfg)
 	if err != nil {
 		return err
 	}
+	return insertBigQueryRow(ctx, svc, projectID, dataset, table, trace)
+}
+
+func insertBigQueryRow(ctx context.Context, svc *bigquery.Service, projectID, dataset, table string, trace *schemas.Trace) error {
 	row, err := bigqueryRow(traceEvent(trace))
 	if err != nil {
 		return err

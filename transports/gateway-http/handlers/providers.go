@@ -356,6 +356,8 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Failed to initialize provider after add: %v", err))
 		return
 	}
+	h.reloadAdaptiveRoutingKeys(ctx)
+	h.reloadAdaptiveRoutingKeys(ctx)
 
 	// Get redacted config for response (in-memory store is now updated by updateKeyStatus)
 	redactedConfig, err := h.inMemoryStore.GetProviderConfigRedacted(payload.Provider)
@@ -619,6 +621,8 @@ func (h *ProviderHandler) deleteProvider(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Failed to delete provider: %v", err))
 		return
 	}
+
+	h.reloadAdaptiveRoutingKeys(ctx)
 
 	response := ProviderResponse{
 		Name: provider,

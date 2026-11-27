@@ -553,7 +553,9 @@ func (h *OAuth2IssuanceHandler) issueTokenPair(
 
 	issuer := oauth2IssuerURL(ctx, h.store)
 	now := time.Now()
+	rtID := uuid.New().String()
 	claims := jwt.MapClaims{
+		"jti":     rtID,
 		"iss":     issuer,
 		"aud":     jwt.ClaimStrings{resource},
 		"sub":     bfSub,
@@ -577,7 +579,7 @@ func (h *OAuth2IssuanceHandler) issueTokenPair(
 		return
 	}
 	rt = &configtables.TableOAuth2RefreshToken{
-		ID:        uuid.New().String(),
+		ID:        rtID,
 		TokenHash: hashSHA256Hex(refreshTokenPlain),
 		FamilyID:  familyID,
 		ClientID:  clientID,

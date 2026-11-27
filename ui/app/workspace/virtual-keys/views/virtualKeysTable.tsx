@@ -89,9 +89,10 @@ function virtualKeysToCSV(vks: VirtualKey[], userNames: Map<string, string>): st
 		const status = !vk.is_active ? "Inactive" : isExpired ? "Expired" : isExhausted ? "Exhausted" : "Active";
 		const teamStr = vk.teams?.length ? `Teams: ${vk.teams.map((t) => t.name).join(", ")}` : vk.team ? `Team: ${vk.team.name}` : "";
 		const custStr = vk.customers?.length ? `Customers: ${vk.customers.map((c) => c.name).join(", ")}` : vk.customer ? `Customer: ${vk.customer.name}` : "";
+		const buStr = vk.business_units?.length ? `Business Units: ${vk.business_units.map((bu) => bu.name).join(", ")}` : "";
 		const userIds = vk.user_ids?.length ? vk.user_ids : (vk.users ?? []).map((u) => u.user_id);
 		const userStr = userIds.length ? `Users: ${userIds.map((id) => userNames.get(id) || id).join(", ")}` : "";
-		const assignedParts = [teamStr, custStr, userStr].filter(Boolean);
+		const assignedParts = [teamStr, custStr, buStr, userStr].filter(Boolean);
 		const assignedTo = assignedParts.join(" • ");
 		const budgetLimit = vk.budgets?.length ? vk.budgets.map((b) => formatCurrency(b.max_limit)).join("; ") : "";
 		const budgetSpent = vk.budgets?.length ? vk.budgets.map((b) => formatCurrency(b.current_usage)).join("; ") : "";
@@ -151,6 +152,14 @@ function VKAssignedToCell({ vk }: { vk: VirtualKey }) {
 		}
 	} else if (vk.customer) {
 		parts.push(`Customer: ${vk.customer.name}`);
+	}
+
+	if (vk.business_units && vk.business_units.length > 0) {
+		if (vk.business_units.length === 1) {
+			parts.push(`Business Unit: ${vk.business_units[0].name}`);
+		} else {
+			parts.push(`Business Units (${vk.business_units.length}): ${vk.business_units.map((bu) => bu.name).join(", ")}`);
+		}
 	}
 
 	if (directUsers.length > 1) {

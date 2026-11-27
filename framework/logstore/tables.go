@@ -148,6 +148,8 @@ type Log struct {
 	SelectedPromptName      *string   `gorm:"type:varchar(255)" json:"selected_prompt_name"`
 	SelectedPromptVersion   *string   `gorm:"type:varchar(64)" json:"selected_prompt_version"`
 	SelectedPromptID        *string   `gorm:"type:varchar(36)" json:"selected_prompt_id"`
+	SkillID                 *string   `gorm:"type:varchar(255);index:idx_logs_skill_id" json:"skill_id"`
+	SkillName               *string   `gorm:"type:varchar(255)" json:"skill_name"`
 	UserID                  *string   `gorm:"type:varchar(255);index:idx_logs_user_id" json:"user_id"`
 	UserName                *string   `gorm:"type:varchar(255)" json:"user_name"`
 	TeamID                  *string   `gorm:"type:varchar(255);index:idx_logs_team_id" json:"team_id"`
@@ -948,10 +950,14 @@ type MCPToolLog struct {
 	ServerLabel    string    `gorm:"type:varchar(255);index:idx_mcp_logs_server_label" json:"server_label,omitempty"` // MCP server that provided the tool
 	VirtualKeyID   *string   `gorm:"type:varchar(255);index:idx_mcp_logs_virtual_key_id" json:"virtual_key_id"`
 	VirtualKeyName *string   `gorm:"type:varchar(255)" json:"virtual_key_name"`
-	UserID         *string   `gorm:"type:varchar(255);index:idx_mcp_logs_user_id" json:"user_id"`
-	TeamID         *string   `gorm:"type:varchar(255);index:idx_mcp_logs_team_id" json:"team_id"`
-	CustomerID     *string   `gorm:"type:varchar(255);index:idx_mcp_logs_customer_id" json:"customer_id"`
-	BusinessUnitID *string   `gorm:"type:varchar(255);index:idx_mcp_logs_business_unit_id" json:"business_unit_id"`
+	UserID           *string   `gorm:"type:varchar(255);index:idx_mcp_logs_user_id" json:"user_id"`
+	UserName         *string   `gorm:"type:varchar(255)" json:"user_name,omitempty"`
+	TeamID           *string   `gorm:"type:varchar(255);index:idx_mcp_logs_team_id" json:"team_id"`
+	TeamName         *string   `gorm:"type:varchar(255)" json:"team_name,omitempty"`
+	CustomerID       *string   `gorm:"type:varchar(255);index:idx_mcp_logs_customer_id" json:"customer_id"`
+	CustomerName     *string   `gorm:"type:varchar(255)" json:"customer_name,omitempty"`
+	BusinessUnitID   *string   `gorm:"type:varchar(255);index:idx_mcp_logs_business_unit_id" json:"business_unit_id"`
+	BusinessUnitName *string   `gorm:"type:varchar(255)" json:"business_unit_name,omitempty"`
 	Arguments      string    `gorm:"type:text" json:"-"`                                                // JSON serialized tool arguments
 	Result         string    `gorm:"type:text" json:"-"`                                                // JSON serialized tool result
 	ErrorDetails   string    `gorm:"type:text" json:"-"`                                                // JSON serialized *schemas.GatewayError

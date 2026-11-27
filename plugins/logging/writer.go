@@ -514,6 +514,7 @@ func applyOutputFieldsToEntry(
 	virtualKeyID, virtualKeyName string,
 	routingRuleID, routingRuleName string,
 	selectedPromptID, selectedPromptName, selectedPromptVersion string,
+	skillID, skillName string,
 	teamID, teamName string,
 	customerID, customerName string,
 	userID, userName string,
@@ -544,6 +545,12 @@ func applyOutputFieldsToEntry(
 	}
 	if selectedPromptVersion != "" {
 		entry.SelectedPromptVersion = &selectedPromptVersion
+	}
+	if skillID != "" {
+		entry.SkillID = &skillID
+	}
+	if skillName != "" {
+		entry.SkillName = &skillName
 	}
 	if teamID != "" {
 		entry.TeamID = &teamID

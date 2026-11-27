@@ -42,6 +42,7 @@ export enum RbacResource {
 
 	// Observability sub-features
 	LogsSettings = "LogsSettings",
+	AlertChannels = "AlertChannels",
 
 	// Browser AI sub-features
 	BrowserAIOverview = "BrowserAIOverview",

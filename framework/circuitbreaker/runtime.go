@@ -135,6 +135,30 @@ func (r *Runtime) ListStates() map[string]State {
 	return out
 }
 
+// IsProviderOpen reports whether any enabled circuit breaker policy targeting provider has an active open circuit.
+func (r *Runtime) IsProviderOpen(provider string) bool {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return false
+	}
+	states := r.ListStates()
+	if len(states) == 0 {
+		return false
+	}
+	r.mu.RLock()
+	policies := append([]Policy(nil), r.policies...)
+	r.mu.RUnlock()
+	for _, policy := range policies {
+		if !policy.Enabled || !strings.EqualFold(strings.TrimSpace(policy.PrimaryProvider), provider) {
+			continue
+		}
+		if st, ok := states[strings.TrimSpace(policy.Name)]; ok && strings.EqualFold(st.Status, "open") {
+			return true
+		}
+	}
+	return false
+}
+
 func fmtKey(key any) string {
 	if s, ok := key.(string); ok {
 		return s

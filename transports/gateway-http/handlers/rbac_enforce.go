@@ -61,7 +61,7 @@ func RBACMiddleware(store configstore.ConfigStore) func(fasthttp.RequestHandler)
 				return
 			}
 			path := string(ctx.Path())
-			if !strings.HasPrefix(path, "/api/") {
+			if !strings.HasPrefix(path, "/api/") && path != "/metrics" {
 				next(ctx)
 				return
 			}
@@ -142,7 +142,7 @@ func RBACMiddleware(store configstore.ConfigStore) func(fasthttp.RequestHandler)
 			}
 
 			if req == nil && len(sections) == 0 {
-				if strings.EqualFold(session.Role, "sub_admin") && !(isRead && isSectionGrantedForPath(grantedSections, path)) && !isSubAdminBootstrapPath(method, path) {
+				if !isRead && !isSectionGrantedForPath(grantedSections, path) && !isSubAdminBootstrapPath(method, path) {
 					SendError(ctx, fasthttp.StatusForbidden, "this API route has no workspace permission mapping")
 					return
 				}
@@ -156,10 +156,14 @@ func RBACMiddleware(store configstore.ConfigStore) func(fasthttp.RequestHandler)
 				return
 			}
 
-			// Shared read-only helpers: VKs are row-filtered; providers/models/skills/users/teams/customers/roles feed dropdowns and UI forms across all pages.
+			// Shared read-only helpers: VKs are row-filtered; providers/models/skills/users/teams/customers/roles/BUs feed dropdowns and UI forms across all pages.
 			if isRead && (strings.HasPrefix(path, "/api/governance/virtual-keys") ||
 				strings.HasPrefix(path, "/api/governance/providers") ||
+				path == "/api/governance/model-configs" ||
 				strings.HasPrefix(path, "/api/governance/users") ||
+				strings.HasPrefix(path, "/api/governance/teams") ||
+				strings.HasPrefix(path, "/api/governance/customers") ||
+				strings.HasPrefix(path, "/api/business-units") ||
 				strings.HasPrefix(path, "/api/session/users") ||
 				strings.HasPrefix(path, "/api/users") ||
 				strings.HasPrefix(path, "/api/providers") ||
@@ -173,8 +177,7 @@ func RBACMiddleware(store configstore.ConfigStore) func(fasthttp.RequestHandler)
 				strings.HasPrefix(path, "/api/feature-flags") ||
 				strings.HasPrefix(path, "/api/mcp/filterdata") ||
 				strings.HasPrefix(path, "/api/logs/filterdata") ||
-				strings.HasPrefix(path, "/api/product-user-quota") ||
-				strings.HasPrefix(path, "/api/skills")) {
+				strings.HasPrefix(path, "/api/product-user-quota")) {
 				next(ctx)
 				return
 			}
@@ -339,7 +342,7 @@ func (h *WorkspaceHandler) getMyRBACPermissions(ctx *fasthttp.RequestCtx) {
 			userRbacIDs = user.RbacPermissionIDs
 		}
 	}
-	switch role {
+	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "admin":
 		if strings.TrimSpace(userRbacIDs) != "" {
 			perms = rbac.PermissionSet{}
@@ -362,7 +365,7 @@ func (h *WorkspaceHandler) getMyRBACPermissions(ctx *fasthttp.RequestCtx) {
 		if strings.TrimSpace(userRbacIDs) != "" {
 			perms = rbac.PermissionSet{}
 			applyRbacPermissionIDs(perms, parseRbacPermissionIDs(userRbacIDs))
-		} else if username != "" && granted != "" {
+		} else if username != "" && strings.TrimSpace(granted) != "" {
 			applySectionPermissions(perms, granted)
 		}
 	}

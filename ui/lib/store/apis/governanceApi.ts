@@ -609,6 +609,7 @@ export const governanceApi = baseApi.injectEndpoints({
 					...(params?.search && { search: params.search }),
 					...(params?.scope && { scope: params.scope }),
 					...(params?.provider && { provider: params.provider }),
+					...(params?.fromMemory && { from_memory: "true" }),
 				},
 			}),
 			providesTags: ["ModelConfigs"],

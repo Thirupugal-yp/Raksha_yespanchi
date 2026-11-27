@@ -7,6 +7,7 @@ import (
 	"github.com/fasthttp/router"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/gateway/gateway/plugins/governance"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/valyala/fasthttp"
 )
@@ -31,6 +32,12 @@ func (h *MCPInferenceHandler) RegisterRoutes(r *router.Router, middlewares ...sc
 
 // executeTool handles POST /v1/mcp/tool/execute - Execute MCP tool
 func (h *MCPInferenceHandler) executeTool(ctx *fasthttp.RequestCtx) {
+	if strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-api-key-id"))) != "" {
+		if vk := governance.ParseVirtualKeyFromFastHTTPRequest(ctx); vk == nil || strings.TrimSpace(*vk) == "" {
+			SendError(ctx, fasthttp.StatusForbidden, "Direct provider API keys cannot execute MCP tools; select a Virtual Key.")
+			return
+		}
+	}
 	// Check format query parameter
 	format := strings.ToLower(string(ctx.QueryArgs().Peek("format")))
 	switch format {

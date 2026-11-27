@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -229,10 +228,8 @@ func NewMetricsExporter(ctx context.Context, config *MetricsConfig) (*MetricsExp
 		),
 	)
 
-	// Set as global provider
-	otel.SetMeterProvider(provider)
-
-	// Create meter
+	// Keep each profile's MeterProvider isolated so multi-profile setups do not
+	// overwrite each other's metrics exporter via the process-global meter provider.
 	meter := provider.Meter("gateway",
 		metric.WithInstrumentationVersion("1.0.0"),
 	)

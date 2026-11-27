@@ -29,6 +29,7 @@ type FlagDef struct {
 	Description    string
 	Default        bool
 	EnterpriseOnly bool
+	BuiltIn        bool
 }
 
 var (

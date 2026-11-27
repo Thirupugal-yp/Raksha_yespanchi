@@ -3,11 +3,13 @@ package guardrails
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/google/cel-go/cel"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/gateway/gateway/framework/alerts"
 	"github.com/gateway/gateway/plugins/prompts"
 )
 
@@ -72,8 +74,7 @@ func (p *GuardrailsPlugin) initializeProviders() error {
 			}
 			p.providers[providerCfg.ID] = provider
 		default:
-			// For MVP, we ignore unknown providers instead of erroring
-			continue
+			return fmt.Errorf("unsupported guardrail provider type %q for provider %d", providerCfg.ProviderName, providerCfg.ID)
 		}
 	}
 	return nil
@@ -99,10 +100,16 @@ func (p *GuardrailsPlugin) compileRules() error {
 		if !rule.Enabled {
 			continue
 		}
+		if strings.TrimSpace(rule.CELExpression) == "" {
+			return fmt.Errorf("invalid CEL expression for rule %d: expression cannot be empty", rule.ID)
+		}
 
 		ast, issues := env.Compile(rule.CELExpression)
 		if issues != nil && issues.Err() != nil {
 			return fmt.Errorf("invalid CEL expression for rule %d: %w", rule.ID, issues.Err())
+		}
+		if ast.OutputType() != cel.BoolType {
+			return fmt.Errorf("invalid CEL expression for rule %d: expression must evaluate to bool, got %s", rule.ID, ast.OutputType())
 		}
 
 		prg, err := env.Program(ast)
@@ -188,6 +195,7 @@ func (p *GuardrailsPlugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.
 				}
 
 				if err := provider.ValidateInput(ctx, req); err != nil {
+					p.emitViolationAlert(ctx, "input", rule, modelName, currentVKID, err)
 					return req, &schemas.LLMPluginShortCircuit{
 						Error: guardrailViolationError(fmt.Sprintf("Guardrail %q blocked input: %s", rule.Name, err.Error())),
 					}, nil
@@ -260,6 +268,7 @@ func (p *GuardrailsPlugin) PostLLMHook(ctx *schemas.GatewayContext, resp *schema
 
 				if !isStream {
 					if validateErr := provider.ValidateOutput(ctx, nil, resp); validateErr != nil {
+						p.emitViolationAlert(ctx, "output", rule, modelName, currentVKID, validateErr)
 						return nil, guardrailViolationError(fmt.Sprintf("Guardrail %q blocked output: %s", rule.Name, validateErr.Error())), nil
 					}
 					continue
@@ -271,6 +280,7 @@ func (p *GuardrailsPlugin) PostLLMHook(ctx *schemas.GatewayContext, resp *schema
 					if matchErr := rp.MatchText(scanWindow, "output"); matchErr != nil {
 						// The matching chunk is replaced by this error and every later chunk is dropped,
 						// so the completed match never reaches the client.
+						p.emitViolationAlert(ctx, "output", rule, modelName, currentVKID, matchErr)
 						ctx.SetValue(guardrailsStreamBlockedKey, true)
 						return nil, guardrailViolationError(fmt.Sprintf("Guardrail %q blocked output: %s", rule.Name, matchErr.Error())), nil
 					}
@@ -280,6 +290,33 @@ func (p *GuardrailsPlugin) PostLLMHook(ctx *schemas.GatewayContext, resp *schema
 	}
 
 	return resp, err, nil
+}
+
+func (p *GuardrailsPlugin) emitViolationAlert(ctx *schemas.GatewayContext, phase string, rule GuardrailRule, modelName, vkID string, violationErr error) {
+	if p.logger != nil {
+		p.logger.Warn("guardrail %q (id=%d) blocked %s for model=%s vk=%s: %v", rule.Name, rule.ID, phase, modelName, vkID, violationErr)
+	}
+	if ctx != nil {
+		ctx.Log(schemas.LogLevelWarn, fmt.Sprintf("Guardrail %q blocked %s: %v", rule.Name, phase, violationErr))
+	}
+	msg := ""
+	if violationErr != nil {
+		msg = violationErr.Error()
+	}
+	alerts.Emit(alerts.Event{
+		Kind:     alerts.KindGuardrailViolation,
+		Severity: alerts.SeverityWarning,
+		Title:    fmt.Sprintf("Guardrail %q blocked %s", rule.Name, phase),
+		Message:  msg,
+		Fields: map[string]string{
+			"phase":          phase,
+			"rule_id":        strconv.Itoa(rule.ID),
+			"rule_name":      rule.Name,
+			"model":          modelName,
+			"virtual_key_id": vkID,
+		},
+		DedupeKey: fmt.Sprintf("guardrail|%d|%s|%s", rule.ID, phase, vkID),
+	})
 }
 
 const (

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -598,6 +599,7 @@ func (gs *LocalGovernanceStore) ResetBudgetAt(ctx context.Context, budgetID stri
 // reset window (admin-requested reset). lastReset is computed per budget so calendar
 // aligned budgets keep their period boundary.
 func (gs *LocalGovernanceStore) ForceResetBudgetUsage(ctx context.Context, budgetIDs []string, lastReset func(*configstoreTables.TableBudget) time.Time) {
+	var resetBudgets []*configstoreTables.TableBudget
 	for _, id := range budgetIDs {
 		for {
 			raw, exists := gs.budgets.Load(id)
@@ -612,8 +614,19 @@ func (gs *LocalGovernanceStore) ForceResetBudgetUsage(ctx context.Context, budge
 			clone.CurrentUsage = 0
 			clone.LastReset = lastReset(old)
 			if gs.budgets.CompareAndSwap(id, raw, &clone) {
+				gs.clearVKScopedUsage(id)
+				gs.LastDBUsagesBudgetsMu.Lock()
+				delete(gs.LastDBUsagesBudgets, id)
+				gs.LastDBUsagesBudgetsMu.Unlock()
+				gs.updateBudgetReferences(ctx, &clone)
+				resetBudgets = append(resetBudgets, &clone)
 				break
 			}
+		}
+	}
+	if len(resetBudgets) > 0 {
+		if onBudgetsReset := gs.getBudgetsResetHook(); onBudgetsReset != nil {
+			onBudgetsReset(resetBudgets)
 		}
 	}
 }
@@ -1440,17 +1453,30 @@ func (gs *LocalGovernanceStore) CheckTeamBudget(ctx context.Context, teamID stri
 	if baselines == nil {
 		baselines = map[string]float64{}
 	}
-	teamValue, exists := gs.teams.Load(teamID)
-	if !exists || teamValue == nil {
-		return DecisionAllow, nil
+	var team *configstoreTables.TableTeam
+	if teamValue, exists := gs.teams.Load(teamID); exists && teamValue != nil {
+		team, _ = teamValue.(*configstoreTables.TableTeam)
 	}
-	team, ok := teamValue.(*configstoreTables.TableTeam)
-	if !ok || len(team.Budgets) == 0 {
+	if team == nil && gs.configStore != nil {
+		if dbTeam, err := gs.configStore.GetTeam(ctx, teamID); err == nil && dbTeam != nil {
+			team = dbTeam
+			gs.teams.LoadOrStore(teamID, dbTeam)
+		}
+	}
+	if team == nil || len(team.Budgets) == 0 {
 		return DecisionAllow, nil
 	}
 	list := make([]*configstoreTables.TableBudget, 0, len(team.Budgets))
 	for _, b := range team.Budgets {
-		if hot := gs.LoadBudget(ctx, b.ID); hot != nil {
+		hot := gs.LoadBudget(ctx, b.ID)
+		if hot == nil && gs.configStore != nil {
+			if dbBudget, err := gs.configStore.GetBudget(ctx, b.ID); err == nil && dbBudget != nil {
+				dbBudget.IsCalendarAligned = team.CalendarAligned
+				gs.UpsertBudgetConfig(ctx, dbBudget.ID, dbBudget)
+				hot = gs.LoadBudget(ctx, b.ID)
+			}
+		}
+		if hot != nil {
 			list = append(list, hot)
 		}
 	}
@@ -1686,18 +1712,31 @@ func (gs *LocalGovernanceStore) CheckCustomerBudget(ctx context.Context, custome
 	if baselines == nil {
 		baselines = map[string]float64{}
 	}
-	customerValue, exists := gs.customers.Load(customerID)
-	if !exists || customerValue == nil {
-		return DecisionAllow, nil
+	var customer *configstoreTables.TableCustomer
+	if customerValue, exists := gs.customers.Load(customerID); exists && customerValue != nil {
+		customer, _ = customerValue.(*configstoreTables.TableCustomer)
 	}
-	customer, ok := customerValue.(*configstoreTables.TableCustomer)
-	if !ok || len(customer.Budgets) == 0 {
+	if customer == nil && gs.configStore != nil {
+		if dbCustomer, err := gs.configStore.GetCustomer(ctx, customerID); err == nil && dbCustomer != nil {
+			customer = dbCustomer
+			gs.customers.LoadOrStore(customerID, dbCustomer)
+		}
+	}
+	if customer == nil || len(customer.Budgets) == 0 {
 		return DecisionAllow, nil
 	}
 	key := fmt.Sprintf("Customer:%s", customerID)
 	var customerBudgets []*configstoreTables.TableBudget
 	for i := range customer.Budgets {
-		if b := gs.LoadBudget(ctx, customer.Budgets[i].ID); b != nil {
+		b := gs.LoadBudget(ctx, customer.Budgets[i].ID)
+		if b == nil && gs.configStore != nil {
+			if dbBudget, err := gs.configStore.GetBudget(ctx, customer.Budgets[i].ID); err == nil && dbBudget != nil {
+				dbBudget.IsCalendarAligned = customer.CalendarAligned
+				gs.UpsertBudgetConfig(ctx, dbBudget.ID, dbBudget)
+				b = gs.LoadBudget(ctx, dbBudget.ID)
+			}
+		}
+		if b != nil {
 			customerBudgets = append(customerBudgets, b)
 		}
 	}
@@ -2213,6 +2252,12 @@ func (gs *LocalGovernanceStore) ResetExpiredBudgets(ctx context.Context, resetBu
 	if len(resetBudgets) > 0 && gs.configStore != nil {
 		if err := gs.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
 			for _, budget := range resetBudgets {
+				if strings.HasPrefix(budget.ID, "bu_") {
+					if err := persistBusinessUnitBudgetUsage(ctx, tx, strings.TrimPrefix(budget.ID, "bu_"), budget.CurrentUsage, budget); err != nil {
+						return err
+					}
+					continue
+				}
 				// Direct UPDATE only resets current_usage and last_reset
 				// This prevents overwriting max_limit or reset_duration that may have been changed by other nodes/requests
 				result := tx.WithContext(ctx).
@@ -2242,6 +2287,12 @@ func (gs *LocalGovernanceStore) ResetExpiredRateLimits(ctx context.Context, rese
 	if len(resetRateLimits) > 0 && gs.configStore != nil {
 		if err := gs.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
 			for _, rateLimit := range resetRateLimits {
+				if strings.HasPrefix(rateLimit.ID, "bu_rl_") {
+					if err := persistBusinessUnitRateLimitUsage(ctx, tx, strings.TrimPrefix(rateLimit.ID, "bu_rl_"), rateLimit.TokenCurrentUsage, rateLimit.RequestCurrentUsage, rateLimit.TokenLastReset, rateLimit.RequestLastReset); err != nil {
+						return err
+					}
+					continue
+				}
 				// Build update map with only the fields that were reset
 				updates := make(map[string]interface{})
 
@@ -3692,8 +3743,12 @@ func (gs *LocalGovernanceStore) collectBudgetsFromHierarchy(ctx context.Context,
 				}
 			} else {
 				bCopy := b
-				gs.budgets.Store(b.ID, &bCopy)
-				entityWiseBudgets[category] = append(entityWiseBudgets[category], &bCopy)
+				gs.UpsertBudgetConfig(ctx, b.ID, &bCopy)
+				if loaded := gs.LoadBudget(ctx, b.ID); loaded != nil {
+					entityWiseBudgets[category] = append(entityWiseBudgets[category], loaded)
+				} else {
+					entityWiseBudgets[category] = append(entityWiseBudgets[category], &bCopy)
+				}
 				seen[b.ID] = true
 			}
 		}
@@ -4336,6 +4391,26 @@ func (gs *LocalGovernanceStore) DeleteTeamInMemory(ctx context.Context, teamID s
 	})
 
 	gs.teams.Delete(teamID)
+	// Strip deleted teamID from cached UserGovernance.TeamIDs so stale team membership isn't billed/allowed.
+	gs.users.Range(func(key, value interface{}) bool {
+		uid, ok1 := key.(string)
+		ug, ok2 := value.(*UserGovernance)
+		if !ok1 || !ok2 || ug == nil || !slices.Contains(ug.TeamIDs, teamID) {
+			return true
+		}
+		filtered := slices.DeleteFunc(slices.Clone(ug.TeamIDs), func(id string) bool { return id == teamID })
+		if ug.BudgetID == nil && ug.RateLimitID == nil && len(filtered) == 0 {
+			gs.users.Delete(uid)
+			return true
+		}
+		gs.users.Store(uid, &UserGovernance{
+			BudgetID:    ug.BudgetID,
+			RateLimitID: ug.RateLimitID,
+			TeamIDs:     filtered,
+		})
+		return true
+	})
+	gs.ReloadBusinessUnitTeamIndex(ctx)
 }
 
 // CreateCustomerInMemory adds a new customer to the in-memory store (lock-free)
@@ -4473,6 +4548,7 @@ func (gs *LocalGovernanceStore) DeleteCustomerInMemory(ctx context.Context, cust
 		return true // continue iteration
 	})
 	gs.customers.Delete(customerID)
+	gs.ReloadBusinessUnitTeamIndex(ctx)
 }
 
 // GetUserGovernance retrieves user governance data by user ID (lock-free).
@@ -4502,7 +4578,8 @@ func (gs *LocalGovernanceStore) UpdateUserGovernanceInMemory(ctx context.Context
 	gs.upsertUserGovernanceInMemory(userID, budget, rateLimit)
 }
 
-// DeleteUserGovernanceInMemory removes user governance data from the in-memory store.
+// DeleteUserGovernanceInMemory removes user budget/rate-limit data from the in-memory store,
+// retaining cached TeamIDs only if the user still exists in team memberships.
 func (gs *LocalGovernanceStore) DeleteUserGovernanceInMemory(ctx context.Context, userID string) {
 	if userID == "" {
 		return
@@ -4515,7 +4592,79 @@ func (gs *LocalGovernanceStore) DeleteUserGovernanceInMemory(ctx context.Context
 			gs.DeleteRateLimit(ctx, *ug.RateLimitID)
 		}
 	}
+	teamIDs := gs.loadUserTeamIDsFromStore(ctx, userID)
+	if len(teamIDs) > 0 {
+		gs.users.Store(userID, &UserGovernance{TeamIDs: teamIDs})
+		return
+	}
 	gs.users.Delete(userID)
+}
+
+func (gs *LocalGovernanceStore) loadUserTeamIDsFromStore(ctx context.Context, userID string) []string {
+	if userID == "" || gs.configStore == nil {
+		return nil
+	}
+	if dbUser, err := gs.configStore.GetUserByID(ctx, userID); err != nil || dbUser == nil || !dbUser.IsApproved() {
+		return nil
+	}
+	ws, ok := configstore.AsWorkspaceStore(gs.configStore)
+	if !ok || ws == nil {
+		return nil
+	}
+	links, err := ws.ListTeamsForUser(ctx, userID)
+	if err != nil || len(links) == 0 {
+		return nil
+	}
+	teamIDs := make([]string, 0, len(links))
+	for _, l := range links {
+		if l.TeamID != "" && !slices.Contains(teamIDs, l.TeamID) {
+			teamIDs = append(teamIDs, l.TeamID)
+		}
+	}
+	return teamIDs
+}
+
+// RefreshUserTeamsInMemory refreshes a single user's cached TeamIDs in UserGovernance
+// without clobbering their BudgetID or RateLimitID.
+func (gs *LocalGovernanceStore) RefreshUserTeamsInMemory(ctx context.Context, userID string) {
+	if gs == nil || userID == "" {
+		return
+	}
+	teamIDs := gs.loadUserTeamIDsFromStore(ctx, userID)
+	var budgetID, rateLimitID *string
+	if existing, ok := gs.GetUserGovernance(ctx, userID); ok && existing != nil {
+		budgetID = existing.BudgetID
+		rateLimitID = existing.RateLimitID
+	}
+	if budgetID == nil && rateLimitID == nil && len(teamIDs) == 0 {
+		gs.users.Delete(userID)
+		return
+	}
+	gs.users.Store(userID, &UserGovernance{
+		BudgetID:    budgetID,
+		RateLimitID: rateLimitID,
+		TeamIDs:     teamIDs,
+	})
+}
+
+// RefreshTeamMembersInMemory refreshes cached TeamIDs for every current member of teamID.
+func (gs *LocalGovernanceStore) RefreshTeamMembersInMemory(ctx context.Context, teamID string) {
+	if gs == nil || teamID == "" || gs.configStore == nil {
+		return
+	}
+	ws, ok := configstore.AsWorkspaceStore(gs.configStore)
+	if !ok || ws == nil {
+		return
+	}
+	members, err := ws.ListTeamMembers(ctx, teamID)
+	if err != nil {
+		return
+	}
+	for _, m := range members {
+		if m.UserID != "" {
+			gs.RefreshUserTeamsInMemory(ctx, m.UserID)
+		}
+	}
 }
 
 // alignUserBudget makes a user's budget reset at calendar boundaries (1st of the month) like
@@ -4540,8 +4689,8 @@ func (gs *LocalGovernanceStore) upsertUserGovernanceInMemory(userID string, budg
 		return
 	}
 	// Callers pass the user's full state: a nil budget / rate limit means it was removed,
-	// so the previous in-memory entry must stop being enforced.
-	ug := &UserGovernance{}
+	// so the previous in-memory entry must stop being enforced. Preserve TeamIDs across updates.
+	var teamIDs []string
 	if existing, ok := gs.GetUserGovernance(context.Background(), userID); ok && existing != nil {
 		if existing.BudgetID != nil && (budget == nil || budget.ID != *existing.BudgetID) {
 			gs.DeleteBudget(context.Background(), *existing.BudgetID)
@@ -4549,7 +4698,14 @@ func (gs *LocalGovernanceStore) upsertUserGovernanceInMemory(userID string, budg
 		if existing.RateLimitID != nil && (rateLimit == nil || rateLimit.ID != *existing.RateLimitID) {
 			gs.DeleteRateLimit(context.Background(), *existing.RateLimitID)
 		}
+		if len(existing.TeamIDs) > 0 {
+			teamIDs = append([]string(nil), existing.TeamIDs...)
+		}
 	}
+	if len(teamIDs) == 0 {
+		teamIDs = gs.loadUserTeamIDsFromStore(context.Background(), userID)
+	}
+	ug := &UserGovernance{TeamIDs: teamIDs}
 	if budget != nil && budget.ID != "" {
 		id := budget.ID
 		ug.BudgetID = &id
@@ -4627,14 +4783,7 @@ func (gs *LocalGovernanceStore) reloadBusinessUnitTeamIndex(ctx context.Context)
 
 		// Index Business Unit budget into gs.budgets if configured
 		buBudgetID := "bu_" + row.ID
-		var maxLimit float64
-		if row.ParsedBudget != nil {
-			if ml, ok := row.ParsedBudget["max_limit"].(float64); ok {
-				maxLimit = ml
-			} else if ml, ok := row.ParsedBudget["max_limit"].(int); ok {
-				maxLimit = float64(ml)
-			}
-		}
+		maxLimit, _ := buJSONFloat(row.ParsedBudget, "max_limit")
 		if maxLimit <= 0 {
 			gs.budgets.Delete(buBudgetID)
 		} else {
@@ -4642,24 +4791,13 @@ func (gs *LocalGovernanceStore) reloadBusinessUnitTeamIndex(ctx context.Context)
 			if resetDur == "" {
 				resetDur = "1M"
 			}
-			var curUsage float64
-			if cu, ok := row.ParsedBudget["current_usage"].(float64); ok {
-				curUsage = cu
-			}
+			curUsage, _ := buJSONFloat(row.ParsedBudget, "current_usage")
 			// Start from the saved period start (after a restart), else now.
 			lastReset := buJSONTime(row.ParsedBudget, "last_reset")
 			if lastReset.IsZero() {
 				lastReset = time.Now()
 			}
-			if existingRaw, exists := gs.budgets.Load(buBudgetID); exists && existingRaw != nil {
-				if existing, ok := existingRaw.(*configstoreTables.TableBudget); ok && existing != nil {
-					curUsage = existing.CurrentUsage
-					if !existing.LastReset.IsZero() {
-						lastReset = existing.LastReset
-					}
-				}
-			}
-			gs.budgets.Store(buBudgetID, &configstoreTables.TableBudget{
+			gs.UpsertBudgetConfig(ctx, buBudgetID, &configstoreTables.TableBudget{
 				ID:            buBudgetID,
 				MaxLimit:      maxLimit,
 				ResetDuration: resetDur,
@@ -4667,7 +4805,7 @@ func (gs *LocalGovernanceStore) reloadBusinessUnitTeamIndex(ctx context.Context)
 				LastReset:     lastReset,
 			})
 		}
-		gs.indexBusinessUnitRateLimit(row)
+		gs.indexBusinessUnitRateLimit(ctx, row)
 	}
 
 	// Evict budgets and rate limits belonging to deleted business units.
@@ -4695,6 +4833,30 @@ func (gs *LocalGovernanceStore) reloadBusinessUnitTeamIndex(ctx context.Context)
 	})
 }
 
+func buJSONFloat(values map[string]any, key string) (float64, bool) {
+	if values == nil {
+		return 0, false
+	}
+	switch n := values[key].(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
 func buJSONInt(values map[string]any, key string) int64 {
 	if values == nil {
 		return 0
@@ -4702,16 +4864,35 @@ func buJSONInt(values map[string]any, key string) int64 {
 	switch n := values[key].(type) {
 	case float64:
 		return int64(n)
+	case float32:
+		return int64(n)
 	case int:
 		return int64(n)
 	case int64:
 		return n
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if f, err := n.Float64(); err == nil {
+			return int64(f)
+		}
+		return 0
+	case string:
+		s := strings.TrimSpace(n)
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return i
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return int64(f)
+		}
+		return 0
 	default:
 		return 0
 	}
 }
 
-func (gs *LocalGovernanceStore) indexBusinessUnitRateLimit(row configstoreTables.TableBusinessUnit) {
+func (gs *LocalGovernanceStore) indexBusinessUnitRateLimit(ctx context.Context, row configstoreTables.TableBusinessUnit) {
 	id := "bu_rl_" + row.ID
 	tokenMax := buJSONInt(row.ParsedRateLimit, "token_max_limit")
 	requestMax := buJSONInt(row.ParsedRateLimit, "request_max_limit")
@@ -4729,18 +4910,6 @@ func (gs *LocalGovernanceStore) indexBusinessUnitRateLimit(row configstoreTables
 	requestReset := buJSONTime(row.ParsedRateLimit, "request_last_reset")
 	if requestReset.IsZero() {
 		requestReset = time.Now()
-	}
-	if existingRaw, exists := gs.rateLimits.Load(id); exists && existingRaw != nil {
-		if existing, ok := existingRaw.(*configstoreTables.TableRateLimit); ok && existing != nil {
-			tokenUsage = existing.TokenCurrentUsage
-			requestUsage = existing.RequestCurrentUsage
-			if !existing.TokenLastReset.IsZero() {
-				tokenReset = existing.TokenLastReset
-			}
-			if !existing.RequestLastReset.IsZero() {
-				requestReset = existing.RequestLastReset
-			}
-		}
 	}
 	limit := &configstoreTables.TableRateLimit{
 		ID:                  id,
@@ -4765,7 +4934,7 @@ func (gs *LocalGovernanceStore) indexBusinessUnitRateLimit(row configstoreTables
 		}
 		limit.RequestResetDuration = &reset
 	}
-	gs.rateLimits.Store(id, limit)
+	gs.UpsertRateLimitConfig(ctx, id, limit)
 }
 
 // stampBusinessUnitsForTeam copies BU id/name onto ctx for observability rankings.

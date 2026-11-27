@@ -1,7 +1,8 @@
 import { QueryErrorBanner } from "@/components/queryErrorBanner";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Plus, Trash, Edit, ShieldAlert, Key, FileText } from "lucide-react";
 import { toast } from "sonner";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { MultiItemScrollPopover } from "@/components/ui/multiItemScrollPopover";
 import {
 	useGetGuardrailsConfigQuery,
@@ -57,6 +58,7 @@ export default function GuardrailsConfigurationView() {
 	const { data: config, isLoading, isError, error, refetch } = useGetGuardrailsConfigQuery();
 	const { data: promptsData, isError: promptsFailed, error: promptsError } = useGetPromptsQuery();
 	const { data: virtualKeysData, isError: vkFailed, error: vkError } = useGetVirtualKeysQuery();
+	const canMutateRules = useRbacAny([RbacResource.GuardrailRules, RbacResource.GuardrailsConfig], RbacOperation.Update);
 	const helperQueryFailed = promptsFailed || vkFailed;
 	const helperQueryError = promptsError || vkError;
 	const [updateRules] = useUpdateGuardrailRulesMutation();
@@ -124,15 +126,6 @@ export default function GuardrailsConfigurationView() {
 		[editingRule, promptScope, selectedPromptIds],
 	);
 
-	useEffect(() => {
-		if (!isModalOpen || !editingRule) {
-			return;
-		}
-		const parsed = parseCelPromptSelection(editingRule.cel_expression || "");
-		setPromptScope(parsed.scope === "custom" ? "custom" : parsed.scope);
-		setSelectedPromptIds(parsed.promptIds);
-	}, [isModalOpen, editingRule?.id, editingRule?.cel_expression]);
-
 	if (isLoading) return <div className="p-4">Loading guardrails configuration...</div>;
 
 	if (isError) {
@@ -148,7 +141,7 @@ export default function GuardrailsConfigurationView() {
 	}
 
 	const handleToggleGuardrails = async (checked: boolean) => {
-		if (!config) return;
+		if (!config || !canMutateRules) return;
 		const updatedRules = rules.map((r) => ({ ...r, enabled: checked }));
 		try {
 			await updateRules({ guardrail_rules: updatedRules }).unwrap();
@@ -158,19 +151,21 @@ export default function GuardrailsConfigurationView() {
 		}
 	};
 
-	const handleDeleteRule = async (ruleId: number) => {
-		if (!config) return;
+	const handleDeleteRule = async (ruleId: number): Promise<boolean> => {
+		if (!config || !canMutateRules) return false;
 		const updatedRules = rules.filter((r) => r.id !== ruleId);
 		try {
 			await updateRules({ guardrail_rules: updatedRules }).unwrap();
 			toast.success("Rule deleted");
+			return true;
 		} catch (error) {
 			toast.error(getErrorMessage(error));
+			return false;
 		}
 	};
 
 	const handleSaveRule = async () => {
-		if (!config || !editingRule) return;
+		if (!config || !editingRule || !canMutateRules) return;
 
 		const validationError = validateRuleForm(editingRule, promptScope, selectedPromptIds);
 		if (validationError) {
@@ -227,6 +222,14 @@ export default function GuardrailsConfigurationView() {
 		setIsModalOpen(true);
 	};
 
+	const openEditRule = (rule: GuardrailRule) => {
+		const parsed = parseCelPromptSelection(rule.cel_expression || "");
+		setEditingRule(rule);
+		setPromptScope(parsed.scope === "custom" ? "custom" : parsed.scope);
+		setSelectedPromptIds(parsed.promptIds);
+		setIsModalOpen(true);
+	};
+
 	return (
 		<div className="flex h-full flex-col gap-6 p-6">
 			<div className="flex items-center justify-between">
@@ -238,15 +241,22 @@ export default function GuardrailsConfigurationView() {
 				</div>
 				<div className="flex items-center gap-4">
 					<div className="flex items-center gap-2">
-						<Switch id="guardrails-enabled" checked={isEnabled} onCheckedChange={handleToggleGuardrails} />
+						<Switch
+							id="guardrails-enabled"
+							checked={isEnabled}
+							disabled={!canMutateRules}
+							onCheckedChange={handleToggleGuardrails}
+						/>
 						<Label htmlFor="guardrails-enabled" className="font-medium">
 							Enable all rules
 						</Label>
 					</div>
-					<Button onClick={openCreateRule} data-testid="guardrails-create-rule-button">
-						<Plus className="mr-2 h-4 w-4" />
-						Create Rule
-					</Button>
+					{canMutateRules && (
+						<Button onClick={openCreateRule} data-testid="guardrails-create-rule-button">
+							<Plus className="mr-2 h-4 w-4" />
+							Create Rule
+						</Button>
+					)}
 				</div>
 			</div>
 
@@ -287,6 +297,7 @@ export default function GuardrailsConfigurationView() {
 									<TableCell>
 										<Switch
 											checked={rule.enabled}
+											disabled={!canMutateRules}
 											aria-label={`Toggle rule ${rule.name}`}
 											data-testid={`guardrails-rule-enabled-${rule.id}`}
 											onCheckedChange={(checked) => {
@@ -372,24 +383,27 @@ export default function GuardrailsConfigurationView() {
 										})()}
 									</TableCell>
 									<TableCell className="text-right">
-										<Button
-											variant="ghost"
-											size="icon"
-											onClick={() => {
-												setEditingRule(rule);
-												setIsModalOpen(true);
-											}}
-										>
-											<Edit className="h-4 w-4" />
-										</Button>
-										<Button
-											variant="ghost"
-											size="icon"
-											onClick={() => setDeletingRule(rule)}
-											title="Delete Rule"
-										>
-											<Trash className="text-destructive h-4 w-4" />
-										</Button>
+										{canMutateRules ? (
+											<>
+												<Button
+													variant="ghost"
+													size="icon"
+													onClick={() => openEditRule(rule)}
+												>
+													<Edit className="h-4 w-4" />
+												</Button>
+												<Button
+													variant="ghost"
+													size="icon"
+													onClick={() => setDeletingRule(rule)}
+													title="Delete Rule"
+												>
+													<Trash className="text-destructive h-4 w-4" />
+												</Button>
+											</>
+										) : (
+											<span className="text-muted-foreground text-xs">Read-only</span>
+										)}
 									</TableCell>
 								</TableRow>
 							))
@@ -603,7 +617,7 @@ export default function GuardrailsConfigurationView() {
 						</Button>
 						<Button
 							onClick={() => void handleSaveRule()}
-							disabled={!!formError || providerOptions.length === 0}
+							disabled={!!formError || providerOptions.length === 0 || !canMutateRules}
 							data-testid="guardrails-rule-save-button"
 						>
 							Save Rule
@@ -626,13 +640,15 @@ export default function GuardrailsConfigurationView() {
 						</Button>
 						<Button
 							variant="destructive"
-							disabled={isDeleting}
+							disabled={isDeleting || !canMutateRules}
 							onClick={async () => {
 								if (!deletingRule) return;
 								setIsDeleting(true);
 								try {
-									await handleDeleteRule(deletingRule.id);
-									setDeletingRule(null);
+									const ok = await handleDeleteRule(deletingRule.id);
+									if (ok) {
+										setDeletingRule(null);
+									}
 								} finally {
 									setIsDeleting(false);
 								}

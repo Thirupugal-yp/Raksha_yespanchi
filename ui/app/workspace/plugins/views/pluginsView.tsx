@@ -91,13 +91,30 @@ export default function PluginsView(props: Props) {
 		if (!selectedPlugin) return;
 
 		try {
-			let config;
+			let config: Record<string, any> | undefined;
 			if (values.hasConfig && values.config) {
 				try {
-					config = JSON.parse(values.config);
+					const parsed = JSON.parse(values.config);
+					if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+						toast.error("Configuration must be a JSON object");
+						return;
+					}
+					config = { ...parsed };
 				} catch {
 					toast.error("Invalid JSON in configuration");
 					return;
+				}
+			} else if (selectedPlugin.config && Object.keys(selectedPlugin.config).length > 0) {
+				config = {};
+			}
+			// Mark keys removed from the editor (or cleared via Remove) as null so the backend
+			// deletes them during config merge while preserving out-of-form keys like plugin_span_filter.
+			if (config && selectedPlugin.config && typeof selectedPlugin.config === "object") {
+				for (const existingKey of Object.keys(selectedPlugin.config)) {
+					if (existingKey === "plugin_span_filter") continue;
+					if (!(existingKey in config)) {
+						config[existingKey] = null;
+					}
 				}
 			}
 
@@ -300,6 +317,12 @@ export default function PluginsView(props: Props) {
 						{selectedPlugin.status?.status !== "active" && (
 							<div className="mt-4">
 								<div className="space-y-4">
+									{selectedPlugin.status?.status === "error" && (
+										<div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive" data-testid="plugin-error-status">
+											<Badge variant="destructive" className="text-[10px]">error</Badge>
+											<span>Plugin reported a runtime error. Check configuration or logs below.</span>
+										</div>
+									)}
 									{selectedPlugin.status?.logs && selectedPlugin.status.logs.length > 0 && (
 										<div className="grid gap-2">
 											<label className="text-sm font-medium">Logs</label>

@@ -427,6 +427,11 @@ func (s *RDBConfigStore) DeleteBusinessUnit(ctx context.Context, id string) erro
 				return fmt.Errorf("unlink teams from business unit: %w", err)
 			}
 		}
+		if tx.Migrator().HasTable(&tables.TableVirtualKeyBusinessUnit{}) {
+			if err := tx.Where("business_unit_id = ?", id).Delete(&tables.TableVirtualKeyBusinessUnit{}).Error; err != nil {
+				return fmt.Errorf("unlink virtual keys from business unit: %w", err)
+			}
+		}
 		res := tx.Where("id = ?", id).Delete(&tables.TableBusinessUnit{})
 		if res.Error != nil {
 			return res.Error
@@ -1085,6 +1090,7 @@ var RBACResourceNames = []string{
 
 	// Observability sub-features
 	"LogsSettings",
+	"AlertChannels",
 
 	// Browser AI sub-features
 	"BrowserAIOverview", "BrowserAITargets", "BrowserAIRules", "BrowserAILogs",

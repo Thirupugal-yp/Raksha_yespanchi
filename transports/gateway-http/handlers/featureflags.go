@@ -208,6 +208,10 @@ func (h *FeatureFlagsHandler) deleteFlag(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusConflict, "Cannot delete feature flag locked by config.json / Helm")
 		return
 	}
+	if def, exists := featureflags.LookupDef(id); exists && def.BuiltIn {
+		SendError(ctx, fasthttp.StatusConflict, "Cannot delete built-in feature flag")
+		return
+	}
 
 	if h.configStore != nil {
 		if err := h.configStore.DeleteFeatureFlag(ctx, id); err != nil {

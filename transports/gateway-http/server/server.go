@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bytedance/sonic"
 	"github.com/fasthttp/router"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
@@ -860,6 +861,17 @@ func (s *GatewayHTTPServer) DeleteBusinessUnitInMemory(ctx context.Context, buID
 	}
 }
 
+// RefreshUserTeams refreshes a user's cached team memberships in governance memory.
+func (s *GatewayHTTPServer) RefreshUserTeams(ctx context.Context, userID string) {
+	governancePlugin, err := s.getGovernancePlugin()
+	if err != nil {
+		return
+	}
+	if local, ok := governancePlugin.GetGovernanceStore().(*governance.LocalGovernanceStore); ok {
+		local.RefreshUserTeamsInMemory(ctx, userID)
+	}
+}
+
 // ExhaustedBilledEntity reports the team or customer whose used-up budget blocks a member of
 // userTeamIDs from calling the virtual key vkID.
 func (s *GatewayHTTPServer) ExhaustedBilledEntity(ctx context.Context, vkID string, userTeamIDs []string) (string, string) {
@@ -922,6 +934,20 @@ func (s *GatewayHTTPServer) GetBudgetUsage(ctx context.Context, budgetID string)
 		return b.CurrentUsage, true
 	}
 	return 0, false
+}
+
+// GetRateLimitUsage returns the live, real-time in-memory rate limit snapshot for a rate limit ID.
+func (s *GatewayHTTPServer) GetRateLimitUsage(ctx context.Context, rateLimitID string) (*tables.TableRateLimit, bool) {
+	governancePlugin, err := s.getGovernancePlugin()
+	if err != nil {
+		return nil, false
+	}
+	store := governancePlugin.GetGovernanceStore()
+	if rl := store.LoadRateLimit(ctx, rateLimitID); rl != nil {
+		cp := *rl
+		return &cp, true
+	}
+	return nil, false
 }
 
 // ReloadComplexityAnalyzerConfig reloads the complexity analyzer config into the governance plugin.
@@ -1085,6 +1111,8 @@ func (s *GatewayHTTPServer) syncLoggingPlugin(ctx context.Context) {
 		}
 		if err := s.registerPluginWithStatus(ctx, logging.PluginName, nil, cfg, false); err != nil {
 			logger.Warn("failed to enable logging plugin after config save: %v", err)
+		} else if loggerPlugin, findErr := lib.FindPluginAs[*logging.LoggerPlugin](s.Config, logging.PluginName); findErr == nil {
+			s.wireLoggingCallbacks(loggerPlugin)
 		}
 		return
 	}
@@ -1160,6 +1188,58 @@ func (s *GatewayHTTPServer) reloadObservabilityPlugins() {
 	observabilityPlugins := s.CollectObservabilityPlugins()
 	// Always update the tracing middleware, even with empty slice, to clear stale plugins
 	s.TracingMiddleware.SetObservabilityPlugins(observabilityPlugins)
+}
+
+func (s *GatewayHTTPServer) wireLoggingCallbacks(loggerPlugin *logging.LoggerPlugin) {
+	if loggerPlugin == nil || s.WebSocketHandler == nil {
+		return
+	}
+	loggerPlugin.SetLogCallback(func(_ context.Context, logEntry *logstore.Log) {
+		if logEntry == nil {
+			return
+		}
+		op := "update"
+		if logEntry.Status == "processing" {
+			op = "create"
+		}
+		msg := struct {
+			Type      string        `json:"type"`
+			Operation string        `json:"operation"`
+			Payload   *logstore.Log `json:"payload"`
+		}{
+			Type:      "log",
+			Operation: op,
+			Payload:   logEntry,
+		}
+		data, err := sonic.Marshal(msg)
+		if err != nil {
+			return
+		}
+		s.WebSocketHandler.BroadcastMarshaledMessage(data)
+	})
+	loggerPlugin.SetMCPToolLogCallback(func(entry *logstore.MCPToolLog) {
+		if entry == nil {
+			return
+		}
+		op := "update"
+		if entry.Status == "processing" {
+			op = "create"
+		}
+		msg := struct {
+			Type      string               `json:"type"`
+			Operation string               `json:"operation"`
+			Payload   *logstore.MCPToolLog `json:"payload"`
+		}{
+			Type:      "mcp_log",
+			Operation: op,
+			Payload:   entry,
+		}
+		data, err := sonic.Marshal(msg)
+		if err != nil {
+			return
+		}
+		s.WebSocketHandler.BroadcastMarshaledMessage(data)
+	})
 }
 
 // ReloadPricingManager reloads the pricing manager
@@ -1470,8 +1550,10 @@ func (s *GatewayHTTPServer) SyncLoadedPlugin(ctx context.Context, name string, p
 	if err := s.Config.ReloadPlugin(plugin); err != nil {
 		return s.updatePluginErrorStatus(plugin.GetName(), "registering", err)
 	}
-	// 2b. Set order info and re-sort
-	s.Config.SetPluginOrderInfo(plugin.GetName(), placement, order)
+	// 2b. Set order info and re-sort (preserve existing builtin order when reloaded without explicit overrides)
+	if placement != nil || order != nil || !s.Config.HasPluginOrderInfo(plugin.GetName()) {
+		s.Config.SetPluginOrderInfo(plugin.GetName(), placement, order)
+	}
 	s.Config.SortAndRebuildPlugins()
 	// 3. Update Gateway client
 	if err := s.Client.ReloadPlugin(plugin, InferPluginTypes(plugin)); err != nil {
@@ -1635,6 +1717,7 @@ func (s *GatewayHTTPServer) RegisterAPIRoutes(ctx context.Context, callbacks Ser
 	}
 	// Start WebSocket heartbeat
 	s.WebSocketHandler.StartHeartbeat()
+	s.wireLoggingCallbacks(loggerPlugin)
 	// Adding telemetry middleware
 	// Chaining all middlewares
 	// lib.ChainMiddlewares chains multiple middlewares together

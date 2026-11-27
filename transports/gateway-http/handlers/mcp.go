@@ -357,6 +357,31 @@ func (h *MCPHandler) getMCPClientsPaginated(ctx *fasthttp.RequestCtx, params con
 	// other paginated handler uses.
 	params.Limit, params.Offset = ClampPaginationParams(params.Limit, params.Offset)
 
+	// Non-admin callers without full MCP Gateway/Catalog view access only see their own allowed VKs.
+	allowedVKs, filterVKs := allowedVKIDsForRequest(ctx, h.store.ConfigStore)
+	if filterVKs && callerHasAnyPermission(ctx, h.store.ConfigStore, [2]string{"MCPGateway", "View"}, [2]string{"MCPCatalog", "View"}) {
+		filterVKs = false
+	}
+	if filterVKs && len(params.VirtualKeyIDs) > 0 {
+		filteredVKParams := make([]string, 0, len(params.VirtualKeyIDs))
+		for _, vkID := range params.VirtualKeyIDs {
+			if allowedVKs[vkID] {
+				filteredVKParams = append(filteredVKParams, vkID)
+			}
+		}
+		if len(filteredVKParams) == 0 {
+			SendJSON(ctx, map[string]interface{}{
+				"clients":     []MCPClientResponse{},
+				"count":       0,
+				"total_count": 0,
+				"limit":       params.Limit,
+				"offset":      params.Offset,
+			})
+			return
+		}
+		params.VirtualKeyIDs = filteredVKParams
+	}
+
 	dbClients, totalCount, err := h.store.ConfigStore.GetMCPClientsPaginated(ctx, params)
 	if err != nil {
 		logger.Error("failed to retrieve MCP clients: %v", err)
@@ -459,6 +484,9 @@ func (h *MCPHandler) getMCPClientsPaginated(ctx *fasthttp.RequestCtx, params con
 		// Enrich VK assignments using the pre-fetched batch result.
 		vkConfigs := []MCPVKConfigResponse{}
 		for _, a := range assignmentsByClientID[dbClient.ID] {
+			if filterVKs && !allowedVKs[a.VirtualKeyID] {
+				continue
+			}
 			vkConfigs = append(vkConfigs, MCPVKConfigResponse{
 				VirtualKeyID:   a.VirtualKeyID,
 				VirtualKeyName: vkNameByID[a.VirtualKeyID],

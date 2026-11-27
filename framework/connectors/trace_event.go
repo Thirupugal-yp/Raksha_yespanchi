@@ -12,10 +12,10 @@ func traceEvent(trace *schemas.Trace) map[string]any {
 		return map[string]any{}
 	}
 	event := map[string]any{
-		"trace_id":   trace.TraceID,
-		"request_id": trace.RequestID,
-		"start_time": trace.StartTime.UTC().Format(time.RFC3339Nano),
-		"end_time":   trace.EndTime.UTC().Format(time.RFC3339Nano),
+		"trace_id":    trace.TraceID,
+		"request_id":  trace.RequestID,
+		"start_time":  trace.StartTime.UTC().Format(time.RFC3339Nano),
+		"end_time":    trace.EndTime.UTC().Format(time.RFC3339Nano),
 		"duration_ms": trace.EndTime.Sub(trace.StartTime).Milliseconds(),
 	}
 	if trace.Attributes != nil {
@@ -29,14 +29,97 @@ func traceEvent(trace *schemas.Trace) map[string]any {
 	if trace.RootSpan != nil {
 		mergeSpanAttrs(event, trace.RootSpan)
 	}
+	var primarySpan *schemas.Span
+	var mcpSpans []map[string]any
 	for _, span := range trace.Spans {
-		if span == nil || span.Name != "llm.call" {
+		if span == nil {
 			continue
 		}
-		mergeSpanAttrs(event, span)
-		break
+		switch span.Kind {
+		case schemas.SpanKindLLMCall, schemas.SpanKindEmbedding, schemas.SpanKindSpeech, schemas.SpanKindTranscription:
+			if primarySpan == nil || span.EndTime.After(primarySpan.EndTime) {
+				primarySpan = span
+			}
+		case schemas.SpanKindRetry:
+			// Use retry span only if no primary LLM span succeeded/matched, or as latest attempt.
+			if primarySpan == nil || span.EndTime.After(primarySpan.EndTime) {
+				primarySpan = span
+			}
+		case schemas.SpanKindMCPTool:
+			mcpEntry := map[string]any{
+				"span_id":     span.SpanID,
+				"name":        span.Name,
+				"status":      string(span.Status),
+				"duration_ms": span.EndTime.Sub(span.StartTime).Milliseconds(),
+			}
+			mergeMCPSpanAttrs(mcpEntry, span)
+			mcpSpans = append(mcpSpans, mcpEntry)
+		case schemas.SpanKindMCPClient:
+			if span.Attributes != nil && span.Attributes[schemas.AttrToolName] != nil {
+				mcpEntry := map[string]any{
+					"span_id":     span.SpanID,
+					"name":        span.Name,
+					"status":      string(span.Status),
+					"duration_ms": span.EndTime.Sub(span.StartTime).Milliseconds(),
+				}
+				mergeMCPSpanAttrs(mcpEntry, span)
+				mcpSpans = append(mcpSpans, mcpEntry)
+			}
+		default:
+			// Back-compat fallback for synthetic traces built in tests without SpanKind set.
+			if primarySpan == nil && span.Name == "llm.call" {
+				primarySpan = span
+			}
+		}
+	}
+	if primarySpan != nil {
+		mergeSpanAttrs(event, primarySpan)
+		if primarySpan.Status != "" {
+			event["status"] = string(primarySpan.Status)
+		}
+		if primarySpan.StatusMsg != "" {
+			event["status_message"] = primarySpan.StatusMsg
+		}
+	}
+	if len(mcpSpans) > 0 {
+		event["mcp_tools"] = mcpSpans
 	}
 	return event
+}
+
+func mergeMCPSpanAttrs(event map[string]any, span *schemas.Span) {
+	if span == nil || span.Attributes == nil {
+		return
+	}
+	for _, key := range []string{
+		schemas.AttrOperationName,
+		schemas.AttrToolName,
+		schemas.AttrToolCallID,
+		schemas.AttrToolType,
+		schemas.AttrGatewayProviderName,
+		schemas.AttrProviderName,
+		schemas.AttrVirtualKeyID,
+		schemas.AttrVirtualKeyName,
+		schemas.AttrGatewayVirtualKeyID,
+		schemas.AttrGatewayVirtualKeyName,
+		schemas.AttrTeamID,
+		schemas.AttrTeamName,
+		schemas.AttrGatewayTeamID,
+		schemas.AttrGatewayTeamName,
+		schemas.AttrCustomerID,
+		schemas.AttrCustomerName,
+		schemas.AttrGatewayCustomerID,
+		schemas.AttrGatewayCustomerName,
+		schemas.AttrGatewayBusinessUnitID,
+		schemas.AttrGatewayBusinessUnitName,
+		schemas.AttrGatewayUserID,
+		schemas.AttrGatewayUserName,
+		"error.message",
+	} {
+		if v, ok := span.Attributes[key]; ok && v != nil {
+			event[key] = v
+		}
+	}
 }
 
 func mergeSpanAttrs(event map[string]any, span *schemas.Span) {
@@ -45,16 +128,63 @@ func mergeSpanAttrs(event map[string]any, span *schemas.Span) {
 	}
 	for _, key := range []string{
 		schemas.AttrProviderName,
+		schemas.AttrGatewayProviderName,
 		schemas.AttrRequestModel,
+		schemas.AttrResponseModel,
 		schemas.AttrOperationName,
+		schemas.AttrLegacyRequestType,
 		schemas.AttrVirtualKeyID,
 		schemas.AttrVirtualKeyName,
+		schemas.AttrGatewayVirtualKeyID,
+		schemas.AttrGatewayVirtualKeyName,
 		schemas.AttrSelectedKeyID,
 		schemas.AttrSelectedKeyName,
+		schemas.AttrGatewaySelectedKeyID,
+		schemas.AttrGatewaySelectedKeyName,
+		schemas.AttrRoutingRuleID,
+		schemas.AttrRoutingRuleName,
+		schemas.AttrGatewayRoutingRuleID,
+		schemas.AttrGatewayRoutingRuleName,
 		schemas.AttrTeamID,
+		schemas.AttrTeamName,
+		schemas.AttrGatewayTeamID,
+		schemas.AttrGatewayTeamName,
+		schemas.AttrGatewayTeamIDs,
+		schemas.AttrGatewayTeamNames,
 		schemas.AttrCustomerID,
+		schemas.AttrCustomerName,
+		schemas.AttrGatewayCustomerID,
+		schemas.AttrGatewayCustomerName,
+		schemas.AttrGatewayCustomerIDs,
+		schemas.AttrGatewayCustomerNames,
+		schemas.AttrGatewayBusinessUnitID,
+		schemas.AttrGatewayBusinessUnitName,
+		schemas.AttrGatewayBusinessUnitIDs,
+		schemas.AttrGatewayBusinessUnitNames,
+		schemas.AttrGatewayUserID,
+		schemas.AttrGatewayUserName,
+		schemas.AttrGatewayPromptID,
+		schemas.AttrGatewayPromptName,
+		schemas.AttrGatewayPromptVersion,
+		schemas.AttrGatewaySkillID,
+		schemas.AttrGatewaySkillName,
+		schemas.AttrFallbackIndex,
+		schemas.AttrGatewayFallbackIndex,
+		schemas.AttrNumberOfRetries,
+		schemas.AttrGatewayRetries,
+		schemas.AttrPromptTokens,
+		schemas.AttrCompletionTokens,
+		schemas.AttrInputTokens,
+		schemas.AttrOutputTokens,
+		schemas.AttrTotalTokens,
+		schemas.AttrUsageCost,
+		schemas.AttrUsageCacheReadInputTokens,
+		schemas.AttrUsageCacheCreationInputTokens,
+		schemas.AttrTimeToFirstToken,
 		"http.status_code",
+		"status_code",
 		"error.message",
+		"error",
 	} {
 		if v, ok := span.Attributes[key]; ok && v != nil {
 			event[key] = v

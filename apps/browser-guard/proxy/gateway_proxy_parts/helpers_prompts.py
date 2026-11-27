@@ -3567,12 +3567,23 @@ def _extract_prompt_universal_raw(body_bytes: bytes, content_type: str = "", hos
 
 _TELEMETRY_HOSTS = (
     "clientservices.googleapis.com",   # Chrome UMA / crash / variations
-    "optimizationguide-pa.googleapis.com",
+    "optimizationguide-pa.googleapis.com",  # page hints ("GetHints" → fake Gemini prompt "en-GB")
     "safebrowsing.googleapis.com",
     "update.googleapis.com",
-    "content-autofill.googleapis.com",
+    "content-autofill.googleapis.com",  # form votes (fake Gemini prompt "Chrome/…")
+    "firebaselogging-pa.googleapis.com",
     "browser-intake-datadoghq.com",
 )
+
+
+def is_browser_background_request(host: str, path: str = "", content_type: str = "") -> bool:
+    """Browser/OS background traffic: never a user prompt or file (skip ALL DLP).
+
+    These hosts sit under *.googleapis.com, which the Gemini Target pulls onto the
+    Guard path — so Chrome's own hints/autofill/metrics were logged as Gemini
+    prompts and files, and UMA binaries tripped the Pin rule → Gemini block notices.
+    """
+    return _is_browser_telemetry(host, (path or "").split("?", 1)[0].lower(), content_type)
 _TELEMETRY_CONTENT_TYPES = (
     "application/vnd.chrome.",         # application/vnd.chrome.uma, …ukm
 )

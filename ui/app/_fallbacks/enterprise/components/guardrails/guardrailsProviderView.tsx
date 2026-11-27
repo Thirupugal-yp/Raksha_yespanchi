@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Plus, Trash, Edit, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/store";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import {
 	useGetGuardrailsConfigQuery,
 	useUpdateGuardrailProvidersMutation,
@@ -13,9 +14,44 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DataTablePagination } from "@/components/table/dataTablePagination";
 import { collectGuardrailIds, nextGuardrailId } from "./utils";
+
+type RegexPatternEntry = {
+	pattern: string;
+	description?: string;
+	flags?: string;
+};
+
+function parseProviderPatterns(provider: Partial<GuardrailProvider> | null): RegexPatternEntry[] {
+	const raw = provider?.config?.patterns;
+	if (!Array.isArray(raw)) return [];
+	return raw
+		.map((item): RegexPatternEntry | null => {
+			if (typeof item === "string") {
+				const pattern = item.trim();
+				return pattern ? { pattern } : null;
+			}
+			if (item && typeof item === "object" && "pattern" in item) {
+				const obj = item as { pattern?: string; description?: string; flags?: string };
+				const pattern = String(obj.pattern || "").trim();
+				if (!pattern) return null;
+				const rawDesc = typeof obj.description === "string" ? obj.description : "";
+				// Ignore legacy self-copied description === pattern so regex.go doesn't discard real descriptions.
+				const description = rawDesc && rawDesc !== pattern ? rawDesc : "";
+				const flags = typeof obj.flags === "string" ? obj.flags : "";
+				return {
+					pattern,
+					...(description ? { description } : {}),
+					...(flags ? { flags } : {}),
+				};
+			}
+			return null;
+		})
+		.filter((entry): entry is RegexPatternEntry => entry !== null);
+}
 
 function validateProviderForm(provider: Partial<GuardrailProvider> | null, patternText: string): string | null {
 	if (!provider?.id) return "Provider ID is missing";
@@ -27,9 +63,15 @@ function validateProviderForm(provider: Partial<GuardrailProvider> | null, patte
 export default function GuardrailsProviderView() {
 	const { data: config, isLoading, isError, error, refetch } = useGetGuardrailsConfigQuery();
 	const [updateProviders] = useUpdateGuardrailProvidersMutation();
+	const canMutateProviders = useRbacAny([RbacResource.GuardrailsProviders, RbacResource.GuardrailsConfig], RbacOperation.Update);
 
 	const [isModalOpen, setIsModalOpen] = useState(false);
 	const [editingProvider, setEditingProvider] = useState<Partial<GuardrailProvider> | null>(null);
+	const [patternText, setPatternText] = useState("");
+	const [patternDescription, setPatternDescription] = useState("");
+	const [caseInsensitive, setCaseInsensitive] = useState(true);
+	const [flagsTouched, setFlagsTouched] = useState(false);
+	const [descriptionTouched, setDescriptionTouched] = useState(false);
 	const [deletingProvider, setDeletingProvider] = useState<GuardrailProvider | null>(null);
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [offset, setOffset] = useState(0);
@@ -39,22 +81,6 @@ export default function GuardrailsProviderView() {
 	const pagedProviders = useMemo(() => providers.slice(offset, offset + limit), [providers, offset, limit]);
 	const rules = config?.guardrail_rules || [];
 
-	const getRegexPatterns = (provider: Partial<GuardrailProvider>) => {
-		const raw = provider.config?.patterns;
-		if (!Array.isArray(raw)) return "";
-		return raw
-			.map((item) => {
-				if (typeof item === "string") return item;
-				if (item && typeof item === "object" && "pattern" in item) {
-					return String((item as { pattern?: string }).pattern || "");
-				}
-				return "";
-			})
-			.filter((p) => p.trim() !== "")
-			.join("\n");
-	};
-
-	const patternText = getRegexPatterns(editingProvider || {});
 	const formError = useMemo(() => validateProviderForm(editingProvider, patternText), [editingProvider, patternText]);
 
 	if (isLoading) return <div className="p-4">Loading providers...</div>;
@@ -71,26 +97,28 @@ export default function GuardrailsProviderView() {
 		);
 	}
 
-	const handleDeleteProvider = async (providerId: number) => {
-		if (!config) return;
+	const handleDeleteProvider = async (providerId: number): Promise<boolean> => {
+		if (!config) return false;
 
 		const linkedRule = rules.find((rule) => (rule.provider_config_ids || []).includes(providerId));
 		if (linkedRule) {
 			toast.error(`Provider is linked to rule "${linkedRule.name}". Remove it from the rule first.`);
-			return;
+			return false;
 		}
 
 		const updatedProviders = providers.filter((p) => p.id !== providerId);
 		try {
 			await updateProviders({ guardrail_providers: updatedProviders }).unwrap();
 			toast.success("Provider deleted");
+			return true;
 		} catch (error) {
 			toast.error(getErrorMessage(error));
+			return false;
 		}
 	};
 
 	const handleSaveProvider = async () => {
-		if (!config || !editingProvider) return;
+		if (!config || !editingProvider || !canMutateProviders) return;
 
 		const validationError = validateProviderForm(editingProvider, patternText);
 		if (validationError) {
@@ -98,12 +126,49 @@ export default function GuardrailsProviderView() {
 			return;
 		}
 
+		const existingPatterns = parseProviderPatterns(editingProvider);
+		const byPattern = new Map<string, RegexPatternEntry>();
+		for (const existing of existingPatterns) {
+			if (!byPattern.has(existing.pattern)) {
+				byPattern.set(existing.pattern, existing);
+			}
+		}
+
+		const trimmedDesc = patternDescription.trim();
+		const lines = patternText
+			.split("\n")
+			.map((p) => p.trim())
+			.filter((p) => p !== "");
+		const patterns = lines.map((pattern, index) => {
+			const prev = byPattern.get(pattern) ?? existingPatterns[index];
+			const nextFlags = flagsTouched
+				? caseInsensitive
+					? "i"
+					: ""
+				: prev && "flags" in prev
+					? prev.flags || ""
+					: caseInsensitive
+						? "i"
+						: "";
+			const nextDesc = descriptionTouched
+				? trimmedDesc
+				: prev?.description || trimmedDesc;
+			const entry: RegexPatternEntry = { pattern };
+			if (nextDesc && nextDesc !== pattern) {
+				entry.description = nextDesc;
+			}
+			if (nextFlags) {
+				entry.flags = nextFlags;
+			}
+			return entry;
+		});
+
 		const providerToSave: GuardrailProvider = {
 			id: editingProvider.id!,
 			provider_name: "regex",
 			policy_name: editingProvider.policy_name!.trim(),
 			enabled: editingProvider.enabled ?? true,
-			config: editingProvider.config || { patterns: [] },
+			config: { ...(editingProvider.config || {}), patterns },
 		};
 
 		let updatedProviders = [...providers];
@@ -125,18 +190,6 @@ export default function GuardrailsProviderView() {
 		}
 	};
 
-	const setRegexPatterns = (val: string) => {
-		const patterns = val
-			.split("\n")
-			.map((p) => p.trim())
-			.filter((p) => p !== "")
-			.map((pattern) => ({ pattern, description: pattern, flags: "i" }));
-		setEditingProvider((prev) => ({
-			...prev,
-			config: { ...(prev?.config || {}), patterns },
-		}));
-	};
-
 	const openCreateProvider = () => {
 		const nextId = nextGuardrailId(collectGuardrailIds(rules, providers));
 		setEditingProvider({
@@ -146,6 +199,24 @@ export default function GuardrailsProviderView() {
 			enabled: true,
 			config: { patterns: [] },
 		});
+		setPatternText("");
+		setPatternDescription("");
+		setCaseInsensitive(true);
+		setFlagsTouched(false);
+		setDescriptionTouched(false);
+		setIsModalOpen(true);
+	};
+
+	const openEditProvider = (provider: GuardrailProvider) => {
+		const existing = parseProviderPatterns(provider);
+		setEditingProvider(provider);
+		setPatternText(existing.map((item) => item.pattern).join("\n"));
+		const descriptions = Array.from(new Set(existing.map((item) => item.description || "").filter(Boolean)));
+		setPatternDescription(descriptions.length === 1 ? descriptions[0] : "");
+		const hasCaseSensitive = existing.some((item) => (item.flags || "").toLowerCase() !== "i");
+		setCaseInsensitive(existing.length === 0 ? true : !hasCaseSensitive);
+		setFlagsTouched(false);
+		setDescriptionTouched(false);
 		setIsModalOpen(true);
 	};
 
@@ -164,10 +235,12 @@ export default function GuardrailsProviderView() {
 						.
 					</p>
 				</div>
-				<Button onClick={openCreateProvider} data-testid="guardrails-create-provider-button">
-					<Plus className="mr-2 h-4 w-4" />
-					Create Provider
-				</Button>
+				{canMutateProviders && (
+					<Button onClick={openCreateProvider} data-testid="guardrails-create-provider-button">
+						<Plus className="mr-2 h-4 w-4" />
+						Create Provider
+					</Button>
+				)}
 			</div>
 
 			<div className="bg-card rounded-md border">
@@ -197,24 +270,27 @@ export default function GuardrailsProviderView() {
 									<TableCell className="capitalize">{provider.provider_name}</TableCell>
 									<TableCell>{provider.policy_name}</TableCell>
 									<TableCell className="text-right">
-										<Button
-											variant="ghost"
-											size="icon"
-											onClick={() => {
-												setEditingProvider(provider);
-												setIsModalOpen(true);
-											}}
-										>
-											<Edit className="h-4 w-4" />
-										</Button>
-										<Button
-											variant="ghost"
-											size="icon"
-											onClick={() => setDeletingProvider(provider)}
-											title="Delete Provider"
-										>
-											<Trash className="text-destructive h-4 w-4" />
-										</Button>
+										{canMutateProviders ? (
+											<>
+												<Button
+													variant="ghost"
+													size="icon"
+													onClick={() => openEditProvider(provider)}
+												>
+													<Edit className="h-4 w-4" />
+												</Button>
+												<Button
+													variant="ghost"
+													size="icon"
+													onClick={() => setDeletingProvider(provider)}
+													title="Delete Provider"
+												>
+													<Trash className="text-destructive h-4 w-4" />
+												</Button>
+											</>
+										) : (
+											<span className="text-muted-foreground text-xs">Read-only</span>
+										)}
 									</TableCell>
 								</TableRow>
 							))
@@ -273,11 +349,41 @@ export default function GuardrailsProviderView() {
 							<Textarea
 								id="patterns"
 								value={patternText}
-								onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setRegexPatterns(e.target.value)}
+								onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setPatternText(e.target.value)}
 								placeholder="[A-Z]{5}[0-9]{4}[A-Z]"
 								className="font-mono text-sm"
 								rows={4}
 								data-testid="guardrails-provider-patterns-input"
+							/>
+						</div>
+						<div className="grid gap-2">
+							<Label htmlFor="pattern_description">Violation Reason (Optional)</Label>
+							<Input
+								id="pattern_description"
+								value={patternDescription}
+								onChange={(e) => {
+									setPatternDescription(e.target.value);
+									setDescriptionTouched(true);
+								}}
+								placeholder="e.g. PAN Card Number (leave blank for default)"
+								data-testid="guardrails-provider-description-input"
+							/>
+						</div>
+						<div className="flex items-center justify-between rounded-md border px-3 py-2">
+							<div>
+								<Label htmlFor="case-insensitive-switch" className="text-sm font-medium">
+									Case-insensitive matching (<code>i</code>)
+								</Label>
+								<p className="text-muted-foreground text-xs">Disable for exact case-sensitive regex patterns.</p>
+							</div>
+							<Switch
+								id="case-insensitive-switch"
+								checked={caseInsensitive}
+								onCheckedChange={(checked) => {
+									setCaseInsensitive(checked);
+									setFlagsTouched(true);
+								}}
+								data-testid="guardrails-provider-case-insensitive-switch"
 							/>
 						</div>
 						{formError ? <p className="text-destructive text-xs">{formError}</p> : null}
@@ -288,7 +394,7 @@ export default function GuardrailsProviderView() {
 						</Button>
 						<Button
 							onClick={() => void handleSaveProvider()}
-							disabled={!!formError}
+							disabled={!!formError || !canMutateProviders}
 							data-testid="guardrails-provider-save-button"
 						>
 							Save Provider
@@ -311,13 +417,15 @@ export default function GuardrailsProviderView() {
 						</Button>
 						<Button
 							variant="destructive"
-							disabled={isDeleting}
+							disabled={isDeleting || !canMutateProviders}
 							onClick={async () => {
 								if (!deletingProvider) return;
 								setIsDeleting(true);
 								try {
-									await handleDeleteProvider(deletingProvider.id);
-									setDeletingProvider(null);
+									const ok = await handleDeleteProvider(deletingProvider.id);
+									if (ok) {
+										setDeletingProvider(null);
+									}
 								} finally {
 									setIsDeleting(false);
 								}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,6 +144,9 @@ func (h *GovernanceHandler) addTeamMember(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to add team member: "+err.Error())
 		return
 	}
+	if refresher, ok := h.governanceManager.(interface{ RefreshUserTeams(context.Context, string) }); ok {
+		refresher.RefreshUserTeams(ctx, body.UserID)
+	}
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnTeamMemberAdded(ctx, teamID, body.UserID); err != nil {
 			logger.Error("failed to sync Prompt Repository for team=%s user=%s: %v", teamID, body.UserID, err)
@@ -169,6 +173,9 @@ func (h *GovernanceHandler) removeTeamMember(ctx *fasthttp.RequestCtx) {
 	if err := ws.RemoveTeamMember(ctx, teamID, userID); err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to remove team member: "+err.Error())
 		return
+	}
+	if refresher, ok := h.governanceManager.(interface{ RefreshUserTeams(context.Context, string) }); ok {
+		refresher.RefreshUserTeams(ctx, userID)
 	}
 	if h.promptLifecycle != nil {
 		_ = h.promptLifecycle.OnTeamMemberRemoved(ctx, teamID, userID)

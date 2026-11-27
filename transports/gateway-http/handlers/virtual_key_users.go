@@ -259,6 +259,11 @@ func (h *GovernanceHandler) setVirtualKeyUser(ctx *fasthttp.RequestCtx) {
 				return
 			}
 		}
+		if h.governanceManager != nil {
+			if _, reloadErr := h.governanceManager.ReloadVirtualKey(ctx, vkID); reloadErr != nil {
+				logger.Error("failed to reload virtual key %s after unassigning user: %v", vkID, reloadErr)
+			}
+		}
 		SendJSON(ctx, map[string]any{"users": []any{}})
 		return
 	}
@@ -269,6 +274,11 @@ func (h *GovernanceHandler) setVirtualKeyUser(ctx *fasthttp.RequestCtx) {
 	if err := ws.SetVirtualKeyUser(ctx, vkID, body.UserID); err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to assign user to virtual key: "+err.Error())
 		return
+	}
+	if h.governanceManager != nil {
+		if _, reloadErr := h.governanceManager.ReloadVirtualKey(ctx, vkID); reloadErr != nil {
+			logger.Error("failed to reload virtual key %s after assigning user %s: %v", vkID, body.UserID, reloadErr)
+		}
 	}
 	h.getVirtualKeyUsers(ctx)
 }
@@ -304,6 +314,11 @@ func (h *GovernanceHandler) deleteVirtualKeyUser(ctx *fasthttp.RequestCtx) {
 		if err := ws.DeleteVirtualKeyUser(ctx, vkID); err != nil {
 			SendError(ctx, fasthttp.StatusInternalServerError, "failed to unassign user from virtual key: "+err.Error())
 			return
+		}
+	}
+	if h.governanceManager != nil {
+		if _, reloadErr := h.governanceManager.ReloadVirtualKey(ctx, vkID); reloadErr != nil {
+			logger.Error("failed to reload virtual key %s after deleting user assignment: %v", vkID, reloadErr)
 		}
 	}
 	h.getVirtualKeyUsers(ctx)

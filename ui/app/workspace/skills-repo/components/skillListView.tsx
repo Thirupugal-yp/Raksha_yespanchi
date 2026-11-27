@@ -31,7 +31,7 @@ import {
 } from "@/lib/store/apis/skillsApi";
 import { AllSkillsVersionBump, SkillListItem } from "@/lib/types/skills";
 import { cn } from "@/lib/utils";
-import { getApiBaseUrl } from "@/lib/utils/port";
+import { getApiBaseUrl, getExampleBaseUrl } from "@/lib/utils/port";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import {
 	ArrowDown,
@@ -62,7 +62,8 @@ import { PAGE_SIZE, formatDateShort, useDebouncedValue } from "./helpers";
 function MarketplacePopover() {
 	const [copiedKey, setCopiedKey] = useState<string | null>(null);
 	const [open, setOpen] = useState(false);
-	const marketplaceBaseUrl = getApiBaseUrl();
+	const origin = getExampleBaseUrl() || (typeof window !== "undefined" ? window.location.origin : "");
+	const marketplaceBaseUrl = origin ? `${origin}/api` : getApiBaseUrl();
 
 	const items = [
 		{

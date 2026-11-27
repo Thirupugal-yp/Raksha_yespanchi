@@ -31,6 +31,12 @@ func isSectionGrantedForPath(granted, path string) bool {
 	}
 
 	switch {
+	case path == "/metrics":
+		return hasGrant("observability", "observability/dashboard", "observability/connectors")
+
+	case strings.HasPrefix(path, "/api/alert-channels"):
+		return hasGrant("observability", "observability/alert-channels", "observability/connectors")
+
 	case strings.HasPrefix(path, "/api/logs"),
 		strings.HasPrefix(path, "/api/mcp-logs"),
 		strings.HasPrefix(path, "/api/mcp/logs"),
@@ -91,8 +97,12 @@ func isSectionGrantedForPath(granted, path string) bool {
 	case strings.HasPrefix(path, "/api/governance/pricing-overrides"):
 		return hasGrant("models/pricing-overrides")
 
-	case strings.HasPrefix(path, "/api/governance/billing-blocks"):
+	case strings.HasPrefix(path, "/api/governance/virtual-keys/billing-blocks"),
+		strings.HasPrefix(path, "/api/governance/billing-blocks"):
 		return hasGrant("models/budgets-limits")
+
+	case path == "/api/governance/model-configs":
+		return hasGrant("models/budgets-limits", "prompt-repository")
 
 	case strings.HasPrefix(path, "/api/governance/model-configs"):
 		return hasGrant("models/budgets-limits")

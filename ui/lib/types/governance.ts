@@ -100,7 +100,7 @@ export interface VirtualKey {
 	customer?: Customer;
 	teams?: Team[];
 	customers?: Customer[];
-	business_units?: { id: string; name: string; budget?: Partial<Budget> }[];
+	business_units?: { id: string; name: string; budget?: Partial<Budget>; rate_limit?: Partial<RateLimit> }[];
 	users?: VirtualKeyUserLink[]; // Link rows only; resolve names via user_id
 	budgets?: Budget[];
 	rate_limit?: RateLimit;
@@ -427,6 +427,7 @@ export interface GetModelConfigsParams {
 	search?: string;
 	scope?: string;
 	provider?: string;
+	fromMemory?: boolean;
 }
 
 // Response types for model configs
@@ -502,6 +503,8 @@ export interface PricingOverridePatch {
 	output_cost_per_image_above_512_and_512_pixels_and_premium_image?: number;
 	output_cost_per_image_above_1024_and_1024_pixels?: number;
 	output_cost_per_image_above_1024_and_1024_pixels_and_premium_image?: number;
+	output_cost_per_image_above_2048_and_2048_pixels?: number;
+	output_cost_per_image_above_4096_and_4096_pixels?: number;
 	output_cost_per_image_low_quality?: number;
 	output_cost_per_image_medium_quality?: number;
 	output_cost_per_image_high_quality?: number;

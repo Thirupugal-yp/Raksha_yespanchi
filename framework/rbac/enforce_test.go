@@ -130,6 +130,11 @@ func TestSidebarResourcesReachTheirAPIs(t *testing.T) {
 		{"GET", "/api/logs/filterdata", "Read", []string{"Logs", "Dashboard"}},
 		{"GET", "/api/mcp-logs/filterdata", "Read", []string{"MCPLogs", "Logs", "Dashboard"}},
 		{"GET", "/api/mcp-logs/histogram/top-tools", "Read", []string{"MCPLogs", "Logs", "Dashboard"}},
+		{"GET", "/metrics", "View", []string{"Metrics", "Observability", "Dashboard"}},
+		{"GET", "/api/alert-channels", "View", []string{"AlertChannels", "Observability"}},
+		{"POST", "/api/alert-channels", "Create", []string{"AlertChannels", "Observability"}},
+		{"POST", "/api/alert-channels/1/test", "Update", []string{"AlertChannels", "Observability"}},
+		{"DELETE", "/api/alert-channels/1", "Delete", []string{"AlertChannels", "Observability"}},
 	}
 	for _, c := range cases {
 		req := PathRequirementFor(c.method, c.path)

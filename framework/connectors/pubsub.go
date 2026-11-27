@@ -37,11 +37,26 @@ func pubsubService(ctx context.Context, cfg Settings) (*pubsubapi.Service, strin
 	return svc, projectID, topic, nil
 }
 
+func exportPubSubWithRuntime(ctx context.Context, rt *Runtime, cfg Settings, trace *schemas.Trace) error {
+	if rt == nil {
+		return exportPubSub(ctx, cfg, trace)
+	}
+	client, err := rt.getPubSubClient(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	return publishPubSubTrace(ctx, client.svc, client.projectID, client.topic, trace)
+}
+
 func exportPubSub(ctx context.Context, cfg Settings, trace *schemas.Trace) error {
 	svc, projectID, topic, err := pubsubService(ctx, cfg)
 	if err != nil {
 		return err
 	}
+	return publishPubSubTrace(ctx, svc, projectID, topic, trace)
+}
+
+func publishPubSubTrace(ctx context.Context, svc *pubsubapi.Service, projectID, topic string, trace *schemas.Trace) error {
 	body, err := encodeEvent(traceEvent(trace))
 	if err != nil {
 		return err

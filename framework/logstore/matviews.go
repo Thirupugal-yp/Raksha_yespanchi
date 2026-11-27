@@ -762,6 +762,14 @@ func startMatViewRefresher(ctx context.Context, db *gorm.DB, interval time.Durat
 // mv_logs_hourly. Per-row filters (content search, metadata, numeric ranges)
 // require the raw logs table.
 func canUseMatViewFilters(f SearchFilters) bool {
+	// mv_logs_hourly only stores status IN ('success', 'error'); queries explicitly
+	// filtering for other statuses (e.g. 'cancelled', 'warning', 'processing')
+	// must read the raw logs table.
+	for _, st := range f.Status {
+		if st != "success" && st != "error" {
+			return false
+		}
+	}
 	return f.ContentSearch == "" &&
 		len(f.MetadataFilters) == 0 &&
 		len(f.RoutingEngineUsed) == 0 &&

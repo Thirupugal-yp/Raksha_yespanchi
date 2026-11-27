@@ -136,7 +136,9 @@ export default function AdaptiveRoutingView() {
 										<TableCell className="font-medium">{direction.provider}</TableCell>
 										<TableCell>{direction.key_count}</TableCell>
 										<TableCell>
-											<Badge variant="secondary">{direction.status || "unknown"}</Badge>
+											<Badge variant={direction.status === "degraded" ? "destructive" : direction.status === "healthy" ? "secondary" : "outline"}>
+												{direction.status || "unknown"}
+											</Badge>
 										</TableCell>
 									</TableRow>
 								))}
@@ -173,7 +175,9 @@ export default function AdaptiveRoutingView() {
 										<TableCell className="font-medium">{route.key_name || route.key_id}</TableCell>
 										<TableCell className="font-mono text-xs">{route.weight}</TableCell>
 										<TableCell>
-											<Badge variant={route.enabled ? "secondary" : "outline"}>{route.status}</Badge>
+											<Badge variant={route.status === "degraded" ? "destructive" : route.status === "healthy" && route.enabled ? "secondary" : "outline"}>
+												{route.status}
+											</Badge>
 										</TableCell>
 									</TableRow>
 								))}

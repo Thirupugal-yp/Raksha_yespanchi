@@ -94,6 +94,24 @@ func TestClusterConfigLifecycleAndReplication(t *testing.T) {
 		}
 	}
 
+	// 2b. PUT /api/cluster with out-of-range peer port -> should return 400 Bad Request
+	{
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("PUT")
+		ctx.Request.SetRequestURI("/api/cluster")
+		badPayload, _ := json.Marshal(map[string]any{
+			"enabled": true,
+			"type":    "mesh",
+			"peers":   []string{"127.0.0.1:99999"},
+		})
+		ctx.Request.SetBody(badPayload)
+		handler.updateClusterConfig(ctx)
+
+		if ctx.Response.StatusCode() != http.StatusBadRequest {
+			t.Fatalf("Expected 400 for out-of-range peer port, got %d body=%s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		}
+	}
+
 	// 3. PUT /api/cluster with valid config -> should succeed (200 OK)
 	{
 		ctx := &fasthttp.RequestCtx{}

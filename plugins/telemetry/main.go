@@ -29,9 +29,16 @@ const (
 )
 
 const (
-	startTimeKey         schemas.GatewayContextKey = "gateway-prom-start-time"
-	activeRequestTypeKey schemas.GatewayContextKey = "gateway-prom-active-req-type"
+	startTimeKey            schemas.GatewayContextKey = "gateway-prom-start-time"
+	activeRequestTypeKey    schemas.GatewayContextKey = "gateway-prom-active-req-type"
+	activeRequestTrackerKey schemas.GatewayContextKey = "gateway-prom-active-req-tracker"
 )
+
+type activeRequestTracker struct {
+	once sync.Once
+	dec  func()
+	stop func() bool
+}
 
 // PushGatewayConfig holds the configuration for pushing metrics to a Prometheus Push Gateway.
 // This enables accurate metrics aggregation in multi-node cluster deployments where
@@ -621,9 +628,22 @@ func (p *PrometheusPlugin) PreRequestHook(_ *schemas.GatewayContext, _ *schemas.
 // PreLLMHook records the start time of the request in the context.
 // This time is used later in PostLLMHook to calculate request duration.
 func (p *PrometheusPlugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.GatewayRequest) (*schemas.GatewayRequest, *schemas.LLMPluginShortCircuit, error) {
-	ctx.SetValue(startTimeKey, time.Now())
-	ctx.SetValue(activeRequestTypeKey, req.RequestType)
-	p.ActiveRequests.WithLabelValues(string(req.RequestType)).Inc()
+	rootCtx := ctx.Root()
+	reqTypeStr := string(req.RequestType)
+	p.ActiveRequests.WithLabelValues(reqTypeStr).Inc()
+	tracker := &activeRequestTracker{
+		dec: func() {
+			p.ActiveRequests.WithLabelValues(reqTypeStr).Dec()
+		},
+	}
+	// Ensure ActiveRequests is decremented even if a streaming/upstream request is
+	// cancelled or dropped before PostLLMHook observes a final chunk.
+	tracker.stop = context.AfterFunc(rootCtx, func() {
+		tracker.once.Do(tracker.dec)
+	})
+	rootCtx.SetValue(startTimeKey, time.Now())
+	rootCtx.SetValue(activeRequestTypeKey, req.RequestType)
+	rootCtx.SetValue(activeRequestTrackerKey, tracker)
 	return req, nil, nil
 }
 
@@ -645,6 +665,10 @@ func extractProviderCacheTokens(result *schemas.GatewayResponse) (read, write, w
 		inputDetails = result.ResponsesResponse.Usage.InputTokensDetails
 	case result.ResponsesStreamResponse != nil && result.ResponsesStreamResponse.Response != nil && result.ResponsesStreamResponse.Response.Usage != nil:
 		inputDetails = result.ResponsesStreamResponse.Response.Usage.InputTokensDetails
+	case result.CompactionResponse != nil && result.CompactionResponse.Usage != nil:
+		inputDetails = result.CompactionResponse.Usage.InputTokensDetails
+	case result.PassthroughResponse != nil && result.PassthroughResponse.PassthroughUsage != nil && result.PassthroughResponse.PassthroughUsage.LLMUsage != nil:
+		promptDetails = result.PassthroughResponse.PassthroughUsage.LLMUsage.PromptTokensDetails
 	}
 
 	switch {
@@ -682,6 +706,12 @@ func (p *PrometheusPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *sche
 	startTime, ok := ctx.Value(startTimeKey).(time.Time)
 	if !ok {
 		p.logger.Warn("Warning: startTime not found in context for Prometheus PostLLMHook")
+		if tracker, ok := ctx.Value(activeRequestTrackerKey).(*activeRequestTracker); ok && tracker != nil {
+			if tracker.stop != nil {
+				tracker.stop()
+			}
+			tracker.once.Do(tracker.dec)
+		}
 		return result, gatewayErr, nil
 	}
 
@@ -764,10 +794,15 @@ func (p *PrometheusPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *sche
 	streamEndIndicatorValue := ctx.Value(schemas.GatewayContextKeyStreamEndIndicator)
 	isFinalChunk, hasFinalChunkIndicator := streamEndIndicatorValue.(bool)
 
-	// Decrement active requests on the final (or only) call for this request
-	isStreamFinal := !gateway.IsStreamRequestType(requestType) || (hasFinalChunkIndicator && isFinalChunk)
+	// Decrement active requests on the final (or only) call for this request, or on error.
+	isStreamFinal := !gateway.IsStreamRequestType(requestType) || (hasFinalChunkIndicator && isFinalChunk) || gatewayErr != nil
 	if isStreamFinal {
-		if method, ok := ctx.Value(activeRequestTypeKey).(schemas.RequestType); ok {
+		if tracker, ok := ctx.Value(activeRequestTrackerKey).(*activeRequestTracker); ok && tracker != nil {
+			if tracker.stop != nil {
+				tracker.stop()
+			}
+			tracker.once.Do(tracker.dec)
+		} else if method, ok := ctx.Value(activeRequestTypeKey).(schemas.RequestType); ok {
 			p.ActiveRequests.WithLabelValues(string(method)).Dec()
 		}
 	}
@@ -871,9 +906,21 @@ func (p *PrometheusPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *sche
 			case result.ResponsesStreamResponse != nil && result.ResponsesStreamResponse.Response != nil && result.ResponsesStreamResponse.Response.Usage != nil:
 				inputTokens = result.ResponsesStreamResponse.Response.Usage.InputTokens
 				outputTokens = result.ResponsesStreamResponse.Response.Usage.OutputTokens
+			case result.CompactionResponse != nil && result.CompactionResponse.Usage != nil:
+				inputTokens = result.CompactionResponse.Usage.InputTokens
+				outputTokens = result.CompactionResponse.Usage.OutputTokens
 			case result.EmbeddingResponse != nil && result.EmbeddingResponse.Usage != nil:
 				inputTokens = result.EmbeddingResponse.Usage.PromptTokens
 				outputTokens = result.EmbeddingResponse.Usage.CompletionTokens
+			case result.ImageGenerationResponse != nil && result.ImageGenerationResponse.Usage != nil:
+				inputTokens = result.ImageGenerationResponse.Usage.InputTokens
+				outputTokens = result.ImageGenerationResponse.Usage.OutputTokens
+			case result.ImageGenerationStreamResponse != nil && result.ImageGenerationStreamResponse.Usage != nil:
+				inputTokens = result.ImageGenerationStreamResponse.Usage.InputTokens
+				outputTokens = result.ImageGenerationStreamResponse.Usage.OutputTokens
+			case result.SpeechResponse != nil && result.SpeechResponse.Usage != nil:
+				inputTokens = result.SpeechResponse.Usage.InputTokens
+				outputTokens = result.SpeechResponse.Usage.OutputTokens
 			case result.SpeechStreamResponse != nil && result.SpeechStreamResponse.Usage != nil:
 				inputTokens = result.SpeechStreamResponse.Usage.InputTokens
 				outputTokens = result.SpeechStreamResponse.Usage.OutputTokens
@@ -890,6 +937,15 @@ func (p *PrometheusPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *sche
 				}
 				if result.TranscriptionStreamResponse.Usage.OutputTokens != nil {
 					outputTokens = *result.TranscriptionStreamResponse.Usage.OutputTokens
+				}
+			case result.PassthroughResponse != nil && result.PassthroughResponse.PassthroughUsage != nil:
+				switch {
+				case result.PassthroughResponse.PassthroughUsage.LLMUsage != nil:
+					inputTokens = result.PassthroughResponse.PassthroughUsage.LLMUsage.PromptTokens
+					outputTokens = result.PassthroughResponse.PassthroughUsage.LLMUsage.CompletionTokens
+				case result.PassthroughResponse.PassthroughUsage.ImageUsage != nil:
+					inputTokens = result.PassthroughResponse.PassthroughUsage.ImageUsage.InputTokens
+					outputTokens = result.PassthroughResponse.PassthroughUsage.ImageUsage.OutputTokens
 				}
 			}
 

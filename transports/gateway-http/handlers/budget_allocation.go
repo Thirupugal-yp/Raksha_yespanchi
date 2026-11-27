@@ -8,6 +8,7 @@ import (
 	"github.com/gateway/gateway/framework/configstore"
 	configstoreTables "github.com/gateway/gateway/framework/configstore/tables"
 	"github.com/valyala/fasthttp"
+	"gorm.io/gorm"
 )
 
 func budgetLimitsByPeriod(budgets []configstoreTables.TableBudget) map[string]float64 {
@@ -31,25 +32,49 @@ func requestedLimitsByPeriod(budgets []CreateBudgetRequest) map[string]float64 {
 // budgets of teamID (pass teamID "" for a team being created); customerLimits, when non-nil,
 // replaces the customer's stored budgets. Periods without a customer budget are unconstrained.
 func (h *GovernanceHandler) checkCustomerBudgetAllocation(ctx context.Context, customerID, teamID string, teamLimits, customerLimits map[string]float64) error {
+	return h.checkCustomerBudgetAllocationWithTx(ctx, nil, customerID, teamID, teamLimits, customerLimits)
+}
+
+func (h *GovernanceHandler) checkCustomerBudgetAllocationWithTx(ctx context.Context, tx *gorm.DB, customerID, teamID string, teamLimits, customerLimits map[string]float64) error {
 	if customerID == "" || h.configStore == nil {
 		return nil
 	}
 	if customerLimits == nil {
-		customer, err := h.configStore.GetCustomer(ctx, customerID)
-		if errors.Is(err, configstore.ErrNotFound) {
-			return nil
+		if tx != nil {
+			var customer configstoreTables.TableCustomer
+			err := dbForUpdate(tx.WithContext(ctx)).Preload("Budgets").First(&customer, "id = ?", customerID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			customerLimits = budgetLimitsByPeriod(customer.Budgets)
+		} else {
+			customer, err := h.configStore.GetCustomer(ctx, customerID)
+			if errors.Is(err, configstore.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			customerLimits = budgetLimitsByPeriod(customer.Budgets)
 		}
-		if err != nil {
-			return err
-		}
-		customerLimits = budgetLimitsByPeriod(customer.Budgets)
 	}
 	if len(customerLimits) == 0 {
 		return nil
 	}
-	teams, err := h.configStore.GetTeams(ctx, customerID)
-	if err != nil {
-		return err
+	var teams []configstoreTables.TableTeam
+	if tx != nil {
+		if err := dbForUpdate(tx.WithContext(ctx)).Preload("Budgets").Where("customer_id = ?", customerID).Find(&teams).Error; err != nil {
+			return err
+		}
+	} else {
+		var err error
+		teams, err = h.configStore.GetTeams(ctx, customerID)
+		if err != nil {
+			return err
+		}
 	}
 	allotted := make(map[string]float64)
 	for _, team := range teams {

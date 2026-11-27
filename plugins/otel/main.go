@@ -748,23 +748,28 @@ func getFloat64Attr(attrs map[string]any, key string) float64 {
 // buildSpanAttrs extracts metric dimension attrs from a single attempt span.
 func buildSpanAttrs(span *schemas.Span) []attribute.KeyValue {
 	attrs := span.Attributes
-	method := getStringAttr(attrs, "request.type")
+	provider := firstNonEmpty(getStringAttr(attrs, schemas.AttrProviderName), getStringAttr(attrs, schemas.AttrGatewayProviderName))
+	model := getStringAttr(attrs, schemas.AttrRequestModel)
+	if model == "" {
+		model = getStringAttr(attrs, schemas.AttrToolName)
+	}
+	method := firstNonEmpty(getStringAttr(attrs, schemas.AttrOperationName), getStringAttr(attrs, "request.type"))
 	if method == "" {
 		method = span.Name
 	}
 	return BuildGatewayAttributes(
-		getStringAttr(attrs, schemas.AttrProviderName),
-		getStringAttr(attrs, schemas.AttrRequestModel),
+		provider,
+		model,
 		method,
-		getStringAttr(attrs, schemas.AttrVirtualKeyID),
-		getStringAttr(attrs, schemas.AttrVirtualKeyName),
-		getStringAttr(attrs, schemas.AttrSelectedKeyID),
-		getStringAttr(attrs, schemas.AttrSelectedKeyName),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrVirtualKeyID), getStringAttr(attrs, schemas.AttrGatewayVirtualKeyID)),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrVirtualKeyName), getStringAttr(attrs, schemas.AttrGatewayVirtualKeyName)),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrSelectedKeyID), getStringAttr(attrs, schemas.AttrGatewaySelectedKeyID)),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrSelectedKeyName), getStringAttr(attrs, schemas.AttrGatewaySelectedKeyName)),
 		getIntAttr(attrs, schemas.AttrFallbackIndex),
-		getStringAttr(attrs, schemas.AttrTeamID),
-		getStringAttr(attrs, schemas.AttrTeamName),
-		getStringAttr(attrs, schemas.AttrCustomerID),
-		getStringAttr(attrs, schemas.AttrCustomerName),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrTeamID), getStringAttr(attrs, schemas.AttrGatewayTeamID)),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrTeamName), getStringAttr(attrs, schemas.AttrGatewayTeamName)),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrCustomerID), getStringAttr(attrs, schemas.AttrGatewayCustomerID)),
+		firstNonEmpty(getStringAttr(attrs, schemas.AttrCustomerName), getStringAttr(attrs, schemas.AttrGatewayCustomerName)),
 	)
 }
 
@@ -807,7 +812,12 @@ func (p *OtelPlugin) recordMetricsFromTrace(ctx context.Context, exporter *Metri
 
 	var finalSpan *schemas.Span
 	for _, span := range trace.Spans {
-		if span.Kind != schemas.SpanKindLLMCall && span.Kind != schemas.SpanKindRetry {
+		if span == nil {
+			continue
+		}
+		isMCPSpan := span.Kind == schemas.SpanKindMCPTool ||
+			(span.Kind == schemas.SpanKindMCPClient && getStringAttr(span.Attributes, schemas.AttrToolName) != "")
+		if span.Kind != schemas.SpanKindLLMCall && span.Kind != schemas.SpanKindRetry && !isMCPSpan {
 			continue
 		}
 
@@ -826,7 +836,7 @@ func (p *OtelPlugin) recordMetricsFromTrace(ctx context.Context, exporter *Metri
 			exporter.RecordSuccessRequest(ctx, spanAttrs...)
 		}
 
-		if finalSpan == nil || span.EndTime.After(finalSpan.EndTime) {
+		if !isMCPSpan && (finalSpan == nil || span.EndTime.After(finalSpan.EndTime)) {
 			finalSpan = span
 		}
 	}

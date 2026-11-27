@@ -663,6 +663,12 @@ class BrowserAIInterceptor:
             # Claude Code: buffer ONLY /v1/messages (we read the newest user turn);
             # every other api.anthropic.com call streams straight through.
             _h = (flow.request.pretty_host or "").lower()
+            try:
+                if is_browser_background_request(_h, flow.request.path or "", flow.request.headers.get("content-type", "")):
+                    flow.request.stream = True  # pass straight through, never buffered
+                    return
+            except NameError:
+                pass
             if _h == "api.anthropic.com" or _h.endswith(".api.anthropic.com"):
                 flow.request.stream = not _is_claude_code_messages_call(flow)
                 return
@@ -1870,6 +1876,17 @@ class BrowserAIInterceptor:
     def _request_impl(self, flow: http.HTTPFlow) -> None:
         host = flow.request.pretty_host
         method = (flow.request.method or "").upper()
+
+        # Chrome/OS background calls (hints, autofill, UMA metrics) are never user
+        # prompts/files — skip ALL DLP before any Gemini-family matching.
+        try:
+            if is_browser_background_request(
+                host, flow.request.path or "", flow.request.headers.get("content-type", "")
+            ):
+                _send_eval_state.evaluated = True
+                return
+        except NameError:
+            pass
 
         # Claude Code (api.anthropic.com/v1/messages): own isolated path — never the
         # generic extractors, which fall back to OLDER messages in the history.

@@ -377,6 +377,18 @@ func (h *SkillsHandler) createSkill(ctx *fasthttp.RequestCtx) {
 		logger.Warn("%v", err)
 	}
 
+	var createdBy *string
+	if session := callerSession(ctx, h.store); session != nil && strings.TrimSpace(session.Username) != "" {
+		username := strings.TrimSpace(session.Username)
+		createdBy = &username
+		if user, uErr := h.store.GetUserByUsername(ctx, username); uErr == nil && user != nil {
+			if strings.TrimSpace(user.Email) != "" {
+				e := strings.TrimSpace(user.Email)
+				createdBy = &e
+			}
+		}
+	}
+
 	skill := &tables.TableSkill{
 		ID:               uuid.New().String(),
 		Name:             req.Name,
@@ -388,6 +400,7 @@ func (h *SkillsHandler) createSkill(ctx *fasthttp.RequestCtx) {
 		AllowedTools:     req.AllowedTools,
 		SkillMDBody:      req.SkillMDBody,
 		LatestVersion:    req.Version,
+		CreatedBy:        createdBy,
 	}
 
 	// Build file records (SkillVersionID is set by the store).
@@ -694,6 +707,11 @@ func (h *SkillsHandler) deleteSkill(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	var skillName string
+	if existing, err := h.store.GetSkillLean(ctx, id); err == nil && existing != nil {
+		skillName = existing.Name
+	}
+
 	if err := h.store.DeleteSkill(ctx, id, h.objectStore); err != nil {
 		if errors.Is(err, configstore.ErrNotFound) {
 			SendError(ctx, fasthttp.StatusNotFound, "skill not found")
@@ -704,9 +722,76 @@ func (h *SkillsHandler) deleteSkill(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	detachedCount := detachSkillFromPromptVersions(ctx, h.store, id, skillName)
+
 	SendJSON(ctx, map[string]any{
-		"message": "skill deleted successfully",
+		"message":          "skill deleted successfully",
+		"detached_prompts": detachedCount,
 	})
+}
+
+func detachSkillFromPromptVersions(ctx context.Context, store configstore.ConfigStore, skillID, skillName string) int {
+	if store == nil || store.DB() == nil || (skillID == "" && skillName == "") {
+		return 0
+	}
+	var versions []tables.TablePromptVersion
+	if err := store.DB().WithContext(ctx).Find(&versions).Error; err != nil {
+		return 0
+	}
+	matchesSkill := func(v string) bool {
+		t := strings.TrimSpace(v)
+		return (skillID != "" && t == skillID) || (skillName != "" && t == skillName)
+	}
+	detached := 0
+	for _, ver := range versions {
+		if ver.ModelParams == nil {
+			continue
+		}
+		changed := false
+		if raw, ok := ver.ModelParams["skill_id"].(string); ok && matchesSkill(raw) {
+			delete(ver.ModelParams, "skill_id")
+			changed = true
+		}
+		if rawAllowed, ok := ver.ModelParams["prompt_allowed_skills"]; ok {
+			switch list := rawAllowed.(type) {
+			case []any:
+				filtered := make([]any, 0, len(list))
+				for _, item := range list {
+					if s, ok := item.(string); ok && matchesSkill(s) {
+						changed = true
+						continue
+					}
+					filtered = append(filtered, item)
+				}
+				if changed {
+					ver.ModelParams["prompt_allowed_skills"] = filtered
+				}
+			case []string:
+				filtered := make([]string, 0, len(list))
+				for _, s := range list {
+					if matchesSkill(s) {
+						changed = true
+						continue
+					}
+					filtered = append(filtered, s)
+				}
+				if changed {
+					ver.ModelParams["prompt_allowed_skills"] = filtered
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		data, err := json.Marshal(ver.ModelParams)
+		if err != nil {
+			continue
+		}
+		if err := store.DB().WithContext(ctx).Model(&tables.TablePromptVersion{}).Where("id = ?", ver.ID).UpdateColumn("model_params_json", string(data)).Error; err == nil {
+			detached++
+		}
+	}
+	return detached
 }
 
 // ============================================================================

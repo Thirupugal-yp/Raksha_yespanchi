@@ -4,7 +4,9 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +18,9 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/mcptoolgroups"
 	"github.com/gateway/gateway/plugins/governance"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/valyala/fasthttp"
@@ -155,6 +159,7 @@ func (h *MCPServerHandler) handleMCPServer(ctx *fasthttp.RequestCtx) {
 			return
 		}
 	}
+	stampMCPServerVKContext(gatewayCtx, authResult.vk)
 	mcpServer := authResult.mcpServer
 
 	// Use mcp-go server to handle the request
@@ -221,6 +226,7 @@ func (h *MCPServerHandler) handleMCPServerSSE(ctx *fasthttp.RequestCtx) {
 			return
 		}
 	}
+	stampMCPServerVKContext(gatewayCtx, authResult.vk)
 
 	// Use SSEStreamReader to bypass fasthttp's internal pipe batching
 	reader := lib.NewSSEStreamReader()
@@ -634,6 +640,20 @@ func (h *MCPServerHandler) fetchToolsForVK(vk *tables.TableVirtualKey) ([]schema
 		}
 	}
 
+	// Apply tool-group filtering across all matching VK/Team/Customer rules (UserID is evaluated live per request).
+	var vkTeamID, vkCustomerID string
+	if vk.TeamID != nil {
+		vkTeamID = *vk.TeamID
+	}
+	if vk.CustomerID != nil {
+		vkCustomerID = *vk.CustomerID
+	}
+	executeOnlyTools = mcptoolgroups.Default.FilterTools(executeOnlyTools, mcptoolgroups.RequestContext{
+		VirtualKeyID: vk.ID,
+		TeamID:       vkTeamID,
+		CustomerID:   vkCustomerID,
+	})
+
 	// Always set the include-tools filter (empty = deny-all when no MCPConfigs and no AllowOnAllVirtualKeys clients)
 	ctx = context.WithValue(ctx, schemas.MCPContextKeyIncludeTools, executeOnlyTools)
 	toolFilter = executeOnlyTools
@@ -641,28 +661,78 @@ func (h *MCPServerHandler) fetchToolsForVK(vk *tables.TableVirtualKey) ([]schema
 	return h.toolManager.GetAvailableMCPTools(ctx), toolFilter
 }
 
+func stampMCPServerVKContext(gatewayCtx *schemas.GatewayContext, vk *tables.TableVirtualKey) {
+	if gatewayCtx == nil || vk == nil {
+		return
+	}
+	if vk.ID != "" {
+		gatewayCtx.SetValue(schemas.GatewayContextKeyGovernanceVirtualKeyID, vk.ID)
+	}
+	if vk.TeamID != nil && *vk.TeamID != "" {
+		gatewayCtx.SetValue(schemas.GatewayContextKeyGovernanceTeamID, *vk.TeamID)
+	}
+	if vk.CustomerID != nil && *vk.CustomerID != "" {
+		gatewayCtx.SetValue(schemas.GatewayContextKeyGovernanceCustomerID, *vk.CustomerID)
+	}
+}
+
 // makeIncludeClientsFilter returns a ToolFilterFunc that dynamically filters the tools/list
-// response based on the x-uf-mcp-include-clients and x-uf-mcp-include-tools request headers.
-// When neither header is present the filter is a no-op, preserving existing behaviour.
+// response based on x-uf-mcp-include-clients, x-uf-mcp-include-tools, and workspace tool groups.
 func (h *MCPServerHandler) makeIncludeClientsFilter() server.ToolFilterFunc {
 	return func(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
-		if ctx.Value(schemas.MCPContextKeyIncludeClients) == nil && ctx.Value(schemas.MCPContextKeyIncludeTools) == nil {
-			return tools
+		result := tools
+		if ctx.Value(schemas.MCPContextKeyIncludeClients) != nil || ctx.Value(schemas.MCPContextKeyIncludeTools) != nil {
+			allowed := h.toolManager.GetAvailableMCPTools(ctx)
+			allowedNames := make(map[string]bool, len(allowed))
+			for _, t := range allowed {
+				if t.Function != nil {
+					allowedNames[t.Function.Name] = true
+				}
+			}
+			filtered := make([]mcp.Tool, 0, len(tools))
+			for _, tool := range tools {
+				if allowedNames[tool.Name] {
+					filtered = append(filtered, tool)
+				}
+			}
+			result = filtered
 		}
-		allowed := h.toolManager.GetAvailableMCPTools(ctx)
-		allowedNames := make(map[string]bool, len(allowed))
-		for _, t := range allowed {
-			if t.Function != nil {
-				allowedNames[t.Function.Name] = true
+
+		reqCtx := mcptoolgroups.RequestContext{
+			VirtualKeyID: gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceVirtualKeyID),
+			UserID:       gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyUserID),
+			TeamID:       gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamID),
+			CustomerID:   gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceCustomerID),
+		}
+		if reqCtx.VirtualKeyID == "" && h.config != nil && h.config.ConfigStore != nil {
+			if vkVal := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyVirtualKey); vkVal != "" {
+				if vk, err := h.config.ConfigStore.GetVirtualKeyByValue(ctx, vkVal); err == nil && vk != nil {
+					reqCtx.VirtualKeyID = vk.ID
+					if reqCtx.TeamID == "" && vk.TeamID != nil {
+						reqCtx.TeamID = *vk.TeamID
+					}
+					if reqCtx.CustomerID == "" && vk.CustomerID != nil {
+						reqCtx.CustomerID = *vk.CustomerID
+					}
+				}
 			}
 		}
-		result := make([]mcp.Tool, 0, len(tools))
-		for _, tool := range tools {
-			if allowedNames[tool.Name] {
-				result = append(result, tool)
+
+		toolNames := make([]string, 0, len(result))
+		for _, tool := range result {
+			toolNames = append(toolNames, tool.Name)
+		}
+		allowedByGroups := mcptoolgroups.Default.FilterTools(toolNames, reqCtx)
+		if len(allowedByGroups) == len(toolNames) {
+			return result
+		}
+		groupFiltered := make([]mcp.Tool, 0, len(allowedByGroups))
+		for _, tool := range result {
+			if slices.Contains(allowedByGroups, tool.Name) {
+				groupFiltered = append(groupFiltered, tool)
 			}
 		}
-		return result
+		return groupFiltered
 	}
 }
 
@@ -673,6 +743,7 @@ type mcpAuthResult struct {
 	mcpServer *server.MCPServer
 	jwtClaims *jwtMCPClaims           // non-nil when authenticated via JWT
 	jwtVK     *tables.TableVirtualKey // non-nil when jwt uf_mode=vk
+	vk        *tables.TableVirtualKey // non-nil for any VK-scoped request (header, jwt vk, or user-scoped)
 }
 
 // getMCPServerForRequest authenticates the /mcp request and returns the
@@ -707,6 +778,16 @@ func (h *MCPServerHandler) getMCPServerForRequest(ctx *fasthttp.RequestCtx) (*mc
 			if headerVK := getVKFromRequest(ctx); headerVK != "" {
 				return nil, fmt.Errorf("conflicting credentials: a user token and a virtual key header were both provided; send only one")
 			}
+			if active, err := h.identityResolver.IsUserActive(ctx, userID); err != nil {
+				return nil, fmt.Errorf("failed to verify user: %w", err)
+			} else if !active {
+				return nil, fmt.Errorf("user is no longer active")
+			}
+			if h.config.ConfigStore != nil {
+				if user, uErr := h.config.ConfigStore.GetUserByID(ctx, userID); uErr == nil && user != nil && !user.IsApproved() {
+					return nil, fmt.Errorf("user account is not approved")
+				}
+			}
 			vkID, err := h.identityResolver.ResolveUserVirtualKey(ctx, userID)
 			if err != nil {
 				return nil, err
@@ -725,7 +806,7 @@ func (h *MCPServerHandler) getMCPServerForRequest(ctx *fasthttp.RequestCtx) (*mc
 			if err != nil {
 				return nil, err
 			}
-			return &mcpAuthResult{mcpServer: vkServer}, nil
+			return &mcpAuthResult{mcpServer: vkServer, vk: vk}, nil
 		}
 	}
 
@@ -812,15 +893,17 @@ func (h *MCPServerHandler) getMCPServerForRequest(ctx *fasthttp.RequestCtx) (*mc
 				return nil, fmt.Errorf("virtual key is inactive")
 			}
 			res.jwtVK = vk
+			res.vk = vk
 			vkServer, serverErr := h.ensureVKMCPServerByValue(ctx, vk.Value.GetValue())
 			if serverErr != nil {
 				return nil, serverErr
 			}
 			res.mcpServer = vkServer
-		} else if scopedServer, scopedErr := h.userScopedServer(ctx, claims); scopedErr != nil {
+		} else if scopedServer, scopedVK, scopedErr := h.userScopedServer(ctx, claims); scopedErr != nil {
 			return nil, scopedErr
 		} else if scopedServer != nil {
 			res.mcpServer = scopedServer
+			res.vk = scopedVK
 		} else {
 			res.mcpServer = h.globalMCPServer
 		}
@@ -854,7 +937,11 @@ func (h *MCPServerHandler) getMCPServerForRequest(ctx *fasthttp.RequestCtx) (*mc
 	if err != nil {
 		return nil, err
 	}
-	return &mcpAuthResult{mcpServer: vkServer}, nil
+	var resolvedVK *tables.TableVirtualKey
+	if h.config.ConfigStore != nil {
+		resolvedVK, _ = h.config.ConfigStore.GetVirtualKeyByValue(ctx, vk)
+	}
+	return &mcpAuthResult{mcpServer: vkServer, vk: resolvedVK}, nil
 }
 
 // userScopedServer returns a per-VK MCP server scoped to a user-mode token's
@@ -867,39 +954,52 @@ func (h *MCPServerHandler) getMCPServerForRequest(ctx *fasthttp.RequestCtx) (*mc
 // equivalent keys), letting this reuse the per-VK scoped server instead of
 // serving the global (unscoped) one. Session-mode tokens have no identity to
 // scope by and return nil here.
-func (h *MCPServerHandler) userScopedServer(ctx *fasthttp.RequestCtx, claims *jwtMCPClaims) (*server.MCPServer, error) {
-	if h.identityResolver == nil || h.config.ConfigStore == nil {
-		return nil, nil
-	}
+func (h *MCPServerHandler) userScopedServer(ctx *fasthttp.RequestCtx, claims *jwtMCPClaims) (*server.MCPServer, *tables.TableVirtualKey, error) {
 	if schemas.MCPAuthMode(claims.BfMode) != schemas.MCPAuthModeUser {
-		return nil, nil
+		return nil, nil, nil
 	}
-	// Reject deleted or deactivated users at request time, mirroring the vk-mode
-	// IsActiveValue() cutoff, rather than letting an already-issued access token
-	// keep working until it expires. Placed before the no-virtual-key early
-	// return below so a removed user cannot fall through to the global server.
-	if active, err := h.identityResolver.IsUserActive(ctx, claims.Subject); err != nil {
-		return nil, fmt.Errorf("failed to verify user: %w", err)
-	} else if !active {
-		return nil, fmt.Errorf("user is no longer active")
+	// Reject deleted, deactivated, or unapproved users at request time even before
+	// checking resolver/VK mapping so revoked users cannot fall through to global server.
+	if h.identityResolver != nil {
+		if active, err := h.identityResolver.IsUserActive(ctx, claims.Subject); err != nil {
+			return nil, nil, fmt.Errorf("failed to verify user: %w", err)
+		} else if !active {
+			return nil, nil, fmt.Errorf("user is no longer active")
+		}
+	}
+	if h.config.ConfigStore != nil {
+		user, err := h.config.ConfigStore.GetUserByID(ctx, claims.Subject)
+		if errors.Is(err, configstore.ErrNotFound) {
+			return nil, nil, fmt.Errorf("user no longer exists")
+		}
+		if err == nil && user != nil && !user.IsApproved() {
+			return nil, nil, fmt.Errorf("user account is not approved")
+		}
+	}
+	if h.identityResolver == nil || h.config.ConfigStore == nil {
+		return nil, nil, nil
 	}
 	vkID, err := h.identityResolver.ResolveUserVirtualKey(ctx, claims.Subject)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve virtual key for user: %w", err)
+		return nil, nil, fmt.Errorf("failed to resolve virtual key for user: %w", err)
 	}
 	if vkID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// Mirror the vk-mode branch: resolve the representative VK by ID to get its
 	// value and active state, then reuse the shared per-VK server cache.
 	vk, err := h.getVirtualKeyByID(ctx, vkID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !vk.IsActiveValue() {
-		return nil, fmt.Errorf("virtual key is inactive")
+		return nil, nil, fmt.Errorf("virtual key is inactive")
 	}
-	return h.ensureVKMCPServerByValue(ctx, vk.Value.GetValue())
+	vkServer, err := h.ensureVKMCPServerByValue(ctx, vk.Value.GetValue())
+	if err != nil {
+		return nil, nil, err
+	}
+	return vkServer, vk, nil
 }
 
 // ensureVKMCPServerByValue returns the per-VK server from cache or creates it.

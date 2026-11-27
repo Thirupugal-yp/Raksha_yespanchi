@@ -54,10 +54,8 @@ const FLAG_ID_REGEX = /^[a-z0-9]+([._-][a-z0-9]+)*$/;
 
 const FEATURE_CATEGORIES = [
 	"Sections & Menus",
-	"Sub-Features & Pages",
 	"Security & Guardrails",
 	"Performance & Caching",
-	"Integrations & Tools",
 ] as const;
 
 interface FeatureFlagPreset {
@@ -67,47 +65,19 @@ interface FeatureFlagPreset {
 	category: (typeof FEATURE_CATEGORIES)[number];
 }
 
-const DYNAMIC_SECTION_PRESETS: FeatureFlagPreset[] = WORKSPACE_SECTIONS.flatMap((sec) => {
-	const list: FeatureFlagPreset[] = [
-		{
-			id: `section.${sec.key}`,
-			displayName: `${sec.label} (Full Module)`,
-			description: `Enable or gate the entire ${sec.label} section and its APIs.`,
-			category: "Sections & Menus",
-		},
-	];
-	if (sec.items) {
-		for (const item of sec.items) {
-			list.push({
-				id: `section.${sec.key}.${item.key}`,
-				displayName: `${sec.label}: ${item.label}`,
-				description: `Enable or gate ${item.label} under ${sec.label} (${item.path}).`,
-				category: "Sub-Features & Pages",
-			});
-		}
-	}
-	return list;
-});
+const DYNAMIC_SECTION_PRESETS: FeatureFlagPreset[] = WORKSPACE_SECTIONS.filter(
+	(sec) => sec.key !== "settings" && sec.key !== "cluster-config",
+).map((sec) => ({
+	id: `section.${sec.key}`,
+	displayName: sec.label,
+	description: `Enable or gate the ${sec.label} section and its APIs.`,
+	category: "Sections & Menus" as const,
+}));
 
 const PLATFORM_PRESETS: FeatureFlagPreset[] = [
-	// Security & Guardrails
 	{ id: "browser.prompt_guard", displayName: "Browser prompt guard", description: "Evaluate prompts from Guard agents. Off: prompts are forwarded and not stored in Prompt Logs.", category: "Security & Guardrails" },
 	{ id: "browser.file_scan", displayName: "Browser file scan", description: "Scan file and voice uploads from Guard agents. Off: uploads are allowed and not stored.", category: "Security & Guardrails" },
-	{ id: "guardrails.pii_masking", displayName: "PII & Secret Redaction", description: "Automatically detect and redact sensitive credentials, API keys, and personal identifiable information.", category: "Security & Guardrails" },
-	{ id: "guardrails.prompt_injection", displayName: "Jailbreak & Prompt Injection Defense", description: "Block adversarial jailbreak attempts and system prompt extraction attacks in real-time.", category: "Security & Guardrails" },
-	{ id: "guardrails.toxicity", displayName: "Toxicity & Hazard Screening", description: "Screen user inputs and model outputs for harassment, hate speech, and harmful guidance.", category: "Security & Guardrails" },
-	{ id: "guardrails.hallucination", displayName: "Factuality & Grounding Validation", description: "Verify model outputs against retrieved context documents to prevent hallucinations.", category: "Security & Guardrails" },
-
-	// Performance & Caching
 	{ id: "cache.responses", displayName: "Response cache", description: "Use the Caching settings (direct and semantic) on inference requests. Off: every request goes to the provider.", category: "Performance & Caching" },
-	{ id: "routing.complexity", displayName: "Dynamic Complexity Router", description: "Automatically classify prompts by complexity and route to cost-efficient smaller models when suitable.", category: "Performance & Caching" },
-	{ id: "routing.fallback_cascade", displayName: "Automated Fallback Cascade", description: "Fail over to secondary LLM providers immediately upon HTTP 429, 500, or network timeouts.", category: "Performance & Caching" },
-	{ id: "routing.circuit_breaker", displayName: "Provider Circuit Breaker", description: "Temporarily pause traffic to failing upstream model providers to protect latency and quotas.", category: "Performance & Caching" },
-
-	// Integrations & Tools
-	{ id: "mcp.tool_execution", displayName: "MCP Tool Invocation", description: "Enable live MCP tool execution from configured Model Context Protocol servers.", category: "Integrations & Tools" },
-	{ id: "mcp.oauth_grants", displayName: "MCP OAuth2 User Consent", description: "Require user consent screens before MCP servers access external OAuth services.", category: "Integrations & Tools" },
-	{ id: "observability.metrics_export", displayName: "Prometheus & OpenTelemetry Export", description: "Expose real-time token metrics, latency percentiles, and request counters for monitoring.", category: "Integrations & Tools" },
 ];
 
 const FEATURE_FLAG_PRESETS: FeatureFlagPreset[] = [...DYNAMIC_SECTION_PRESETS, ...PLATFORM_PRESETS];
@@ -644,7 +614,7 @@ function FeatureFlagRow({ flag, canUpdate, onToggle, onEdit, onDelete, isDeletin
 						onAsyncCheckedChange={(checked) => onToggle(flag, checked)}
 					/>
 					<div className="flex size-8 shrink-0 items-center justify-center">
-						{!flag.locked && canUpdate ? (
+						{!flag.locked && !flag.built_in && canUpdate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
 									<Button

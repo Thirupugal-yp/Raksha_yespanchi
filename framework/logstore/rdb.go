@@ -106,6 +106,26 @@ func multiValueDimensionFilterSQL(scalarCol, arrayCol string, ids []string) (str
 	return sql, args
 }
 
+func nonPostgresMultiValueDimensionFilterSQL(dialect, scalarCol, arrayCol string, ids []string) (string, []interface{}) {
+	switch dialect {
+	case "sqlite":
+		return fmt.Sprintf("(%s IN ? OR (%s IS NOT NULL AND json_valid(%s) AND EXISTS (SELECT 1 FROM json_each(%s) WHERE value IN ?)))",
+			scalarCol, arrayCol, arrayCol, arrayCol), []interface{}{ids, ids}
+	case "mysql":
+		arrConds := make([]string, len(ids))
+		args := []interface{}{ids}
+		for i, id := range ids {
+			arrConds[i] = fmt.Sprintf("JSON_CONTAINS(%s, ?)", arrayCol)
+			frag, _ := sonic.Marshal(id)
+			args = append(args, string(frag))
+		}
+		return fmt.Sprintf("(%s IN ? OR (%s IS NOT NULL AND JSON_VALID(%s) AND (%s)))",
+			scalarCol, arrayCol, arrayCol, strings.Join(arrConds, " OR ")), args
+	default:
+		return scalarCol + " IN ?", []interface{}{ids}
+	}
+}
+
 // teamOrBUFanoutFrom returns a Postgres FROM subquery (aliased AS logs) that fans
 // each log row out to one row per associated team / business unit, exposing
 // derived `dim_id` and `dim_name` columns alongside all original log columns
@@ -184,7 +204,8 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 			sql, args := multiValueDimensionFilterSQL("team_id", "team_ids", filters.TeamIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		} else {
-			baseQuery = baseQuery.Where("team_id IN ?", filters.TeamIDs)
+			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.db.Dialector.Name(), "team_id", "team_ids", filters.TeamIDs)
+			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	if len(filters.CustomerIDs) > 0 {
@@ -192,7 +213,8 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 			sql, args := multiValueDimensionFilterSQL("customer_id", "customer_ids", filters.CustomerIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		} else {
-			baseQuery = baseQuery.Where("customer_id IN ?", filters.CustomerIDs)
+			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.db.Dialector.Name(), "customer_id", "customer_ids", filters.CustomerIDs)
+			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	if len(filters.UserIDs) > 0 {
@@ -203,7 +225,8 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 			sql, args := multiValueDimensionFilterSQL("business_unit_id", "business_unit_ids", filters.BusinessUnitIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		} else {
-			baseQuery = baseQuery.Where("business_unit_id IN ?", filters.BusinessUnitIDs)
+			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.db.Dialector.Name(), "business_unit_id", "business_unit_ids", filters.BusinessUnitIDs)
+			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	if len(filters.RoutingEngineUsed) > 0 {
@@ -873,11 +896,13 @@ func (s *RDBLogStore) listSelectColumns() string {
 		"selected_key_id", "selected_key_name",
 		"virtual_key_id", "virtual_key_name",
 		"routing_engines_used", "routing_rule_id", "routing_rule_name",
+		"selected_prompt_name", "selected_prompt_version", "selected_prompt_id",
+		"skill_id", "skill_name",
 		"user_id", "user_name", "team_id", "team_name", "customer_id", "customer_name",
 		"business_unit_id", "business_unit_name",
 		"team_ids", "team_names", "customer_ids", "customer_names", "business_unit_ids", "business_unit_names",
 		"speech_input", "transcription_input", "image_generation_input", "video_generation_input",
-		"latency", "token_usage", "cost", "status", "error_details", "stream",
+		"latency", "token_usage", "cost", "status", "stop_reason", "error_details", "stream",
 		contentSummarySelect(s.db.Dialector.Name(), maxContentSummaryBytes),
 		"metadata", "cache_debug",
 		"is_large_payload_request", "is_large_payload_response",
@@ -3028,12 +3053,24 @@ func (s *RDBLogStore) GetDimensionLatencyHistogram(ctx context.Context, filters 
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
-		return s.getDimensionLatencyHistogramFromMatView(ctx, filters, bucketSizeSeconds, dimension)
-	}
 	dimCol := string(dimension)
 	dialect := s.db.Dialector.Name()
-	baseQuery := s.ScopedDB(ctx).Model(&Log{})
+	fanoutFrom := ""
+	if dialect == "postgres" {
+		if f, isFanout := teamOrBUFanoutFrom(dimCol); isFanout {
+			fanoutFrom = f
+			dimCol = "dim_id"
+		}
+	}
+	if fanoutFrom == "" && dialect == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+		return s.getDimensionLatencyHistogramFromMatView(ctx, filters, bucketSizeSeconds, dimension)
+	}
+	baseQuery := s.ScopedDB(ctx)
+	if fanoutFrom != "" {
+		baseQuery = baseQuery.Table(fanoutFrom)
+	} else {
+		baseQuery = baseQuery.Model(&Log{})
+	}
 	baseQuery = s.applyFilters(baseQuery, filters)
 	baseQuery = baseQuery.Where("status IN ?", []string{"success", "error"})
 	baseQuery = baseQuery.Where("latency IS NOT NULL")

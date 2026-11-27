@@ -300,10 +300,8 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	// Validate MCP external URL overrides up front — the rest of this handler
-	// applies live mutations (drop-excess flag, MCP tool-manager reload, compat
-	// plugin reload, in-memory MCP config) before persisting, so a late
-	// rejection would leave the process in a partially-updated state.
+	// Validate MCP external URL overrides up front — all validation runs against
+	// cloned copies before any live pointer, plugin, or DB write is performed.
 	if err := lib.ValidateBaseURL(payload.ClientConfig.MCPExternalClientURL.GetValue()); err != nil {
 		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("mcp_external_client_url %v", err))
 		return
@@ -312,15 +310,75 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "async_job_result_ttl must be 0 (default) or a positive number of seconds")
 		return
 	}
-
-	// Validating framework config. URLs are only re-checked when they differ from the stored
-	// value: every settings page PUTs the full config, so an unchanged custom URL that is slow
-	// or briefly unreachable must not block saving unrelated settings.
-	var storedFramework *configstoreTables.TableFrameworkConfig
-	if h.store.ConfigStore != nil {
-		if stored, ferr := h.store.ConfigStore.GetFrameworkConfig(ctx); ferr == nil {
-			storedFramework = stored
+	if payload.ClientConfig.LogRetentionDays < 0 {
+		logger.Warn("log_retention_days cannot be negative")
+		SendError(ctx, fasthttp.StatusBadRequest, "log_retention_days cannot be negative")
+		return
+	}
+	if payload.ClientConfig.MCPCodeModeBindingLevel != "" {
+		if payload.ClientConfig.MCPCodeModeBindingLevel != string(schemas.CodeModeBindingLevelServer) && payload.ClientConfig.MCPCodeModeBindingLevel != string(schemas.CodeModeBindingLevelTool) {
+			logger.Warn("mcp_code_mode_binding_level must be 'server' or 'tool'")
+			SendError(ctx, fasthttp.StatusBadRequest, "mcp_code_mode_binding_level must be 'server' or 'tool'")
+			return
 		}
+	}
+
+	// Snapshot current ClientConfig by value so failed validation or persistence
+	// never leaves h.store.ClientConfig partially mutated in memory.
+	var currentSnapshot configstore.ClientConfig
+	if h.store.ClientConfig != nil {
+		currentSnapshot = *h.store.ClientConfig
+	}
+	updatedSnapshot := currentSnapshot
+	currentConfig := &currentSnapshot
+	updatedConfig := &updatedSnapshot
+
+	// Validate the inbound MCP auth mode against the allowed enum
+	// (config.schema.json is the source of truth: headers | both | oauth).
+	switch payload.ClientConfig.MCPServerAuthMode {
+	case "", configstoreTables.MCPServerAuthModeHeaders, configstoreTables.MCPServerAuthModeBoth, configstoreTables.MCPServerAuthModeOAuth:
+		// valid; empty means the field was omitted from a partial update
+	default:
+		SendError(ctx, fasthttp.StatusBadRequest, "mcp_server_auth_mode must be one of: headers, both, oauth")
+		return
+	}
+
+	effectiveAuthMode := payload.ClientConfig.MCPServerAuthMode
+	if effectiveAuthMode == "" {
+		effectiveAuthMode = currentConfig.MCPServerAuthMode
+	}
+	effectiveOAuth2Config := currentConfig.OAuth2ServerConfig
+	if payload.ClientConfig.OAuth2ServerConfig != nil {
+		effectiveOAuth2Config = payload.ClientConfig.OAuth2ServerConfig
+	}
+	if effectiveOAuth2Config != nil &&
+		effectiveOAuth2Config.DisableVKIdentity &&
+		effectiveAuthMode != configstoreTables.MCPServerAuthModeOAuth {
+		SendError(ctx, fasthttp.StatusBadRequest, "disable_vk_identity is only valid when mcp_server_auth_mode is oauth")
+		return
+	}
+	if effectiveOAuth2Config != nil &&
+		effectiveOAuth2Config.AuthCodeTTL > configstoreTables.MaxAuthCodeTTL {
+		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("auth_code_ttl must not exceed %d seconds (15 minutes)", configstoreTables.MaxAuthCodeTTL))
+		return
+	}
+
+	headerFilterChanged := !headerFilterConfigEqual(payload.ClientConfig.HeaderFilterConfig, currentConfig.HeaderFilterConfig)
+	if headerFilterChanged {
+		if err := validateHeaderFilterConfig(payload.ClientConfig.HeaderFilterConfig); err != nil {
+			logger.Warn("invalid header filter config: %v", err)
+			SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	// Validating framework config on a cloned copy up front. URLs are only
+	// re-checked when they differ from the stored value.
+	storedFramework, err := h.store.ConfigStore.GetFrameworkConfig(ctx)
+	if err != nil {
+		logger.Warn("failed to get framework config from store: %v", err)
+		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to get framework config from store: %v", err))
+		return
 	}
 	if payload.FrameworkConfig.PricingURL != nil && strings.TrimSpace(*payload.FrameworkConfig.PricingURL) == "" {
 		payload.FrameworkConfig.PricingURL = gateway.Ptr(modelcatalog.DefaultPricingURL)
@@ -341,17 +399,11 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 			return
 		}
 	}
-
-	// Checking the pricing sync interval
 	if payload.FrameworkConfig.PricingSyncInterval != nil && *payload.FrameworkConfig.PricingSyncInterval <= 0 {
 		logger.Warn("pricing sync interval must be greater than 0")
 		SendError(ctx, fasthttp.StatusBadRequest, "pricing sync interval must be greater than 0")
 		return
 	}
-
-	// Validate MCP library catalog URL override (only when set and non-default).
-	// If the stored URL is already unreachable (stale local catalog), reset to
-	// the default instead of blocking unrelated settings saves (e.g. Logs).
 	if payload.FrameworkConfig.MCPLibraryURL != nil && *payload.FrameworkConfig.MCPLibraryURL != "" && *payload.FrameworkConfig.MCPLibraryURL != modelcatalog.DefaultMCPLibraryURL {
 		storedMCPLibraryURL := ""
 		if storedFramework != nil && storedFramework.MCPLibraryURL != nil {
@@ -369,111 +421,337 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 			}
 		}
 	}
-	// Checking the MCP library sync interval
 	if payload.FrameworkConfig.MCPLibrarySyncInterval != nil && *payload.FrameworkConfig.MCPLibrarySyncInterval <= 0 {
 		logger.Warn("MCP library sync interval must be greater than 0")
 		SendError(ctx, fasthttp.StatusBadRequest, "MCP library sync interval must be greater than 0")
 		return
 	}
 
-	// Get current config with proper locking
-	currentConfig := h.store.ClientConfig
-	updatedConfig := currentConfig
-
-	// Validate MCP auth-mode / OAuth2 server settings before any live mutation
-	// below (drop-excess flag, MCP tool-manager reload, compat plugin reload,
-	// in-memory MCP config). A late rejection would return 400 while runtime
-	// state had already changed but DB persistence was skipped, diverging
-	// in-memory, core, and DB state.
-
-	// Validate the inbound MCP auth mode against the allowed enum
-	// (config.schema.json is the source of truth: headers | both | oauth).
-	switch payload.ClientConfig.MCPServerAuthMode {
-	case "", configstoreTables.MCPServerAuthModeHeaders, configstoreTables.MCPServerAuthModeBoth, configstoreTables.MCPServerAuthModeOAuth:
-		// valid; empty means the field was omitted from a partial update
-	default:
-		SendError(ctx, fasthttp.StatusBadRequest, "mcp_server_auth_mode must be one of: headers, both, oauth")
-		return
+	var nextFramework *configstoreTables.TableFrameworkConfig
+	if storedFramework != nil {
+		cp := *storedFramework
+		nextFramework = &cp
+	} else {
+		nextFramework = &configstoreTables.TableFrameworkConfig{
+			ID:                     0,
+			PricingURL:             gateway.Ptr(modelcatalog.DefaultPricingURL),
+			PricingSyncInterval:    gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds())),
+			ModelParametersURL:     gateway.Ptr(modelcatalog.DefaultModelParametersURL),
+			MCPLibraryURL:          gateway.Ptr(modelcatalog.DefaultMCPLibraryURL),
+			MCPLibrarySyncInterval: gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds())),
+		}
+	}
+	if nextFramework.PricingURL == nil {
+		nextFramework.PricingURL = gateway.Ptr(modelcatalog.DefaultPricingURL)
+	}
+	if nextFramework.PricingSyncInterval == nil {
+		nextFramework.PricingSyncInterval = gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds()))
+	}
+	if nextFramework.ModelParametersURL == nil {
+		nextFramework.ModelParametersURL = gateway.Ptr(modelcatalog.DefaultModelParametersURL)
+	}
+	if nextFramework.MCPLibraryURL == nil {
+		nextFramework.MCPLibraryURL = gateway.Ptr(modelcatalog.DefaultMCPLibraryURL)
+	}
+	if nextFramework.MCPLibrarySyncInterval == nil {
+		nextFramework.MCPLibrarySyncInterval = gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds()))
 	}
 
-	// oauth2_server_config only applies when discovery is enabled (both | oauth).
-	// Evaluate against the effective mode so a partial update that supplies only
-	// the config cannot smuggle it in while the stored mode is headers.
-	effectiveAuthMode := payload.ClientConfig.MCPServerAuthMode
-	if effectiveAuthMode == "" {
-		effectiveAuthMode = currentConfig.MCPServerAuthMode
+	shouldReloadFrameworkConfig := false
+	if payload.FrameworkConfig.PricingURL != nil && *payload.FrameworkConfig.PricingURL != *nextFramework.PricingURL {
+		if err := checkURLAccessibility(*payload.FrameworkConfig.PricingURL); err != nil {
+			logger.Warn("failed to check the accessibility of the pricing URL: %v", err)
+			SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("failed to check the accessibility of the pricing URL: %v", err))
+			return
+		}
+		nextFramework.PricingURL = payload.FrameworkConfig.PricingURL
+		shouldReloadFrameworkConfig = true
 	}
-	effectiveOAuth2Config := currentConfig.OAuth2ServerConfig
-	if payload.ClientConfig.OAuth2ServerConfig != nil {
-		effectiveOAuth2Config = payload.ClientConfig.OAuth2ServerConfig
+	if payload.FrameworkConfig.PricingSyncInterval != nil {
+		syncInterval := int64(*payload.FrameworkConfig.PricingSyncInterval)
+		if syncInterval != *nextFramework.PricingSyncInterval {
+			nextFramework.PricingSyncInterval = &syncInterval
+			shouldReloadFrameworkConfig = true
+		}
+	}
+	if payload.FrameworkConfig.ModelParametersURL != nil {
+		effectiveModelParamsURL := *payload.FrameworkConfig.ModelParametersURL
+		if effectiveModelParamsURL == "" {
+			effectiveModelParamsURL = modelcatalog.DefaultModelParametersURL
+		}
+		if effectiveModelParamsURL != *nextFramework.ModelParametersURL {
+			if effectiveModelParamsURL != modelcatalog.DefaultModelParametersURL {
+				if err := checkURLAccessibility(effectiveModelParamsURL); err != nil {
+					logger.Warn("failed to check the accessibility of the model parameters URL: %v", err)
+					SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("failed to check the accessibility of the model parameters URL: %v", err))
+					return
+				}
+			}
+			nextFramework.ModelParametersURL = &effectiveModelParamsURL
+			shouldReloadFrameworkConfig = true
+		}
+	}
+	if payload.FrameworkConfig.MCPLibraryURL != nil {
+		effectiveMCPLibraryURL := *payload.FrameworkConfig.MCPLibraryURL
+		if effectiveMCPLibraryURL == "" {
+			effectiveMCPLibraryURL = modelcatalog.DefaultMCPLibraryURL
+		}
+		if nextFramework.MCPLibraryURL == nil || effectiveMCPLibraryURL != *nextFramework.MCPLibraryURL {
+			nextFramework.MCPLibraryURL = &effectiveMCPLibraryURL
+			shouldReloadFrameworkConfig = true
+		}
+	}
+	if payload.FrameworkConfig.MCPLibrarySyncInterval != nil {
+		syncInterval := *payload.FrameworkConfig.MCPLibrarySyncInterval
+		if nextFramework.MCPLibrarySyncInterval == nil || syncInterval != *nextFramework.MCPLibrarySyncInterval {
+			nextFramework.MCPLibrarySyncInterval = &syncInterval
+			shouldReloadFrameworkConfig = true
+		}
 	}
 
-	// disable_vk_identity only makes sense in oauth mode: in both mode virtual
-	// keys can still authenticate via headers, so suppressing them in the consent
-	// flow alone would be misleading. Evaluate the merged config so a partial
-	// update that switches the mode away from oauth (without resending the config)
-	// cannot leave a previously stored disable_vk_identity active.
-	if effectiveOAuth2Config != nil &&
-		effectiveOAuth2Config.DisableVKIdentity &&
-		effectiveAuthMode != configstoreTables.MCPServerAuthModeOAuth {
-		SendError(ctx, fasthttp.StatusBadRequest, "disable_vk_identity is only valid when mcp_server_auth_mode is oauth")
-		return
-	}
+	// Validate and prepare AuthConfig up front before any DB or live mutation.
+	var preparedAuthConfig *configstore.AuthConfig
+	var existingAuthConfig *configstore.AuthConfig
+	authChanged := false
+	if payload.AuthConfig != nil {
+		var err error
+		existingAuthConfig, err = h.store.ConfigStore.GetAuthConfig(ctx)
+		if err != nil && !errors.Is(err, configstore.ErrNotFound) {
+			logger.Warn("failed to get auth config from store: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to get auth config from store: %v", err))
+			return
+		}
+		authCopy := *payload.AuthConfig
+		preparedAuthConfig = &authCopy
 
-	// Cap auth_code_ttl so a leaked one-time code can't stay valid for long.
-	// This is an unconditional invariant on the stored value — enforced in every
-	// mode (not just both | oauth), mirroring the load-time validateClientConfig
-	// check — so a save can never persist a value that would then fail boot on the
-	// next restart. A zero/omitted value falls back to the default at issuance and
-	// is left alone here.
-	if effectiveOAuth2Config != nil &&
-		effectiveOAuth2Config.AuthCodeTTL > configstoreTables.MaxAuthCodeTTL {
-		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("auth_code_ttl must not exceed %d seconds (15 minutes)", configstoreTables.MaxAuthCodeTTL))
-		return
+		passwordRefUnchanged := false
+		if existingAuthConfig != nil && preparedAuthConfig.AdminPassword != nil && preparedAuthConfig.AdminPassword.IsFromSecret() &&
+			existingAuthConfig.AdminPassword != nil && existingAuthConfig.AdminPassword.IsFromSecret() &&
+			preparedAuthConfig.AdminPassword.GetRawRef() == existingAuthConfig.AdminPassword.GetRawRef() &&
+			preparedAuthConfig.AdminPassword.GetValue() != "" && existingAuthConfig.AdminPassword.GetValue() != "" {
+			if ok, err := encrypt.CompareHash(existingAuthConfig.AdminPassword.GetValue(), preparedAuthConfig.AdminPassword.GetValue()); err == nil && ok {
+				passwordRefUnchanged = true
+			}
+		}
+
+		if existingAuthConfig == nil {
+			if preparedAuthConfig.IsEnabled {
+				authChanged = true
+			}
+		} else {
+			passwordChanged := preparedAuthConfig.AdminPassword != nil &&
+				!preparedAuthConfig.AdminPassword.ShouldPreserveStored() && !passwordRefUnchanged
+			usernameChanged := preparedAuthConfig.AdminUserName != nil &&
+				!preparedAuthConfig.AdminUserName.Equals(existingAuthConfig.AdminUserName)
+			if preparedAuthConfig.IsEnabled != existingAuthConfig.IsEnabled ||
+				usernameChanged ||
+				passwordChanged {
+				authChanged = true
+			}
+		}
+
+		if preparedAuthConfig.IsEnabled {
+			if preparedAuthConfig.AdminUserName == nil {
+				preparedAuthConfig.AdminUserName = &schemas.SecretVar{}
+			}
+			if preparedAuthConfig.AdminPassword == nil {
+				preparedAuthConfig.AdminPassword = &schemas.SecretVar{}
+			}
+			if preparedAuthConfig.AdminUserName.IsFromSecret() && preparedAuthConfig.AdminUserName.GetValue() == "" {
+				SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("external reference %s for admin_username resolved to an empty value", preparedAuthConfig.AdminUserName.GetRawRef()))
+				return
+			}
+			if preparedAuthConfig.AdminPassword.IsFromSecret() && preparedAuthConfig.AdminPassword.GetValue() == "" {
+				SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("external reference %s for admin_password resolved to an empty value", preparedAuthConfig.AdminPassword.GetRawRef()))
+				return
+			}
+			if existingAuthConfig == nil && (preparedAuthConfig.AdminUserName.GetValue() == "" || preparedAuthConfig.AdminPassword.GetValue() == "") {
+				SendError(ctx, fasthttp.StatusBadRequest, "auth username and password must be provided")
+				return
+			}
+			if preparedAuthConfig.AdminUserName.GetValue() != "" {
+				if passwordRefUnchanged {
+					preparedAuthConfig.AdminPassword = existingAuthConfig.AdminPassword
+				} else if preparedAuthConfig.AdminPassword.ShouldPreserveStored() {
+					if existingAuthConfig == nil || existingAuthConfig.AdminPassword.GetValue() == "" {
+						SendError(ctx, fasthttp.StatusBadRequest, "auth password must be provided")
+						return
+					}
+					preparedAuthConfig.AdminPassword = existingAuthConfig.AdminPassword
+				} else {
+					passwordPolicyFailures := getPasswordPolicyFailures(preparedAuthConfig.AdminPassword.GetValue())
+					if len(passwordPolicyFailures) > 0 {
+						SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("auth password must include %s", strings.Join(passwordPolicyFailures, ", ")))
+						return
+					}
+					hashedPassword, err := encrypt.Hash(preparedAuthConfig.AdminPassword.GetValue())
+					if err != nil {
+						logger.Warn("failed to hash password: %v", err)
+						SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to hash password: %v", err))
+						return
+					}
+					if preparedAuthConfig.AdminPassword.IsFromSecret() {
+						sv := *preparedAuthConfig.AdminPassword
+						sv.Val = hashedPassword
+						preparedAuthConfig.AdminPassword = &sv
+					} else {
+						preparedAuthConfig.AdminPassword = &schemas.SecretVar{Val: hashedPassword}
+					}
+				}
+			}
+		} else if existingAuthConfig != nil {
+			if preparedAuthConfig.AdminPassword == nil || passwordRefUnchanged || preparedAuthConfig.AdminPassword.ShouldPreserveStored() {
+				preparedAuthConfig.AdminPassword = existingAuthConfig.AdminPassword
+			}
+			if preparedAuthConfig.AdminUserName == nil || preparedAuthConfig.AdminUserName.GetValue() == "" {
+				preparedAuthConfig.AdminUserName = existingAuthConfig.AdminUserName
+			}
+		} else {
+			preparedAuthConfig = nil
+		}
 	}
 
 	var restartReasons []string
 
-	if payload.ClientConfig.DropExcessRequests != currentConfig.DropExcessRequests {
-		h.configManager.UpdateDropExcessRequests(ctx, payload.ClientConfig.DropExcessRequests)
+	dropExcessChanged := payload.ClientConfig.DropExcessRequests != currentConfig.DropExcessRequests
+	if dropExcessChanged {
 		updatedConfig.DropExcessRequests = payload.ClientConfig.DropExcessRequests
 	}
 
-	if payload.ClientConfig.MCPCodeModeBindingLevel != "" {
-		if payload.ClientConfig.MCPCodeModeBindingLevel != string(schemas.CodeModeBindingLevelServer) && payload.ClientConfig.MCPCodeModeBindingLevel != string(schemas.CodeModeBindingLevelTool) {
-			logger.Warn("mcp_code_mode_binding_level must be 'server' or 'tool'")
-			SendError(ctx, fasthttp.StatusBadRequest, "mcp_code_mode_binding_level must be 'server' or 'tool'")
-			return
-		}
-	}
-
 	shouldReloadMCPToolManagerConfig := false
-
-	// Only process MCPAgentDepth if explicitly provided (> 0) and different from current
 	if payload.ClientConfig.MCPAgentDepth > 0 && payload.ClientConfig.MCPAgentDepth != currentConfig.MCPAgentDepth {
 		updatedConfig.MCPAgentDepth = payload.ClientConfig.MCPAgentDepth
 		shouldReloadMCPToolManagerConfig = true
 	}
-
-	// Only process MCPToolExecutionTimeout if explicitly provided (> 0) and different from current
 	if payload.ClientConfig.MCPToolExecutionTimeout > 0 && payload.ClientConfig.MCPToolExecutionTimeout != currentConfig.MCPToolExecutionTimeout {
 		updatedConfig.MCPToolExecutionTimeout = payload.ClientConfig.MCPToolExecutionTimeout
 		shouldReloadMCPToolManagerConfig = true
 	}
-
 	if payload.ClientConfig.MCPCodeModeBindingLevel != "" && payload.ClientConfig.MCPCodeModeBindingLevel != currentConfig.MCPCodeModeBindingLevel {
 		updatedConfig.MCPCodeModeBindingLevel = payload.ClientConfig.MCPCodeModeBindingLevel
 		shouldReloadMCPToolManagerConfig = true
 	}
-
 	if payload.ClientConfig.MCPDisableAutoToolInject != currentConfig.MCPDisableAutoToolInject {
 		updatedConfig.MCPDisableAutoToolInject = payload.ClientConfig.MCPDisableAutoToolInject
 		shouldReloadMCPToolManagerConfig = true
 	}
-	// MCPToolSyncInterval supports 0 (default), so compare against current value
-	// instead of a > 0 guard used by other numeric fields.
+	mcpSyncIntervalChanged := payload.ClientConfig.MCPToolSyncInterval != currentConfig.MCPToolSyncInterval
+	if mcpSyncIntervalChanged {
+		updatedConfig.MCPToolSyncInterval = payload.ClientConfig.MCPToolSyncInterval
+	}
+	updatedConfig.MCPEnableTempTokenAuth = payload.ClientConfig.MCPEnableTempTokenAuth
+
+	if !slices.Equal(payload.ClientConfig.PrometheusLabels, currentConfig.PrometheusLabels) {
+		updatedConfig.PrometheusLabels = payload.ClientConfig.PrometheusLabels
+		restartReasons = append(restartReasons, "Prometheus labels")
+	}
+	if !slices.Equal(payload.ClientConfig.AllowedOrigins, currentConfig.AllowedOrigins) {
+		updatedConfig.AllowedOrigins = payload.ClientConfig.AllowedOrigins
+	}
+	if !slices.Equal(payload.ClientConfig.AllowedHeaders, currentConfig.AllowedHeaders) {
+		updatedConfig.AllowedHeaders = payload.ClientConfig.AllowedHeaders
+	}
+	if payload.ClientConfig.InitialPoolSize > 0 {
+		updatedConfig.InitialPoolSize = payload.ClientConfig.InitialPoolSize
+	}
+	if payload.ClientConfig.EnableLogging != nil {
+		payloadLogging := *payload.ClientConfig.EnableLogging
+		currentLogging := currentConfig.EnableLogging == nil || *currentConfig.EnableLogging
+		if payloadLogging != currentLogging {
+			restartReasons = append(restartReasons, "Logging changed")
+		}
+		updatedConfig.EnableLogging = payload.ClientConfig.EnableLogging
+	}
+
+	updatedConfig.DisableContentLogging = payload.ClientConfig.DisableContentLogging
+	updatedConfig.DisableDBPingsInHealth = payload.ClientConfig.DisableDBPingsInHealth
+	updatedConfig.DumpErrorsInConsoleLogs = payload.ClientConfig.DumpErrorsInConsoleLogs
+	updatedConfig.EnforceAuthOnInference = payload.ClientConfig.EnforceAuthOnInference
+	if payload.ClientConfig.MaxRequestBodySizeMB > 0 {
+		updatedConfig.MaxRequestBodySizeMB = payload.ClientConfig.MaxRequestBodySizeMB
+	}
+
+	newCompat := payload.ClientConfig.Compat
+	oldCompat := currentConfig.Compat
+	compatChanged := newCompat != oldCompat
+	updatedConfig.Compat = newCompat
+
+	if payload.ClientConfig.MCPAgentDepth > 0 {
+		updatedConfig.MCPAgentDepth = payload.ClientConfig.MCPAgentDepth
+	}
+	if payload.ClientConfig.MCPToolExecutionTimeout > 0 {
+		updatedConfig.MCPToolExecutionTimeout = payload.ClientConfig.MCPToolExecutionTimeout
+	}
 	if payload.ClientConfig.MCPToolSyncInterval != currentConfig.MCPToolSyncInterval {
 		updatedConfig.MCPToolSyncInterval = payload.ClientConfig.MCPToolSyncInterval
+	}
+	if payload.ClientConfig.MCPCodeModeBindingLevel != "" {
+		updatedConfig.MCPCodeModeBindingLevel = payload.ClientConfig.MCPCodeModeBindingLevel
+	}
+	if payload.ClientConfig.AsyncJobResultTTL > 0 {
+		updatedConfig.AsyncJobResultTTL = payload.ClientConfig.AsyncJobResultTTL
+	} else if clientConfigFieldPresent(ctx.PostBody(), "async_job_result_ttl") {
+		updatedConfig.AsyncJobResultTTL = logstore.DefaultAsyncJobResultTTL
+	}
+
+	updatedConfig.RequiredHeaders = payload.ClientConfig.RequiredHeaders
+	updatedConfig.LoggingHeaders = payload.ClientConfig.LoggingHeaders
+	updatedConfig.WhitelistedRoutes = payload.ClientConfig.WhitelistedRoutes
+	updatedConfig.HideDeletedVirtualKeysInFilters = payload.ClientConfig.HideDeletedVirtualKeysInFilters
+	updatedConfig.AllowPerRequestContentStorageOverride = payload.ClientConfig.AllowPerRequestContentStorageOverride
+	updatedConfig.AllowPerRequestRawOverride = payload.ClientConfig.AllowPerRequestRawOverride
+	updatedConfig.AllowDirectKeys = payload.ClientConfig.AllowDirectKeys
+	if payload.ClientConfig.RoutingChainMaxDepth > 0 {
+		updatedConfig.RoutingChainMaxDepth = payload.ClientConfig.RoutingChainMaxDepth
+	}
+	updatedConfig.MCPExternalClientURL = payload.ClientConfig.MCPExternalClientURL
+	if payload.ClientConfig.MCPServerAuthMode != "" {
+		updatedConfig.MCPServerAuthMode = payload.ClientConfig.MCPServerAuthMode
+	}
+	if payload.ClientConfig.OAuth2ServerConfig != nil {
+		updatedConfig.OAuth2ServerConfig = payload.ClientConfig.OAuth2ServerConfig
+	}
+	if headerFilterChanged {
+		updatedConfig.HeaderFilterConfig = payload.ClientConfig.HeaderFilterConfig
+	}
+	updatedConfig.LogRetentionDays = payload.ClientConfig.LogRetentionDays
+
+	// Phase 2: Persist validated configs first before applying live runtime mutations.
+	if err := h.store.ConfigStore.UpdateClientConfig(ctx, updatedConfig); err != nil {
+		logger.Warn("failed to save configuration: %v", err)
+		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to save configuration: %v", err))
+		return
+	}
+	if shouldReloadFrameworkConfig {
+		if err := h.store.ConfigStore.UpdateFrameworkConfig(ctx, nextFramework); err != nil {
+			_ = h.store.ConfigStore.UpdateClientConfig(ctx, currentConfig)
+			logger.Warn("failed to save framework configuration: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to save framework configuration: %v", err))
+			return
+		}
+	}
+	if preparedAuthConfig != nil {
+		if err := h.configManager.UpdateAuthConfig(ctx, preparedAuthConfig); err != nil {
+			_ = h.store.ConfigStore.UpdateClientConfig(ctx, currentConfig)
+			if shouldReloadFrameworkConfig && storedFramework != nil {
+				_ = h.store.ConfigStore.UpdateFrameworkConfig(ctx, storedFramework)
+			}
+			logger.Warn("failed to update auth config: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to update auth config: %v", err))
+			return
+		}
+	}
+
+	// Phase 3: Apply live runtime mutations now that persistence succeeded.
+	if h.store.ClientConfig != nil {
+		*h.store.ClientConfig = *updatedConfig
+	} else {
+		h.store.ClientConfig = updatedConfig
+	}
+	if dropExcessChanged {
+		h.configManager.UpdateDropExcessRequests(ctx, updatedConfig.DropExcessRequests)
+	}
+	if mcpSyncIntervalChanged {
 		if setter, ok := h.configManager.(interface {
 			SetMCPToolSyncInterval(ctx context.Context, interval time.Duration) error
 		}); ok && h.store.MCPConfig != nil {
@@ -482,17 +760,11 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 			}
 		}
 	}
-	updatedConfig.MCPEnableTempTokenAuth = payload.ClientConfig.MCPEnableTempTokenAuth
-
-	// Reload MCP tool manager config with all current values in one call
 	if shouldReloadMCPToolManagerConfig && h.store.MCPConfig != nil {
 		if err := h.configManager.UpdateMCPToolManagerConfig(ctx, updatedConfig.MCPAgentDepth, updatedConfig.MCPToolExecutionTimeout, updatedConfig.MCPCodeModeBindingLevel, updatedConfig.MCPDisableAutoToolInject); err != nil {
 			logger.Warn(fmt.Sprintf("failed to update mcp tool manager config: %v", err))
-			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to update mcp tool manager config: %v", err))
-			return
 		}
 	}
-	// Keep in-memory MCP config aligned with client-config-backed MCP settings.
 	if h.store.MCPConfig != nil {
 		if h.store.MCPConfig.ToolManagerConfig == nil {
 			h.store.MCPConfig.ToolManagerConfig = &schemas.MCPToolManagerConfig{}
@@ -503,55 +775,7 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 		h.store.MCPConfig.ToolManagerConfig.CodeModeBindingLevel = schemas.CodeModeBindingLevel(updatedConfig.MCPCodeModeBindingLevel)
 		h.store.MCPConfig.ToolManagerConfig.DisableAutoToolInject = updatedConfig.MCPDisableAutoToolInject
 	}
-
-	if !slices.Equal(payload.ClientConfig.PrometheusLabels, currentConfig.PrometheusLabels) {
-		updatedConfig.PrometheusLabels = payload.ClientConfig.PrometheusLabels
-		restartReasons = append(restartReasons, "Prometheus labels")
-	}
-
-	if !slices.Equal(payload.ClientConfig.AllowedOrigins, currentConfig.AllowedOrigins) {
-		updatedConfig.AllowedOrigins = payload.ClientConfig.AllowedOrigins
-	}
-
-	if !slices.Equal(payload.ClientConfig.AllowedHeaders, currentConfig.AllowedHeaders) {
-		updatedConfig.AllowedHeaders = payload.ClientConfig.AllowedHeaders
-	}
-
-	// Only update InitialPoolSize if explicitly provided (> 0) to avoid clearing stored value
-	if payload.ClientConfig.InitialPoolSize > 0 {
-		updatedConfig.InitialPoolSize = payload.ClientConfig.InitialPoolSize
-	}
-
-	if payload.ClientConfig.EnableLogging != nil {
-		payloadLogging := *payload.ClientConfig.EnableLogging
-		currentLogging := currentConfig.EnableLogging == nil || *currentConfig.EnableLogging
-		if payloadLogging != currentLogging {
-			restartReasons = append(restartReasons, "Logging changed")
-		}
-		updatedConfig.EnableLogging = payload.ClientConfig.EnableLogging
-	}
-
-	// No restart needed - logging plugin holds a live pointer to ClientConfig.DisableContentLogging,
-	// and ReloadClientConfigFromConfigStore mutates the struct in place so the next request picks up the new value.
-	updatedConfig.DisableContentLogging = payload.ClientConfig.DisableContentLogging
-	updatedConfig.DisableDBPingsInHealth = payload.ClientConfig.DisableDBPingsInHealth
-	// No restart needed - ReloadClientConfigFromConfigStore calls CorsMiddleware.UpdateConfig,
-	// which atomically swaps in a fresh immutable snapshot carrying the new value.
-	updatedConfig.DumpErrorsInConsoleLogs = payload.ClientConfig.DumpErrorsInConsoleLogs
-
-	updatedConfig.EnforceAuthOnInference = payload.ClientConfig.EnforceAuthOnInference
-	// Sync deprecated columns to match new field so they stay consistent in the DB
-	// Only update MaxRequestBodySizeMB if explicitly provided (> 0) to avoid clearing stored value.
-	// No restart: ReloadClientConfigFromConfigStore writes the new limit, and the HTTP
-	// server reads it on every request, including connections that were already open.
-	if payload.ClientConfig.MaxRequestBodySizeMB > 0 {
-		updatedConfig.MaxRequestBodySizeMB = payload.ClientConfig.MaxRequestBodySizeMB
-	}
-
-	// Handle compat plugin toggle
-	newCompat := payload.ClientConfig.Compat
-	oldCompat := currentConfig.Compat
-	if newCompat != oldCompat {
+	if compatChanged {
 		newEnabled := newCompat.ConvertTextToChat || newCompat.ConvertChatToResponses || newCompat.ShouldDropParams || newCompat.ShouldConvertParams
 		if newEnabled {
 			compatCfg := &compat.Config{
@@ -562,375 +786,51 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 			}
 			if err := h.configManager.ReloadPlugin(ctx, compat.PluginName, nil, compatCfg, nil, nil); err != nil {
 				logger.Warn("failed to load compat plugin: %v", err)
-				SendError(ctx, 400, "Failed to load compat plugin")
-				return
 			}
 		} else {
 			disabledCtx := context.WithValue(ctx, PluginDisabledKey, true)
 			if err := h.configManager.RemovePlugin(disabledCtx, compat.PluginName); err != nil {
 				logger.Warn("failed to remove compat plugin: %v", err)
-				SendError(ctx, 400, "Failed to remove compat plugin")
-				return
 			}
 		}
 	}
-	updatedConfig.Compat = newCompat
-	// Only update MCP fields if explicitly provided (non-zero) to avoid clearing stored values
-	if payload.ClientConfig.MCPAgentDepth > 0 {
-		updatedConfig.MCPAgentDepth = payload.ClientConfig.MCPAgentDepth
-	}
-	if payload.ClientConfig.MCPToolExecutionTimeout > 0 {
-		updatedConfig.MCPToolExecutionTimeout = payload.ClientConfig.MCPToolExecutionTimeout
-	}
-	// 0 is a valid value (use the default), so persist it when changed.
-	if payload.ClientConfig.MCPToolSyncInterval != currentConfig.MCPToolSyncInterval {
-		updatedConfig.MCPToolSyncInterval = payload.ClientConfig.MCPToolSyncInterval
-	}
-	// Only update MCPCodeModeBindingLevel if payload is non-empty to avoid clearing stored value
-	if payload.ClientConfig.MCPCodeModeBindingLevel != "" {
-		updatedConfig.MCPCodeModeBindingLevel = payload.ClientConfig.MCPCodeModeBindingLevel
-	}
-
-	// A missing field keeps the stored TTL; an explicit 0 resets it to the default.
-	if payload.ClientConfig.AsyncJobResultTTL > 0 {
-		updatedConfig.AsyncJobResultTTL = payload.ClientConfig.AsyncJobResultTTL
-	} else if clientConfigFieldPresent(ctx.PostBody(), "async_job_result_ttl") {
-		updatedConfig.AsyncJobResultTTL = logstore.DefaultAsyncJobResultTTL
-	}
-
-	// Handle RequiredHeaders changes (no restart needed - governance plugin reads via pointer)
-	updatedConfig.RequiredHeaders = payload.ClientConfig.RequiredHeaders
-
-	// Handle LoggingHeaders changes (no restart needed - logging plugin reads via pointer)
-	updatedConfig.LoggingHeaders = payload.ClientConfig.LoggingHeaders
-
-	// Handle WhitelistedRoutes changes (updated dynamically via AuthMiddleware)
-	updatedConfig.WhitelistedRoutes = payload.ClientConfig.WhitelistedRoutes
-
-	// Toggle whether deleted virtual keys should appear in logs filter data.
-	updatedConfig.HideDeletedVirtualKeysInFilters = payload.ClientConfig.HideDeletedVirtualKeysInFilters
-
-	// Toggle allowing per-request override for content storage and raw request/response storage
-	updatedConfig.AllowPerRequestContentStorageOverride = payload.ClientConfig.AllowPerRequestContentStorageOverride
-
-	// Toggle allowing per-request override for raw request/response exposure
-	updatedConfig.AllowPerRequestRawOverride = payload.ClientConfig.AllowPerRequestRawOverride
-
-	// Toggle allowing direct key bypass via x-uf-direct-key header
-	updatedConfig.AllowDirectKeys = payload.ClientConfig.AllowDirectKeys
-
-	// No restart needed - routing engine reads via pointer, change is effective immediately.
-	if payload.ClientConfig.RoutingChainMaxDepth > 0 {
-		updatedConfig.RoutingChainMaxDepth = payload.ClientConfig.RoutingChainMaxDepth
-	}
-
-	// Update external base URL for OAuth client redirect_uri (nil clears the override).
-	// Validation is performed up front in this handler so a failure here cannot leave the process in a partial state.
-	updatedConfig.MCPExternalClientURL = payload.ClientConfig.MCPExternalClientURL
-
-	// Only update each field when explicitly provided so partial /api/config
-	// payloads do not clear stored values (matches the MCP field handling above).
-	// The enum, disable_vk_identity, and auth_code_ttl validations for these
-	// fields run up front (before any live mutation) so a rejection can't leave
-	// runtime and DB state diverged.
-	if payload.ClientConfig.MCPServerAuthMode != "" {
-		updatedConfig.MCPServerAuthMode = payload.ClientConfig.MCPServerAuthMode
-	}
-	if payload.ClientConfig.OAuth2ServerConfig != nil {
-		updatedConfig.OAuth2ServerConfig = payload.ClientConfig.OAuth2ServerConfig
-	}
-
-	// Handle HeaderFilterConfig changes
-	if !headerFilterConfigEqual(payload.ClientConfig.HeaderFilterConfig, currentConfig.HeaderFilterConfig) {
-		// Validate that no security headers are in the allowlist or denylist
-		if err := validateHeaderFilterConfig(payload.ClientConfig.HeaderFilterConfig); err != nil {
-			logger.Warn("invalid header filter config: %v", err)
-			SendError(ctx, fasthttp.StatusBadRequest, err.Error())
-			return
-		}
-		updatedConfig.HeaderFilterConfig = payload.ClientConfig.HeaderFilterConfig
-		if err := h.configManager.ReloadHeaderFilterConfig(ctx, payload.ClientConfig.HeaderFilterConfig); err != nil {
+	if headerFilterChanged {
+		if err := h.configManager.ReloadHeaderFilterConfig(ctx, updatedConfig.HeaderFilterConfig); err != nil {
 			logger.Warn("failed to reload header filter config: %v", err)
-			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to reload header filter config: %v", err))
-			return
 		}
 	}
-
-	// Validate LogRetentionDays (0 = disabled / indefinite, >0 = retention in days)
-	if payload.ClientConfig.LogRetentionDays < 0 {
-		logger.Warn("log_retention_days cannot be negative")
-		SendError(ctx, fasthttp.StatusBadRequest, "log_retention_days cannot be negative")
-		return
-	}
-	updatedConfig.LogRetentionDays = payload.ClientConfig.LogRetentionDays
-
-	// Update the store with the new config
-	h.store.ClientConfig = updatedConfig
-
-	if err := h.store.ConfigStore.UpdateClientConfig(ctx, updatedConfig); err != nil {
-		logger.Warn("failed to save configuration: %v", err)
-		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to save configuration: %v", err))
-		return
-	}
-	// Reloading client config from config store
 	if err := h.configManager.ReloadClientConfigFromConfigStore(ctx); err != nil {
 		logger.Warn("failed to reload client config from config store: %v", err)
 		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to reload client config from config store: %v", err))
 		return
 	}
-	// Fetching existing framework config
-	frameworkConfig, err := h.store.ConfigStore.GetFrameworkConfig(ctx)
-	if err != nil {
-		logger.Warn("failed to get framework config from store: %v", err)
-		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to get framework config from store: %v", err))
-		return
-	}
-	// if framework config is nil, we will use the default pricing config
-	if frameworkConfig == nil {
-		frameworkConfig = &configstoreTables.TableFrameworkConfig{
-			ID:                     0,
-			PricingURL:             gateway.Ptr(modelcatalog.DefaultPricingURL),
-			PricingSyncInterval:    gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds())),
-			ModelParametersURL:     gateway.Ptr(modelcatalog.DefaultModelParametersURL),
-			MCPLibraryURL:          gateway.Ptr(modelcatalog.DefaultMCPLibraryURL),
-			MCPLibrarySyncInterval: gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds())),
-		}
-	}
-	// Handling individual nil cases
-	if frameworkConfig.PricingURL == nil {
-		frameworkConfig.PricingURL = gateway.Ptr(modelcatalog.DefaultPricingURL)
-	}
-	if frameworkConfig.PricingSyncInterval == nil {
-		frameworkConfig.PricingSyncInterval = gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds()))
-	}
-	if frameworkConfig.ModelParametersURL == nil {
-		frameworkConfig.ModelParametersURL = gateway.Ptr(modelcatalog.DefaultModelParametersURL)
-	}
-	if frameworkConfig.MCPLibraryURL == nil {
-		frameworkConfig.MCPLibraryURL = gateway.Ptr(modelcatalog.DefaultMCPLibraryURL)
-	}
-	if frameworkConfig.MCPLibrarySyncInterval == nil {
-		frameworkConfig.MCPLibrarySyncInterval = gateway.Ptr(int64(modelcatalog.DefaultSyncInterval.Seconds()))
-	}
-	// Updating framework config
-	shouldReloadFrameworkConfig := false
-	if payload.FrameworkConfig.PricingURL != nil && *payload.FrameworkConfig.PricingURL != *frameworkConfig.PricingURL {
-		if err := checkURLAccessibility(*payload.FrameworkConfig.PricingURL); err != nil {
-			logger.Warn("failed to check the accessibility of the pricing URL: %v", err)
-			SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("failed to check the accessibility of the pricing URL: %v", err))
-			return
-		}
-		frameworkConfig.PricingURL = payload.FrameworkConfig.PricingURL
-		shouldReloadFrameworkConfig = true
-	}
-	if payload.FrameworkConfig.PricingSyncInterval != nil {
-		syncInterval := int64(*payload.FrameworkConfig.PricingSyncInterval)
-		if syncInterval != *frameworkConfig.PricingSyncInterval {
-			frameworkConfig.PricingSyncInterval = &syncInterval
-			shouldReloadFrameworkConfig = true
-		}
-	}
-	if payload.FrameworkConfig.ModelParametersURL != nil {
-		effectiveModelParamsURL := *payload.FrameworkConfig.ModelParametersURL
-		if effectiveModelParamsURL == "" {
-			effectiveModelParamsURL = modelcatalog.DefaultModelParametersURL
-		}
-		if effectiveModelParamsURL != *frameworkConfig.ModelParametersURL {
-			if effectiveModelParamsURL != modelcatalog.DefaultModelParametersURL {
-				if err := checkURLAccessibility(effectiveModelParamsURL); err != nil {
-					logger.Warn("failed to check the accessibility of the model parameters URL: %v", err)
-					SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("failed to check the accessibility of the model parameters URL: %v", err))
-					return
-				}
-			}
-			frameworkConfig.ModelParametersURL = &effectiveModelParamsURL
-			shouldReloadFrameworkConfig = true
-		}
-	}
-	if payload.FrameworkConfig.MCPLibraryURL != nil {
-		effectiveMCPLibraryURL := *payload.FrameworkConfig.MCPLibraryURL
-		if effectiveMCPLibraryURL == "" {
-			effectiveMCPLibraryURL = modelcatalog.DefaultMCPLibraryURL
-		}
-		if frameworkConfig.MCPLibraryURL == nil || effectiveMCPLibraryURL != *frameworkConfig.MCPLibraryURL {
-			frameworkConfig.MCPLibraryURL = &effectiveMCPLibraryURL
-			shouldReloadFrameworkConfig = true
-		}
-	}
-	if payload.FrameworkConfig.MCPLibrarySyncInterval != nil {
-		syncInterval := *payload.FrameworkConfig.MCPLibrarySyncInterval
-		if frameworkConfig.MCPLibrarySyncInterval == nil || syncInterval != *frameworkConfig.MCPLibrarySyncInterval {
-			frameworkConfig.MCPLibrarySyncInterval = &syncInterval
-			shouldReloadFrameworkConfig = true
-		}
-	}
-	// Reload config if required
 	if shouldReloadFrameworkConfig {
 		var syncSeconds int64
-		if frameworkConfig.PricingSyncInterval != nil {
-			syncSeconds = *frameworkConfig.PricingSyncInterval
+		if nextFramework.PricingSyncInterval != nil {
+			syncSeconds = *nextFramework.PricingSyncInterval
 		} else {
 			syncSeconds = int64(modelcatalog.DefaultSyncInterval.Seconds())
 		}
 		h.store.FrameworkConfig = &framework.FrameworkConfig{
 			Pricing: &modelcatalog.Config{
-				PricingURL:             frameworkConfig.PricingURL,
+				PricingURL:             nextFramework.PricingURL,
 				PricingSyncInterval:    &syncSeconds,
-				ModelParametersURL:     frameworkConfig.ModelParametersURL,
-				MCPLibraryURL:          frameworkConfig.MCPLibraryURL,
-				MCPLibrarySyncInterval: frameworkConfig.MCPLibrarySyncInterval,
+				ModelParametersURL:     nextFramework.ModelParametersURL,
+				MCPLibraryURL:          nextFramework.MCPLibraryURL,
+				MCPLibrarySyncInterval: nextFramework.MCPLibrarySyncInterval,
 			},
 		}
-		// Saving framework config
-		if err := h.store.ConfigStore.UpdateFrameworkConfig(ctx, frameworkConfig); err != nil {
-			logger.Warn("failed to save framework configuration: %v", err)
-			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to save framework configuration: %v", err))
-			return
-		}
-		// Reloading pricing manager
 		if err := h.configManager.UpdateSyncConfig(ctx); err != nil {
-			// Settings are saved; surface why the pricing reload failed instead of dropping it.
 			logger.Warn("framework configuration saved but pricing sync reload failed: %v", err)
 		}
 	}
-	// Checking auth config and trying to update if required
-	if payload.AuthConfig != nil {
-		// Getting current governance config
-		authConfig, err := h.store.ConfigStore.GetAuthConfig(ctx)
-		if err != nil {
-			if !errors.Is(err, configstore.ErrNotFound) {
-				logger.Warn("failed to get auth config from store: %v", err)
-				SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to get auth config from store: %v", err))
-				return
-			}
+	if preparedAuthConfig != nil && authChanged {
+		if err := h.store.ConfigStore.FlushSessions(ctx); err != nil {
+			logger.Warn("updated auth config but failed to flush existing sessions, please restart the server: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("updated auth config but failed to flush existing sessions, please restart the server: %v", err))
+			return
 		}
-
-		// A secret-ref password (env./vault.) round-trips from GET unchanged on every save; treat
-		// it as "keep stored" when the ref matches and the resolved value still verifies against
-		// the stored hash, so unrelated saves don't rehash it and flush every session.
-		passwordRefUnchanged := false
-		if authConfig != nil && payload.AuthConfig.AdminPassword != nil && payload.AuthConfig.AdminPassword.IsFromSecret() &&
-			authConfig.AdminPassword != nil && authConfig.AdminPassword.IsFromSecret() &&
-			payload.AuthConfig.AdminPassword.GetRawRef() == authConfig.AdminPassword.GetRawRef() &&
-			payload.AuthConfig.AdminPassword.GetValue() != "" && authConfig.AdminPassword.GetValue() != "" {
-			if ok, err := encrypt.CompareHash(authConfig.AdminPassword.GetValue(), payload.AuthConfig.AdminPassword.GetValue()); err == nil && ok {
-				passwordRefUnchanged = true
-			}
-		}
-
-		// Check if auth config has changed
-		authChanged := false
-		if authConfig == nil {
-			// No existing config, any enabled state is a change
-			if payload.AuthConfig.IsEnabled {
-				authChanged = true
-			}
-		} else {
-			// Compare with existing config using value comparison (not pointer comparison)
-			// Password is considered changed when it was intentionally submitted —
-			// ShouldPreserveStored() returns false for both plain values and secret refs.
-			passwordChanged := payload.AuthConfig.AdminPassword != nil &&
-				!payload.AuthConfig.AdminPassword.ShouldPreserveStored() && !passwordRefUnchanged
-			usernameChanged := payload.AuthConfig.AdminUserName != nil &&
-				!payload.AuthConfig.AdminUserName.Equals(authConfig.AdminUserName)
-			if payload.AuthConfig.IsEnabled != authConfig.IsEnabled ||
-				usernameChanged ||
-				passwordChanged {
-				authChanged = true
-			}
-		}
-
-		if payload.AuthConfig.IsEnabled {
-			// Initialize nil pointers to empty SecretVar to prevent nil-pointer dereference
-			if payload.AuthConfig.AdminUserName == nil {
-				payload.AuthConfig.AdminUserName = &schemas.SecretVar{}
-			}
-			if payload.AuthConfig.AdminPassword == nil {
-				payload.AuthConfig.AdminPassword = &schemas.SecretVar{}
-			}
-
-			// Validate env variables are set if referenced
-			if payload.AuthConfig.AdminUserName.IsFromSecret() && payload.AuthConfig.AdminUserName.GetValue() == "" {
-				SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("external reference %s for admin_username resolved to an empty value", payload.AuthConfig.AdminUserName.GetRawRef()))
-				return
-			}
-			if payload.AuthConfig.AdminPassword.IsFromSecret() && payload.AuthConfig.AdminPassword.GetValue() == "" {
-				SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("external reference %s for admin_password resolved to an empty value", payload.AuthConfig.AdminPassword.GetRawRef()))
-				return
-			}
-
-			if authConfig == nil && (payload.AuthConfig.AdminUserName.GetValue() == "" || payload.AuthConfig.AdminPassword.GetValue() == "") {
-				SendError(ctx, fasthttp.StatusBadRequest, "auth username and password must be provided")
-				return
-			}
-			// Fetching current Auth config
-			if payload.AuthConfig.AdminUserName.GetValue() != "" {
-				if passwordRefUnchanged {
-					payload.AuthConfig.AdminPassword = authConfig.AdminPassword
-				} else if payload.AuthConfig.AdminPassword.ShouldPreserveStored() {
-					if authConfig == nil || authConfig.AdminPassword.GetValue() == "" {
-						SendError(ctx, fasthttp.StatusBadRequest, "auth password must be provided")
-						return
-					}
-					// Assuming that password hasn't been changed
-					payload.AuthConfig.AdminPassword = authConfig.AdminPassword
-				} else {
-					// Password has been changed
-					passwordPolicyFailures := getPasswordPolicyFailures(payload.AuthConfig.AdminPassword.GetValue())
-					if len(passwordPolicyFailures) > 0 {
-						SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("auth password must include %s", strings.Join(passwordPolicyFailures, ", ")))
-						return
-					}
-					// We will hash the password
-					hashedPassword, err := encrypt.Hash(payload.AuthConfig.AdminPassword.GetValue())
-					if err != nil {
-						logger.Warn("failed to hash password: %v", err)
-						SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to hash password: %v", err))
-						return
-					}
-					// Preserve env/vault reference metadata when storing hashed password
-					if payload.AuthConfig.AdminPassword.IsFromSecret() {
-						sv := *payload.AuthConfig.AdminPassword
-						sv.Val = hashedPassword
-						payload.AuthConfig.AdminPassword = &sv
-					} else {
-						payload.AuthConfig.AdminPassword = &schemas.SecretVar{Val: hashedPassword}
-					}
-				}
-			}
-			// Save auth config - this handles both first-time creation and updates
-			err = h.configManager.UpdateAuthConfig(ctx, payload.AuthConfig)
-			if err != nil {
-				logger.Warn("failed to update auth config: %v", err)
-				SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to update auth config: %v", err))
-				return
-			}
-		} else if authConfig != nil {
-			// Auth is being disabled but there's an existing config - preserve credentials and update disabled state
-			if passwordRefUnchanged || payload.AuthConfig.AdminPassword.ShouldPreserveStored() {
-				payload.AuthConfig.AdminPassword = authConfig.AdminPassword
-			}
-			if payload.AuthConfig.AdminUserName == nil || payload.AuthConfig.AdminUserName.GetValue() == "" {
-				payload.AuthConfig.AdminUserName = authConfig.AdminUserName
-			}
-			err = h.configManager.UpdateAuthConfig(ctx, payload.AuthConfig)
-			if err != nil {
-				logger.Warn("failed to update auth config: %v", err)
-				SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to update auth config: %v", err))
-				return
-			}
-		}
-
-		// Flush all existing sessions if auth details have been changed
-		if authChanged {
-			if err := h.store.ConfigStore.FlushSessions(ctx); err != nil {
-				logger.Warn("updated auth config but failed to flush existing sessions, please restart the server: %v", err)
-				SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("updated auth config but failed to flush existing sessions, please restart the server: %v", err))
-				return
-			}
-			GetAuthCache().FlushSessions()
-		}
-		// Note: AuthMiddleware is updated via ServerCallbacks.UpdateAuthConfig (handled by GatewayHTTPServer)
+		GetAuthCache().FlushSessions()
 	}
 
 	// Set restart required flag if any restart-requiring configs changed.

@@ -143,6 +143,72 @@ func (h *WorkspaceHandler) listAccessProfiles(ctx *fasthttp.RequestCtx) {
 	SendJSON(ctx, map[string]any{"access_profiles": items, "count": len(items), "total_count": total})
 }
 
+func validateAccessProfilePayload(p accessProfilePayload) error {
+	seenDur := make(map[string]bool, len(p.Budgets))
+	for _, b := range p.Budgets {
+		maxLimit, ok := apNumber(b["max_limit"])
+		if !ok || maxLimit <= 0 {
+			return fmt.Errorf("budget max_limit must be greater than 0")
+		}
+		dur, _ := b["reset_duration"].(string)
+		dur = strings.TrimSpace(dur)
+		if dur == "" {
+			return fmt.Errorf("budget reset_duration is required")
+		}
+		if _, err := tables.ParseDuration(dur); err != nil {
+			return fmt.Errorf("invalid budget reset_duration: %s", dur)
+		}
+		if seenDur[dur] {
+			return fmt.Errorf("duplicate reset_duration in budgets: %s", dur)
+		}
+		seenDur[dur] = true
+	}
+	if len(p.RateLimit) > 0 {
+		hasLimit := false
+		if reqRaw, ok := p.RateLimit["request_max_limit"]; ok && reqRaw != nil {
+			v, ok := apNumber(reqRaw)
+			if !ok || v <= 0 {
+				return fmt.Errorf("request_max_limit must be greater than 0")
+			}
+			hasLimit = true
+			if dur, _ := p.RateLimit["request_reset_duration"].(string); strings.TrimSpace(dur) != "" {
+				if _, err := tables.ParseDuration(strings.TrimSpace(dur)); err != nil {
+					return fmt.Errorf("invalid request_reset_duration: %s", dur)
+				}
+			}
+		}
+		if tokRaw, ok := p.RateLimit["token_max_limit"]; ok && tokRaw != nil {
+			v, ok := apNumber(tokRaw)
+			if !ok || v <= 0 {
+				return fmt.Errorf("token_max_limit must be greater than 0")
+			}
+			hasLimit = true
+			if dur, _ := p.RateLimit["token_reset_duration"].(string); strings.TrimSpace(dur) != "" {
+				if _, err := tables.ParseDuration(strings.TrimSpace(dur)); err != nil {
+					return fmt.Errorf("invalid token_reset_duration: %s", dur)
+				}
+			}
+		}
+		if !hasLimit {
+			return fmt.Errorf("rate_limit must specify request_max_limit or token_max_limit")
+		}
+	}
+	return nil
+}
+
+func apNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
 func (h *WorkspaceHandler) createAccessProfile(ctx *fasthttp.RequestCtx) {
 	store := h.requireStore(ctx)
 	if store == nil {
@@ -156,6 +222,10 @@ func (h *WorkspaceHandler) createAccessProfile(ctx *fasthttp.RequestCtx) {
 	payload.Name = strings.TrimSpace(payload.Name)
 	if payload.Name == "" {
 		SendError(ctx, fasthttp.StatusBadRequest, "name is required")
+		return
+	}
+	if err := validateAccessProfilePayload(payload); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
 	existing, err := store.ListAccessProfiles(ctx)
@@ -294,6 +364,10 @@ func (h *WorkspaceHandler) updateAccessProfile(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "name is required")
 		return
 	}
+	if err := validateAccessProfilePayload(updated); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		return
+	}
 	if !strings.EqualFold(updated.Name, existing.Name) {
 		others, err := store.ListAccessProfiles(ctx)
 		if err != nil {
@@ -323,11 +397,13 @@ func (h *WorkspaceHandler) updateAccessProfile(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if err := h.rollbackRemovedVirtualKeys(ctx, *existing, row); err != nil {
-		SendError(ctx, fasthttp.StatusBadGateway, "profile updated but failed to roll back grants on removed virtual keys: "+err.Error())
+		_ = store.UpdateAccessProfile(ctx, existing)
+		SendError(ctx, fasthttp.StatusBadGateway, "profile updated rollback failed: "+err.Error())
 		return
 	}
 	if err := h.applyAccessProfile(ctx, row); err != nil {
-		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("profile updated but failed to apply to virtual keys: %v", err))
+		_ = store.UpdateAccessProfile(ctx, existing)
+		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to apply profile to virtual keys: %v", err))
 		return
 	}
 	SendJSON(ctx, map[string]any{"access_profile": accessProfileFromRow(row)})
@@ -585,6 +661,16 @@ func (h *WorkspaceHandler) listUserAccessProfiles(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	items := make([]map[string]any, 0)
+	var liveData map[string]any
+	_ = liveData
+	var govBudgets map[string]*tables.TableBudget
+	var govRLs map[string]*tables.TableRateLimit
+	if h.governanceManager != nil {
+		if gd := h.governanceManager.GetGovernanceData(ctx); gd != nil {
+			govBudgets = gd.Budgets
+			govRLs = gd.RateLimits
+		}
+	}
 	for _, row := range rows {
 		if !row.IsActive {
 			continue
@@ -610,12 +696,77 @@ func (h *WorkspaceHandler) listUserAccessProfiles(ctx *fasthttp.RequestCtx) {
 		if p, ok := spec["parent_profile_id"].(float64); ok {
 			parentID = uint(p)
 		}
+		budgets := specMapSlice(spec, "budgets")
+		rateLimit := specMap(spec, "rate_limit")
+		// Overlay live counters from the managed virtual key so UI displays live usage instead of 0.
+		if len(vkIDs) > 0 && h.store != nil && h.store.ConfigStore != nil {
+			var liveVK *tables.TableVirtualKey
+			for _, id := range vkIDs {
+				if v, err := h.store.ConfigStore.GetVirtualKey(ctx, id); err == nil && v != nil {
+					liveVK = v
+					break
+				}
+			}
+			if liveVK != nil {
+				if len(budgets) > 0 {
+					vkByDur := make(map[string]tables.TableBudget, len(liveVK.Budgets))
+					for _, b := range liveVK.Budgets {
+						vkByDur[b.ResetDuration] = b
+					}
+					enriched := make([]map[string]any, len(budgets))
+					for i, b := range budgets {
+						cp := make(map[string]any, len(b)+3)
+						for k, v := range b {
+							cp[k] = v
+						}
+						dur, _ := b["reset_duration"].(string)
+						if vb, ok := vkByDur[dur]; ok {
+							cp["id"] = vb.ID
+							cur := vb.CurrentUsage
+							lr := vb.LastReset
+							if liveB, ok := govBudgets[vb.ID]; ok && liveB != nil {
+								cur = liveB.CurrentUsage
+								lr = liveB.LastReset
+							}
+							cp["current_usage"] = cur
+							if !lr.IsZero() {
+								cp["last_reset"] = lr.UTC().Format(time.RFC3339Nano)
+							}
+						}
+						enriched[i] = cp
+					}
+					budgets = enriched
+				}
+				if rateLimit != nil && liveVK.RateLimitID != nil && *liveVK.RateLimitID != "" {
+					rl := liveVK.RateLimit
+					if liveRL, ok := govRLs[*liveVK.RateLimitID]; ok && liveRL != nil {
+						rl = liveRL
+					}
+					if rl != nil {
+						cp := make(map[string]any, len(rateLimit)+4)
+						for k, v := range rateLimit {
+							cp[k] = v
+						}
+						cp["token_current_usage"] = rl.TokenCurrentUsage
+						cp["request_current_usage"] = rl.RequestCurrentUsage
+						if !rl.TokenLastReset.IsZero() {
+							cp["token_last_reset"] = rl.TokenLastReset.UTC().Format(time.RFC3339Nano)
+						}
+						if !rl.RequestLastReset.IsZero() {
+							cp["request_last_reset"] = rl.RequestLastReset.UTC().Format(time.RFC3339Nano)
+						}
+						rateLimit = cp
+					}
+				}
+			}
+		}
 		item := map[string]any{
 			"id": row.ID, "name": row.Name, "is_active": row.IsActive,
 			"user_id": targetUserID, "parent_profile_id": parentID,
+			"calendar_aligned": row.CalendarAligned,
 			"provider_configs": specMapSlice(spec, "provider_configs"),
-			"budgets":          specMapSlice(spec, "budgets"),
-			"rate_limit":       specMap(spec, "rate_limit"),
+			"budgets":          budgets,
+			"rate_limit":       rateLimit,
 			"virtual_key_ids":  vkIDs,
 			"created_at":       row.CreatedAt, "updated_at": row.UpdatedAt,
 		}

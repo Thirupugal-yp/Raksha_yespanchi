@@ -45,6 +45,7 @@ import (
 	"github.com/gateway/gateway/plugins/guardrails"
 	"github.com/gateway/gateway/plugins/logging"
 	"github.com/gateway/gateway/plugins/maxim"
+	"github.com/gateway/gateway/plugins/modelcatalogresolver"
 	"github.com/gateway/gateway/plugins/otel"
 	"github.com/gateway/gateway/plugins/prompts"
 	"github.com/gateway/gateway/plugins/semanticcache"
@@ -132,6 +133,7 @@ var builtinPluginNames = []string{
 	compat.PluginName,
 	maxim.PluginName,
 	guardrails.PluginName,
+	modelcatalogresolver.PluginName,
 	"connectors",
 }
 
@@ -5248,6 +5250,17 @@ func (c *Config) UnregisterPlugin(name string) error {
 		}
 		// CAS failed, retry with new snapshot
 	}
+}
+
+// HasPluginOrderInfo reports whether ordering metadata is already registered for name.
+func (c *Config) HasPluginOrderInfo(name string) bool {
+	c.pluginsMu.Lock()
+	defer c.pluginsMu.Unlock()
+	if c.pluginOrderMap == nil {
+		return false
+	}
+	_, ok := c.pluginOrderMap[name]
+	return ok
 }
 
 // SetPluginOrderInfo stores ordering metadata for a plugin.

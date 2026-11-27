@@ -354,10 +354,19 @@ func (p *Plugin) PreRequestHook(ctx *schemas.GatewayContext, req *schemas.Gatewa
 	if err != nil || promptID == "" {
 		return nil
 	}
-	_, version, found := p.resolveVersion(promptID, versionNumber)
+	prompt, version, found := p.resolveVersion(promptID, versionNumber)
 	if !found || version == nil {
 		return nil
 	}
+	if prompt != nil {
+		if prompt.ID != "" {
+			ctx.SetValue(schemas.GatewayContextKeySelectedPromptID, prompt.ID)
+		}
+		if prompt.Name != "" {
+			ctx.SetValue(schemas.GatewayContextKeySelectedPromptName, prompt.Name)
+		}
+	}
+	ctx.SetValue(schemas.GatewayContextKeySelectedPromptVersion, strconv.Itoa(version.VersionNumber))
 	p.applyPromptKeyPins(ctx, version, false)
 	return nil
 }
@@ -498,14 +507,20 @@ func (p *Plugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.GatewayReq
 		return req, nil, nil
 	}
 
-	if prompt != nil && prompt.Name != "" {
-		ctx.SetValue(schemas.GatewayContextKeySelectedPromptID, prompt.ID)
-		ctx.SetValue(schemas.GatewayContextKeySelectedPromptName, prompt.Name)
+	if prompt != nil {
+		if prompt.ID != "" {
+			ctx.SetValue(schemas.GatewayContextKeySelectedPromptID, prompt.ID)
+		}
+		if prompt.Name != "" {
+			ctx.SetValue(schemas.GatewayContextKeySelectedPromptName, prompt.Name)
+		}
 	}
 	ctx.SetValue(schemas.GatewayContextKeySelectedPromptVersion, strconv.Itoa(version.VersionNumber))
 
+	versionSkillIDs := extractVersionSkillIDs(version)
+
 	if strings.EqualFold(strings.TrimSpace(gateway.GetStringFromContext(ctx, PromptInjectKey)), "false") {
-		p.injectSkillSystemMessage(ctx, req)
+		p.injectSkillSystemMessage(ctx, req, versionSkillIDs...)
 		return req, nil, nil
 	}
 
@@ -542,41 +557,46 @@ func (p *Plugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.GatewayReq
 
 	// Prepend skill system message so it sits at the very top (index 0).
 	// Prefers explicit header; falls back to prompt version's configured skill_id / prompt_allowed_skills.
+	p.injectSkillSystemMessage(ctx, req, versionSkillIDs...)
+
+	return req, nil, nil
+}
+
+func extractVersionSkillIDs(version *configstoreTables.TablePromptVersion) []string {
+	if version == nil || version.ModelParams == nil {
+		return nil
+	}
 	var versionSkillIDs []string
-	if version.ModelParams != nil {
-		if rawSkill, ok := version.ModelParams["skill_id"]; ok {
-			if skillStr, ok := rawSkill.(string); ok && strings.TrimSpace(skillStr) != "" {
-				versionSkillIDs = append(versionSkillIDs, strings.TrimSpace(skillStr))
-			}
+	if rawSkill, ok := version.ModelParams["skill_id"]; ok {
+		if skillStr, ok := rawSkill.(string); ok && strings.TrimSpace(skillStr) != "" {
+			versionSkillIDs = append(versionSkillIDs, strings.TrimSpace(skillStr))
 		}
-		if rawAllowed, ok := version.ModelParams["prompt_allowed_skills"]; ok {
-			switch v := rawAllowed.(type) {
-			case []string:
-				for _, s := range v {
+	}
+	if rawAllowed, ok := version.ModelParams["prompt_allowed_skills"]; ok {
+		switch v := rawAllowed.(type) {
+		case []string:
+			for _, s := range v {
+				if trimmed := strings.TrimSpace(s); trimmed != "" && !slices.Contains(versionSkillIDs, trimmed) {
+					versionSkillIDs = append(versionSkillIDs, trimmed)
+				}
+			}
+		case []any:
+			for _, item := range v {
+				if s, ok := item.(string); ok {
 					if trimmed := strings.TrimSpace(s); trimmed != "" && !slices.Contains(versionSkillIDs, trimmed) {
 						versionSkillIDs = append(versionSkillIDs, trimmed)
 					}
 				}
-			case []any:
-				for _, item := range v {
-					if s, ok := item.(string); ok {
-						if trimmed := strings.TrimSpace(s); trimmed != "" && !slices.Contains(versionSkillIDs, trimmed) {
-							versionSkillIDs = append(versionSkillIDs, trimmed)
-						}
-					}
-				}
-			case string:
-				for _, part := range strings.Split(v, ",") {
-					if trimmed := strings.TrimSpace(part); trimmed != "" && !slices.Contains(versionSkillIDs, trimmed) {
-						versionSkillIDs = append(versionSkillIDs, trimmed)
-					}
+			}
+		case string:
+			for _, part := range strings.Split(v, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" && !slices.Contains(versionSkillIDs, trimmed) {
+					versionSkillIDs = append(versionSkillIDs, trimmed)
 				}
 			}
 		}
 	}
-	p.injectSkillSystemMessage(ctx, req, versionSkillIDs...)
-
-	return req, nil, nil
+	return versionSkillIDs
 }
 
 // injectSkillSystemMessage prepends Skills Repository skill_md_body when
@@ -654,6 +674,8 @@ func (p *Plugin) injectSkillSystemMessage(ctx *schemas.GatewayContext, req *sche
 	}
 
 	var systemMsgs []schemas.ChatMessage
+	var injectedIDs []string
+	var injectedNames []string
 	for _, skillRef := range candidates {
 		skill, err := store.GetSkillLean(ctx, skillRef)
 		if err != nil || skill == nil {
@@ -665,6 +687,12 @@ func (p *Plugin) injectSkillSystemMessage(ctx *schemas.GatewayContext, req *sche
 			}
 			continue
 		}
+		if skill.ID != "" && !slices.Contains(injectedIDs, skill.ID) {
+			injectedIDs = append(injectedIDs, skill.ID)
+		}
+		if skill.Name != "" && !slices.Contains(injectedNames, skill.Name) {
+			injectedNames = append(injectedNames, skill.Name)
+		}
 		body := strings.TrimSpace(skill.SkillMDBody)
 		if body == "" {
 			continue
@@ -673,6 +701,13 @@ func (p *Plugin) injectSkillSystemMessage(ctx *schemas.GatewayContext, req *sche
 			Role:    schemas.ChatMessageRoleSystem,
 			Content: &schemas.ChatMessageContent{ContentStr: &body},
 		})
+	}
+
+	if len(injectedIDs) > 0 {
+		ctx.SetValue(schemas.GatewayContextKeySelectedSkillID, strings.Join(injectedIDs, ","))
+	}
+	if len(injectedNames) > 0 {
+		ctx.SetValue(schemas.GatewayContextKeySelectedSkillName, strings.Join(injectedNames, ","))
 	}
 
 	if len(systemMsgs) == 0 {

@@ -1,11 +1,16 @@
 package handlers
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
+	"github.com/gateway/gateway/framework/configstore/tables"
 	"github.com/gateway/gateway/framework/rbac"
+	"github.com/valyala/fasthttp"
 )
 
 func TestIsSectionGrantedForPath_UserWorkspaceAccess(t *testing.T) {
@@ -176,3 +181,65 @@ func TestApplySectionFullPermissions_SubAdminSelectedSections(t *testing.T) {
 		t.Error("unselected sections must not receive full access")
 	}
 }
+
+func TestCallerHasAnyPermission_UserSectionScoped(t *testing.T) {
+	store := newSCIMTestStore(t)
+	ctx := context.Background()
+	if err := store.EnsureRBACRoles(ctx); err != nil {
+		t.Fatalf("EnsureRBACRoles: %v", err)
+	}
+	now := time.Now()
+	plain := &tables.TableUser{ID: "u-plain", Username: "plain_user", Role: "user", AllowedSections: "", CreatedAt: now, UpdatedAt: now}
+	granted := &tables.TableUser{ID: "u-granted", Username: "granted_user", Role: "user", AllowedSections: "mcp-gateway/mcp-catalog,skills-repository", CreatedAt: now, UpdatedAt: now}
+	if err := store.CreateUser(ctx, plain); err != nil {
+		t.Fatalf("CreateUser plain: %v", err)
+	}
+	if err := store.CreateUser(ctx, granted); err != nil {
+		t.Fatalf("CreateUser granted: %v", err)
+	}
+	if err := store.CreateSession(ctx, &tables.SessionsTable{Token: "tok-plain", Username: "plain_user", Role: "user", ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatalf("CreateSession plain: %v", err)
+	}
+	if err := store.CreateSession(ctx, &tables.SessionsTable{Token: "tok-granted", Username: "granted_user", Role: "user", ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatalf("CreateSession granted: %v", err)
+	}
+	if err := store.CreateSession(ctx, &tables.SessionsTable{Token: "tok-admin", Username: "admin", Role: "admin", ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatalf("CreateSession admin: %v", err)
+	}
+
+	plainCtx := &fasthttp.RequestCtx{}
+	plainCtx.Request.Header.Set("Authorization", "Bearer vk-some-virtual-key")
+	plainCtx.SetUserValue(schemas.GatewayContextKeySessionToken, "tok-plain")
+
+	if callerHasAnyPermission(plainCtx, store, [2]string{"MCPGateway", "View"}, [2]string{"MCPCatalog", "View"}) {
+		t.Fatal("default prompt-repo user must not bypass MCP VK config filtering")
+	}
+	if callerHasAnyPermission(plainCtx, store, [2]string{"BudgetsLimits", "View"}, [2]string{"Governance", "View"}) {
+		t.Fatal("default prompt-repo user must not bypass ModelConfig scope filtering")
+	}
+	if callerHasAnyPermission(plainCtx, store, [2]string{"SkillsRepository", "View"}) {
+		t.Fatal("default prompt-repo user must not gain SkillsRepository/View without section or RBAC grant")
+	}
+	if !callerHasAnyPermission(plainCtx, store, [2]string{"PromptRepository", "View"}) {
+		t.Fatal("default user must keep PromptRepository/View")
+	}
+
+	grantedCtx := &fasthttp.RequestCtx{}
+	grantedCtx.SetUserValue(schemas.GatewayContextKeySessionToken, "tok-granted")
+	if !callerHasAnyPermission(grantedCtx, store, [2]string{"MCPGateway", "View"}, [2]string{"MCPCatalog", "View"}) {
+		t.Fatal("user granted mcp-gateway/mcp-catalog must see MCPCatalog/View")
+	}
+	if !callerHasAnyPermission(grantedCtx, store, [2]string{"SkillsRepository", "View"}) {
+		t.Fatal("user granted skills-repository must see SkillsRepository/View")
+	}
+	if callerHasAnyPermission(grantedCtx, store, [2]string{"BudgetsLimits", "View"}, [2]string{"Governance", "View"}) {
+		t.Fatal("user without budgets-limits/governance must stay scoped")
+	}
+
+	adminCtx := &fasthttp.RequestCtx{}
+	adminCtx.SetUserValue(schemas.GatewayContextKeySessionToken, "tok-admin")
+	if !callerHasAnyPermission(adminCtx, store, [2]string{"MCPGateway", "View"}, [2]string{"BudgetsLimits", "View"}) {
+		t.Fatal("unrestricted admin must retain full permissions")
+	}
+}
+

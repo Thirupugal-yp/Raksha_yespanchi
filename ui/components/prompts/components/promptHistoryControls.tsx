@@ -24,8 +24,17 @@ export default function PromptHistoryControls({ className }: PromptHistoryContro
 	const { data: authStatus } = useIsAuthEnabledQuery();
 	const isUserRole = isPromptMemberRole(authStatus?.role);
 
-	const { data: settings, isLoading, isError: settingsFailed, error: settingsError } = useGetPromptHistorySettingsQuery();
+	const {
+		data: settings,
+		isLoading,
+		isError: settingsFailed,
+		error: settingsError,
+	} = useGetPromptHistorySettingsQuery(undefined, { skip: isUserRole });
 	const [updateSettings, { isLoading: isUpdating }] = useUpdatePromptHistorySettingsMutation();
+
+	if (isUserRole) {
+		return null;
+	}
 
 	const handleToggleAutoDelete = async (checked: boolean) => {
 		try {

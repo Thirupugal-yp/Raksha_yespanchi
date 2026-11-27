@@ -569,6 +569,7 @@ func extractRoutingVariables(ctx *RoutingContext) (map[string]interface{}, error
 		variables["virtual_key_id"] = ""
 		variables["virtual_key_name"] = ""
 	}
+	variables["user_id"] = ctx.UserID
 
 	// Extract Team context: the billed team wins, else the VK's nested team
 	if ctx.BilledTeamID != "" {
@@ -709,13 +710,14 @@ func createCELEnvironment() (*cel.Env, error) {
 		cel.Variable("headers", cel.MapType(cel.StringType, cel.StringType)),
 		cel.Variable("params", cel.MapType(cel.StringType, cel.StringType)),
 
-		// VirtualKey/Team/Customer context
+		// VirtualKey/Team/Customer/User context
 		cel.Variable("virtual_key_id", cel.StringType),
 		cel.Variable("virtual_key_name", cel.StringType),
 		cel.Variable("team_id", cel.StringType),
 		cel.Variable("team_name", cel.StringType),
 		cel.Variable("customer_id", cel.StringType),
 		cel.Variable("customer_name", cel.StringType),
+		cel.Variable("user_id", cel.StringType),
 
 		// Rate limit & budget status (real-time capacity metrics as percentages)
 		cel.Variable("tokens_used", cel.DoubleType),

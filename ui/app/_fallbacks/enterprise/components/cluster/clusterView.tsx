@@ -67,8 +67,26 @@ export default function ClusterPage() {
 	});
 	const [peerText, setPeerText] = useState("");
 	const [peerErrors, setPeerErrors] = useState<string[]>([]);
+	const [portErrors, setPortErrors] = useState<string[]>([]);
 
 	const canEdit = useRbac(RbacResource.Cluster, RbacOperation.Update);
+
+	const validatePorts = (cfg: ClusterConfig) => {
+		const errors: string[] = [];
+		const gossipPort = cfg.gossip?.port ?? 7946;
+		const grpcPort = cfg.grpc?.port ?? 10102;
+		if (!Number.isInteger(gossipPort) || gossipPort < 1 || gossipPort > 65535) {
+			errors.push("Gossip port must be an integer between 1 and 65535.");
+		}
+		if (!Number.isInteger(grpcPort) || grpcPort < 1 || grpcPort > 65535) {
+			errors.push("gRPC port must be an integer between 1 and 65535.");
+		}
+		if (gossipPort === grpcPort) {
+			errors.push("Gossip port and gRPC port must be different.");
+		}
+		setPortErrors(errors);
+		return errors.length === 0;
+	};
 
 	const validatePeers = (peers: string[], enabled = config.enabled) => {
 		const errors: string[] = [];
@@ -87,12 +105,15 @@ export default function ClusterPage() {
 		if (!data) return;
 		setConfig(data);
 		setPeerText((data.peers || []).join("\n"));
+		validatePorts(data);
 	}, [data]);
 
 	const save = async () => {
 		const peers = splitPeers(peerText);
-		if (!validatePeers(peers)) {
-			toast.error("Fix peer validation errors before saving");
+		const peersOk = validatePeers(peers);
+		const portsOk = validatePorts(config);
+		if (!peersOk || !portsOk) {
+			toast.error("Fix cluster validation errors before saving");
 			return;
 		}
 		try {
@@ -269,34 +290,56 @@ export default function ClusterPage() {
 							<Label>Gossip port (reserved)</Label>
 							<Input
 								type="number"
+								min={1}
+								max={65535}
 								disabled={!canEdit}
-								value={config.gossip?.port || 7946}
-								onChange={(e) =>
-									setConfig({
+								value={config.gossip?.port ?? 7946}
+								onChange={(e) => {
+									const nextPort = e.target.value === "" ? 0 : Number(e.target.value);
+									const nextCfg: ClusterConfig = {
 										...config,
 										gossip: {
-											port: Number(e.target.value),
+											port: nextPort,
 											config: config.gossip?.config || { timeout_seconds: 5, success_threshold: 1, failure_threshold: 3 },
 										},
-									})
-								}
+									};
+									setConfig(nextCfg);
+									validatePorts(nextCfg);
+								}}
 							/>
 						</div>
 						<div className="space-y-1">
 							<Label>gRPC port (reserved)</Label>
 							<Input
 								type="number"
+								min={1}
+								max={65535}
 								disabled={!canEdit}
-								value={config.grpc?.port || 10102}
-								onChange={(e) => setConfig({ ...config, grpc: { port: Number(e.target.value), dial_timeout_seconds: config.grpc?.dial_timeout_seconds || 5 } })}
+								value={config.grpc?.port ?? 10102}
+								onChange={(e) => {
+									const nextPort = e.target.value === "" ? 0 : Number(e.target.value);
+									const nextCfg: ClusterConfig = {
+										...config,
+										grpc: { port: nextPort, dial_timeout_seconds: config.grpc?.dial_timeout_seconds || 5 },
+									};
+									setConfig(nextCfg);
+									validatePorts(nextCfg);
+								}}
 							/>
 						</div>
 					</div>
+					{portErrors.length > 0 && (
+						<ul className="text-destructive space-y-1 text-xs" data-testid="cluster-port-errors">
+							{portErrors.map((err) => (
+								<li key={err}>{err}</li>
+							))}
+						</ul>
+					)}
 					<p className="text-muted-foreground text-xs">
 						Gossip and gRPC ports are stored for future transports; replication today uses the peer gateway addresses above.
 					</p>
 					<div className="flex justify-end">
-						<Button onClick={() => void save()} disabled={saving || peerErrors.length > 0 || !canEdit}>
+						<Button onClick={() => void save()} disabled={saving || peerErrors.length > 0 || portErrors.length > 0 || !canEdit}>
 							<Save className="h-4 w-4" />
 							{saving ? "Saving…" : "Save cluster config"}
 						</Button>

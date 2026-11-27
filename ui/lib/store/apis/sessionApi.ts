@@ -26,6 +26,9 @@ export interface IsAuthEnabledResponse {
 	budget?: number;
 	budget_current_usage?: number;
 	rate_limit?: number;
+	rate_limit_current_usage?: number;
+	token_current_usage?: number;
+	request_current_usage?: number;
 	must_change_password?: boolean;
 }
 

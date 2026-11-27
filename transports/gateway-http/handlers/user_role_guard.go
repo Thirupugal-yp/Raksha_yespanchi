@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/configstore/tables"
 	"github.com/gateway/gateway/framework/rbac"
@@ -62,8 +63,14 @@ func (h *SessionHandler) callerMayManageRole(ctx *fasthttp.RequestCtx, role stri
 // callerSession returns the caller's live session, or nil when the request was admitted
 // without one (auth disabled, local admin) or the session is gone.
 func callerSession(ctx *fasthttp.RequestCtx, store configstore.ConfigStore) *tables.SessionsTable {
-	token := sessionToken(ctx)
-	if token == "" || store == nil {
+	if ctx == nil || store == nil {
+		return nil
+	}
+	token, _ := ctx.UserValue(schemas.GatewayContextKeySessionToken).(string)
+	if token == "" {
+		token = sessionToken(ctx)
+	}
+	if token == "" {
 		return nil
 	}
 	session, err := store.GetSession(ctx, token)

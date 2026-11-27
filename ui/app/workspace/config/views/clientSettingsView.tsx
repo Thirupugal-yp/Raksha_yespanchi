@@ -491,8 +491,8 @@ export default function ClientSettingsView() {
 								allowlist or denylist:
 							</p>
 							<p className="text-muted-foreground mt-1 font-mono text-xs">
-								proxy-authorization, cookie, host, content-length, connection, transfer-encoding, x-api-key, x-goog-api-key, x-uf-api-key,
-								x-uf-vk
+								authorization, proxy-authorization, cookie, host, content-length, connection, transfer-encoding, x-api-key, x-goog-api-key,
+								x-uf-api-key, x-uf-vk
 							</p>
 						</AccordionContent>
 					</AccordionItem>

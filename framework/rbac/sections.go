@@ -70,6 +70,10 @@ func SectionRequirementFor(method, path string) []string {
 		default:
 			return []string{"observability/llm-logs", "observability/logs-settings"}
 		}
+	case path == "/metrics" && read:
+		return []string{"observability/dashboard", "observability/connectors", "observability"}
+	case strings.HasPrefix(path, "/api/alert-channels"):
+		return []string{"observability/alert-channels", "observability/connectors", "observability"}
 	case strings.HasPrefix(path, "/api/connectors"):
 		return []string{"observability/connectors"}
 	case strings.HasPrefix(path, "/api/skills"):

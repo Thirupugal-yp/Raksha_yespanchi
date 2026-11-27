@@ -104,6 +104,11 @@ func (p *GovernancePlugin) applyCircuitBreakerFailover(ctx *schemas.GatewayConte
 		decision.PolicyName+"; "+decision.FromProv+"/"+decision.FromModel+" -> "+decision.ToProv+"/"+decision.ToModel)
 	ctx.SetValue(circuitBreakerPrimaryProviderKey, decision.FromProv)
 	ctx.SetValue(circuitBreakerPrimaryModelKey, decision.FromModel)
+	if !strings.EqualFold(strings.TrimSpace(decision.FromProv), strings.TrimSpace(decision.ToProv)) {
+		// Clear any routing/adaptive key pin belonging to the tripped primary provider so
+		// core key selection does not send a primary-provider key ID to the fallback provider.
+		ctx.ClearValue(schemas.GatewayContextKeyRoutingPinnedAPIKeyID)
+	}
 	req.SetProvider(schemas.ModelProvider(decision.ToProv))
 	req.SetModel(decision.ToModel)
 	schemas.AppendToContextList(ctx, schemas.GatewayContextKeyRoutingEnginesUsed, schemas.RoutingEngineCircuitBreaker)

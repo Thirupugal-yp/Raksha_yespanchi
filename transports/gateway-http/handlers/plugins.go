@@ -366,6 +366,17 @@ func (h *PluginsHandler) createPlugin(ctx *fasthttp.RequestCtx) {
 }
 
 // updatePlugin updates an existing plugin
+// criticalBuiltinPlugins cannot be disabled or deleted via the Plugins API.
+var criticalBuiltinPlugins = map[string]bool{
+	"governance":             true,
+	"logging":                true,
+	"prompts":                true,
+	"guardrails":             true,
+	"connectors":             true,
+	"compat":                 true,
+	"model-catalog-resolver": true,
+}
+
 func (h *PluginsHandler) updatePlugin(ctx *fasthttp.RequestCtx) {
 	if h.configStore == nil {
 		SendError(ctx, 400, "Plugins update is not supported when configstore is disabled")
@@ -391,34 +402,8 @@ func (h *PluginsHandler) updatePlugin(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, 400, "Empty 'name' parameter not allowed")
 		return
 	}
-	var plugin *configstoreTables.TablePlugin
-	var err error
-	// Fetch the existing plugin to enable config merging below.
-	var existingPlugin *configstoreTables.TablePlugin
-	existingPlugin, err = h.configStore.GetPlugin(ctx, name)
-	if err != nil {
-		// If doesn't exist, create it
-		if errors.Is(err, configstore.ErrNotFound) {
-			plugin = &configstoreTables.TablePlugin{
-				Name:     name,
-				Enabled:  false,
-				Config:   map[string]any{},
-				Path:     nil,
-				IsCustom: false,
-			}
-			if err := h.configStore.CreatePlugin(ctx, plugin); err != nil {
-				logger.Error("failed to create plugin: %v", err)
-				SendError(ctx, 500, "Failed to create plugin")
-				return
-			}
-		} else {
-			logger.Error("failed to get plugin: %v", err)
-			SendError(ctx, 500, "Failed to update plugin")
-			return
-		}
-	}
 
-	// Unmarshalling the request body
+	// Unmarshal and validate the request body BEFORE mutating DB (prevents orphan rows on invalid input).
 	var request UpdatePluginRequest
 	if err := json.Unmarshal(ctx.PostBody(), &request); err != nil {
 		logger.Error("failed to unmarshal update plugin request: %v", err)
@@ -438,6 +423,24 @@ func (h *PluginsHandler) updatePlugin(ctx *fasthttp.RequestCtx) {
 	// Normalize empty path to nil (treat empty string as built-in plugin)
 	if request.Path != nil && *request.Path == "" {
 		request.Path = nil
+	}
+	if !request.Enabled && criticalBuiltinPlugins[name] {
+		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Built-in plugin %q cannot be disabled", name))
+		return
+	}
+
+	// Fetch existing plugin (without creating yet) so validation/normalization runs before writes.
+	existingPlugin, err := h.configStore.GetPlugin(ctx, name)
+	createdNew := false
+	if err != nil {
+		if errors.Is(err, configstore.ErrNotFound) {
+			createdNew = true
+			existingPlugin = nil
+		} else {
+			logger.Error("failed to get plugin: %v", err)
+			SendError(ctx, 500, "Failed to update plugin")
+			return
+		}
 	}
 	// Determine if this is a built-in plugin
 	isBuiltin := lib.IsBuiltinPlugin(name)
@@ -478,14 +481,17 @@ func (h *PluginsHandler) updatePlugin(ctx *fasthttp.RequestCtx) {
 			}
 		}
 	}
+	if mergedConfig == nil {
+		mergedConfig = map[string]any{}
+	}
 	// Normalize through the typed plugin config so custom MarshalJSON (e.g. SecretVar → string) runs.
 	mergedConfig, err = h.normalizePluginConfig(name, mergedConfig)
 	if err != nil {
 		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid plugin configuration: %v", err))
 		return
 	}
-	// Updating the plugin
-	if err := h.configStore.UpdatePlugin(ctx, &configstoreTables.TablePlugin{
+
+	nextRecord := &configstoreTables.TablePlugin{
 		Name:      name,
 		Enabled:   request.Enabled,
 		Config:    mergedConfig,
@@ -493,12 +499,32 @@ func (h *PluginsHandler) updatePlugin(ctx *fasthttp.RequestCtx) {
 		IsCustom:  !isBuiltin,
 		Placement: request.Placement,
 		Order:     request.Order,
-	}); err != nil {
-		logger.Error("failed to update plugin: %v", err)
-		SendError(ctx, 500, "Failed to update plugin")
-		return
 	}
-	plugin, err = h.configStore.GetPlugin(ctx, name)
+	if createdNew {
+		if err := h.configStore.CreatePlugin(ctx, nextRecord); err != nil {
+			logger.Error("failed to create plugin: %v", err)
+			SendError(ctx, 500, "Failed to create plugin")
+			return
+		}
+	} else {
+		if err := h.configStore.UpdatePlugin(ctx, nextRecord); err != nil {
+			logger.Error("failed to update plugin: %v", err)
+			SendError(ctx, 500, "Failed to update plugin")
+			return
+		}
+	}
+
+	rollbackPluginDB := func() {
+		if createdNew {
+			_ = h.configStore.DeletePlugin(ctx, name)
+			return
+		}
+		if existingPlugin != nil {
+			_ = h.configStore.UpdatePlugin(ctx, existingPlugin)
+		}
+	}
+
+	plugin, err := h.configStore.GetPlugin(ctx, name)
 	if err != nil {
 		if errors.Is(err, configstore.ErrNotFound) {
 			SendError(ctx, fasthttp.StatusNotFound, "Plugin not found")
@@ -512,14 +538,16 @@ func (h *PluginsHandler) updatePlugin(ctx *fasthttp.RequestCtx) {
 	if request.Enabled {
 		if err := h.pluginsLoader.ReloadPlugin(ctx, name, request.Path, mergedConfig, request.Placement, request.Order); err != nil {
 			logger.Error("failed to load plugin: %v", err)
-			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Plugin updated in database but failed to load: %v", err))
+			rollbackPluginDB()
+			SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Plugin load failed; database changes rolled back: %v", err))
 			return
 		}
 	} else {
 		ctx.SetUserValue(PluginDisabledKey, true)
 		if err := h.pluginsLoader.RemovePlugin(ctx, name); err != nil {
 			if !errors.Is(err, plugins.ErrPluginNotFound) {
-				SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Plugin updated in database but failed to stop: %v", err))
+				rollbackPluginDB()
+				SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Plugin stop failed; database changes rolled back: %v", err))
 				return
 			}
 			// If not found then we don't need to do anything
@@ -556,6 +584,10 @@ func (h *PluginsHandler) deletePlugin(ctx *fasthttp.RequestCtx) {
 	if name == "" {
 		logger.Warn("empty 'name' parameter provided in delete plugin request")
 		SendError(ctx, 400, "Empty 'name' parameter not allowed")
+		return
+	}
+	if lib.IsBuiltinPlugin(name) || criticalBuiltinPlugins[name] {
+		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Built-in plugin %q cannot be deleted", name))
 		return
 	}
 

@@ -2890,9 +2890,13 @@ func (h *PromptsHandler) getPromptSettings(ctx *fasthttp.RequestCtx) {
 
 // updatePromptSettings handles PUT /api/prompt-repo/settings
 func (h *PromptsHandler) updatePromptSettings(ctx *fasthttp.RequestCtx) {
-	callerID, _ := h.promptCallerIdentity(ctx)
+	callerID, role := h.promptCallerIdentity(ctx)
 	if callerID == "" {
 		SendError(ctx, fasthttp.StatusUnauthorized, "authentication required")
+		return
+	}
+	if !isWorkspaceAdminRole(role) {
+		SendError(ctx, fasthttp.StatusForbidden, "admin access required")
 		return
 	}
 
@@ -2914,9 +2918,13 @@ func (h *PromptsHandler) updatePromptSettings(ctx *fasthttp.RequestCtx) {
 
 // clearAllPromptHistory handles POST /api/prompt-repo/history/clear
 func (h *PromptsHandler) clearAllPromptHistory(ctx *fasthttp.RequestCtx) {
-	callerID, _ := h.promptCallerIdentity(ctx)
+	callerID, role := h.promptCallerIdentity(ctx)
 	if callerID == "" {
 		SendError(ctx, fasthttp.StatusUnauthorized, "authentication required")
+		return
+	}
+	if !isWorkspaceAdminRole(role) {
+		SendError(ctx, fasthttp.StatusForbidden, "admin access required")
 		return
 	}
 

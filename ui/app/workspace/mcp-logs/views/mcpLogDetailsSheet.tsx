@@ -214,8 +214,8 @@ export function MCPLogDetailSheet({
 				</SheetHeader>
 				<div className="space-y-4 rounded-sm border px-6 py-4">
 					<div className="space-y-4">
-						<BlockHeader title="Timings" />
-						<div className="grid w-full grid-cols-3 items-center justify-between gap-4">
+						<BlockHeader title="Timings & Cost" />
+						<div className="grid w-full grid-cols-2 items-center justify-between gap-4 sm:grid-cols-4">
 							<LogEntryDetailsView
 								className="w-full"
 								label="Start Timestamp"
@@ -238,6 +238,15 @@ export function MCPLogDetailSheet({
 								className="w-full"
 								label="Latency"
 								value={displayLog.latency ? `${displayLog.latency.toFixed(2)}ms` : "NA"}
+							/>
+							<LogEntryDetailsView
+								className="w-full"
+								label="Cost"
+								value={
+									typeof displayLog.cost === "number" && Number.isFinite(displayLog.cost)
+										? `$${displayLog.cost.toFixed(6)}`
+										: "N/A"
+								}
 							/>
 						</div>
 					</div>
@@ -307,7 +316,7 @@ export function MCPLogDetailSheet({
 											search={{ user_ids: [displayLog.user_id] }}
 											className="text-blue-600 hover:underline dark:text-blue-400"
 										>
-											{displayLog.user_id}
+											{displayLog.user_name || displayLog.user_id}
 										</Link>
 									}
 								/>
@@ -322,7 +331,7 @@ export function MCPLogDetailSheet({
 											search={{ team_ids: [displayLog.team_id] }}
 											className="text-blue-600 hover:underline dark:text-blue-400"
 										>
-											{displayLog.team_id}
+											{displayLog.team_name || displayLog.team_id}
 										</Link>
 									}
 								/>
@@ -337,7 +346,7 @@ export function MCPLogDetailSheet({
 											search={{ customer_ids: [displayLog.customer_id] }}
 											className="text-blue-600 hover:underline dark:text-blue-400"
 										>
-											{displayLog.customer_id}
+											{displayLog.customer_name || displayLog.customer_id}
 										</Link>
 									}
 								/>
@@ -352,7 +361,7 @@ export function MCPLogDetailSheet({
 											search={{ business_unit_ids: [displayLog.business_unit_id] }}
 											className="text-blue-600 hover:underline dark:text-blue-400"
 										>
-											{displayLog.business_unit_id}
+											{displayLog.business_unit_name || displayLog.business_unit_id}
 										</Link>
 									}
 								/>

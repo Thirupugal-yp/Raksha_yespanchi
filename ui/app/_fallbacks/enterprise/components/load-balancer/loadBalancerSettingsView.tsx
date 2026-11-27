@@ -84,7 +84,11 @@ export default function LoadBalancerSettingsView() {
 
 	const rows: { key: keyof LoadBalancerConfig; title: string; description: string }[] = [
 		{ key: "enabled", title: "Enable adaptive load balancing", description: "Use live route scores when choosing a provider and key." },
-		{ key: "direction_selection_enabled", title: "Direction selection", description: "Pick the healthiest provider for a requested model." },
+		{
+			key: "direction_selection_enabled",
+			title: "Direction selection",
+			description: "Use adaptive failure pruning when choosing among configured providers (Virtual Key weights remain active even when disabled).",
+		},
 		{ key: "route_selection_enabled", title: "Route selection", description: "Weight individual API keys inside the chosen provider." },
 		{ key: "reroute_failed_directions", title: "Reroute failed directions", description: "If a pinned provider is unhealthy, send the request to a healthy one." },
 		{ key: "prune_failed_fallbacks", title: "Prune failed fallbacks", description: "Drop unhealthy directions from a request's configured fallbacks." },

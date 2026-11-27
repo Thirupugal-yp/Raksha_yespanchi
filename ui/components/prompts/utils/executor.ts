@@ -56,18 +56,26 @@ function buildHeaders(
 	config: Pick<ExecutionConfig, "apiKeyId" | "virtualKeyId" | "customHeaders" | "skillId" | "promptId" | "mcpIncludeTools">,
 ): Record<string, string> {
 	const headers: Record<string, string> = { "Content-Type": "application/json" };
-	if (config.virtualKeyId && config.virtualKeyId !== "__auto__" && config.virtualKeyId.startsWith("sk-uf-")) {
+	const hasVirtualKey = Boolean(config.virtualKeyId && config.virtualKeyId !== "__auto__" && config.virtualKeyId.startsWith("sk-uf-"));
+	const hasDirectApiKey = Boolean(config.apiKeyId && config.apiKeyId !== "__auto__" && !config.apiKeyId.startsWith("sk-uf-"));
+	if (hasVirtualKey) {
 		headers["Authorization"] = `Bearer ${config.virtualKeyId}`;
 	}
-	if (config.apiKeyId && config.apiKeyId !== "__auto__" && !config.apiKeyId.startsWith("sk-uf-")) {
-		headers["x-uf-api-key-id"] = config.apiKeyId;
+	if (hasDirectApiKey) {
+		headers["x-uf-api-key-id"] = config.apiKeyId!;
 	}
-	// Playground always opts into MCP tool injection so it still works when
-	// MCP Settings has "disable auto tool inject" enabled. Virtual-key grants
-	// (and allow_on_all clients) still gate which tools are actually usable.
-	headers["x-uf-mcp-include-clients"] = "*";
-	if (config.mcpIncludeTools) {
-		headers["x-uf-mcp-include-tools"] = config.mcpIncludeTools.join(",");
+	if (hasDirectApiKey && !hasVirtualKey) {
+		// Direct provider keys have no per-VK MCP grants; keep MCP filters explicitly empty.
+		headers["x-uf-mcp-include-clients"] = "";
+		headers["x-uf-mcp-include-tools"] = "";
+	} else {
+		// Playground always opts into MCP tool injection so it still works when
+		// MCP Settings has "disable auto tool inject" enabled. Virtual-key grants
+		// (and allow_on_all clients) still gate which tools are actually usable.
+		headers["x-uf-mcp-include-clients"] = "*";
+		if (config.mcpIncludeTools) {
+			headers["x-uf-mcp-include-tools"] = config.mcpIncludeTools.join(",");
+		}
 	}
 	if (config.skillId?.trim()) {
 		headers["x-uf-skill-id"] = config.skillId.trim();
@@ -812,6 +820,7 @@ export async function executePrompt(
 							kind: "png",
 							provider: target.provider,
 							model: target.model,
+							...(config.promptId?.trim() ? { prompt_id: config.promptId.trim() } : {}),
 							instruction: userText,
 							image_prompt: imageTarget.cleanPrompt,
 							image_size: requestedImageSize,
@@ -991,6 +1000,7 @@ export async function executePrompt(
 								kind,
 								provider: config.provider,
 								model: resolveConcreteFileModel(config.provider, config.model),
+								...(config.promptId?.trim() ? { prompt_id: config.promptId.trim() } : {}),
 								instruction,
 								context: fileContext,
 								files: await promptRepoFileInputs(lastUserMsg, signal),
@@ -1041,12 +1051,18 @@ export async function executePrompt(
 
 		const {
 			api_key_id: _,
+			virtual_key_id: _vk,
 			skill_id: _skill,
+			prompt_allowed_skills: _skills,
 			prompt_allowed_providers: _providers,
 			prompt_allowed_models: _models,
 			prompt_allowed_virtual_keys: _vks,
 			prompt_allowed_api_keys: _apiKeys,
 			prompt_allowed_mcp_tools: _mcpTools,
+			mcp_include_tools: _mcpIncludeTools,
+			mcp_include_clients: _mcpIncludeClients,
+			prompt_id: _promptId,
+			prompt_version: _promptVersion,
 			_retryWithoutImages: retryWithoutImages,
 			...rawParams
 		} = config.modelParams || {};
@@ -1311,7 +1327,7 @@ export class MCPAuthRequiredError extends Error {
 
 export async function executeToolCall(
 	toolCall: ToolCall,
-	config: Pick<ExecutionConfig, "apiKeyId" | "virtualKeyId" | "customHeaders">,
+	config: Pick<ExecutionConfig, "apiKeyId" | "virtualKeyId" | "customHeaders" | "promptId" | "mcpIncludeTools">,
 ): Promise<string> {
 	const headers = buildHeaders(config);
 

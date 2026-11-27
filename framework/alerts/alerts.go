@@ -21,6 +21,7 @@ const (
 	KindCircuitBreakerOpen = "circuit_breaker_open"
 	KindBudgetExceeded     = "budget_exceeded"
 	KindRateLimited        = "rate_limited"
+	KindGuardrailViolation = "guardrail_violation"
 )
 
 // Event is one operational incident.

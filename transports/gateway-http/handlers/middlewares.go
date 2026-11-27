@@ -837,18 +837,23 @@ func (m *AuthMiddleware) enrichInferenceFromDashboardSession(ctx *fasthttp.Reque
 	if dbUser.Budget > 0 {
 		var currentUsage float64
 		hasBudgetRow := false
+		var budgetRow *tables.TableBudget
 		if dbUser.BudgetID != nil && *dbUser.BudgetID != "" {
+			if b, bErr := m.store.GetBudget(context.Background(), *dbUser.BudgetID); bErr == nil && b != nil {
+				budgetRow = b
+				currentUsage = b.CurrentUsage
+				hasBudgetRow = true
+			}
 			if m.userGovernance != nil {
 				if liveUsage, ok := m.userGovernance.GetBudgetUsage(context.Background(), *dbUser.BudgetID); ok {
 					currentUsage = liveUsage
 					hasBudgetRow = true
 				}
 			}
-			if !hasBudgetRow {
-				if b, bErr := m.store.GetBudget(context.Background(), *dbUser.BudgetID); bErr == nil && b != nil {
-					currentUsage = b.CurrentUsage
-					hasBudgetRow = true
-				}
+			// If the calendar-aligned monthly period already rolled over, don't falsely block during the <=10s ticker gap.
+			if budgetRow != nil && tables.IsCalendarAlignableDuration(budgetRow.ResetDuration) &&
+				tables.GetCalendarPeriodStart(budgetRow.ResetDuration, time.Now()).After(budgetRow.LastReset) {
+				currentUsage = 0
 			}
 		}
 		if hasBudgetRow && currentUsage >= dbUser.Budget {
@@ -869,6 +874,9 @@ func (m *AuthMiddleware) enrichInferenceFromDashboardSession(ctx *fasthttp.Reque
 	if apiKeyIDHeader := strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-api-key-id"))); apiKeyIDHeader != "" {
 		if existingVK != nil && *existingVK != "" {
 			return "Choose either an assigned Virtual Key or an assigned provider API key."
+		}
+		if string(ctx.Path()) == "/v1/mcp/tool/execute" {
+			return "Direct provider API keys cannot execute MCP tools; select a Virtual Key."
 		}
 		if targetPrompt == nil {
 			if targetErr != "" {
@@ -1247,22 +1255,47 @@ func (m *AuthMiddleware) enforceCommittedPromptModelForMember(ctx *fasthttp.Requ
 			token = existing
 		}
 	}
-	if token == "" {
-		return ""
+	payload, payloadInvalid := parseOptionalJSONBody(ctx)
+	prompt, targetVersion, promptErrMsg := resolveInferencePromptTarget(ctx, m.store, payload)
+	requestedSkills := extractRequestedSkillRefs(ctx, payload)
+
+	var session *tables.SessionsTable
+	if token != "" {
+		var sErr error
+		session, sErr = m.store.GetSession(context.Background(), token)
+		if sErr != nil || session == nil || session.ExpiresAt.Before(time.Now()) {
+			session = nil
+		}
 	}
-	session, err := m.store.GetSession(context.Background(), token)
-	if err != nil || session == nil || session.ExpiresAt.Before(time.Now()) {
+	if session == nil {
+		// Even without a dashboard session (e.g. external VK API callers), enforce
+		// prompt_allowed_skills whenever the request selects a prompt with skill restrictions.
+		if promptErrMsg == "" && prompt != nil && targetVersion != nil && len(requestedSkills) > 0 {
+			params := targetVersion.ModelParams
+			if params == nil {
+				params = tables.ModelParams{}
+			}
+			allowedSkills, configured := promptSkillScopeForParams(params)
+			if configured {
+				for _, skillRef := range requestedSkills {
+					if !promptAllowsSkillRef(context.Background(), m.store, allowedSkills, skillRef) {
+						return "This skill is not assigned to this prompt."
+					}
+				}
+			}
+		}
 		return ""
 	}
 	if isWorkspaceAdminRole(session.Role) {
 		return ""
 	}
-	payload, payloadInvalid := parseOptionalJSONBody(ctx)
-	prompt, targetVersion, promptErrMsg := resolveInferencePromptTarget(ctx, m.store, payload)
 	if promptErrMsg != "" {
 		return promptErrMsg
 	}
 	if prompt == nil {
+		if len(requestedSkills) > 0 && !callerHasAnyPermission(ctx, m.store, [2]string{"SkillsRepository", "View"}) {
+			return "Select an authorized prompt to use this skill."
+		}
 		return ""
 	}
 	if payloadInvalid {
@@ -1353,10 +1386,14 @@ func (m *AuthMiddleware) enforceCommittedPromptModelForMember(ctx *fasthttp.Requ
 		return "The selected model is not allowed for this prompt."
 	}
 	if apiKeyID != "" && (vkValue == nil || *vkValue == "") {
-		// Direct provider keys have no per-VK MCP grants. Do not expose globally
-		// injected tools through a prompt running without an assigned VK.
-		ctx.Request.Header.Del("x-uf-mcp-include-clients")
-		ctx.Request.Header.Del("x-uf-mcp-include-tools")
+		if string(ctx.Path()) == "/v1/mcp/tool/execute" {
+			return "Direct provider API keys cannot execute MCP tools; select a Virtual Key."
+		}
+		// Direct provider keys have no per-VK MCP grants. Stamp explicit empty
+		// filters (converted to []string{""} by ConvertToGatewayContext) so
+		// global/non-VK MCP tools are never auto-injected on direct-key runs.
+		ctx.Request.Header.Set("x-uf-mcp-include-clients", "")
+		ctx.Request.Header.Set("x-uf-mcp-include-tools", "")
 	} else if apiKeyID == "" {
 		if allowedTools, configured := promptScopeStringList(params, "prompt_allowed_mcp_tools"); configured && !promptAllowsValue(allowedTools, "*") {
 			header := strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-mcp-include-tools")))
@@ -1393,22 +1430,97 @@ func (m *AuthMiddleware) enforceCommittedPromptModelForMember(ctx *fasthttp.Requ
 			}
 		}
 	}
-	skillID := strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-skill-id")))
-	if skillID != "" {
-		allowedSkills, configured := promptScopeStringList(params, "prompt_allowed_skills")
+	if len(requestedSkills) > 0 {
+		allowedSkills, configured := promptSkillScopeForParams(params)
 		if !configured {
-			if legacy, ok := params["skill_id"].(string); ok {
-				legacy = strings.TrimSpace(legacy)
-				if legacy != "" && legacy != "__auto__" && legacy != "__none__" {
-					allowedSkills, configured = []string{legacy}, true
-				}
-			}
-		}
-		if !configured || !promptAllowsValue(allowedSkills, skillID) {
 			return "This skill is not assigned to this prompt."
+		}
+		for _, skillRef := range requestedSkills {
+			if !promptAllowsSkillRef(context.Background(), m.store, allowedSkills, skillRef) {
+				return "This skill is not assigned to this prompt."
+			}
 		}
 	}
 	return ""
+}
+
+func extractRequestedSkillRefs(ctx *fasthttp.RequestCtx, payload map[string]any) []string {
+	var refs []string
+	addRef := func(raw string) {
+		for _, part := range strings.Split(raw, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" && !slices.Contains(refs, trimmed) {
+				refs = append(refs, trimmed)
+			}
+		}
+	}
+	if headerVal := strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-skill-id"))); headerVal != "" {
+		addRef(headerVal)
+	}
+	collectFromMap := func(m map[string]any) {
+		if m == nil {
+			return
+		}
+		for _, key := range []string{"skill_id", "skill", "skills"} {
+			val, ok := m[key]
+			if !ok || val == nil {
+				continue
+			}
+			switch v := val.(type) {
+			case string:
+				addRef(v)
+			case []any:
+				for _, item := range v {
+					if s, ok := item.(string); ok {
+						addRef(s)
+					}
+				}
+			case []string:
+				for _, s := range v {
+					addRef(s)
+				}
+			}
+		}
+	}
+	if payload != nil {
+		collectFromMap(payload)
+		if extra, ok := payload["extra_params"].(map[string]any); ok {
+			collectFromMap(extra)
+		}
+	}
+	return refs
+}
+
+func promptSkillScopeForParams(params tables.ModelParams) ([]string, bool) {
+	allowedSkills, configured := promptScopeStringList(params, "prompt_allowed_skills")
+	if !configured {
+		if legacy, ok := params["skill_id"].(string); ok {
+			legacy = strings.TrimSpace(legacy)
+			if legacy != "" && legacy != "__auto__" && legacy != "__none__" {
+				allowedSkills, configured = []string{legacy}, true
+			}
+		}
+	}
+	return allowedSkills, configured
+}
+
+func promptAllowsSkillRef(ctx context.Context, store configstore.ConfigStore, allowedSkills []string, skillRef string) bool {
+	if promptAllowsValue(allowedSkills, skillRef) {
+		return true
+	}
+	if store == nil {
+		return false
+	}
+	if skill, err := store.GetSkillLean(ctx, skillRef); err == nil && skill != nil {
+		if promptAllowsValue(allowedSkills, skill.ID) || promptAllowsValue(allowedSkills, skill.Name) {
+			return true
+		}
+	}
+	if skill, err := store.GetSkillByName(ctx, skillRef); err == nil && skill != nil {
+		if promptAllowsValue(allowedSkills, skill.ID) || promptAllowsValue(allowedSkills, skill.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 type sessionCheckResult int
@@ -1486,10 +1598,10 @@ func checkSession(ctx *fasthttp.RequestCtx, store configstore.ConfigStore, token
 			(strings.HasPrefix(path, "/api/providers") && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/governance/virtual-keys") && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/governance/providers") && string(ctx.Method()) == "GET") ||
+			(path == "/api/governance/model-configs" && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/governance/users") && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/models") && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/mcp/clients") && string(ctx.Method()) == "GET") ||
-			(strings.HasPrefix(path, "/api/skills") && string(ctx.Method()) == "GET") ||
 			(path == "/api/rbac/me/permissions" && string(ctx.Method()) == "GET")
 		method := string(ctx.Method())
 		isRead := method == "GET" || method == "HEAD" || method == "OPTIONS"
