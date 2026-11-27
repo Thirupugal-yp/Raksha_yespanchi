@@ -7,6 +7,17 @@ import (
 	"github.com/gateway/gateway/core/schemas"
 )
 
+func TestWeightedRandomEmptyKeysReturnsError(t *testing.T) {
+	_, err := WeightedRandom(nil, nil, "openai", "gpt-4o")
+	if err == nil {
+		t.Fatal("expected error for empty key list")
+	}
+	_, err = WeightedRandom(nil, []schemas.Key{}, "openai", "gpt-4o")
+	if err == nil {
+		t.Fatal("expected error for empty key list")
+	}
+}
+
 func TestWeightedRandomNeverPanicsOnBadWeights(t *testing.T) {
 	cases := map[string][]schemas.Key{
 		"single negative":      {{ID: "a", Weight: -5}},

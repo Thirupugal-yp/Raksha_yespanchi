@@ -1247,6 +1247,12 @@ func (s *RDBConfigStore) DeleteProvider(ctx context.Context, provider schemas.Mo
 		return err
 	}
 
+	// Drop routing rule targets that pointed at this provider so rules do not keep
+	// dangling provider rows after delete (F4).
+	if err := txDB.WithContext(ctx).Where("provider = ?", string(provider)).Delete(&tables.TableRoutingTarget{}).Error; err != nil {
+		return err
+	}
+
 	return nil
 }
 

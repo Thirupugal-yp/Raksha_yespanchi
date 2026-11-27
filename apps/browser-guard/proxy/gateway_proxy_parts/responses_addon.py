@@ -918,6 +918,28 @@ def _gm_block_response(flow, msg: str) -> None:
     )
 
 
+def _gemini_popup(decision: tuple, prompt: str) -> None:
+    """Gemini's own UI only spins on a 403 — tell the user why with a desktop popup.
+
+    Called once per NEW decision (cache hits / re-send blocks stay silent).
+    """
+    try:
+        allowed, rule, action, _red, reply, _err = decision
+        act = str(action or "").lower()
+        rule = rule or "Security Policy"
+        if not allowed or act.startswith("block"):
+            title, msg = f"YP-Raksha · Blocked ({rule})", (reply or "This message is blocked by company security policy.")
+        elif act.startswith("redact"):
+            title, msg = f"YP-Raksha · Redacted ({rule})", "Sensitive details were hidden before sending to Gemini."
+        elif act.startswith("warn") or act == "alert":
+            title, msg = f"YP-Raksha · Warning ({rule})", (reply or "This message contains restricted content.")
+        else:
+            return
+        _show_desktop_notification(title, msg)
+    except Exception:
+        pass
+
+
 def _handle_gemini_webchannel(flow) -> None:
     import json as _json
 
@@ -964,6 +986,7 @@ def _handle_gemini_webchannel(flow) -> None:
         _gm_recent[prompt] = (now, decision)
         if len(_gm_recent) > 200:
             _gm_recent.clear()
+        _gemini_popup(decision, prompt)
         print(
             f"[Gateway Proxy] GEMINI {'ASK (app)' if ask_panel else 'WEB'} | action={decision[2]} "
             f"rule={decision[1] or '-'} | prompt={prompt[:80]!r}"

@@ -1,6 +1,7 @@
 package keyselectors
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
 
@@ -18,6 +19,9 @@ func keyWeight(w float64) int {
 }
 
 func WeightedRandom(ctx *schemas.GatewayContext, keys []schemas.Key, providerKey schemas.ModelProvider, model string) (schemas.Key, error) {
+	if len(keys) == 0 {
+		return schemas.Key{}, fmt.Errorf("no keys available for weighted selection")
+	}
 	// Use a weighted random selection based on key weights
 	totalWeight := 0
 	for _, key := range keys {

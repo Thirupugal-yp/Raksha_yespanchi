@@ -4391,6 +4391,24 @@ func (h *GovernanceHandler) createModelConfig(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, 400, "Model name is required")
 		return
 	}
+	// Provider, when set, must name a configured provider (not a typo / orphan).
+	if req.Provider != nil {
+		pname := strings.TrimSpace(*req.Provider)
+		if pname == "" {
+			SendError(ctx, 400, "provider cannot be empty when set")
+			return
+		}
+		*req.Provider = pname
+		if _, perr := h.configStore.GetProviderConfig(ctx, schemas.ModelProvider(pname)); perr != nil {
+			if errors.Is(perr, configstore.ErrNotFound) {
+				SendError(ctx, 400, fmt.Sprintf("Provider %q does not exist", pname))
+				return
+			}
+			logger.Error("failed to verify provider for model config: %v", perr)
+			SendError(ctx, 500, "Failed to verify provider")
+			return
+		}
+	}
 	// Default and validate scope. Global is the implicit default (preserves
 	// pre-scope behavior). Non-global scopes require a scope_id naming the target.
 	// scopeCalendarAligned is inherited from the owning VK for virtual_key scope.
@@ -4566,7 +4584,17 @@ func (h *GovernanceHandler) updateModelConfig(ctx *fasthttp.RequestCtx) {
 		}
 		// Update provider if provided in request
 		if req.Provider != nil {
-			mc.Provider = req.Provider
+			pname := strings.TrimSpace(*req.Provider)
+			if pname == "" {
+				return &badRequestError{err: fmt.Errorf("provider cannot be empty when set")}
+			}
+			if _, perr := h.configStore.GetProviderConfig(ctx, schemas.ModelProvider(pname)); perr != nil {
+				if errors.Is(perr, configstore.ErrNotFound) {
+					return &badRequestError{err: fmt.Errorf("Provider %q does not exist", pname)}
+				}
+				return perr
+			}
+			mc.Provider = &pname
 		}
 		// Handle budget updates: req.Budgets is the full desired set. A non-nil empty
 		// slice removes all budgets; omitting the field leaves them unchanged. Budgets

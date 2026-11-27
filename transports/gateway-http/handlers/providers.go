@@ -1279,6 +1279,12 @@ func (h *ProviderHandler) getProviderResponseFromConfig(provider schemas.ModelPr
 		config.ConcurrencyAndBufferSize = &schemas.DefaultConcurrencyAndBufferSize
 	}
 
+	// Prefer live health (active/error) over a stale stored Status like "unknown"
+	// so POST/GET/list agree for newly created keyless providers (F3).
+	storedStatus := strings.TrimSpace(config.Status)
+	if storedStatus == "" || strings.EqualFold(storedStatus, "unknown") {
+		storedStatus = status
+	}
 	return ProviderResponse{
 		Name:                     provider,
 		NetworkConfig:            *config.NetworkConfig,
@@ -1290,7 +1296,7 @@ func (h *ProviderHandler) getProviderResponseFromConfig(provider schemas.ModelPr
 		CustomProviderConfig:     config.CustomProviderConfig,
 		OpenAIConfig:             config.OpenAIConfig,
 		ProviderStatus:           status,
-		Status:                   config.Status,
+		Status:                   storedStatus,
 		Description:              config.Description,
 		ConfigHash:               config.ConfigHash,
 	}
