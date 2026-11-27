@@ -1758,11 +1758,12 @@ def evaluate_prompt_coalesced(
             return local
 
     # 2. Extension / desktop already evaluated (same eval_id / preview) → reuse, no 2nd Prompt Log.
-    # Brief retry covers disk write race (agent wrote eval; proxy read a tick early).
+    # When extension is Connected it owns in-page prompt UX (Win+Mac): wait a bit longer
+    # so MitM does not double-run AI bot / duplicate logs. If still missing → Guard proxy.
     eval_rec = get_extension_eval_record(domain, prompt)
     if eval_rec is None:
         try:
-            time.sleep(0.05)
+            time.sleep(0.12 if is_guard_extension_active() else 0.05)
         except Exception:
             pass
         eval_rec = get_extension_eval_record(domain, prompt)

@@ -859,8 +859,6 @@ chrome.runtime.onStartup.addListener(function () {
 withGuardInstanceId(function () {
   ensureSyncAlarm();
   pushStorageToAgent();
-  // Faster pickup when admin adds a new Target Domain (extension arms that site quickly).
-  setInterval(syncBackgroundRules, 2000);
   watchAgent();
 
   // Do NOT notify /extension/disconnected on onSuspend.
@@ -875,6 +873,36 @@ withGuardInstanceId(function () {
     });
   }
 
-  pingGuardAlive();
-  setInterval(pingGuardAlive, 1000);
+  // Adaptive keepalive (Win+Mac): Connected → slower ping/sync; else fast for Mode B handoff.
+  var _pingTimer = null;
+  var _syncTimer = null;
+  function _linkStatus(done) {
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get(["agent_link_status"], function (res) {
+          done((res && res.agent_link_status) || "searching");
+        });
+        return;
+      }
+    } catch (_) {}
+    done("searching");
+  }
+  function schedulePing() {
+    if (_pingTimer) clearTimeout(_pingTimer);
+    pingGuardAlive();
+    _linkStatus(function (st) {
+      var ms = st === "connected" ? 3000 : 1000;
+      _pingTimer = setTimeout(schedulePing, ms);
+    });
+  }
+  function scheduleSync() {
+    if (_syncTimer) clearTimeout(_syncTimer);
+    try { syncBackgroundRules(); } catch (_) {}
+    _linkStatus(function (st) {
+      var ms = st === "connected" ? 5000 : 2000;
+      _syncTimer = setTimeout(scheduleSync, ms);
+    });
+  }
+  schedulePing();
+  scheduleSync();
 });

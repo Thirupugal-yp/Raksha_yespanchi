@@ -4565,11 +4565,14 @@ def _close_window(hwnd: int) -> None:
         pass
 
 
-# ── Browser Settings in web browsers WITHOUT the extension (EXE fallback) ──────
-# Extension connected → it enforces clipboard / screenshot / drag-drop / download in the
-# page. Extension missing / off → the EXE enforces the same toggles here with OS hooks,
-# using the active tab's address-bar URL. Site block, uploads and file downloads are
-# always enforced by the EXE proxy as well.
+# ── Browser dual-path (Win + Mac) ─────────────────────────────────────────────
+# Extension ON/Connected (browser_enforcement_owner() == "extension"):
+#   → Extension owns in-page Target UX (prompt check, clipboard, drag-drop, screenshot UI).
+#   → EXE skips Mode B browser hotkeys / omnibox / osascript tab polling (CPU saver).
+# Extension OFF/removed (browser_enforcement_owner() == "guard"):
+#   → Guard EXE + MitM proxy Mode B owns the same Browser Settings on the active tab.
+# Always (either owner):
+#   → Proxy still enforces site block, uploads, and file downloads as safety net.
 
 _BROWSER_EXES = frozenset({
     "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe",
@@ -4596,11 +4599,16 @@ def _is_browser_exe(basename: str) -> bool:
 
 
 def _extension_live() -> bool:
-    """True while the YP-Raksha extension is pinging this agent (cached 2s, hook-safe)."""
+    """True while the YP-Raksha extension is Connected (Win+Mac, hook-safe cache).
+
+    Connected → longer cache (less CPU). Off/missing → short cache so Mode B Guard
+    picks up browser site-block / clipboard / search / Target sites quickly.
+    """
     global _ext_live_cache
     now = time.monotonic()
     at, live = _ext_live_cache
-    if now - at < 2.0:
+    ttl = 3.0 if live else 1.0
+    if now - at < ttl:
         return live
     try:
         from agent_extension import get_extension_status
@@ -4610,6 +4618,17 @@ def _extension_live() -> bool:
         live = False
     _ext_live_cache = (now, live)
     return live
+
+
+def browser_enforcement_owner() -> str:
+    """Who owns in-browser Target-site UX (Win+Mac).
+
+    - \"extension\": extension ON/Connected → page Guard (prompt UI, clipboard, etc.)
+    - \"guard\": extension OFF/removed → EXE + MitM proxy Mode B
+
+    Site block / uploads / downloads stay enforced by the proxy as a safety net either way.
+    """
+    return "extension" if _extension_live() else "guard"
 
 
 def _host_from_omnibox(text: str) -> str:

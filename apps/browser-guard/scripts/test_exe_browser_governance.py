@@ -163,9 +163,22 @@ d._browser_tab[111] = ("chatgpt.com", 0.0)
 d._root_hwnd = lambda h: h
 d._ext_live_cache = (9e18, True)
 check("extension live → EXE browser fallback off", d._browser_target_for("chrome.exe", 111) is None)
+check("owner=extension when live", d.browser_enforcement_owner() == "extension")
 d._ext_live_cache = (9e18, False)
 check("extension missing → EXE uses tab host", d._browser_target_for("chrome.exe", 111) == ("chatgpt.com", "https://chatgpt.com/"))
+check("owner=guard when extension off", d.browser_enforcement_owner() == "guard")
 check("non-browser exe ignored", d._browser_target_for("notepad.exe", 111) is None)
+
+# Mac Mode B parity (no osascript): live → None; off → uses cached host
+d._mac_browser_tab_cache = (9e18, "chrome|com.google.Chrome", "chatgpt.com")
+d._ext_live_cache = (9e18, True)
+check("mac extension live → Mode B off", d._mac_browser_target_for("Google Chrome", "com.google.Chrome", allow_osascript=False) is None)
+d._ext_live_cache = (9e18, False)
+check(
+    "mac extension off → Guard uses tab host",
+    d._mac_browser_target_for("Google Chrome", "com.google.Chrome", allow_osascript=False)
+    == ("chatgpt.com", "https://chatgpt.com/"),
+)
 
 for t, want in [("chatgpt.com/c/x", "chatgpt.com"), ("https://www.claude.ai/new", "claude.ai"),
                 ("Search Google or type a URL", ""), ("gemini.google.com", "gemini.google.com")]:
