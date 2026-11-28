@@ -1557,13 +1557,22 @@
     // Governance actions (clipboard / drag / screenshot / download): never drop the log.
     // Each page_hook postMessage already carries a unique id per user attempt.
 
+    // Prompt Logs: always prefer original text. Masked/redacted text is for site send only.
+    var logOriginal = String(msg.original_prompt || "").trim();
+    var logPrompt = String(msg.prompt || "").trim();
+    if (logOriginal && (!logPrompt || /^\[REDACTED\]/i.test(logPrompt) || /X{3,}|\*{3,}/i.test(logPrompt))) {
+      logPrompt = logOriginal;
+    } else if (!logOriginal) {
+      logOriginal = logPrompt;
+    }
     var checkPayload = {
       id: msg.id || "",
       eval_id: msg.id || msg.eval_id || "",
       host: msg.host || location.hostname,
       url: msg.url || location.href,
-      prompt: msg.prompt || "",
-      original_prompt: msg.original_prompt || "",
+      prompt: logPrompt || msg.prompt || "",
+      original_prompt: logOriginal || msg.original_prompt || msg.prompt || "",
+      redacted_prompt: msg.redacted_prompt || "",
       action: msg.action || "",
       files: msg.files || [],
       upload_images: msg.upload_images || [],
@@ -1721,6 +1730,162 @@
       doCheck();
     }
   });
+
+  // ── Search Logs: attribute result clicks to the SERP query on THIS tab ──
+  // Guard MitM used to fall back to the latest search session; older-tab clicks
+  // then landed on the wrong row. Report the page query + destination before navigate.
+  (function installSerpClickReporter() {
+    function isSearchEngineHost(host) {
+      host = String(host || "").toLowerCase();
+      if (!host) return false;
+      return (
+        host.indexOf("google.") >= 0 ||
+        host.indexOf("bing.com") >= 0 ||
+        host.indexOf("duckduckgo.com") >= 0 ||
+        host.indexOf("search.brave.com") >= 0 ||
+        host.indexOf("brave.com") >= 0 ||
+        host.indexOf("yahoo.com") >= 0 ||
+        host.indexOf("ecosia.org") >= 0 ||
+        host.indexOf("baidu.com") >= 0 ||
+        host.indexOf("yandex.") >= 0 ||
+        host.indexOf("ya.ru") >= 0 ||
+        host.indexOf("startpage.com") >= 0 ||
+        host.indexOf("msn.com") >= 0
+      );
+    }
+
+    function engineLabel(host) {
+      host = String(host || "").toLowerCase();
+      if (host.indexOf("google.") >= 0) return "Google";
+      if (host.indexOf("bing.com") >= 0 || host.indexOf("msn.com") >= 0) return "Bing";
+      if (host.indexOf("duckduckgo.com") >= 0) return "DuckDuckGo";
+      if (host.indexOf("brave.com") >= 0) return "Brave Search";
+      if (host.indexOf("yahoo.com") >= 0) return "Yahoo";
+      if (host.indexOf("ecosia.org") >= 0) return "Ecosia";
+      if (host.indexOf("baidu.com") >= 0) return "Baidu";
+      if (host.indexOf("yandex.") >= 0 || host.indexOf("ya.ru") >= 0) return "Yandex";
+      if (host.indexOf("startpage.com") >= 0) return "Startpage";
+      return "";
+    }
+
+    function serpQueryFromLocation() {
+      try {
+        var u = new URL(location.href);
+        var keys = ["q", "query", "as_q", "p", "text", "wd", "word", "k", "search"];
+        for (var i = 0; i < keys.length; i++) {
+          var v = (u.searchParams.get(keys[i]) || "").trim();
+          if (!v) continue;
+          if (/^https?:\/\//i.test(v)) continue;
+          return v;
+        }
+      } catch (_) {}
+      return "";
+    }
+
+    function unwrapResultUrl(href) {
+      try {
+        var u = new URL(href, location.href);
+        var host = (u.hostname || "").toLowerCase();
+        if (host.indexOf("google.") >= 0 && (u.pathname === "/url" || u.pathname.indexOf("/url") === 0)) {
+          var dest = u.searchParams.get("url") || u.searchParams.get("q") || u.searchParams.get("qurl") || "";
+          if (/^https?:\/\//i.test(dest)) return dest;
+        }
+        if (host.indexOf("bing.com") >= 0 || host.indexOf("msn.com") >= 0) {
+          var bu = u.searchParams.get("u") || u.searchParams.get("url") || u.searchParams.get("r") || "";
+          if (/^https?:\/\//i.test(bu)) return bu;
+        }
+        if (host.indexOf("duckduckgo.com") >= 0) {
+          var du = u.searchParams.get("uddg") || u.searchParams.get("u") || "";
+          if (/^https?:\/\//i.test(du)) return decodeURIComponent(du);
+        }
+        return u.href;
+      } catch (_) {
+        return href || "";
+      }
+    }
+
+    function sameSearchHost(destHref) {
+      try {
+        var dh = new URL(destHref, location.href).hostname.toLowerCase().replace(/^www\./, "");
+        var sh = (location.hostname || "").toLowerCase().replace(/^www\./, "");
+        if (!dh || !sh) return true;
+        if (dh === sh) return true;
+        // Stay-on-engine navigations (Images/News/settings) are not result clicks
+        if (isSearchEngineHost(dh) && isSearchEngineHost(sh)) {
+          var path = new URL(destHref, location.href).pathname.toLowerCase();
+          if (path.indexOf("/url") === 0 || path.indexOf("/ck/") === 0 || path.indexOf("/l/") === 0) {
+            return false;
+          }
+          return true;
+        }
+        return false;
+      } catch (_) {
+        return true;
+      }
+    }
+
+    var lastSent = { key: "", ts: 0 };
+    function reportSerpClick(href) {
+      if (!isSearchEngineHost(location.hostname)) return;
+      var query = serpQueryFromLocation();
+      var dest = unwrapResultUrl(href);
+      if (!query || !dest || sameSearchHost(dest)) return;
+      var key = query + "|" + dest;
+      var now = Date.now();
+      if (lastSent.key === key && now - lastSent.ts < 1500) return;
+      lastSent = { key: key, ts: now };
+      var hint = {
+        query: query,
+        clicked_url: dest,
+        engine: engineLabel(location.hostname),
+        serp_url: location.href,
+        incognito: !!(typeof chrome !== "undefined" && chrome.extension && chrome.extension.inIncognitoContext)
+      };
+      function sendDirect() {
+        if (!base) return;
+        try {
+          fetch(base + "/extension/search-click", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(hint),
+            keepalive: true,
+            credentials: "omit"
+          }).catch(function () {});
+        } catch (_) {}
+      }
+      // Brave Shields blocks web pages (and content scripts, which share the page
+      // origin) from reaching 127.0.0.1. The background worker runs on the
+      // extension origin with host_permissions, so it always gets through.
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage && chrome.runtime.id) {
+          chrome.runtime.sendMessage({ type: "serp_click", hint: hint }, function (resp) {
+            var err = chrome.runtime.lastError;
+            if (err || !resp || !resp.ok) sendDirect();
+          });
+          return;
+        }
+      } catch (_) {}
+      sendDirect();
+    }
+
+    function onSerpPointer(e) {
+      try {
+        if (!isSearchEngineHost(location.hostname)) return;
+        // Left / middle click only — right-click (copy link) is not a visit.
+        if (e && typeof e.button === "number" && e.button > 1) return;
+        var t = e && e.target;
+        if (!t || !t.closest) return;
+        var a = t.closest("a[href]");
+        if (!a || !a.href) return;
+        reportSerpClick(a.href);
+      } catch (_) {}
+    }
+
+    document.addEventListener("pointerdown", onSerpPointer, true);
+    document.addEventListener("mousedown", onSerpPointer, true);
+    document.addEventListener("click", onSerpPointer, true);
+    document.addEventListener("auxclick", onSerpPointer, true);
+  })();
 
   armIfMonitored();
   if (typeof setInterval !== "undefined") {

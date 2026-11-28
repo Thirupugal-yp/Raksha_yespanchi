@@ -645,6 +645,41 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       try { sendResponse({ ok: false }); } catch (_) {}
       return false;
     }
+    if (msg.type === "serp_click") {
+      // Search result click hint from a SERP tab → Guard. Sent from here (extension
+      // origin) because Brave blocks page/content-script requests to localhost.
+      var hint = msg.hint && typeof msg.hint === "object" ? msg.hint : null;
+      if (!hint || !hint.query || !hint.clicked_url) {
+        try { sendResponse({ ok: false }); } catch (_) {}
+        return false;
+      }
+      resolveGuardBase(function (guardBase) {
+        var b = String(guardBase || "").trim().replace(/\/+$/, "");
+        if (!b) {
+          try { sendResponse({ ok: false }); } catch (_) {}
+          return;
+        }
+        fetch(b + "/extension/search-click", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: String(hint.query || "").slice(0, 500),
+            clicked_url: String(hint.clicked_url || "").slice(0, 2000),
+            engine: String(hint.engine || "").slice(0, 64),
+            serp_url: String(hint.serp_url || "").slice(0, 2000),
+            browser: guardBrowserKey(),
+            incognito: !!((sender && sender.tab && sender.tab.incognito) || hint.incognito)
+          }),
+          cache: "no-store",
+          credentials: "omit"
+        }).then(function (r) {
+          try { sendResponse({ ok: !!(r && r.ok) }); } catch (_) {}
+        }).catch(function () {
+          try { sendResponse({ ok: false }); } catch (_) {}
+        });
+      });
+      return true;
+    }
     if (msg.type === "guard_sync_now") {
       watchAgent();
       syncBackgroundRules(function () {

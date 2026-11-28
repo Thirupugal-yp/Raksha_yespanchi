@@ -230,15 +230,26 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	if strings.TrimSpace(payload.OriginalPrompt) != "" && (payload.Prompt == "[REDACTED]" || strings.HasPrefix(payload.Prompt, "[REDACTED]")) {
+	// Prompt Logs keep the original; masking is applied only to the site-bound forward prompt.
+	if op := strings.TrimSpace(payload.OriginalPrompt); op != "" {
 		if payload.Metadata == nil {
 			payload.Metadata = make(map[string]any)
 		}
-		payload.Metadata["original_prompt"] = strings.TrimSpace(payload.OriginalPrompt)
-		payload.Prompt = strings.TrimSpace(payload.OriginalPrompt)
+		payload.Metadata["original_prompt"] = op
+		cur := strings.TrimSpace(payload.Prompt)
+		upper := strings.ToUpper(cur)
+		looksMasked := cur == "[REDACTED]" || strings.HasPrefix(cur, "[REDACTED]") || strings.Contains(upper, "[REDACTED]") ||
+			(strings.Count(upper, "X")+strings.Count(cur, "*")) >= 3
+		if cur == "" || looksMasked {
+			payload.Prompt = op
+		}
 	} else if payload.Metadata != nil {
 		if orig, ok := payload.Metadata["original_prompt"].(string); ok && strings.TrimSpace(orig) != "" {
-			if strings.TrimSpace(payload.Prompt) == "[REDACTED]" || strings.HasPrefix(strings.TrimSpace(payload.Prompt), "[REDACTED]") {
+			cur := strings.TrimSpace(payload.Prompt)
+			upper := strings.ToUpper(cur)
+			looksMasked := cur == "[REDACTED]" || strings.HasPrefix(cur, "[REDACTED]") || strings.Contains(upper, "[REDACTED]") ||
+				(strings.Count(upper, "X")+strings.Count(cur, "*")) >= 3
+			if cur == "" || looksMasked {
 				payload.Prompt = strings.TrimSpace(orig)
 			}
 		}

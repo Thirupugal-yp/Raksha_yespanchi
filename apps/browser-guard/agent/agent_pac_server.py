@@ -100,6 +100,111 @@ def _check_and_record_extension_activity(handler: object, path: str) -> None:
         pass
 
 
+_SERP_CLICK_FALLBACK_SEC = 2.5
+_BROWSER_LABELS = {
+    "brave": "Brave", "chrome": "Chrome", "edge": "Edge", "opera": "Opera",
+    "vivaldi": "Vivaldi", "firefox": "Firefox", "safari": "Safari",
+}
+
+
+def _pop_unconsumed_serp_click(query: str, clicked_url: str, since: float) -> bool:
+    """Remove this hint if the proxy never consumed it; True when it was still waiting."""
+    try:
+        import time as _t
+        from guard_platform import data_dir
+        path_f = os.path.join(data_dir(), "pending_search_clicks.json")
+        if not os.path.isfile(path_f):
+            return False
+        with open(path_f, "r", encoding="utf-8") as f:
+            prev = json.loads(f.read() or "{}")
+        rows = list(prev.get("clicks") or []) if isinstance(prev, dict) else []
+        found = False
+        kept = []
+        for r in rows:
+            if (
+                not found
+                and isinstance(r, dict)
+                and str(r.get("query") or "") == query[:500]
+                and str(r.get("clicked_url") or "") == clicked_url[:2000]
+                and float(r.get("ts") or 0) >= since - 1.0
+            ):
+                found = True
+                continue
+            if isinstance(r, dict) and (_t.time() - float(r.get("ts") or 0)) < 45:
+                kept.append(r)
+        if found:
+            tmp = path_f + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"clicks": kept}, ensure_ascii=False))
+            os.replace(tmp, path_f)
+        return found
+    except Exception:
+        return False
+
+
+def _schedule_serp_click_fallback(query: str, clicked_url: str, engine: str, browser_key: str, incognito: bool) -> None:
+    """Log the result click from the extension hint when the proxy never saw it.
+
+    In targets PAC mode only search engines go through the proxy. Brave Search
+    (and any engine without a redirect hop) links straight to the result site,
+    which is DIRECT — so the proxy cannot log that click. If the proxy has not
+    consumed the hint after a short wait, Guard posts the Search Log row itself.
+    """
+    import time as _t
+    since = _t.time()
+
+    def _run() -> None:
+        _t.sleep(_SERP_CLICK_FALLBACK_SEC)
+        if not _pop_unconsumed_serp_click(query, clicked_url, since):
+            return  # proxy already logged it
+        if not GATEWAY_BACKEND_URL:
+            return
+        try:
+            from urllib.parse import urlparse
+            from agent_http import _http_json
+
+            try:
+                from agent_identity import get_or_create_agent_id
+                agent_id = os.environ.get("GATEWAY_AGENT_ID") or get_or_create_agent_id() or ""
+            except Exception:
+                agent_id = os.environ.get("GATEWAY_AGENT_ID") or ""
+            try:
+                import socket
+                hostname = os.environ.get("GATEWAY_AGENT_HOSTNAME") or socket.gethostname() or ""
+            except Exception:
+                hostname = os.environ.get("GATEWAY_AGENT_HOSTNAME") or ""
+            try:
+                p = urlparse(clicked_url)
+                domain = (p.netloc or "").replace("www.", "")
+                slug = p.path.strip("/").split("/")[-1].replace("-", " ").replace("_", " ") if p.path.strip("/") else ""
+                title = f"{domain} - {slug[:45].title()}" if slug and len(slug) >= 3 else (domain or clicked_url[:50])
+            except Exception:
+                domain, title = "", clicked_url[:50]
+            payload = {
+                "engine": engine or "Search",
+                "browser": _BROWSER_LABELS.get((browser_key or "").lower(), (browser_key or "Browser").title()),
+                "is_incognito": bool(incognito),
+                "query": query[:500],
+                "clicked_url": clicked_url[:2000],
+                "clicked_title": title,
+                "url": clicked_url[:2000],
+                "host": domain,
+                "client_ip": "127.0.0.1",
+                "agent_id": agent_id,
+                "agent_hostname": hostname,
+                "agent_type": (os.environ.get("GATEWAY_AGENT_TYPE") or "endpoint").lower(),
+            }
+            code, _ = _http_json("POST", f"{GATEWAY_BACKEND_URL.rstrip('/')}/api/browser-ai/search-logs", payload, timeout=8)
+            print(
+                f"[Gateway Guard] SEARCH CLICK LOGGED (extension) | {payload['engine']} ({payload['browser']}) | "
+                f"Query={query!r} Click={clicked_url!r} HTTP {code}"
+            )
+        except Exception as e:
+            print(f"[Gateway Guard WARNING] search-click fallback failed: {e}")
+
+    threading.Thread(target=_run, name="serp-click-fallback", daemon=True).start()
+
+
 def _client_closed(handler: object) -> bool:
     """True when the peer has closed its side (readable socket with nothing to read)."""
     try:
@@ -219,6 +324,76 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             mark_extension_disconnected()
             print("[Gateway Guard] Browser extension disconnected notification received.")
             self._json(200, {"status": "ok", "message": "extension disconnect recorded"})
+            return
+
+        if path in ("/extension/search-click", "/extension/serp-click"):
+            # Extension reports which SERP query produced an outbound result click
+            # so Search Logs attach the link to that query (not the latest search).
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except Exception:
+                length = 0
+            raw = self.rfile.read(min(length, 50_000)) if length > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
+            except Exception:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            query = str(data.get("query") or "").strip()
+            clicked_url = str(data.get("clicked_url") or data.get("url") or "").strip()
+            engine = str(data.get("engine") or "").strip()
+            if query and clicked_url:
+                try:
+                    from responses_addon import _record_pending_serp_click  # type: ignore
+                    _record_pending_serp_click(query, clicked_url, engine)
+                except Exception:
+                    try:
+                        import os
+                        import time as _t
+                        from guard_platform import data_dir
+                        path_f = os.path.join(data_dir(), "pending_search_clicks.json")
+                        now = _t.time()
+                        rows = []
+                        if os.path.isfile(path_f):
+                            with open(path_f, "r", encoding="utf-8") as f:
+                                prev = json.loads(f.read() or "{}")
+                            rows = list(prev.get("clicks") or []) if isinstance(prev, dict) else []
+                        rows = [r for r in rows if isinstance(r, dict) and (now - float(r.get("ts") or 0)) < 45]
+                        try:
+                            from urllib.parse import urlparse
+                            p = urlparse(clicked_url)
+                            host = (p.netloc or "").lower()
+                            if host.startswith("www."):
+                                host = host[4:]
+                            path_part = p.path or "/"
+                            if path_part != "/" and path_part.endswith("/"):
+                                path_part = path_part.rstrip("/")
+                            ckey = f"{(p.scheme or 'https').lower()}://{host}{path_part}"
+                        except Exception:
+                            ckey = clicked_url.lower()
+                        rows.append({
+                            "query": query[:500],
+                            "clicked_url": clicked_url[:2000],
+                            "clicked_key": ckey,
+                            "engine": engine[:64],
+                            "ts": now,
+                        })
+                        rows = rows[-40:]
+                        tmp = path_f + ".tmp"
+                        with open(tmp, "w", encoding="utf-8") as f:
+                            f.write(json.dumps({"clicks": rows}, ensure_ascii=False))
+                        os.replace(tmp, path_f)
+                    except Exception as e:
+                        print(f"[Gateway Guard WARNING] search-click store failed: {e}")
+                _schedule_serp_click_fallback(
+                    query,
+                    clicked_url,
+                    engine,
+                    str(data.get("browser") or "").strip(),
+                    bool(data.get("incognito")),
+                )
+            self._json(200, {"status": "ok", "recorded": bool(query and clicked_url)})
             return
 
         if path != "/extension/check":

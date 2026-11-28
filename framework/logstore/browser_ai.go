@@ -2493,39 +2493,39 @@ func (m *BrowserAIManager) RecordSearchLog(ctx context.Context, entry *BrowserAI
 	entry.RiskCategory = SanitizeDBString(entry.RiskCategory)
 	entry.PredictiveRisk = SanitizeDBString(entry.PredictiveRisk)
 
-	// Attach clicked result link to parent query row if recent search exists
+	// Attach clicked result link to the matching parent query row only.
+	// Never fall back to "latest search" when Query is empty — that mis-attributes
+	// clicks from an older SERP tab onto whichever search happened last.
 	if entry.ClickedURL != "" {
-		var parent BrowserAISearchLog
-		cutoff := time.Now().Add(-10 * time.Minute)
-		q := db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where("created_at >= ?", cutoff)
-		if entry.ClientIP != "" && entry.ClientIP != "127.0.0.1" {
-			if entry.AgentHostname != "" {
-				q = q.Where("(client_ip = ? OR agent_hostname = ?)", entry.ClientIP, entry.AgentHostname)
-			} else {
-				q = q.Where("client_ip = ?", entry.ClientIP)
-			}
-		} else if entry.AgentHostname != "" {
-			q = q.Where("agent_hostname = ?", entry.AgentHostname)
-		}
-		dial := db.Dialector.Name()
 		cleanQ := strings.ToLower(strings.TrimSpace(entry.Query))
 		if cleanQ != "" {
+			var parent BrowserAISearchLog
+			cutoff := time.Now().Add(-10 * time.Minute)
+			q := db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where("created_at >= ?", cutoff)
+			if entry.ClientIP != "" && entry.ClientIP != "127.0.0.1" {
+				if entry.AgentHostname != "" {
+					q = q.Where("(client_ip = ? OR agent_hostname = ?)", entry.ClientIP, entry.AgentHostname)
+				} else {
+					q = q.Where("client_ip = ?", entry.ClientIP)
+				}
+			} else if entry.AgentHostname != "" {
+				q = q.Where("agent_hostname = ?", entry.AgentHostname)
+			}
+			dial := db.Dialector.Name()
 			q = q.Where(dbdialect.LowerTextEqualsCondition(dial, "query"), cleanQ)
-		} else {
-			q = q.Where(dbdialect.NonEmptyColumn(dial, "query"))
-		}
-		if err := q.Order("created_at DESC").First(&parent).Error; err == nil && parent.ID != "" {
-			parent.ClickedURL = entry.ClickedURL
-			parent.ClickedTitle = entry.ClickedTitle
-			if entry.IsIncognito {
-				parent.IsIncognito = true
+			if err := q.Order("created_at DESC").First(&parent).Error; err == nil && parent.ID != "" {
+				parent.ClickedURL = entry.ClickedURL
+				parent.ClickedTitle = entry.ClickedTitle
+				if entry.IsIncognito {
+					parent.IsIncognito = true
+				}
+				if entry.RiskScore > parent.RiskScore {
+					parent.RiskScore = entry.RiskScore
+					parent.PredictiveRisk = entry.PredictiveRisk
+					parent.RiskCategory = entry.RiskCategory
+				}
+				return db.WithContext(ctx).Save(&parent).Error
 			}
-			if entry.RiskScore > parent.RiskScore {
-				parent.RiskScore = entry.RiskScore
-				parent.PredictiveRisk = entry.PredictiveRisk
-				parent.RiskCategory = entry.RiskCategory
-			}
-			return db.WithContext(ctx).Save(&parent).Error
 		}
 	}
 
@@ -4454,12 +4454,10 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		metadata = map[string]any{}
 	}
 
+	// Prompt Logs always keep the original text. Masked/redacted forms are for site send only.
 	if metadata != nil {
 		if orig, ok := metadata["original_prompt"].(string); ok && strings.TrimSpace(orig) != "" {
-			origTrim := strings.TrimSpace(orig)
-			if strings.TrimSpace(promptFull) == "[REDACTED]" || strings.HasPrefix(strings.TrimSpace(promptFull), "[REDACTED]") || strings.Contains(strings.ToUpper(promptFull), "[REDACTED]") {
-				promptFull = origTrim
-			}
+			promptFull = preferFullPrompt(promptFull, SanitizeDBString(orig))
 		}
 	}
 

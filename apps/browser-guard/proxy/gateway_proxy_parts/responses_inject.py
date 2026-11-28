@@ -54,6 +54,54 @@ except Exception:
     is_rest_sse_ask_submit = lambda p, b: any(x in (p or "").lower() for x in ("perplexity", "ask", "query"))
     websocket_frame_text = lambda m: getattr(m, "text", "") or ""
 
+try:
+    from config_caches_rules import is_guard_extension_active
+except Exception:
+    is_guard_extension_active = lambda: False
+
+# Guard-only (extension Off): only these sites get Guard's in-page reply bubble.
+# Every other browser site is still enforced, but the user is told via OS notification.
+_INPAGE_UI_HOSTS = ("chatgpt.com", "openai.com", "claude.ai", "anthropic.com")
+_INPAGE_UI_PLATFORM_MARKERS = ("chatgpt", "openai", "claude", "anthropic")
+
+
+def guard_inpage_ui_allowed(host: str) -> bool:
+    """May Guard paint its block/warn message inside this page? (Windows + macOS same)
+
+    True  → extension On (it owns the page UI), ChatGPT / Claude, or a desktop AI app.
+    False → any other browser website while only Guard runs: notification only.
+    """
+    h = (host or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    if any(h == d or h.endswith("." + d) for d in _INPAGE_UI_HOSTS):
+        return True
+    plat_l = ""
+    canon = h
+    try:
+        _hit, _canon, _plat = detect_target(h)
+        plat_l = (_plat or "").lower()
+        canon = (_canon or h).lower()
+    except Exception:
+        pass
+    if any(m in plat_l for m in _INPAGE_UI_PLATFORM_MARKERS):
+        return True
+    try:
+        if is_guard_extension_active():
+            return True
+    except Exception:
+        pass
+    try:
+        _ccm = globals().get("classify_client_monitor")
+        if not callable(_ccm):
+            from extract_office_backend import classify_client_monitor as _ccm
+        if _ccm(canon) == "app":
+            return True
+    except Exception:
+        pass
+    return False
+
+
 # Same rule/send must not paint 3 chat bubbles (Claude multi-request / multi-file).
 _BLOCK_UI_DEDUPE_TTL = 1.2
 _block_ui_history: dict[tuple[str, str], float] = {}
@@ -498,6 +546,70 @@ def _ws_frames_socketio(reply: str, last_client_msg: str = "") -> list[bytes]:
     return frames
 
 
+def _graphql_ws_client_id(last_client_msg: str) -> str:
+    """Pull subscribe/start id from a GraphQL-WS client frame (default '1')."""
+    raw = (last_client_msg or "").strip()
+    if not raw:
+        return "1"
+    try:
+        data = json.loads(raw)
+        if isinstance(data, dict) and data.get("id") is not None:
+            return str(data.get("id"))
+    except Exception:
+        pass
+    m = re.search(r'"id"\s*:\s*"([^"]+)"', raw) or re.search(r'"id"\s*:\s*(\d+)', raw)
+    if m:
+        return m.group(1)
+    return "1"
+
+
+def _ws_frames_graphql_pplx(reply: str, last_client_msg: str = "") -> list[bytes]:
+    """GraphQL-WS / Relay frames for Perplexity `/rest/perplexity_ask/graphql/ws`.
+
+    Newer Perplexity uses GraphQL over WebSocket (not Socket.IO). Socket.IO
+    `42["perplexity_ask",…]` frames never render → blocked prompt appears missing.
+    """
+    msg = (reply or "").strip() or "Blocked by YP-Raksha Security Policy."
+    sid = _graphql_ws_client_id(last_client_msg)
+    answer_payload = {
+        "text": msg,
+        "answer": msg,
+        "status": "completed",
+        "final": True,
+        "step_type": "FINAL",
+        "display_model": "YP-Raksha",
+        "blocks": [{
+            "intended_usage": "ask_text",
+            "markdown_block": {"answer": msg, "chunks": [msg]},
+        }],
+        "text_chunks": [msg],
+        "message": msg,
+        "content": msg,
+        "error": None,
+        "gateway_blocked": True,
+    }
+    # Cover graphql-ws (next/complete) and legacy subscriptions-transport-ws (data/complete).
+    frames = [
+        json.dumps({"id": sid, "type": "next", "payload": {"data": answer_payload}}, ensure_ascii=False).encode("utf-8"),
+        json.dumps({"id": sid, "type": "data", "payload": {"data": answer_payload}}, ensure_ascii=False).encode("utf-8"),
+        json.dumps({
+            "id": sid,
+            "type": "next",
+            "payload": {
+                "data": {
+                    "ask": answer_payload,
+                    "perplexity_ask": answer_payload,
+                    "answer": msg,
+                    "text": msg,
+                }
+            },
+        }, ensure_ascii=False).encode("utf-8"),
+        json.dumps({"id": sid, "type": "complete"}, ensure_ascii=False).encode("utf-8"),
+        json.dumps({"type": "complete", "id": sid}, ensure_ascii=False).encode("utf-8"),
+    ]
+    return frames
+
+
 def _drop_websocket_outbound(msg) -> None:
     """Stop a client WebSocket Send from reaching the site. Empty payload if drop is late."""
     try:
@@ -541,6 +653,15 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     if not reply or not flow.websocket:
         return
 
+    # Guard only + not ChatGPT/Claude → the outbound frame is already dropped;
+    # tell the user with an OS notification instead of a chat bubble.
+    if not guard_inpage_ui_allowed(host):
+        first = reply.replace("⛔", "").strip().splitlines()
+        body = " ".join(x.strip() for x in first if x.strip() and "blocked by yp-raksha" not in x.lower()) or reply
+        _show_desktop_notification("YP-Raksha Security (Blocked)", body)
+        print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}")
+        return
+
     try:
         from mitmproxy import ctx
     except Exception as e:
@@ -549,14 +670,30 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
 
     host_l = (host or "").lower()
     path_l = (getattr(flow.request, "path", "") or "").lower()
+    last_client_text = ""
+    for m in reversed(flow.websocket.messages or []):
+        if getattr(m, "from_client", False):
+            last_client_text = (websocket_frame_text(m) or "").strip()
+            break
     # SignalR records end with \x1e (handshake included); blocked frames are already emptied.
     is_signalr = any(x in path_l for x in ("signalr", "chathub", "sydney", "edgesvc", "/c/api/chat")) or any(
         "\x1e" in (websocket_frame_text(m) or "")
         for m in list(flow.websocket.messages or [])[-40:]
     )
+    # Newer Perplexity chat uses GraphQL-WS — do NOT treat host=perplexity as Socket.IO alone.
+    is_graphql_ws = (
+        "graphql/ws" in path_l
+        or "/graphql" in path_l and "ws" in path_l
+        or '"type":"subscribe"' in (last_client_text or "")
+        or '"type": "subscribe"' in (last_client_text or "")
+        or '"type":"start"' in (last_client_text or "")
+    )
     is_socketio = (
         any(x in path_l for x in ("socket.io", "engine.io"))
-        or any(x in host_l for x in ("perplexity.ai", "openwebui", "librechat"))
+        or (
+            any(x in host_l for x in ("perplexity.ai", "openwebui", "librechat"))
+            and not is_graphql_ws
+        )
         or any(
             re.match(r"^\d+(?:/[^,]*,\s*)?[\[\{]", (websocket_frame_text(m) or "").strip())
             for m in list(flow.websocket.messages or [])[-30:]
@@ -565,15 +702,15 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
 
     if is_signalr:
         frames = _ws_frames_signalr(reply) + _ws_frames_universal(reply)
+    elif is_graphql_ws:
+        # GraphQL frames first; keep a Socket.IO fallback for mixed clients.
+        frames = _ws_frames_graphql_pplx(reply, last_client_text) + _ws_frames_socketio(reply, last_client_text)
     elif is_socketio:
-        last_client_text = ""
-        for m in reversed(flow.websocket.messages or []):
-            if getattr(m, "from_client", False):
-                last_client_text = (websocket_frame_text(m) or "").strip()
-                break
         frames = _ws_frames_socketio(reply, last_client_text)
     else:
         frames = _ws_frames_universal(reply)
+        if "perplexity.ai" in host_l:
+            frames = _ws_frames_graphql_pplx(reply, last_client_text) + _ws_frames_socketio(reply, last_client_text) + frames
 
     def _send() -> None:
         ok = 0
@@ -589,9 +726,33 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     _run_on_event_loop(_send)
 
 
+_NOTIFY_DEDUPE_SEC = 5.0
+_notify_history: dict[tuple[str, str], float] = {}
+
+
+def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
+    """Warn/Redact on a non-ChatGPT/Claude site with Guard only → OS notification. True if shown."""
+    try:
+        if guard_inpage_ui_allowed(host):
+            return False
+    except Exception:
+        return False
+    _show_desktop_notification(title, message)
+    return True
+
+
 def _show_desktop_notification(title: str, message: str) -> None:
-    """Display non-blocking native OS notification for desktop apps (ChatGPT.exe, Claude.exe)."""
+    """Display non-blocking native OS notification (Windows balloon / macOS Notification Center)."""
     import sys, subprocess, threading
+    # Same Send often hits Guard 2–3 times — one popup per message.
+    key = ((title or "").strip(), (message or "").strip())
+    now = time.monotonic()
+    if len(_notify_history) > 100:
+        _notify_history.clear()
+    if now - _notify_history.get(key, -1e9) < _NOTIFY_DEDUPE_SEC:
+        return
+    _notify_history[key] = now
+
     def _run():
         try:
             safe_title = (title or "YP-Raksha Security").replace('"', '').replace("'", "")
@@ -665,6 +826,24 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
     is_upload_ep = _path_looks_like_upload(path_l_early) or any(
         x in path_l_early for x in ("/files", "/upload", "/attachments")
     )
+
+    # Guard only + not ChatGPT/Claude → still blocked, but no in-page bubble:
+    # the OS notification above is the only message the user sees.
+    if not guard_inpage_ui_allowed(host):
+        print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {host_l} | rule={rule_triggered}")
+        if is_upload_ep:
+            flow.response = http.Response.make(
+                403,
+                b'{"error":"blocked","status":"blocked","blocked":true}',
+                {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "upload"},
+            )
+            return
+        _silent_block_response(flow, common_headers, path=path, raw_body=raw_body, accept=accept)
+        try:
+            flow.response.headers["X-Gateway-Blocked"] = "prompt"
+        except Exception:
+            pass
+        return
     # Wire-format routing: detect from REQUEST SHAPE (path/body/Accept) — not hostname lists.
     messages_parts_body = None
     try:

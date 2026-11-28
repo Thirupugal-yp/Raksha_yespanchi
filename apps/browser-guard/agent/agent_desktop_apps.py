@@ -10408,6 +10408,9 @@ def _mac_worker(stop_event: threading.Event) -> None:
         "bundle_id": "",
         "fg_pid": 0,
         "pair": None,
+        # Suppress Prompt PREDICT of leftover composer text when Claude/ChatGPT app is merely opened.
+        "focus_key": "",
+        "open_baseline": "",
     }
     while not stop_event.is_set():
         try:
@@ -10527,6 +10530,8 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 last["predicted"] = ""
                 last["files"] = ""
                 last["app"] = ""
+                last["focus_key"] = ""
+                last["open_baseline"] = ""
                 continue
 
             app_name = str(last.get("app_name") or "")
@@ -10587,16 +10592,27 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 file_labels = []
             files_key = "|".join(file_labels)
             now = time.monotonic()
-            if text and text != last.get("text"):
+            focus_key = f"{app_name}|{host}|{fg_pid}"
+            if focus_key != str(last.get("focus_key") or ""):
+                # App just focused / opened: snapshot composer. Do NOT predict leftover draft.
+                last["focus_key"] = focus_key
+                last["open_baseline"] = text
+                last["text"] = text
+                last["predicted"] = text
+                last["since"] = now
+                last["app"] = app_name
+            elif text and text != last.get("text"):
                 last["text"] = text
                 last["since"] = now
                 last["app"] = app_name
             # Predict after a real typing pause. 0.12s ran a backend check (and an Admin
             # Prompt Log row) on nearly every keystroke: one message became 10–20 partial
             # "Allowed" rows ("1.ipa nadha", "1.ipa anda", …). ~0.9s still warns within ~1s.
+            # Skip text that was already in the composer when the app gained focus.
             predict_settle = 0.9
             if (
                 text
+                and text != last.get("open_baseline")
                 and text != last.get("predicted")
                 and now - float(last.get("since") or 0) >= predict_settle
             ):

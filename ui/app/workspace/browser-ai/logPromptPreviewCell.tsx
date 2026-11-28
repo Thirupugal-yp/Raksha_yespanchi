@@ -149,13 +149,14 @@ export function LogPromptPreviewCell({ log }: { log: BrowserAILogEntry }) {
 	const origPrompt = (typeof meta.original_prompt === "string" && meta.original_prompt.trim()) || (typeof meta.prompt === "string" && meta.prompt.trim()) || "";
 	const rawPreview = (log.user_prompt_preview || "").trim();
 	const fullPrompt = (log.user_prompt_full || "").trim();
-	const displayTxt = (rawPreview && !rawPreview.toUpperCase().startsWith("[REDACTED]"))
-		? rawPreview
-		: ((fullPrompt && !fullPrompt.toUpperCase().startsWith("[REDACTED]"))
-			? fullPrompt
-			: ((origPrompt && !origPrompt.toUpperCase().startsWith("[REDACTED]"))
-				? origPrompt
-				: (origPrompt || rawPreview || fullPrompt)));
+	// Prompt Logs show the original text; XXXXX / [REDACTED] masks are for the site send only.
+	const looksMasked = (s: string) => {
+		const u = (s || "").toUpperCase();
+		if (!s || u.startsWith("[REDACTED]") || u.includes("[REDACTED]")) return true;
+		return ((u.match(/X/g) || []).length + ((s || "").match(/\*/g) || []).length) >= 3;
+	};
+	const displayTxt = [origPrompt, fullPrompt, rawPreview].find((s) => s && !looksMasked(s))
+		|| origPrompt || fullPrompt || rawPreview || "";
 	const preview = oneLinePreview(displayTxt);
 	return (
 		<div className="truncate font-mono text-xs" title={preview || displayTxt || ""}>

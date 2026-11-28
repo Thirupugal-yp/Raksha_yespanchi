@@ -78,15 +78,22 @@ def refresh_now() -> int:
     )
     rules_thread.start()
     _pull(ext._fetch_targets_from_backend)
-    rules_thread.join(15.0)
-    hosts = ext.monitored_hosts()
-    blocked = ext.blocked_hosts()
-    rules = ext.dynamic_rules()
+
+    def _snapshot():
+        try:
+            apps = ext.apps_monitor_hosts()
+        except Exception:
+            apps = []
+        return [ext.monitored_hosts(), ext.blocked_hosts(), ext.dynamic_rules(), apps, ext.get_governance_controls()]
+
+    # Targets are in: publish now so Block / Unblock reaches the extension and the
+    # proxy this instant, not after the rules round trip. Rules bump again below.
     try:
-        apps = ext.apps_monitor_hosts()
+        note_policy(_snapshot())
     except Exception:
-        apps = []
-    note_policy([hosts, blocked, rules, apps, ext.get_governance_controls()])
+        pass
+    rules_thread.join(15.0)
+    note_policy(_snapshot())
     return current_version()
 
 

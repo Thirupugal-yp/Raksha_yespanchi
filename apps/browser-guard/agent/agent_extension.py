@@ -376,6 +376,16 @@ def _apply_targets_payload(data: dict, now: float) -> list[str]:
         if plat:
             platform_map[domain] = plat
     disk_cache_file = os.path.join(data_dir(), "targets_cache.json")
+    # Raw backend reply for the MitM worker: on a policy wake it applies this local copy
+    # at once (Block / Unblock in ~ms) instead of waiting on its own backend round trip.
+    try:
+        payload_file = os.path.join(data_dir(), "targets_payload.json")
+        tmp_payload = payload_file + ".tmp"
+        with open(tmp_payload, "w", encoding="utf-8") as f:
+            json.dump({"fetched_at": now, "data": data}, f)
+        os.replace(tmp_payload, payload_file)
+    except Exception:
+        pass
     global _backend_targets_ok_at
     with _sites_lock:
         _sites_cache = (now, hosts)
@@ -1498,6 +1508,16 @@ def interpret_guard_decision(data: dict, text: str, rule: str = "") -> dict:
 _RECENT_EXTENSION_EVALS_LOCK = threading.Lock()
 _RECENT_EXTENSION_EVALS: list[dict] = []
 _LAST_UNREDACTED_PROMPTS: dict[str, str] = {}
+
+
+def _prompt_looks_masked(s: str) -> bool:
+    """True when text looks like a mask placeholder (XXXXX / **** / [REDACTED]), not the original."""
+    u = (s or "").upper()
+    if "[REDACTED]" in u:
+        return True
+    return (u.count("X") + (s or "").count("*")) >= 3
+
+
 
 
 _ext_predict_log_at: dict[str, float] = {}
@@ -3106,21 +3126,26 @@ def check_prompt(
     prompt = re.sub(r'[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]', '', prompt or '').replace('\u00A0', ' ').strip()
     orig_p = re.sub(r"[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]", "", original_prompt or "").replace("\u00A0", " ").strip()
     dom_key = (clean_h or "default").lower()
-    if orig_p and not orig_p.upper().startswith("[REDACTED]") and len(orig_p) >= 2:
+    if orig_p and not orig_p.upper().startswith("[REDACTED]") and len(orig_p) >= 2 and not _prompt_looks_masked(orig_p):
         _LAST_UNREDACTED_PROMPTS[dom_key] = orig_p
-    elif prompt and not prompt.upper().startswith("[REDACTED]") and len(prompt) >= 2:
+    elif prompt and not prompt.upper().startswith("[REDACTED]") and len(prompt) >= 2 and not _prompt_looks_masked(prompt):
         _LAST_UNREDACTED_PROMPTS[dom_key] = prompt
-    elif prompt.upper().startswith("[REDACTED]"):
-        # Only a "[REDACTED]" placeholder may be mapped back to the user's real text.
+    elif prompt.upper().startswith("[REDACTED]") or _prompt_looks_masked(prompt) or _prompt_looks_masked(orig_p):
+        # Only a masked / "[REDACTED]" placeholder may be mapped back to the user's real text.
         # An EMPTY prompt (file sent without a caption) must stay empty — reusing the
         # previous send's text leaked an old caption into the log and could block a
         # clean file because the earlier prompt matched a rule.
         cached_p = _LAST_UNREDACTED_PROMPTS.get(dom_key)
-        if cached_p:
-            orig_p = cached_p
-    if orig_p and (not prompt or prompt == "[REDACTED]" or prompt.startswith("[REDACTED]")):
+        if cached_p and not _prompt_looks_masked(cached_p):
+            if not orig_p or _prompt_looks_masked(orig_p):
+                orig_p = cached_p
+    if orig_p and (not prompt or prompt == "[REDACTED]" or prompt.startswith("[REDACTED]") or _prompt_looks_masked(prompt)):
         prompt = orig_p
-    text = orig_p or prompt
+    # Prompt Logs must keep the original; never prefer a masked sibling.
+    if orig_p and prompt and _prompt_looks_masked(prompt) and not _prompt_looks_masked(orig_p):
+        text = orig_p
+    else:
+        text = orig_p or prompt
     eval_text = text
     raw_files_list = files if isinstance(files, list) else []
     images_list = upload_images if isinstance(upload_images, list) else []
@@ -4492,10 +4517,12 @@ def check_prompt(
         meta["is_redacted"] = True
 
     effective_prompt = (orig_p or text)
-    if effective_prompt.strip().upper().startswith("[REDACTED]"):
+    if effective_prompt.strip().upper().startswith("[REDACTED]") or _prompt_looks_masked(effective_prompt):
         cached_p = _LAST_UNREDACTED_PROMPTS.get((clean_h or "default").lower())
-        if cached_p:
+        if cached_p and not _prompt_looks_masked(cached_p):
             effective_prompt = cached_p
+        elif orig_p and not _prompt_looks_masked(orig_p):
+            effective_prompt = orig_p
     meta["original_prompt"] = effective_prompt[:40000]
     payload = {
         "platform": platform,

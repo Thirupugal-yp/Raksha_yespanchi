@@ -1113,6 +1113,9 @@ def _is_clear_chat_submit(path: str, host: str, raw_text: str, raw_bytes: bytes 
         return False
     if "prepare" in path_l or "autocomplet" in path_l or "implicit_hint" in path_l:
         return False
+    # DeepSeek page-open pow / device handshakes — never a finished Send.
+    if is_control_handshake_request(path_l, body):
+        return False
     if is_unsubmitted_chat_body(path, body):
         return False
     if is_event_sync_noise_content(body):
@@ -1151,7 +1154,10 @@ def _is_confident_chat_send(path: str, raw_text: str, raw_bytes: bytes = b"") ->
     clear user message / parts[] payload (no product hostname hardcoding).
     """
     path_l = (path or "").lower().split("?", 1)[0]
-    if _path_has_ignore_pattern(path_l) or is_noise(path_l, raw_text or ""):
+    body = raw_text or ""
+    if _path_has_ignore_pattern(path_l) or is_noise(path_l, body):
+        return False
+    if is_control_handshake_request(path_l, body):
         return False
     if _path_looks_like_upload(path_l):
         return False
@@ -3607,6 +3613,43 @@ def _is_browser_telemetry(host: str, path_only: str, content_type: str) -> bool:
     return path_only.startswith("/uma/") or path_only.startswith("/ukm")
 
 
+def is_control_handshake_request(path: str, body: str = "") -> bool:
+    """True for anti-bot / session / device handshakes — never a file upload or chat Send.
+
+    DeepSeek page-open prefetches create_pow_challenge with
+    {"target_path":"/api/v0/file/upload_file"} — that string must NOT become a fake
+    attachment Prompt Log row.
+    """
+    p = (path or "").lower().split("?", 1)[0]
+    if any(
+        x in p
+        for x in (
+            "create_pow_challenge",
+            "pow_challenge",
+            "check_device",
+            "/chat_session/create",
+            "/auth_token/",
+            "/users/auth_token",
+        )
+    ):
+        return True
+    raw = (body or "").strip()
+    if raw.startswith("{") and len(raw) < 600:
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            obj = None
+        if isinstance(obj, dict) and obj:
+            keys = {str(k).lower() for k in obj}
+            ctrl = {
+                "target_path", "targetpath", "target", "path", "url",
+                "device_id", "device_model", "deviceid", "devicemodel",
+            }
+            if keys <= ctrl:
+                return True
+    return False
+
+
 def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str]:
     """Detect real file upload attempts — not chat JSON / + menu / Gemini prompt posts."""
     headers = flow.request.headers
@@ -3617,6 +3660,10 @@ def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str
     body_len = len(flow.request.content or b"")
     path_only = path.split("?", 1)[0]
     raw = raw_content or ""
+
+    # DeepSeek / similar control handshakes — never a user file.
+    if is_control_handshake_request(path_only, raw):
+        return False, ""
 
     # WebRTC SDP is transport, not a file upload.
     if "/realtime" in path_only or "webrtc-datachannel" in raw.lower() or 'name="sdp"' in raw.lower() or "\nv=0\r\n" in raw:

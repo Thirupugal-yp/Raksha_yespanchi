@@ -7513,32 +7513,39 @@
         }
 
         // Asynchronously notify backend so the blocked prompt is recorded in PostgreSQL DB & dashboard!
-
-        window.postMessage({
-
-          source: "gateway-guard-page",
-
-          nonce: guardNonce,
-
-          id: "log_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
-
-          prompt: prompt,
-
-          files: files || [],
-
-          upload_images: images || [],
-
-          host: location.hostname,
-
-          url: location.href,
-
-          is_blocked: true,
-
-          rule: clientDecision.rule || ""
-
-        }, "*");
-
-
+        // Perplexity keystroke frames: coalesce to one Prompt Log row.
+        var _postAskBlock = function () {
+          window.postMessage({
+            source: "gateway-guard-page",
+            nonce: guardNonce,
+            id: "log_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
+            prompt: prompt,
+            files: files || [],
+            upload_images: images || [],
+            host: location.hostname,
+            url: location.href,
+            is_blocked: true,
+            rule: clientDecision.rule || ""
+          }, "*");
+        };
+        if (typeof coalescePplxPromptLog === "function" && typeof _isPerplexityHost === "function" && _isPerplexityHost()) {
+          coalescePplxPromptLog(prompt, function () {
+            return {
+              source: "gateway-guard-page",
+              nonce: guardNonce,
+              id: "log_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
+              prompt: String(prompt || "").slice(0, 500),
+              files: files || [],
+              upload_images: images || [],
+              host: location.hostname,
+              url: location.href,
+              is_blocked: true,
+              rule: clientDecision.rule || ""
+            };
+          });
+        } else {
+          _postAskBlock();
+        }
 
         resolve(clientDecision);
 
@@ -7564,33 +7571,42 @@
 
         }
 
-        window.postMessage({
-
-          source: "gateway-guard-page",
-
-          nonce: guardNonce,
-
-          id: "log_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
-
-          prompt: clientDecision.redacted_prompt || prompt,
-
-          files: files || [],
-
-          upload_images: images || [],
-
-          host: location.hostname,
-
-          url: location.href,
-
-          is_blocked: false,
-
-          action: "Redacted",
-
-          rule: clientDecision.rule || ""
-
-        }, "*");
-
-
+        if (typeof coalescePplxPromptLog === "function" && typeof _isPerplexityHost === "function" && _isPerplexityHost()) {
+          coalescePplxPromptLog(prompt, function () {
+            return {
+              source: "gateway-guard-page",
+              nonce: guardNonce,
+              id: "log_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
+              prompt: prompt,
+              original_prompt: prompt,
+              redacted_prompt: clientDecision.redacted_prompt || "",
+              files: files || [],
+              upload_images: images || [],
+              host: location.hostname,
+              url: location.href,
+              is_blocked: false,
+              action: "Redacted",
+              rule: clientDecision.rule || ""
+            };
+          });
+        } else {
+          window.postMessage({
+            source: "gateway-guard-page",
+            nonce: guardNonce,
+            id: "log_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
+            // Prompt Logs always keep the original text; masking is for the site send only.
+            prompt: prompt,
+            original_prompt: prompt,
+            redacted_prompt: clientDecision.redacted_prompt || "",
+            files: files || [],
+            upload_images: images || [],
+            host: location.hostname,
+            url: location.href,
+            is_blocked: false,
+            action: "Redacted",
+            rule: clientDecision.rule || ""
+          }, "*");
+        }
 
         resolve(clientDecision);
 
@@ -8696,31 +8712,47 @@
 
     if (target.isContentEditable || target.getAttribute("contenteditable") === "true") {
 
+      var want = String(text || "");
+      var wantTrim = want.trim();
+      var curEditable = "";
       try {
+        curEditable = String(target.innerText || target.textContent || "").replace(/\u00a0/g, " ");
+      } catch (_) {}
+      var curTrim = curEditable.trim();
+      // Already set correctly — do not insert again (Lexical treats a second insertText as append).
+      if (wantTrim && curTrim === wantTrim) return true;
+      // Already doubled by a prior insertText+InputEvent race — collapse to one copy.
+      if (wantTrim && curTrim === (wantTrim + wantTrim)) {
+        // fall through and replace with a single copy
+      }
 
+      try { target.focus(); } catch (_) {}
+
+      // Always wipe first so insertText cannot append beside leftover text (Perplexity Lexical).
+      try {
         var sel = window.getSelection();
-
         if (sel) {
-
           var range = document.createRange();
-
           range.selectNodeContents(target);
-
           sel.removeAllRanges();
-
           sel.addRange(range);
-
         }
-
+        document.execCommand("selectAll", false, null);
+        document.execCommand("delete", false, null);
       } catch (eSel) {}
-
-
+      try {
+        if ((target.innerText || target.textContent || "").trim()) {
+          target.innerHTML = "<p><br></p>";
+        }
+      } catch (_) {
+        try { target.textContent = ""; } catch (__) {}
+      }
 
       var inserted = false;
 
       try {
 
-        inserted = document.execCommand("insertText", false, text);
+        inserted = document.execCommand("insertText", false, want);
 
       } catch (eCmd) {
 
@@ -8734,11 +8766,11 @@
 
         try {
 
-          target.innerText = text;
+          target.innerText = want;
 
         } catch (eTxt) {
 
-          target.textContent = text;
+          target.textContent = want;
 
         }
 
@@ -8746,27 +8778,15 @@
 
 
 
+      // CRITICAL: do NOT fire InputEvent(inputType:"insertText", data:text).
+      // Lexical / Perplexity treat that as a SECOND insert → "redacted"+"redacted" in the composer.
       try {
-
-        target.dispatchEvent(new InputEvent("input", {
-
-          bubbles: true,
-
-          cancelable: true,
-
-          inputType: "insertText",
-
-          data: text
-
-        }));
-
+        target.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
       } catch (eInp) {
-
-        target.dispatchEvent(new Event("input", { bubbles: true }));
-
+        try { target.dispatchEvent(new Event("input", { bubbles: true })); } catch (_) {}
       }
 
-      target.dispatchEvent(new Event("change", { bubbles: true }));
+      try { target.dispatchEvent(new Event("change", { bubbles: true, composed: true })); } catch (_) {}
 
       return true;
 
@@ -12344,6 +12364,15 @@
 
     if (isTelemetryOrNoisePayload(ptRaw, url)) return true;
 
+    // Perplexity autocomplete / partial_query drafts — never Prompt Log as a Send.
+    try {
+      if (typeof isPplxTypingOrDraftPayload === "function" && isPplxTypingOrDraftPayload(ptRaw, url)) return true;
+      if (typeof _isPerplexityHost === "function" && _isPerplexityHost()) {
+        var uPplx = String(url || "").toLowerCase();
+        if (uPplx.indexOf("partial_query") >= 0 || uPplx.indexOf("/prepare") >= 0 || uPplx.indexOf("autocomplet") >= 0) return true;
+      }
+    } catch (_) {}
+
     // Full API request envelopes only — short user JSON questions must still predict.
     if ((ptRaw.charAt(0) === "{" || ptRaw.charAt(0) === "[") && ptRaw.length >= 40) {
       var apiKeys = 0;
@@ -13913,7 +13942,13 @@
 
             else if (typeof parsed.user_prompt === "string") promptText = parsed.user_prompt;
 
-            else if (typeof parsed.query === "string" && !parsed.query.toLowerCase().startsWith("plsenvironmentquery") && !parsed.query.toLowerCase().startsWith("query pls")) promptText = parsed.query;
+            else if (typeof parsed.query_str === "string") promptText = parsed.query_str;
+
+            else if (typeof parsed.query === "string" && !parsed.query.toLowerCase().startsWith("plsenvironmentquery") && !parsed.query.toLowerCase().startsWith("query pls") && parsed.query.indexOf("subscription") < 0 && parsed.query.indexOf("mutation") < 0) promptText = parsed.query;
+
+            else if (parsed.variables && typeof parsed.variables.query_str === "string") promptText = parsed.variables.query_str;
+
+            else if (parsed.payload && parsed.payload.variables && typeof parsed.payload.variables.query_str === "string") promptText = parsed.payload.variables.query_str;
 
             else if (typeof parsed.text === "string") promptText = parsed.text;
 
@@ -14463,6 +14498,45 @@
 
       }
 
+      // Perplexity autocomplete / partial_query: pass through without Prompt Log / ask storm.
+      try {
+        var _fetchBodyStr = (typeof body === "string") ? body : "";
+        if (typeof isPplxTypingOrDraftPayload === "function" && isPplxTypingOrDraftPayload(_fetchBodyStr, url)) {
+          return origFetch.apply(this, arguments);
+        }
+      } catch (_) {}
+
+      // DeepSeek page-open pow / device handshake — never treat as attach or prompt.
+      try {
+        var _dsUrl = String(url || "").toLowerCase();
+        if (
+          _dsUrl.indexOf("create_pow_challenge") >= 0 ||
+          _dsUrl.indexOf("pow_challenge") >= 0 ||
+          _dsUrl.indexOf("check_device") >= 0 ||
+          _dsUrl.indexOf("/chat_session/create") >= 0
+        ) {
+          return origFetch.apply(this, arguments);
+        }
+        var _dsBody = (typeof body === "string") ? body.trim() : "";
+        if (_dsBody.charAt(0) === "{" && _dsBody.length < 600 && _dsBody.indexOf("target_path") >= 0) {
+          try {
+            var _dsObj = JSON.parse(_dsBody);
+            if (_dsObj && typeof _dsObj === "object") {
+              var _dsKeys = Object.keys(_dsObj);
+              var _dsCtrl = true;
+              for (var _dki = 0; _dki < _dsKeys.length; _dki++) {
+                var _dk = String(_dsKeys[_dki] || "").toLowerCase();
+                if (_dk !== "target_path" && _dk !== "targetpath" && _dk !== "target" && _dk !== "path" && _dk !== "url" && _dk !== "device_id" && _dk !== "device_model") {
+                  _dsCtrl = false;
+                  break;
+                }
+              }
+              if (_dsCtrl) return origFetch.apply(this, arguments);
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+
 
 
       // 0. IMMEDIATE CHECK: If corporate session is blocked, block prompt submission!
@@ -14559,36 +14633,29 @@
 
 
 
-        // Post redact log to gateway
-
+        // Post redact log to gateway (Perplexity: coalesce keystroke frames → one row)
         var fetchOrigToSend = (promptText && !promptText.toUpperCase().startsWith("[REDACTED]")) ? promptText : (_lastRedactedOriginal || promptText);
-        window.postMessage({
-
-          source: "gateway-guard-page",
-
-          nonce: guardNonce,
-
-          id: "redact_fetch_" + Date.now().toString(36),
-
-          prompt: fetchOrigToSend,
-
-          original_prompt: fetchOrigToSend,
-
-          files: netFiles || [],
-
-          upload_images: stagedImages || [],
-
-          host: location.hostname,
-
-          url: location.href,
-
-          is_blocked: false,
-
-          action: "Redacted",
-
-          rule: fetchDecision.rule || ""
-
-        }, "*");
+        var _fetchRedactPayload = function () {
+          return {
+            source: "gateway-guard-page",
+            nonce: guardNonce,
+            id: "redact_fetch_" + Date.now().toString(36),
+            prompt: fetchOrigToSend,
+            original_prompt: fetchOrigToSend,
+            files: netFiles || [],
+            upload_images: stagedImages || [],
+            host: location.hostname,
+            url: location.href,
+            is_blocked: false,
+            action: "Redacted",
+            rule: fetchDecision.rule || ""
+          };
+        };
+        if (typeof coalescePplxPromptLog === "function" && typeof _isPerplexityHost === "function" && _isPerplexityHost()) {
+          coalescePplxPromptLog(fetchOrigToSend, _fetchRedactPayload);
+        } else {
+          window.postMessage(_fetchRedactPayload(), "*");
+        }
 
 
 
@@ -14677,31 +14744,26 @@
 
         showBubble(fetchDecision.message || "This request triggered a security warning.", fetchDecision.rule, "warn");
 
-        window.postMessage({
-
-          source: "gateway-guard-page",
-
-          nonce: guardNonce,
-
-          id: "warn_fetch_" + Date.now().toString(36),
-
-          prompt: promptText,
-
-          files: netFiles || [],
-
-          upload_images: stagedImages || [],
-
-          host: location.hostname,
-
-          url: location.href,
-
-          is_blocked: false,
-
-          action: "Warned",
-
-          rule: fetchDecision.rule || ""
-
-        }, "*");
+        var _fetchWarnPayload = function () {
+          return {
+            source: "gateway-guard-page",
+            nonce: guardNonce,
+            id: "warn_fetch_" + Date.now().toString(36),
+            prompt: promptText,
+            files: netFiles || [],
+            upload_images: stagedImages || [],
+            host: location.hostname,
+            url: location.href,
+            is_blocked: false,
+            action: "Warned",
+            rule: fetchDecision.rule || ""
+          };
+        };
+        if (typeof coalescePplxPromptLog === "function" && typeof _isPerplexityHost === "function" && _isPerplexityHost()) {
+          coalescePplxPromptLog(promptText, _fetchWarnPayload);
+        } else {
+          window.postMessage(_fetchWarnPayload(), "*");
+        }
 
       }
       } // end !isOllamaFetchActive
@@ -14881,7 +14943,36 @@
 
       }
 
-
+      // Perplexity live query_str keystrokes: client rules already applied above.
+      // Coalesce one Prompt Log and skip ask() storm (ChatGPT-like single row).
+      try {
+        if (
+          typeof _isPerplexityHost === "function" && _isPerplexityHost() &&
+          promptText && (!netFiles || netFiles.length === 0) &&
+          (!stagedImages || stagedImages.length === 0) &&
+          !isOllamaFetchActive &&
+          typeof coalescePplxPromptLog === "function"
+        ) {
+          var _pplxFetchAct = String((fetchDecision && fetchDecision.action) || "Allowed");
+          if (_pplxFetchAct === "warn") _pplxFetchAct = "Warned";
+          if (_pplxFetchAct === "redact") _pplxFetchAct = "Redacted";
+          coalescePplxPromptLog(promptText, function () {
+            return {
+              source: "gateway-guard-page",
+              nonce: guardNonce,
+              id: "pplx_fetch_" + Date.now().toString(36),
+              prompt: String(promptText || "").slice(0, 500),
+              files: [],
+              host: location.hostname,
+              url: location.href,
+              is_blocked: false,
+              action: _pplxFetchAct.charAt(0).toUpperCase() + _pplxFetchAct.slice(1),
+              rule: (fetchDecision && fetchDecision.rule) || ""
+            };
+          });
+          return origFetch.apply(this, arguments);
+        }
+      } catch (_) {}
 
       return ask(promptText, netFiles, stagedImages || []).then(function (decision) {
 
@@ -15150,7 +15241,13 @@
 
           else if (typeof parsed.user_prompt === "string") promptText = parsed.user_prompt;
 
+          else if (typeof parsed.query_str === "string") promptText = parsed.query_str;
+
           else if (typeof parsed.query === "string") promptText = parsed.query;
+
+          else if (parsed.variables && typeof parsed.variables.query_str === "string") promptText = parsed.variables.query_str;
+
+          else if (parsed.payload && parsed.payload.variables && typeof parsed.payload.variables.query_str === "string") promptText = parsed.payload.variables.query_str;
 
           else if (typeof parsed.text === "string") promptText = parsed.text;
 
@@ -15204,6 +15301,13 @@
 
       if (isNoisePromptText(promptText, xhrUrl)) return origXHRSend.apply(this, arguments);
 
+      try {
+        var _xhrBodyStr = (typeof body === "string") ? body : "";
+        if (typeof isPplxTypingOrDraftPayload === "function" && isPplxTypingOrDraftPayload(_xhrBodyStr, xhrUrl)) {
+          return origXHRSend.apply(this, arguments);
+        }
+      } catch (_) {}
+
       var clientDecision = evaluateClientRules(promptText, []);
 
       if (clientDecision && clientDecision.blocked) {
@@ -15242,7 +15346,273 @@
 
 
 
-  // Hook WebSocket (Streaming & Real-time AI Chatbots: Copilot SignalR, ChatGPT SSE, etc.)
+  // Hook WebSocket (Streaming & Real-time AI Chatbots: Copilot SignalR, ChatGPT SSE, Perplexity GraphQL-WS / Socket.IO)
+
+  // Perplexity opens TWO parallel graphql/ws sockets per Send — reuse decision for 2.5s.
+  var _pplxWsDedupeText = "";
+  var _pplxWsDedupeTime = 0;
+  var _pplxWsDedupeDecision = null;
+  var _PPLX_WS_DEDUPE_MS = 2500;
+
+  // Perplexity live-types query_str every keystroke — coalesce Prompt Logs (mirror Guard composer draft).
+  var _pplxDraftText = "";
+  var _pplxDraftTime = 0;
+  var _pplxDraftLoggedText = "";
+  var _pplxDraftLoggedTime = 0;
+  var _pplxLogTimer = null;
+  var _pplxLogPendingText = "";
+  var _pplxLogPendingMake = null;
+  var _PPLX_DRAFT_PREFIX_MS = 1000;
+  var _PPLX_DRAFT_MAX_GROW = 8;
+  var _PPLX_LOG_DEDUP_MS = 2500;
+
+  function _isPerplexityHost() {
+    try {
+      var h = String((location && location.hostname) || "").toLowerCase();
+      return h.indexOf("perplexity.ai") >= 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function _pplxHoldMs(text) {
+    var n = String(text || "").trim().length;
+    if (n <= 3) return 220;
+    if (n <= 12) return 180;
+    return 150;
+  }
+
+  // Autocomplete / prepare / partial_query drafts — not a finished Perplexity Send.
+  function isPplxTypingOrDraftPayload(raw, url) {
+    if (!_isPerplexityHost()) return false;
+    var u = String(url || "").toLowerCase();
+    var s = String(raw || "");
+    if (u.indexOf("/prepare") >= 0 || u.indexOf("autocomplet") >= 0 || u.indexOf("implicit_hint") >= 0) {
+      return true;
+    }
+    if (s.indexOf("partial_query") >= 0 && s.indexOf("query_str") < 0) {
+      return true;
+    }
+    return false;
+  }
+
+  // True when this fragment is mid-edit vs the latest Perplexity observation (prefix grow/shrink).
+  function isPplxComposerTypingDraft(text) {
+    var t = String(text || "").trim();
+    if (!t || !_isPerplexityHost()) return false;
+    var now = Date.now();
+    var prev = _pplxDraftText;
+    var prevTs = _pplxDraftTime;
+    _pplxDraftText = t;
+    _pplxDraftTime = now;
+    if (!prev) return false;
+    if ((now - prevTs) >= _PPLX_DRAFT_PREFIX_MS) return false;
+    if (t === prev) return false;
+    if (prev.indexOf(t) === 0 && prev.length > t.length) return true;
+    var grow = t.length - prev.length;
+    if (t.indexOf(prev) === 0 && grow >= 1 && grow <= _PPLX_DRAFT_MAX_GROW) return true;
+    var shrink = prev.length - t.length;
+    if (prev.indexOf(t) === 0 && shrink >= 1 && shrink <= _PPLX_DRAFT_MAX_GROW) return true;
+    return false;
+  }
+
+  // Still evaluate/rewrite on the wire; only Prompt Log postMessage is coalesced.
+  // Perplexity always defers: keystroke bursts (9→98→988…) collapse to one quiet commit.
+  function coalescePplxPromptLog(text, makePayload) {
+    if (typeof makePayload !== "function") return;
+    if (!_isPerplexityHost()) {
+      try { window.postMessage(makePayload(), "*"); } catch (_) {}
+      return;
+    }
+    var t = String(text || "").trim();
+    if (!t) return;
+
+    // Keep draft observation up to date (prefix window used by other callers).
+    isPplxComposerTypingDraft(t);
+
+    if (t === _pplxDraftLoggedText && (Date.now() - _pplxDraftLoggedTime) < _PPLX_LOG_DEDUP_MS) {
+      return;
+    }
+
+    _pplxLogPendingText = t;
+    _pplxLogPendingMake = makePayload;
+    if (_pplxLogTimer) {
+      try { clearTimeout(_pplxLogTimer); } catch (_) {}
+    }
+    _pplxLogTimer = setTimeout(function () {
+      _pplxLogTimer = null;
+      var finalText = String(_pplxDraftText || _pplxLogPendingText || t).trim();
+      if (!finalText) return;
+      if (finalText === _pplxDraftLoggedText && (Date.now() - _pplxDraftLoggedTime) < _PPLX_LOG_DEDUP_MS) {
+        return;
+      }
+      var fn = _pplxLogPendingMake;
+      _pplxLogPendingMake = null;
+      _pplxLogPendingText = "";
+      if (typeof fn !== "function") return;
+      var payload = null;
+      try { payload = fn(); } catch (_) { payload = null; }
+      if (!payload || typeof payload !== "object") return;
+      try {
+        payload.prompt = finalText.slice(0, 500);
+        if (payload.original_prompt) payload.original_prompt = finalText;
+      } catch (_) {}
+      _pplxDraftLoggedText = finalText;
+      _pplxDraftLoggedTime = Date.now();
+      try { window.postMessage(payload, "*"); } catch (_) {}
+    }, _pplxHoldMs(t));
+  }
+
+  function _extractPromptDeepWs(obj, depth) {
+    if (obj == null || depth > 8) return "";
+    if (typeof obj === "string") {
+      var s0 = obj.trim();
+      if (!s0 || s0.startsWith("{") || s0.startsWith("[")) return "";
+      if (s0.length > 20000) return "";
+      var low0 = s0.toLowerCase();
+      if (low0.startsWith("plsenvironmentquery") || low0.startsWith("query pls")) return "";
+      // GraphQL document, not the user ask
+      if (s0.indexOf("subscription") >= 0 || s0.indexOf("mutation") >= 0 || /^query[\s({]/.test(s0)) return "";
+      return s0;
+    }
+    if (Array.isArray(obj)) {
+      // Socket.IO: ["perplexity_ask", "user text", {...}] — prefer string args after event name
+      for (var ai = 1; ai < obj.length; ai++) {
+        if (typeof obj[ai] === "string") {
+          var as = _extractPromptDeepWs(obj[ai], depth + 1);
+          if (as) return as;
+        }
+      }
+      for (var aj = 1; aj < obj.length; aj++) {
+        if (obj[aj] && typeof obj[aj] === "object") {
+          var ag = _extractPromptDeepWs(obj[aj], depth + 1);
+          if (ag) return ag;
+        }
+      }
+      return "";
+    }
+    if (typeof obj !== "object") return "";
+    var preferKeys = [
+      "query_str", "rawUserQuery", "user_query", "userQuery", "last_query", "search_query",
+      "prompt", "question", "userMessage", "user_message", "inputText", "text", "input", "query"
+    ];
+    for (var pk = 0; pk < preferKeys.length; pk++) {
+      var pv = obj[preferKeys[pk]];
+      if (typeof pv === "string") {
+        var gotK = _extractPromptDeepWs(pv, depth + 1);
+        if (gotK) return gotK;
+      }
+    }
+    if (obj.message) {
+      if (typeof obj.message === "string") {
+        var mm = _extractPromptDeepWs(obj.message, depth + 1);
+        if (mm) return mm;
+      } else if (typeof obj.message === "object") {
+        var mm2 = _extractPromptDeepWs(obj.message, depth + 1);
+        if (mm2) return mm2;
+      }
+    }
+    var nests = ["variables", "payload", "params", "arguments", "input", "data", "params"];
+    for (var ni = 0; ni < nests.length; ni++) {
+      if (obj[nests[ni]] && typeof obj[nests[ni]] === "object") {
+        var ng = _extractPromptDeepWs(obj[nests[ni]], depth + 1);
+        if (ng) return ng;
+      }
+    }
+    // SignalR / Copilot arguments[0]
+    if (Array.isArray(obj.arguments) && obj.arguments[0]) {
+      var arg0g = _extractPromptDeepWs(obj.arguments[0], depth + 1);
+      if (arg0g) return arg0g;
+    }
+    return "";
+  }
+
+  function extractPromptFromWsData(strData) {
+    if (!strData || typeof strData !== "string" || strData.length < 3) return "";
+    var sep = (strData.indexOf("\u001e") >= 0 || strData.indexOf("\x1e") >= 0) ? "\u001e" : "";
+    var recs = sep ? strData.split(/[\u001e\x1e]/) : [strData];
+    for (var ri = 0; ri < recs.length; ri++) {
+      var raw = String(recs[ri] || "").trim();
+      if (!raw || raw.length < 3) continue;
+
+      // Socket.IO / Engine.IO: 42["perplexity_ask",...], 420[...], 42/ns,[...]
+      var sioM = raw.match(/^\d+(?:\/[^,]*,\s*)?([\[{].*)$/);
+      if (sioM) {
+        try {
+          var sioPayload = JSON.parse(sioM[1]);
+          var sioGot = _extractPromptDeepWs(sioPayload, 0);
+          if (sioGot) return stripInvisible(sioGot);
+        } catch (_) {}
+        continue;
+      }
+
+      if (raw.startsWith("{") || raw.startsWith("[")) {
+        try {
+          var parsed = JSON.parse(raw);
+          var got = _extractPromptDeepWs(parsed, 0);
+          if (got) return stripInvisible(got);
+        } catch (_) {}
+      }
+    }
+    return "";
+  }
+
+  function injectPerplexityWsBlockReply(sock, outboundStr, replyText) {
+    if (!_isPerplexityHost() || !sock) return;
+    var msg = (replyText || "").trim() || "Blocked by YP-Raksha Security Policy.";
+    var raw = String(outboundStr || "").trim().split(/[\u001e\x1e]/)[0].trim();
+    var sockUrl = "";
+    try { sockUrl = String(sock.url || ""); } catch (_) {}
+    var isGql = /graphql\/ws/i.test(sockUrl)
+      || raw.indexOf('"type":"subscribe"') >= 0 || raw.indexOf('"type": "subscribe"') >= 0
+      || raw.indexOf('"type":"start"') >= 0 || raw.indexOf('"type": "start"') >= 0;
+    var isSio = /^\d+(?:\/[^,]*,\s*)?[\[{]/.test(raw);
+
+    function fire(frame) {
+      try {
+        sock.dispatchEvent(new MessageEvent("message", { data: frame }));
+      } catch (_) {}
+    }
+
+    var answerPayload = {
+      text: msg,
+      answer: msg,
+      status: "completed",
+      final: true,
+      step_type: "FINAL",
+      display_model: "YP-Raksha",
+      blocks: [{ intended_usage: "ask_text", markdown_block: { answer: msg, chunks: [msg] } }],
+      text_chunks: [msg],
+      message: msg,
+      content: msg,
+      error: null,
+      gateway_blocked: true
+    };
+
+    if (isGql || (!isSio && /graphql/i.test(sockUrl))) {
+      var sid = "1";
+      try {
+        var o = JSON.parse(raw);
+        if (o && o.id != null) sid = String(o.id);
+      } catch (_) {}
+      fire(JSON.stringify({ id: sid, type: "next", payload: { data: answerPayload } }));
+      fire(JSON.stringify({
+        id: sid,
+        type: "next",
+        payload: { data: { ask: answerPayload, perplexity_ask: answerPayload, answer: msg, text: msg } }
+      }));
+      fire(JSON.stringify({ id: sid, type: "complete" }));
+      return;
+    }
+
+    // Socket.IO fallback (legacy Perplexity)
+    var evtJson = JSON.stringify(answerPayload);
+    fire('42["query_progress",' + evtJson + ']');
+    fire('42["query_answered",' + evtJson + ']');
+    fire('42["perplexity_ask",' + evtJson + ']');
+    var ackM = raw.match(/^42(\d+)/);
+    if (ackM) fire("43" + ackM[1] + "[" + evtJson + "]");
+  }
 
   if (typeof window.WebSocket !== "undefined" && window.WebSocket.prototype) {
 
@@ -15288,56 +15658,88 @@
               cleanStr = sc;
               break;
             }
+            // Socket.IO payload after numeric prefix
+            var sioSc = sc.match(/^\d+(?:\/[^,]*,\s*)?([\[{].*)$/);
+            if (sioSc) {
+              cleanStr = sioSc[1];
+              break;
+            }
           }
           if (!cleanStr) cleanStr = strData.split("\u001e").join("").trim();
 
-          var promptText = "";
+          var promptText = extractPromptFromWsData(strData);
 
-          try {
-            var parsed = JSON.parse(cleanStr);
-            if (parsed) {
-              if (Array.isArray(parsed.arguments) && parsed.arguments[0]) {
-                var arg0 = parsed.arguments[0];
-                if (arg0.message && typeof arg0.message.text === "string") {
-                  promptText = arg0.message.text;
-                } else if (arg0.message && typeof arg0.message.rawText === "string") {
-                  promptText = arg0.message.rawText;
-                } else if (arg0.message && typeof arg0.message.hiddenText === "string") {
-                  promptText = arg0.message.hiddenText;
-                } else if (arg0.message && typeof arg0.message.spokenText === "string") {
-                  promptText = arg0.message.spokenText;
-                } else if (arg0.message && typeof arg0.message.content === "string") {
-                  promptText = arg0.message.content;
-                } else if (typeof arg0.rawUserQuery === "string") {
-                  promptText = arg0.rawUserQuery;
-                } else if (typeof arg0.userMessage === "string") {
-                  promptText = arg0.userMessage;
-                } else if (typeof arg0.text === "string") {
-                  promptText = arg0.text;
-                } else if (typeof arg0.input === "string") {
-                  promptText = arg0.input;
-                } else if (typeof arg0.prompt === "string") {
-                  promptText = arg0.prompt;
-                } else if (typeof arg0.query === "string") {
-                  promptText = arg0.query;
+          // Fallback: prior Copilot / generic JSON path
+          if (!promptText) {
+            try {
+              var parsed = JSON.parse(cleanStr);
+              if (parsed) {
+                if (Array.isArray(parsed.arguments) && parsed.arguments[0]) {
+                  var arg0 = parsed.arguments[0];
+                  if (arg0.message && typeof arg0.message.text === "string") {
+                    promptText = arg0.message.text;
+                  } else if (arg0.message && typeof arg0.message.rawText === "string") {
+                    promptText = arg0.message.rawText;
+                  } else if (arg0.message && typeof arg0.message.hiddenText === "string") {
+                    promptText = arg0.message.hiddenText;
+                  } else if (arg0.message && typeof arg0.message.spokenText === "string") {
+                    promptText = arg0.message.spokenText;
+                  } else if (arg0.message && typeof arg0.message.content === "string") {
+                    promptText = arg0.message.content;
+                  } else if (typeof arg0.rawUserQuery === "string") {
+                    promptText = arg0.rawUserQuery;
+                  } else if (typeof arg0.userMessage === "string") {
+                    promptText = arg0.userMessage;
+                  } else if (typeof arg0.text === "string") {
+                    promptText = arg0.text;
+                  } else if (typeof arg0.input === "string") {
+                    promptText = arg0.input;
+                  } else if (typeof arg0.prompt === "string") {
+                    promptText = arg0.prompt;
+                  } else if (typeof arg0.query === "string") {
+                    promptText = arg0.query;
+                  }
+                }
+
+                if (!promptText) {
+                  if (typeof parsed.query_str === "string") promptText = parsed.query_str;
+                  else if (typeof parsed.prompt === "string") promptText = parsed.prompt;
+                  else if (typeof parsed.text === "string") promptText = parsed.text;
+                  else if (typeof parsed.input === "string") promptText = parsed.input;
+                  else if (typeof parsed.query === "string") promptText = parsed.query;
+                  else if (parsed.message && typeof parsed.message.text === "string") promptText = parsed.message.text;
+                  else if (parsed.message && typeof parsed.message.content === "string") promptText = parsed.message.content;
                 }
               }
-
-              if (!promptText) {
-                if (typeof parsed.prompt === "string") promptText = parsed.prompt;
-                else if (typeof parsed.text === "string") promptText = parsed.text;
-                else if (typeof parsed.input === "string") promptText = parsed.input;
-                else if (typeof parsed.query === "string") promptText = parsed.query;
-                else if (parsed.message && typeof parsed.message.text === "string") promptText = parsed.message.text;
-                else if (parsed.message && typeof parsed.message.content === "string") promptText = parsed.message.content;
-              }
-            }
-          } catch (e) {}
+            } catch (e) {}
+          }
 
           promptText = stripInvisible(promptText);
 
           // Only evaluate if real user text was extracted (NEVER evaluate raw JSON packets/timestamps)
           if (promptText && promptText.length > 0 && !promptText.startsWith("{") && !promptText.startsWith("[")) {
+            var isPplx = _isPerplexityHost();
+            var sockUrl = "";
+            try { sockUrl = String(sockThis && sockThis.url || ""); } catch (_) {}
+
+            // Perplexity autocomplete / partial_query drafts: no Prompt Log (and no enforce as Send).
+            if (isPplx && isPplxTypingOrDraftPayload(strData, sockUrl)) {
+              return origWSSend.call(sockThis, data);
+            }
+
+            // Dual-socket dedupe (Perplexity only): 2nd graphql/ws must not double-log / double-bubble.
+            if (isPplx && promptText === _pplxWsDedupeText && (Date.now() - _pplxWsDedupeTime) < _PPLX_WS_DEDUPE_MS) {
+              var prior = _pplxWsDedupeDecision;
+              if (prior && prior.blocked) {
+                return; // drop duplicate ask; block UI already painted on first socket
+              }
+              var priorAct = String((prior && prior.action) || "").toLowerCase();
+              if ((priorAct === "redacted" || priorAct === "redact") && prior && prior.redacted_prompt) {
+                return; // first socket already forwarded redacted text
+              }
+              return; // allowed duplicate — drop twin thread
+            }
+
             var wsFiles = [];
             try {
               if (typeof getAllFreshStagedFiles === "function") {
@@ -15349,23 +15751,35 @@
             } catch (_) {}
 
             var wsDecision = evaluateClientRules(promptText, wsFiles || []);
+            if (isPplx) {
+              _pplxWsDedupeText = promptText;
+              _pplxWsDedupeTime = Date.now();
+              _pplxWsDedupeDecision = wsDecision;
+            }
+
             if (wsDecision && wsDecision.blocked) {
               _lastBlockedPromptText = promptText;
               _lastBlockedPromptTime = Date.now();
               _lastHandledPromptText = "";
               _lastAskDecision = wsDecision;
               showBubble(wsDecision.message, wsDecision.rule, "block");
-              window.postMessage({
-                source: "gateway-guard-page",
-                nonce: guardNonce,
-                id: "ws_block_" + Date.now().toString(36),
-                prompt: promptText.slice(0, 500),
-                files: wsFiles || [],
-                host: location.hostname,
-                url: location.href,
-                is_blocked: true,
-                rule: wsDecision.rule || ""
-              }, "*");
+              coalescePplxPromptLog(promptText, function () {
+                return {
+                  source: "gateway-guard-page",
+                  nonce: guardNonce,
+                  id: "ws_block_" + Date.now().toString(36),
+                  prompt: promptText.slice(0, 500),
+                  files: wsFiles || [],
+                  host: location.hostname,
+                  url: location.href,
+                  is_blocked: true,
+                  rule: wsDecision.rule || ""
+                };
+              });
+              // Perplexity GraphQL-WS needs an in-chat next/complete or the blocked reply never appears.
+              if (isPplx) {
+                injectPerplexityWsBlockReply(sockThis, strData, wsDecision.message || "");
+              }
               return;
             }
 
@@ -15373,18 +15787,20 @@
             if ((wsAct === "redacted" || wsAct === "redact") && wsDecision.redacted_prompt) {
               showBubble(wsDecision.message || "Sensitive text was redacted before sending.", wsDecision.rule, "redact");
               var wsOrigToSend = (promptText && !promptText.toUpperCase().startsWith("[REDACTED]")) ? promptText : (_lastRedactedOriginal || promptText);
-              window.postMessage({
-                source: "gateway-guard-page",
-                nonce: guardNonce,
-                id: "ws_redact_" + Date.now().toString(36),
-                prompt: wsOrigToSend,
-                original_prompt: wsOrigToSend,
-                host: location.hostname,
-                url: location.href,
-                is_blocked: false,
-                action: "Redacted",
-                rule: wsDecision.rule || ""
-              }, "*");
+              coalescePplxPromptLog(wsOrigToSend, function () {
+                return {
+                  source: "gateway-guard-page",
+                  nonce: guardNonce,
+                  id: "ws_redact_" + Date.now().toString(36),
+                  prompt: wsOrigToSend,
+                  original_prompt: wsOrigToSend,
+                  host: location.hostname,
+                  url: location.href,
+                  is_blocked: false,
+                  action: "Redacted",
+                  rule: wsDecision.rule || ""
+                };
+              });
 
               var pFull = promptText;
               var pTrim = (promptText || "").trim();
@@ -15409,24 +15825,34 @@
                 rewrittenWs = cleanStr.split(promptText).join(wsDecision.redacted_prompt);
               }
               if (rewrittenWs) {
+                // Preserve Socket.IO numeric prefix when cleanStr was the JSON/array portion only
+                var sioPrefix = "";
+                var fullTrim = String(strData || "").trim();
+                var sioPrefM = fullTrim.match(/^(\d+(?:\/[^,]*,\s*)?)/);
+                if (sioPrefM && cleanStr && fullTrim.indexOf(cleanStr) > 0) {
+                  sioPrefix = sioPrefM[1];
+                }
                 var hasSep = strData.indexOf("\x1e") >= 0 || strData.indexOf("\u001e") >= 0 || strData.endsWith("\x1e");
-                var finalWsData = hasSep ? (rewrittenWs + "\x1e") : rewrittenWs;
+                var finalWsData = sioPrefix + rewrittenWs;
+                if (hasSep) finalWsData = finalWsData + "\x1e";
                 return sendWsPayload(sockThis, finalWsData);
               }
             }
 
             // Coordinate with extension and desktop proxy: record allowed WebSocket prompt so proxy skips duplicate logging
-            window.postMessage({
-              source: "gateway-guard-page",
-              nonce: guardNonce,
-              id: "ws_allow_" + Date.now().toString(36),
-              prompt: promptText.slice(0, 500),
-              files: wsFiles || [],
-              host: location.hostname,
-              url: location.href,
-              is_blocked: false,
-              rule: (wsDecision && wsDecision.rule) || ""
-            }, "*");
+            coalescePplxPromptLog(promptText, function () {
+              return {
+                source: "gateway-guard-page",
+                nonce: guardNonce,
+                id: "ws_allow_" + Date.now().toString(36),
+                prompt: promptText.slice(0, 500),
+                files: wsFiles || [],
+                host: location.hostname,
+                url: location.href,
+                is_blocked: false,
+                rule: (wsDecision && wsDecision.rule) || ""
+              };
+            });
           }
         }
       } catch (wsErr) {

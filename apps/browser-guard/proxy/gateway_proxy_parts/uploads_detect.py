@@ -3629,6 +3629,36 @@ def cache_upload_file(
     # Do NOT re-queue real name into pending — that caused duplicate entries on subsequent chunks.
 
 
+# API path crumbs that look like /file/<endpoint> — never real attach ids.
+# DeepSeek page-open pow body {"target_path":"/api/v0/file/upload_file"} matched
+# /file/(upload_file) and became a fake Prompt Log attachment row.
+_WIRE_ENDPOINT_FILE_IDS = frozenset({
+    "upload_file", "upload-file", "uploadfile", "download_file", "download-file",
+    "list_files", "list-files", "get_file", "get-file", "delete_file", "delete-file",
+    "create_file", "create-file", "process_file", "process-file", "processfile",
+    "file_upload", "file-upload", "fileupload", "attachments", "attachment",
+    "files", "file", "blobs", "blob", "upload", "uploads",
+})
+
+
+def _is_wire_endpoint_file_id(fid: str) -> bool:
+    """True for endpoint tails / snake_case wire names, not opaque storage ids."""
+    s = (fid or "").strip()
+    if not s:
+        return True
+    low = s.lower()
+    if low.startswith("file-"):
+        low = low[5:]
+    if low in _WIRE_ENDPOINT_FILE_IDS:
+        return True
+    # Pure snake_case verb_noun endpoint crumbs (upload_file) — not uuid-like ids.
+    if "_" in low and low.replace("_", "").isalpha() and 6 <= len(low) <= 40:
+        return True
+    if "-" in low and low.replace("-", "").isalpha() and 6 <= len(low) <= 40:
+        return True
+    return False
+
+
 def _extract_file_ids_from_chat(raw_text: str) -> list[str]:
     raw_text = _isolate_active_send_message(raw_text)
     ids: list[str] = []
@@ -3649,7 +3679,12 @@ def _extract_file_ids_from_chat(raw_text: str) -> list[str]:
         })
         for sm in re.finditer(r'["\']([a-zA-Z0-9_\-\.]{1,128})["\']', chunk):
             val = sm.group(1).strip()
-            if val.lower() not in _JSON_KEY_SKIP and len(val) >= 2 and not _POSITIONAL_NAME_RE.match(val):
+            if (
+                val.lower() not in _JSON_KEY_SKIP
+                and len(val) >= 2
+                and not _POSITIONAL_NAME_RE.match(val)
+                and not _is_wire_endpoint_file_id(val)
+            ):
                 ids.append(val)
     for pat in (
         r'"file_id"\s*:\s*"([^"]+)"',
@@ -3695,7 +3730,7 @@ def _extract_file_ids_from_chat(raw_text: str) -> list[str]:
     seen: set[str] = set()
     for raw_i in ids:
         i = (raw_i or "").strip()
-        if not i:
+        if not i or _is_wire_endpoint_file_id(i):
             continue
         canon = i if i.startswith("file-") else f"file-{i}"
         alt = i[5:] if i.startswith("file-") else i

@@ -483,6 +483,25 @@ def enforce_file_send_policy(
         _p_flat = _p_low.replace("_", "").replace("-", "")
         if any(m in _p_flat for m in ("processfile", "processupload", "fileprocess", "uploadprocess", "/preprocess")):
             return False, "", "", 0, False
+        # Anti-bot / proof-of-work / captcha handshakes are never a Send. DeepSeek
+        # pre-fetches create_pow_challenge {"target_path":"/api/v0/file/upload_file"}
+        # on page open — "upload_file" in that body logged a fake attachment row.
+        if any(m in _p_flat for m in ("powchallenge", "/challenge", "captcha", "turnstile", "checkdevice", "authtoken")):
+            return False, "", "", 0, False
+        try:
+            if is_control_handshake_request(_p_low, raw_text or ""):
+                return False, "", "", 0, False
+        except Exception:
+            pass
+        _rt = (raw_text or "").strip()
+        if _rt.startswith("{") and len(_rt) < 600:
+            try:
+                _obj = json.loads(_rt)
+            except Exception:
+                _obj = None
+            _ctrl_keys = {"target_path", "targetpath", "target", "path", "url", "device_id", "device_model"}
+            if isinstance(_obj, dict) and _obj and {str(k).lower() for k in _obj} <= _ctrl_keys:
+                return False, "", "", 0, False
     except Exception:
         pass
     repeat_msg = file_send_block_matches(domain, raw_text or "")

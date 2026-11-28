@@ -79,6 +79,43 @@ def main() -> int:
             print(f"  -> Deployed to {installed_guard_dir / 'gateway_proxy_parts.enc'}")
         except Exception:
             pass
+        # Hot-update the active proxy_bundle so a running Guard picks up the new .enc
+        # after restart (active.json points at proxy_bundle/<sha16>/...).
+        # Must also refresh per-file SHA-256 in active.json or Guard falls back to built-in.
+        try:
+            active_json = installed_guard_dir / "proxy_bundle" / "active.json"
+            if active_json.is_file():
+                import hashlib
+                import json as _json
+                import time as _time
+                meta = _json.loads(active_json.read_text(encoding="utf-8") or "{}")
+                sha = str((meta or {}).get("sha256") or "").strip()
+                if sha:
+                    active_dir = installed_guard_dir / "proxy_bundle" / sha[:16]
+                    parts_dir = active_dir / "gateway_proxy_parts"
+                    if active_dir.is_dir():
+                        shutil.copy2(code_enc, active_dir / "gateway_guard_code.enc")
+                        parts_dir.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(OUTPUT_ENC, parts_dir / "gateway_proxy_parts.enc")
+                        files = meta.get("files") if isinstance(meta.get("files"), dict) else {}
+                        new_files = {}
+                        for rel in files:
+                            fp = active_dir.joinpath(*str(rel).split("/"))
+                            if fp.is_file():
+                                new_files[rel] = hashlib.sha256(fp.read_bytes()).hexdigest()
+                            else:
+                                new_files[rel] = files[rel]
+                        meta["files"] = new_files
+                        meta["applied_at"] = int(_time.time())
+                        active_json.write_text(_json.dumps(meta, indent=2), encoding="utf-8")
+                        boot_json = installed_guard_dir / "proxy_bundle" / "boot.json"
+                        boot_json.write_text(
+                            _json.dumps({"sha256": sha, "attempts": 0, "at": int(_time.time())}),
+                            encoding="utf-8",
+                        )
+                        print(f"  -> Hot-deployed into active proxy_bundle {active_dir.name} (hashes refreshed)")
+        except Exception as e:
+            print(f"  -> proxy_bundle hot-deploy skipped: {e}")
         # Also refresh bundled .app Resources when present next to release/
         for app_res in (
             installed_guard_dir / "YP_Raksha.app" / "Contents" / "Resources",

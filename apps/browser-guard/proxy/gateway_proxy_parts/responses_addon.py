@@ -192,6 +192,250 @@ _SEARCH_TYPE_STABLE_SEC = 0.85
 _pending_search_logs: dict[str, dict] = {}
 _pending_search_lock = threading.Lock()
 _search_coalesce_watcher_started = False
+_PENDING_SERP_CLICK_TTL_SEC = 45.0
+_PENDING_SERP_CLICK_MAX = 40
+
+
+def _extract_search_query_from_url(url: str) -> str:
+    """Pull q/query/p/… from a SERP (or redirect) URL. Empty when absent."""
+    try:
+        import urllib.parse
+        raw = (url or "").strip()
+        if not raw:
+            return ""
+        parsed = urllib.parse.urlparse(raw)
+        qs = urllib.parse.parse_qs(parsed.query or "")
+        for qk in ("q", "query", "as_q", "p", "text", "wd", "word", "k", "search"):
+            vals = qs.get(qk)
+            if not vals:
+                continue
+            v = (vals[0] or "").strip()
+            if not v:
+                continue
+            decoded = urllib.parse.unquote_plus(v)
+            if "%" in decoded:
+                try:
+                    decoded = urllib.parse.unquote(decoded)
+                except Exception:
+                    pass
+            # Google /url?q=https://dest — that q is a destination, not a search query
+            if decoded.lower().startswith("http://") or decoded.lower().startswith("https://"):
+                continue
+            return decoded.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _normalize_click_url_key(url: str) -> str:
+    try:
+        import urllib.parse
+        p = urllib.parse.urlparse((url or "").strip())
+        scheme = (p.scheme or "https").lower()
+        host = (p.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = p.path or "/"
+        if path != "/" and path.endswith("/"):
+            path = path.rstrip("/")
+        return f"{scheme}://{host}{path}"
+    except Exception:
+        return (url or "").strip().lower()
+
+
+def _pending_serp_clicks_path() -> str:
+    import os
+    import sys
+    try:
+        from guard_platform import data_dir
+        return os.path.join(data_dir(), "pending_search_clicks.json")
+    except Exception:
+        pass
+    try:
+        if sys.platform == "darwin":
+            base = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Gateway", "Guard")
+        elif sys.platform == "win32":
+            base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Gateway", "Guard")
+        else:
+            base = os.path.join(os.path.expanduser("~"), ".local", "share", "Gateway", "Guard")
+        os.makedirs(base, exist_ok=True)
+        return os.path.join(base, "pending_search_clicks.json")
+    except Exception:
+        return ""
+
+
+def _record_pending_serp_click(query: str, clicked_url: str, engine: str = "") -> None:
+    """Extension → Guard: remember which SERP query produced this outbound click."""
+    import json
+    import os
+    q = (query or "").strip()
+    cu = (clicked_url or "").strip()
+    if not q or not cu:
+        return
+    path = _pending_serp_clicks_path()
+    if not path:
+        return
+    now = _search_time.time()
+    entry = {
+        "query": q[:500],
+        "clicked_url": cu[:2000],
+        "clicked_key": _normalize_click_url_key(cu),
+        "engine": (engine or "").strip()[:64],
+        "ts": now,
+    }
+    try:
+        rows = []
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.loads(f.read() or "{}")
+            rows = list(data.get("clicks") or []) if isinstance(data, dict) else []
+        rows = [r for r in rows if isinstance(r, dict) and (now - float(r.get("ts") or 0)) < _PENDING_SERP_CLICK_TTL_SEC]
+        rows.append(entry)
+        rows = rows[-_PENDING_SERP_CLICK_MAX:]
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"clicks": rows}, ensure_ascii=False))
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _consume_pending_serp_click(clicked_url: str) -> str:
+    """Match a navigation URL to a recent extension SERP-click hint; return its query."""
+    import json
+    import os
+    cu = (clicked_url or "").strip()
+    if not cu:
+        return ""
+    path = _pending_serp_clicks_path()
+    if not path or not os.path.isfile(path):
+        return ""
+    key = _normalize_click_url_key(cu)
+    now = _search_time.time()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.loads(f.read() or "{}")
+        rows = list(data.get("clicks") or []) if isinstance(data, dict) else []
+        kept = []
+        found = ""
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            ts = float(r.get("ts") or 0)
+            if (now - ts) >= _PENDING_SERP_CLICK_TTL_SEC:
+                continue
+            rkey = (r.get("clicked_key") or _normalize_click_url_key(str(r.get("clicked_url") or ""))).strip()
+            raw = str(r.get("clicked_url") or "").strip()
+            match = (
+                rkey == key
+                or (raw and (raw == cu or cu.startswith(raw) or raw.startswith(cu)))
+                or (rkey and (key.startswith(rkey) or rkey.startswith(key)))
+            )
+            if match and not found:
+                found = str(r.get("query") or "").strip()
+                continue
+            kept.append(r)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"clicks": kept}, ensure_ascii=False))
+        os.replace(tmp, path)
+        return found
+    except Exception:
+        return ""
+
+
+def _take_pending_serp_click_entry(clicked_url: str) -> dict | None:
+    """Like _consume_pending_serp_click but returns the whole hint (query + engine) and
+    rewrites the file only on a match — cheap enough to poll per navigation."""
+    import json
+    import os
+    cu = (clicked_url or "").strip()
+    if not cu:
+        return None
+    path = _pending_serp_clicks_path()
+    if not path or not os.path.isfile(path):
+        return None
+    key = _normalize_click_url_key(cu)
+    now = _search_time.time()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.loads(f.read() or "{}")
+        rows = list(data.get("clicks") or []) if isinstance(data, dict) else []
+        hit = None
+        kept = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            if (now - float(r.get("ts") or 0)) >= _PENDING_SERP_CLICK_TTL_SEC:
+                continue
+            if hit is None:
+                rkey = (r.get("clicked_key") or _normalize_click_url_key(str(r.get("clicked_url") or ""))).strip()
+                raw = str(r.get("clicked_url") or "").strip()
+                if (
+                    rkey == key
+                    or (raw and (raw == cu or cu.startswith(raw) or raw.startswith(cu)))
+                    or (rkey and (key.startswith(rkey) or rkey.startswith(key)))
+                ):
+                    hit = r
+                    continue
+            kept.append(r)
+        if hit is None:
+            return None
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"clicks": kept}, ensure_ascii=False))
+        os.replace(tmp, path)
+        return hit
+    except Exception:
+        return None
+
+
+def _pending_serp_clicks_recent(window_sec: float = _PENDING_SERP_CLICK_TTL_SEC) -> bool:
+    """True when the hint file was written recently (any SERP click in flight)."""
+    import os
+    try:
+        path = _pending_serp_clicks_path()
+        return bool(path) and os.path.isfile(path) and (_search_time.time() - os.path.getmtime(path)) < window_sec
+    except Exception:
+        return False
+
+
+# Referer-less result clicks (Brave Search uses no-referrer): the extension hint can
+# land a few hundred ms after the navigation request, so poll briefly.
+_HINT_CLICK_WAIT_SEC = 2.0
+_HINT_CLICK_POLL_SEC = 0.1
+
+
+def _resolve_click_parent_query(referer: str, clicked_url: str, recent_sess) -> str:
+    """Attribute a result click to the SERP that was clicked — never blindly to the latest search.
+
+    Priority: Referer q= → extension pending hint → refuse latest-session when Referer is a
+    search origin without q= (strict-origin). Extension hint covers that case on Win + Mac.
+    """
+    # Always consume the extension hint (even when Referer has q=) so Guard's
+    # extension fallback does not log the same click a second time.
+    hint_q = _consume_pending_serp_click(clicked_url)
+    q = _extract_search_query_from_url(referer)
+    if q:
+        return q
+    if hint_q:
+        return hint_q
+    if recent_sess and isinstance(recent_sess, dict):
+        if referer:
+            try:
+                import urllib.parse
+                rh = urllib.parse.urlparse(referer).netloc.lower()
+                if rh and (
+                    "google." in rh or "bing.com" in rh or "duckduckgo.com" in rh
+                    or "brave.com" in rh or "yahoo.com" in rh or "ecosia.org" in rh
+                    or "baidu.com" in rh or "yandex." in rh or "startpage.com" in rh
+                    or "msn.com" in rh
+                ):
+                    return ""
+            except Exception:
+                pass
+        return str(recent_sess.get("query") or "").strip()
+    return ""
 
 
 def _search_queries_related(a: str, b: str) -> bool:
@@ -498,6 +742,12 @@ def _log_skipped_chat_send(flow: http.HTTPFlow) -> None:
     except Exception:
         raw = req.raw_content or b""
     head = raw[:4096].decode("utf-8", errors="replace")
+    # DeepSeek page-open pow / device handshakes are not chat Sends — silence the diag spam.
+    try:
+        if is_control_handshake_request(path, head):
+            return
+    except Exception:
+        pass
     looks_chat = _path_has_chat_marker(path.lower()) or any(
         k in head for k in ('"messages"', '"prompt"', '"parts"', '"query', '"message"', '"input"')
     )
@@ -606,6 +856,26 @@ def _claude_code_latest_user_text(data) -> str:
     return "\n".join(x.strip() for x in out if x and x.strip()).strip()
 
 
+# Claude app / Claude Code background turns the APP writes itself (never typed by the
+# user): next-prompt suggestions and the "session status" summaries it builds while a
+# task runs. They used to land in Prompt Logs as soon as the Claude app opened.
+_CC_SIDE_REQUEST_RES = (
+    _cc_re.compile(r"^\s*\[SUGGESTION MODE:", _cc_re.I),
+    # Status can be "working", "blocked", "in-progress", etc. — allow hyphen/mixed tokens.
+    _cc_re.compile(
+        r"^\s*Current state:\s*.{1,48}\n\s*Tool calls so far:",
+        _cc_re.I,
+    ),
+)
+
+
+def _is_claude_code_side_request(prompt: str) -> bool:
+    head = (prompt or "")[:400]
+    if _cc_re.search(r"^\s*\[SUGGESTION MODE:", head, _cc_re.I):
+        return True
+    return any(r.search(head) for r in _CC_SIDE_REQUEST_RES)
+
+
 def _handle_claude_code_messages(flow) -> None:
     """Evaluate the newest user turn; block with an Anthropic-shaped error. Fail-open."""
     import json as _json
@@ -620,12 +890,16 @@ def _handle_claude_code_messages(flow) -> None:
     key = prompt[:4000]
     now = _search_time.time()
     hit = _cc_recent.get(key)
+    side_request = _is_claude_code_side_request(prompt)
     if hit and now - hit[0] < _CC_RECENT_TTL:
         decision = hit[1]  # side requests (titles, topic checks) — no duplicate rows
     else:
         try:
+            # App-generated turns: rules still apply (block stays enforced), but
+            # evaluation_only keeps them out of Prompt Logs.
             decision = send_to_backend(
-                "claude", "claude.ai", prompt, get_client_ip(flow), flow.request.url, "POST"
+                "claude", "claude.ai", prompt, get_client_ip(flow), flow.request.url, "POST",
+                evaluation_only=side_request,
             )
         except Exception as e:
             print(f"[Gateway Proxy] Claude Code eval failed (allowed): {e}")
@@ -635,7 +909,8 @@ def _handle_claude_code_messages(flow) -> None:
             for k in sorted(_cc_recent, key=lambda k: _cc_recent[k][0])[:100]:
                 _cc_recent.pop(k, None)
         print(
-            f"[Gateway Proxy] CLAUDE CODE | action={decision[2]} rule={decision[1] or '-'} "
+            f"[Gateway Proxy] CLAUDE CODE{' (app side-request, not logged)' if side_request else ''} "
+            f"| action={decision[2]} rule={decision[1] or '-'} "
             f"| chars={len(prompt)} | prompt={prompt[:80]!r}"
         )
     allowed, rule, action, _redacted, reply, _err = decision
@@ -916,6 +1191,22 @@ def _gm_block_response(flow, msg: str) -> None:
         _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": f"YP-Raksha: {msg}"}}).encode("utf-8"),
         {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
     )
+
+
+def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "") -> None:
+    """Guard only + not ChatGPT/Claude: Warn/Redact shows an OS notification (no page UI)."""
+    try:
+        act = str(action or "").lower()
+        rule = rule or "Security Policy"
+        if act.startswith("redact"):
+            title, msg = f"YP-Raksha · Redacted ({rule})", "Sensitive details were hidden before sending."
+        elif act.startswith("warn") or act == "alert":
+            title, msg = f"YP-Raksha · Warning ({rule})", ((reply_text or "").strip() or "This message contains restricted content.")
+        else:
+            return
+        notify_if_no_inpage_ui(host, title, msg)
+    except Exception:
+        pass
 
 
 def _gemini_popup(decision: tuple, prompt: str) -> None:
@@ -1263,6 +1554,7 @@ class BrowserAIInterceptor:
         reply_text: str = "",
     ) -> None:
         """Apply Warn/Redact body rewrite. REDACT must never forward the original text."""
+        _notify_warn_redact(host, action, rule_triggered, reply_text)
         ok = False
         try:
             ok = bool(inject_warned_into_request(flow, raw_text, prompt, redacted_prompt))
@@ -1313,6 +1605,7 @@ class BrowserAIInterceptor:
         reply_text: str = "",
     ) -> None:
         """WebSocket Warn/Redact rewrite. REDACT never lets original text through."""
+        _notify_warn_redact(host, action, rule_triggered, reply_text)
         p_strip = (prompt or "").strip()
         r_strip = (redacted_prompt or "").strip()
 
@@ -1646,6 +1939,127 @@ class BrowserAIInterceptor:
             return True
         return False
 
+    def _maybe_log_hinted_click(self, flow: http.HTTPFlow, host: str, h_lower: str, browser: str, client_ip: str) -> None:
+        """Log a Referer-less search result click once the extension hint for it shows up."""
+        try:
+            import urllib.parse
+
+            if (flow.request.method or "GET").upper() != "GET":
+                return
+            hdr = flow.request.headers
+            sec_dest = (hdr.get("sec-fetch-dest") or "").lower()
+            sec_mode = (hdr.get("sec-fetch-mode") or "").lower()
+            sec_site = (hdr.get("sec-fetch-site") or "").lower()
+            sec_purpose = (hdr.get("sec-purpose") or hdr.get("purpose") or "").lower()
+            accept_hdr = (hdr.get("accept") or "").lower()
+            if "prefetch" in sec_purpose or "prerender" in sec_purpose:
+                return
+            if sec_dest in ("nested-document", "frame", "iframe", "embed", "object"):
+                return
+            is_nav = sec_dest == "document" or sec_mode == "navigate" or (not sec_dest and "text/html" in accept_hdr)
+            if not is_nav:
+                return
+            # A SERP click is a cross-site navigation. Typed URLs ("none") and in-site
+            # links (same-origin/same-site) are never search clicks.
+            if sec_site:
+                if sec_site != "cross-site":
+                    return
+            elif not _pending_serp_clicks_recent():
+                # No Fetch-Metadata (old Safari): only check when a hint is already waiting.
+                return
+            if self._is_search_engine_host(h_lower):
+                return
+            path_clean = (flow.request.path or "").lower().split("?", 1)[0]
+            if any(path_clean.endswith(ext) for ext in (
+                ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+                ".woff", ".woff2", ".ttf", ".webp", ".map", ".json", ".xml",
+            )):
+                return
+
+            clicked_url = (flow.request.url or "").strip()
+            if not clicked_url:
+                return
+            req_url = flow.request.url
+        except Exception:
+            return
+
+        def _wait_and_log() -> None:
+            try:
+                import json
+                import ssl
+                import urllib.request
+
+                deadline = _search_time.time() + _HINT_CLICK_WAIT_SEC
+                hint = _take_pending_serp_click_entry(clicked_url)
+                while hint is None and _search_time.time() < deadline:
+                    _search_time.sleep(_HINT_CLICK_POLL_SEC)
+                    hint = _take_pending_serp_click_entry(clicked_url)
+                if not hint:
+                    return
+                query = str(hint.get("query") or "").strip()[:500]
+                engine = str(hint.get("engine") or "").strip() or "Search"
+                if not query:
+                    return
+
+                event_key = f"click:{client_ip}:{clicked_url}"
+                if is_duplicate_event("search-engine-click", event_key, ttl=8):
+                    return
+                mark_duplicate_event("search-engine-click", event_key)
+
+                sess_key = f"{client_ip}:{browser}:{engine}"
+                sess = _recent_search_sessions.get(sess_key) or _recent_search_sessions.get(f"{client_ip}:{engine}") or _recent_search_sessions.get(client_ip)
+                is_incognito = bool(
+                    sess and (_search_time.time() - sess.get("ts", 0) < 600) and sess.get("is_incognito")
+                )
+
+                try:
+                    p = urllib.parse.urlparse(clicked_url)
+                    domain = p.netloc.replace("www.", "")
+                    slug = p.path.strip("/").split("/")[-1].replace("-", " ").replace("_", " ") if p.path.strip("/") else ""
+                    clicked_title = f"{domain} - {slug[:45].title()}" if slug and len(slug) >= 3 else (domain or clicked_url[:50])
+                except Exception:
+                    clicked_title = clicked_url[:50]
+
+                # Held keystroke searches go first so the click lands under its query.
+                _flush_pending_search_log(sess_key)
+                for k in ("brave-search", "google-search", "bing-search"):
+                    _flush_pending_search_log(f"{client_ip}:{k}")
+
+                wire_fields = _agent_wire_fields() if "_agent_wire_fields" in globals() else {}
+                payload = {
+                    "engine": engine,
+                    "browser": browser,
+                    "is_incognito": is_incognito,
+                    "query": query,
+                    "clicked_url": clicked_url[:2000],
+                    "clicked_title": clicked_title,
+                    "url": req_url,
+                    "host": host,
+                    "client_ip": client_ip,
+                    **wire_fields,
+                }
+                ssl_ctx = ssl.create_default_context()
+                ssl_ctx.check_hostname = False
+                ssl_ctx.verify_mode = ssl.CERT_NONE
+                r = urllib.request.Request(
+                    f"{str(GATEWAY_BACKEND_URL).rstrip('/')}/api/browser-ai/search-logs",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=_backend_headers({"Content-Type": "application/json"}),
+                    method="POST",
+                )
+                with urllib.request.urlopen(r, context=ssl_ctx, timeout=8) as resp:
+                    if getattr(resp, "status", 200) >= 400:
+                        print(f"[Gateway Proxy WARNING] search-log HTTP {resp.status} → {GATEWAY_BACKEND_URL}")
+                print(
+                    f"[Gateway Proxy] SEARCH LOGGED | {engine} ({browser}"
+                    f"{' - INCOGNITO' if is_incognito else ''}) | "
+                    f"Query={query!r} Click={clicked_url!r} (extension hint, no Referer)"
+                )
+            except Exception as e:
+                print(f"[Gateway Proxy WARNING] hinted search click failed: {e}")
+
+        threading.Thread(target=_wait_and_log, name="serp-hint-click", daemon=True).start()
+
     def _maybe_record_search_engine(self, flow: http.HTTPFlow, host: str) -> None:
         """Capture search queries + result clicks for ANY browser (Chrome/Edge/Safari/Brave/Opera/Firefox/…).
 
@@ -1807,7 +2221,7 @@ class BrowserAIInterceptor:
                                 tgt_l = target.lower()
                                 if not any(ign in tgt_l for ign in ("doubleclick.net", "googleadservices", "googlesyndication", "accounts.google.", "accounts.youtube.", "/embed", "/checkconnection", "gstatic.com", "googleapis.com")):
                                     clicked_url = target
-                                    searched_query = ""  # click row
+                                    searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
                     # Image result click
                     if not clicked_url and ("/imgres" in path_l or path_l.startswith("/imgres")):
                         sec_dest = (flow.request.headers.get("sec-fetch-dest") or "").lower()
@@ -1820,6 +2234,8 @@ class BrowserAIInterceptor:
                                 tgt_l = target.lower()
                                 if not any(ign in tgt_l for ign in ("doubleclick.net", "googleadservices", "googlesyndication", "accounts.google.", "accounts.youtube.", "/embed", "/checkconnection", "gstatic.com", "googleapis.com")):
                                     clicked_url = target
+                                    if not searched_query:
+                                        searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Bing":
                     is_msn = (
@@ -1862,7 +2278,7 @@ class BrowserAIInterceptor:
                             decoded = "https:" + decoded
                         if decoded.startswith("http"):
                             clicked_url = decoded
-                            searched_query = ""
+                            searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "DuckDuckGo":
                     if not path_l.startswith("/ac/"):
@@ -1875,7 +2291,7 @@ class BrowserAIInterceptor:
                             uddg = "https:" + uddg
                         if uddg.startswith("http"):
                             clicked_url = uddg
-                            searched_query = ""
+                            searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Brave Search":
                     # Skip suggest / autocomplete / telemetry — those fire on every keystroke.
@@ -1903,7 +2319,7 @@ class BrowserAIInterceptor:
                         target = "https:" + target
                     if target.startswith("http") and ("/redirect" in path_l or path_l.startswith("/out") or path_l.startswith("/click")):
                         clicked_url = target
-                        searched_query = ""
+                        searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Yahoo":
                     raw_q = _q("p", "q", "query")
@@ -1925,7 +2341,7 @@ class BrowserAIInterceptor:
                             ru = "https:" + ru
                         if ru.startswith("http"):
                             clicked_url = ru
-                            searched_query = ""
+                            searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Ecosia":
                     raw_q = _q("q", "query")
@@ -1936,7 +2352,7 @@ class BrowserAIInterceptor:
                         target = "https:" + target
                     if target.startswith("http"):
                         clicked_url = target
-                        searched_query = ""
+                        searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Baidu":
                     raw_q = _q("wd", "word", "q")
@@ -1948,7 +2364,7 @@ class BrowserAIInterceptor:
                             target = "https:" + target
                         if target.startswith("http"):
                             clicked_url = target
-                            searched_query = ""
+                            searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Yandex":
                     raw_q = _q("text", "q")
@@ -1960,7 +2376,7 @@ class BrowserAIInterceptor:
                             target = "https:" + target
                         if target.startswith("http"):
                             clicked_url = target
-                            searched_query = ""
+                            searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Ask":
                     raw_q = _q("q", "query")
@@ -2050,26 +2466,20 @@ class BrowserAIInterceptor:
                 searched_query = ""
                 is_incognito = False
 
-                # Extract query from referer URL if present
-                try:
-                    ref_qs = urllib.parse.parse_qs(urllib.parse.urlparse(referer).query)
-                    for qk in ("q", "query", "p", "text", "wd", "as_q"):
-                        if ref_qs.get(qk):
-                            searched_query = ref_qs[qk][0].strip()
-                            break
-                except Exception:
-                    pass
-
-                # If referer query was stripped by browser, look up recent search session
                 session_key = f"{client_ip}:{browser}:{engine}"
                 recent_sess = _recent_search_sessions.get(session_key) or _recent_search_sessions.get(f"{client_ip}:{engine}") or _recent_search_sessions.get(client_ip)
                 sess_valid = bool(recent_sess and (time.time() - recent_sess.get("ts", 0) < 600))
-                if sess_valid and recent_sess:
-                    if not searched_query and recent_sess.get("query"):
-                        searched_query = recent_sess["query"]
-                    if recent_sess.get("is_incognito"):
-                        is_incognito = True
+                # Prefer Referer q= / extension SERP hint — never blindly attach to latest search
+                searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess if sess_valid else None)
+                if sess_valid and recent_sess and recent_sess.get("is_incognito"):
+                    is_incognito = True
+            # ─────────────────────────────────────────────────────────────
+            # CASE C: result click that carries NO search Referer — Brave Search
+            # sets no-referrer, so the destination request looks like any other
+            # navigation. The extension's SERP-click hint names the query.
+            # ─────────────────────────────────────────────────────────────
             else:
+                self._maybe_log_hinted_click(flow, host, h_lower, browser, client_ip)
                 return
 
             searched_query = (searched_query or "").strip()
@@ -2079,7 +2489,7 @@ class BrowserAIInterceptor:
 
             # Keep search session state so subsequent clicks inherit query & incognito
             session_key = f"{client_ip}:{browser}:{engine}"
-            if searched_query:
+            if searched_query and not clicked_url:
                 sess_data = {
                     "is_incognito": is_incognito,
                     "query": searched_query,
@@ -2089,11 +2499,14 @@ class BrowserAIInterceptor:
                 _recent_search_sessions[session_key] = sess_data
                 _recent_search_sessions[f"{client_ip}:{engine}"] = sess_data
                 _recent_search_sessions[client_ip] = sess_data
-            elif clicked_url and sess_valid:
+            elif searched_query and clicked_url:
+                if sess_valid and recent_sess and recent_sess.get("is_incognito"):
+                    is_incognito = True
+            elif clicked_url and sess_valid and recent_sess:
                 if recent_sess.get("is_incognito"):
                     is_incognito = True
-                if not searched_query and recent_sess.get("query"):
-                    searched_query = recent_sess["query"]
+                if not searched_query:
+                    searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
             if searched_query and len(searched_query) > 500:
                 searched_query = searched_query[:500]
@@ -2342,6 +2755,22 @@ class BrowserAIInterceptor:
         # Do not read the body — that would hold the site again.
         if getattr(flow.request, "stream", False):
             return
+
+        # DeepSeek page-open pow / device handshakes — never file upload, never chat Send.
+        # Pass a small body peek so {"target_path":"/api/v0/file/upload_file"} is caught too.
+        try:
+            _p_hs = (flow.request.path or "").split("?", 1)[0]
+            _b_hs = ""
+            try:
+                _raw_hs = flow.request.content or b""
+                if _raw_hs and len(_raw_hs) < 800:
+                    _b_hs = _raw_hs.decode("utf-8", errors="replace")
+            except Exception:
+                _b_hs = ""
+            if is_control_handshake_request(_p_hs, _b_hs):
+                return
+        except Exception:
+            pass
 
         # Binary protobuf / Connect-RPC chat (Claude desktop + claude.ai PerformAction).
         try:
@@ -3214,6 +3643,40 @@ class BrowserAIInterceptor:
                 ws_prompt = stable
 
             ws_p_clean = re.sub(r'[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]', '', ws_prompt or '').replace('\u00A0', ' ').strip()
+            # Perplexity opens TWO parallel graphql/ws sockets for one Send — longer TTL
+            # so the 2nd socket reuses the decision (no 2nd Prompt Log / no 2nd bubble).
+            _dom_l = (domain or host or "").lower()
+            _is_pplx = "perplexity.ai" in _dom_l
+            _ws_dedupe_ttl = 2.5 if _is_pplx else DEDUPE_TTL
+            if is_duplicate_event(domain, ws_prompt, ttl=_ws_dedupe_ttl, mark=False):
+                decision = get_remembered_guard_decision(domain, ws_prompt) or evaluate_prompt_coalesced(
+                    platform=platform,
+                    domain=domain,
+                    prompt=ws_prompt,
+                    client_ip=client_ip,
+                    url=flow.request.url,
+                    method="WS",
+                )
+                allowed, rule_triggered, action, redacted_prompt, reply_text = decision
+                if not allowed:
+                    # 2nd socket: drop ask, skip another inject if block UI already painted.
+                    _drop_websocket_outbound(msg)
+                    if not _is_pplx:
+                        inject_websocket_reply(flow, host, (reply_text or "").strip())
+                elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != ws_prompt:
+                    if _is_pplx:
+                        # Drop duplicate ask entirely — first socket already forwarded redacted text.
+                        _drop_websocket_outbound(msg)
+                    else:
+                        self._rewrite_ws_or_fail_closed(
+                            flow, msg, host, domain, action, rule_triggered,
+                            content, ws_prompt, redacted_prompt, reply_text,
+                        )
+                elif _is_pplx:
+                    # Allowed duplicate on 2nd socket — drop to avoid twin threads/bubbles.
+                    _drop_websocket_outbound(msg)
+                return
+
             _log_full_prompt("PROMPT", flow.request.url or domain, ws_prompt, f"via={platform}")
             mark_duplicate_event(domain, ws_prompt)
             allowed, rule_triggered, action, redacted_prompt, reply_text = evaluate_prompt_coalesced(
@@ -3226,7 +3689,12 @@ class BrowserAIInterceptor:
             )
             if not allowed:
                 _drop_websocket_outbound(msg)
-                inject_websocket_reply(flow, host, (reply_text or "").strip())
+                _ws_block = (reply_text or "").strip() or (
+                    f"Blocked by YP-Raksha Security Policy"
+                    + (f" ({rule_triggered})" if rule_triggered else "")
+                    + "."
+                )
+                inject_websocket_reply(flow, host, _ws_block)
             elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != ws_prompt:
                 self._rewrite_ws_or_fail_closed(
                     flow, msg, host, domain, action, rule_triggered,
@@ -3310,7 +3778,10 @@ class BrowserAIInterceptor:
                 return
             prompt = stable
 
-        if is_duplicate_event(domain, prompt, ttl=DEDUPE_TTL, mark=False):
+        _dom_l2 = (domain or host or "").lower()
+        _is_pplx2 = "perplexity.ai" in _dom_l2
+        _ws_dedupe_ttl2 = 2.5 if _is_pplx2 else DEDUPE_TTL
+        if is_duplicate_event(domain, prompt, ttl=_ws_dedupe_ttl2, mark=False):
             decision = get_remembered_guard_decision(domain, prompt)
             if decision is None:
                 decision = evaluate_prompt_coalesced(
@@ -3324,12 +3795,23 @@ class BrowserAIInterceptor:
             allowed, rule_triggered, action, redacted_prompt, reply_text = decision
             if not allowed:
                 _drop_websocket_outbound(msg)
-                inject_websocket_reply(flow, host, (reply_text or "").strip())
+                if not _is_pplx2:
+                    _bm = (reply_text or "").strip() or (
+                        f"Blocked by YP-Raksha Security Policy"
+                        + (f" ({rule_triggered})" if rule_triggered else "")
+                        + "."
+                    )
+                    inject_websocket_reply(flow, host, _bm)
             elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
-                self._rewrite_ws_or_fail_closed(
-                    flow, msg, host, domain, action, rule_triggered,
-                    content, prompt, redacted_prompt, reply_text,
-                )
+                if _is_pplx2:
+                    _drop_websocket_outbound(msg)
+                else:
+                    self._rewrite_ws_or_fail_closed(
+                        flow, msg, host, domain, action, rule_triggered,
+                        content, prompt, redacted_prompt, reply_text,
+                    )
+            elif _is_pplx2:
+                _drop_websocket_outbound(msg)
             return
 
         client_ip = get_client_ip(flow)
@@ -3350,7 +3832,11 @@ class BrowserAIInterceptor:
                 print(f"[Gateway Proxy] Reply Bot answered via WebSocket for {domain}")
             else:
                 print(f"[Gateway Proxy] BLOCKED WebSocket to {domain} -> Rule: {rule_triggered or action}")
-            block_msg = (reply_text or "").strip()
+            block_msg = (reply_text or "").strip() or (
+                f"Blocked by YP-Raksha Security Policy"
+                + (f" ({rule_triggered})" if rule_triggered else "")
+                + "."
+            )
             # Drop outbound turn (site AI never sees it), inject reply for ANY target site.
             _drop_websocket_outbound(msg)
             inject_websocket_reply(flow, host, block_msg)

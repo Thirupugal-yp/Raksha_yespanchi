@@ -935,6 +935,36 @@ def _refresh_targets_from_backend() -> None:
             print("[Gateway Proxy] WARNING: target domains empty — monitoring idle until backend targets fetch succeeds.")
 
 
+_local_payload_applied_at = 0.0
+
+
+def _apply_local_targets_payload() -> bool:
+    """Apply the Targets reply the Guard EXE just saved (targets_payload.json)."""
+    global _local_payload_applied_at
+    try:
+        from guard_platform import data_dir
+        fp = os.path.join(data_dir(), "targets_payload.json")
+        if not os.path.isfile(fp):
+            return False
+        with open(fp, "r", encoding="utf-8") as f:
+            wrapped = json.load(f)
+        if not isinstance(wrapped, dict):
+            return False
+        fetched_at = float(wrapped.get("fetched_at") or 0)
+        data = wrapped.get("data")
+        # Only a copy newer than what we already hold, and never an old one.
+        if fetched_at <= _local_payload_applied_at or time.time() - fetched_at > 120:
+            return False
+        if not isinstance(data, dict) or not isinstance(data.get("targets"), list):
+            return False
+        _apply_targets_from_data(data)
+        _local_payload_applied_at = fetched_at
+        return True
+    except Exception as e:
+        print(f"[Gateway Proxy] local targets apply skipped: {e}")
+        return False
+
+
 def _ensure_background_config_refresh() -> None:
     """Poll targets/rules/controls in a daemon thread — never block HTTPS request path.
 
@@ -984,6 +1014,10 @@ def _ensure_background_config_refresh() -> None:
                 new_version = int(data.get("policy_version", version))
                 if new_version != version:
                     if version != -1:
+                        # Guard already pulled Targets before bumping the version:
+                        # apply its local copy now (Block / Unblock in ms), then let
+                        # the background loop confirm with the backend.
+                        _apply_local_targets_payload()
                         wake.set()
                     version = new_version
                 if data.get("uninstalling"):
@@ -1116,7 +1150,9 @@ SITE_WATCH_JS = """(function(){
     } catch (e) {}
     return true;
   }
-  function schedule() { if (misses < 120) setTimeout(tick, misses >= 5 ? 5000 : 1000); }
+  // Answered by the local proxy (never the real site), so a fast poll is cheap:
+  // Unblock opens the page within ~0.4s of Guard learning it.
+  function schedule() { if (misses < 120) setTimeout(tick, misses >= 5 ? 2000 : 400); }
   function tick() {
     if (busy) return; busy = true;
     fetch("/__yp_raksha/site_status?t=" + Date.now(), { cache: "no-store", credentials: "omit" })

@@ -25,7 +25,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 BG_DIR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(BG_DIR, "agent"))
-sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts", "gateway_proxy_parts"))
+sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts"))
 
 import agent_extension as ax
 import agent_desktop_apps as ada
@@ -179,6 +179,77 @@ if len(recorded_searches) > 2:
     test("Result click has clicked_url", "en.wikipedia.org/wiki/Machine_learning" in last_click.get("clicked_url", ""))
     test("Result click associates parent query", last_click.get("query") == "machine learning tutorial")
     test("Result click has clicked_title", bool(last_click.get("clicked_title")))
+
+# 1.5 Older SERP tab click must NOT attach to the latest search
+recorded_searches.clear()
+ra._recent_search_sessions.clear()
+for q in ("hi", "how are u", "niuce day"):
+    interceptor._maybe_record_search_engine(
+        MockFlow(
+            "www.google.com",
+            f"/search?q={q.replace(' ', '+')}",
+            headers={
+                "sec-fetch-dest": "document",
+                "sec-fetch-mode": "navigate",
+                "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0",
+                "cookie": "1P_JAR=2026-11-10; NID=511; SID=AIzaSyA123",
+            },
+        ),
+        "www.google.com",
+    )
+    time.sleep(0.05)
+time.sleep(0.9)
+
+old_tab_click = MockFlow(
+    "dictionary.cambridge.org",
+    "/dictionary/english/hi",
+    headers={
+        "sec-fetch-dest": "document",
+        "sec-fetch-mode": "navigate",
+        "referer": "https://www.google.com/search?q=hi",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0",
+    },
+)
+interceptor._maybe_record_search_engine(old_tab_click, "dictionary.cambridge.org")
+time.sleep(0.5)
+old_clicks = [p for p in recorded_searches if p.get("clicked_url")]
+test("Older-tab click was logged", len(old_clicks) >= 1)
+if old_clicks:
+    test(
+        "Older-tab click attributed to hi (not latest niuce day)",
+        old_clicks[-1].get("query") == "hi",
+        detail=f"got query={old_clicks[-1].get('query')!r}",
+    )
+
+recorded_searches.clear()
+ra._recent_search_sessions.clear()
+ra._recent_search_sessions["127.0.0.1:Chrome:Google"] = {
+    "query": "niuce day", "engine": "Google", "is_incognito": False, "ts": time.time()
+}
+ra._recent_search_sessions["127.0.0.1:Google"] = ra._recent_search_sessions["127.0.0.1:Chrome:Google"]
+ra._recent_search_sessions["127.0.0.1"] = ra._recent_search_sessions["127.0.0.1:Chrome:Google"]
+hint_dest = "https://www.merriam-webster.com/dictionary/hi"
+ra._record_pending_serp_click("hi", hint_dest, "Google")
+hint_click = MockFlow(
+    "www.merriam-webster.com",
+    "/dictionary/hi",
+    headers={
+        "sec-fetch-dest": "document",
+        "sec-fetch-mode": "navigate",
+        "referer": "https://www.google.com/",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0",
+    },
+)
+interceptor._maybe_record_search_engine(hint_click, "www.merriam-webster.com")
+time.sleep(0.5)
+hint_clicks = [p for p in recorded_searches if p.get("clicked_url")]
+test("Extension SERP hint click logged", len(hint_clicks) >= 1, detail=f"n={len(hint_clicks)}")
+if hint_clicks:
+    test(
+        "Extension hint wins over latest-session fallback",
+        hint_clicks[-1].get("query") == "hi",
+        detail=f"got query={hint_clicks[-1].get('query')!r}",
+    )
 
 
 print("\n" + "="*70)
