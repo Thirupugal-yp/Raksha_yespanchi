@@ -408,18 +408,41 @@ def _require_apps_monitor(pair: tuple[str, str] | None) -> tuple[str, str] | Non
     host = (pair[0] or "").strip()
     if not host:
         return None
-    if _desktop_target_active(host):
-        # Prefer the admin Target host when catalog used an API sibling (api2.cursor.sh → cursor.com).
-        try:
-            from agent_extension import apps_monitor_hosts, host_monitored
-            for cand in _desktop_host_candidates(host):
-                if host_monitored(cand, list(apps_monitor_hosts() or [])):
-                    url = pair[1] if cand == _normalize_dom(host) else f"https://{cand}/"
-                    return (cand, url or pair[1])
-        except Exception:
-            pass
-        return pair
-    return None
+    if not _desktop_target_active(host):
+        return None
+    primary = _normalize_dom(host)
+    try:
+        from agent_extension import apps_monitor_hosts, host_monitored
+
+        targets = list(apps_monitor_hosts() or [])
+        # Prefer exact admin Target spelling (stable — never depend on set iteration order).
+        for t in targets:
+            raw = str(t or "").strip().lower().lstrip("*.")
+            if not raw:
+                continue
+            if _normalize_dom(raw) == primary:
+                # Keep bare host identity (strip www.) so catalog + Target agree.
+                bare = raw[4:] if raw.startswith("www.") else raw
+                return (bare, f"https://{bare}/")
+        # Catalog primary when any alias is monitored (API sibling → admin host).
+        if host_monitored(primary, targets) or host_monitored(host, targets):
+            return (primary, pair[1] if _normalize_dom(pair[0]) == primary else f"https://{primary}/")
+        matched = [
+            c for c in _desktop_host_candidates(host) if host_monitored(c, targets)
+        ]
+        if matched:
+            matched.sort(
+                key=lambda c: (
+                    0 if _normalize_dom(c) == primary else 1,
+                    0 if not str(c).startswith("www.") else 1,
+                    len(str(c)),
+                )
+            )
+            cand = _normalize_dom(matched[0]) or matched[0]
+            return (cand, f"https://{cand}/")
+    except Exception:
+        pass
+    return (primary, pair[1] if _normalize_dom(pair[0]) == primary else f"https://{primary}/")
 
 
 def _apps_monitor_match_text(text: str) -> tuple[str, str] | None:
@@ -1600,6 +1623,8 @@ def _process_basename(pid: int) -> str:
 
 
 def _foreground() -> tuple[str, int]:
+    if not IS_WIN or not windll or wintypes is None or byref is None:
+        return "", 0
     hwnd = windll.user32.GetForegroundWindow()
     pid = wintypes.DWORD()
     windll.user32.GetWindowThreadProcessId(hwnd, byref(pid))

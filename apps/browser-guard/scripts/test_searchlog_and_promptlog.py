@@ -20,6 +20,7 @@ Verifies:
 import os
 import sys
 import json
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +32,10 @@ import agent_extension as ax
 import agent_desktop_apps as ada
 import responses_addon as ra
 from responses_addon import BrowserAIInterceptor
+
+# Keep SERP-hint file inside a writable temp dir (sandbox / CI safe).
+_SERP_HINT_DIR = tempfile.mkdtemp(prefix="guard-serp-hint-")
+ra._pending_serp_clicks_path = lambda: os.path.join(_SERP_HINT_DIR, "pending_search_clicks.json")
 
 passed = 0
 failed = 0
@@ -273,6 +278,7 @@ class InterceptedPromptUrlopen:
         pass
 
 import agent_http
+import agent_config
 ra.urllib.request.urlopen = InterceptedPromptUrlopen
 agent_http._http_json = lambda method, url, payload, **kwargs: (mock_post_prompt(payload) or (200, {"status": "success"}))
 ada._http_json = agent_http._http_json
@@ -283,14 +289,17 @@ test_rules = [
     {"name": "Rule Aadhaar", "pattern": r"\b\d{4}\s\d{4}\s\d{4}\b", "action": "REDACT", "warning_message": "Aadhaar Redacted"},
     {"name": "Rule Confidential", "pattern": r"\bCOMPANY_CONFIDENTIAL\b", "action": "WARN", "warning_message": "Confidential Warning"},
 ]
+_desk_hosts = ["chatgpt.com", "claude.ai", "copilot.microsoft.com"]
 ax.dynamic_rules = lambda: list(test_rules)
 ax._rules_cache = (time.time(), list(test_rules))
-ax.monitored_hosts = lambda: ["chatgpt.com", "claude.ai", "copilot.microsoft.com"]
-ada.monitored_hosts = lambda: ["chatgpt.com", "claude.ai", "copilot.microsoft.com"]
+ax.monitored_hosts = lambda: list(_desk_hosts)
+ax.apps_monitor_hosts = lambda: list(_desk_hosts)
+ada.monitored_hosts = lambda: list(_desk_hosts)
 
 # 2.1 Allowed Action Prompt Log
 recorded_prompts.clear()
-ada.GATEWAY_BACKEND_URL = "http://127.0.0.1:6000"
+# _check reads GATEWAY_BACKEND_URL from agent_config (not ada.*)
+agent_config.GATEWAY_BACKEND_URL = "http://127.0.0.1:6000"
 res_allowed = ada._check("chatgpt.com", "https://chatgpt.com/", "What is gradient descent?", eval_only=False)
 time.sleep(0.5)  # background POST thread; 50 ms was flaky on a busy machine
 
@@ -298,7 +307,7 @@ test("Allowed prompt decision is Allowed", res_allowed.get("action") == "Allowed
 test("Allowed prompt was posted to intercept", len(recorded_prompts) > 0)
 if len(recorded_prompts) > 0:
     p_entry = recorded_prompts[-1]
-    test("Allowed prompt log has platform", p_entry.get("platform") == "Chatgpt")
+    test("Allowed prompt log has platform", p_entry.get("platform") == "ChatGPT")
     test("Allowed prompt log has prompt text", p_entry.get("prompt") == "What is gradient descent?")
     test("Allowed prompt log metadata action is Allowed", p_entry.get("metadata", {}).get("action") == "Allowed")
     test("Allowed prompt log metadata source is desktop_app", p_entry.get("metadata", {}).get("source") == "desktop_app")

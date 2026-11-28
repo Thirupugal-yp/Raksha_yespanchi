@@ -7,7 +7,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTS = ROOT / "proxy" / "gateway_proxy_parts" / "gateway_proxy_parts"
+PARTS = ROOT / "proxy" / "gateway_proxy_parts"
+if (PARTS / "gateway_proxy_parts").is_dir():
+    PARTS = PARTS / "gateway_proxy_parts"
 sys.path.insert(0, str(PARTS))
 
 import helpers_prompts as hp  # noqa: E402

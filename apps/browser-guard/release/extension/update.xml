@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
   <app appid='oicojccnbnkbgpnmcajehnbomjmcdhgb'>
-    <updatecheck codebase='http://127.0.0.1:18195/extension/yp-raksha.crx' version='1.5.6' />
+    <updatecheck codebase='http://127.0.0.1:18195/extension/yp-raksha.crx' version='1.5.8' />
   </app>
 </gupdate>

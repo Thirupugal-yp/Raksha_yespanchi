@@ -31,7 +31,7 @@ import winreg
 HERE = os.path.dirname(os.path.abspath(__file__))
 BG_DIR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(BG_DIR, "agent"))
-sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts", "gateway_proxy_parts"))
+sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts"))
 
 import agent_extension as ax
 import agent_browser_policy as abp

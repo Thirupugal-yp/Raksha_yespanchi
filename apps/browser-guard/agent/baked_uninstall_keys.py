@@ -14,7 +14,7 @@ from __future__ import annotations
 # Filled at build time (hex SHA-256 of trimmed plaintext). Empty = not baked.
 BAKED_COMMON_KEY_HASH = "21aa9e5a7b7bcb8ce51ab1f3a2ba2f74059909d03f15a44e32caadc3bbed930e"
 BAKED_DAILY_KEY_HASH = "4f44aa128b4632b7807fb1b1c965cb0c6faa3f2a49b56fc2d12690d81b9edf59"
-BAKED_AT = "2026-11-26T11:55:46Z"
+BAKED_AT = "2026-11-28T07:48:16Z"
 
 
 def baked_uninstall_hashes() -> set[str]:

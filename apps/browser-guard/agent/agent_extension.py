@@ -185,7 +185,7 @@ def get_extension_version() -> str:
                     return v
     except Exception:
         pass
-    return "1.5.6"
+    return "1.5.8"
 
 EXTENSION_VERSION = get_extension_version()
 _sites_lock = threading.Lock()
@@ -6740,6 +6740,26 @@ def get_extension_status() -> str:
     """
     ensure_status_watcher()
     global _last_extension_ping
+
+    # Sticky Off/Uninstall markers must beat live instance aggregate. Otherwise a
+    # stale "connected" copy keeps the website column green after Off/Uninstall.
+    try:
+        if os.path.isfile(os.path.join(data_dir(), "extension_uninstalled.flag")):
+            return "uninstalled"
+    except Exception:
+        pass
+    try:
+        seen_file = os.path.join(data_dir(), "extension_last_seen.txt")
+        if os.path.isfile(seen_file):
+            with open(seen_file, "r", encoding="utf-8") as f:
+                content = f.read().strip()
+            if content == "uninstalled":
+                return "uninstalled"
+            if content in ("disconnected", "off", "disabled"):
+                return "off"
+    except Exception:
+        pass
+
     # Per-copy tracking (new extension builds): laptop summary = any copy On → connected.
     # The website shows each copy separately from extension_instances.
     try:
@@ -6753,22 +6773,11 @@ def get_extension_status() -> str:
     with _extension_status_lock:
         last = _last_extension_ping
 
-    # Uninstall is sticky and instant — no live timing window.
-    try:
-        if os.path.isfile(os.path.join(data_dir(), "extension_uninstalled.flag")):
-            return "uninstalled"
-    except Exception:
-        pass
-
     try:
         seen_file = os.path.join(data_dir(), "extension_last_seen.txt")
         if os.path.isfile(seen_file):
             with open(seen_file, "r", encoding="utf-8") as f:
                 content = f.read().strip()
-            if content == "uninstalled":
-                return "uninstalled"
-            if content in ("disconnected", "off", "disabled"):
-                return "off"
             if content in ("installed", "install", "not_connected"):
                 return "installed"
             try:

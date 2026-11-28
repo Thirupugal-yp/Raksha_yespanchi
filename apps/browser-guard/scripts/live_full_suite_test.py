@@ -21,11 +21,19 @@ import zipfile
 from pathlib import Path
 
 AGENT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "agent"))
-PARTS_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "proxy", "gateway_proxy_parts", "gateway_proxy_parts")
+_PARTS_BASE = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "proxy", "gateway_proxy_parts")
+)
+PARTS_DIR = (
+    os.path.join(_PARTS_BASE, "gateway_proxy_parts")
+    if os.path.isdir(os.path.join(_PARTS_BASE, "gateway_proxy_parts"))
+    else _PARTS_BASE
 )
 BG_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 RELEASE = os.path.join(BG_DIR, "release")
+RELEASE_WIN = os.path.join(RELEASE, "windows")
+RELEASE_MAC = os.path.join(RELEASE, "mac")
+RELEASE_EXT = os.path.join(RELEASE, "extension")
 EXT_DIR = os.path.join(BG_DIR, "extension")
 
 if AGENT_DIR not in sys.path:
@@ -409,10 +417,10 @@ def main() -> int:
     # ── A) Release / extension / lifecycle static ────────────────────────────
     print("\n[A] Release + extension + lifecycle static")
     must = [
-        os.path.join(RELEASE, "YP_Raksha.exe"),
-        os.path.join(RELEASE, "YP_Raksha_Setup.exe"),
-        os.path.join(RELEASE, "yp-raksha.crx"),
-        os.path.join(RELEASE, "yp-raksha.zip"),
+        os.path.join(RELEASE_WIN, "YP_Raksha.exe"),
+        os.path.join(RELEASE_WIN, "YP_Raksha_Setup.exe"),
+        os.path.join(RELEASE_EXT, "yp-raksha.crx"),
+        os.path.join(RELEASE_EXT, "yp-raksha.zip"),
         os.path.join(RELEASE, "YP_Raksha_Decoupled_Suite.zip"),
         os.path.join(EXT_DIR, "page_hook.js"),
         os.path.join(EXT_DIR, "content.js"),
@@ -420,11 +428,22 @@ def main() -> int:
         os.path.join(EXT_DIR, "endpoint.js"),
         os.path.join(EXT_DIR, "manifest.json"),
     ]
+    # macOS layout (present on Mac builds; optional on Windows build hosts)
+    mac_optional = [
+        os.path.join(RELEASE_MAC, "YP_Raksha.app", "Contents", "MacOS", "YP_Raksha"),
+        os.path.join(RELEASE_MAC, "YP_Raksha_macOS.zip"),
+    ]
     for p in must:
         if os.path.isfile(p) and os.path.getsize(p) > 0:
             _ok(f"artifact {os.path.basename(p)}", f"{os.path.getsize(p)} bytes")
         else:
             _fail(f"artifact {os.path.basename(p)}", "missing/empty")
+    for p in mac_optional:
+        label = os.path.basename(p.rstrip("/"))
+        if os.path.exists(p) and (os.path.isdir(p) or os.path.getsize(p) > 0):
+            _ok(f"artifact {label}", "present")
+        elif sys.platform == "darwin":
+            _fail(f"artifact {label}", "missing/empty")
 
     ph = Path(EXT_DIR) / "page_hook.js"
     txt = ph.read_text(encoding="utf-8", errors="replace")

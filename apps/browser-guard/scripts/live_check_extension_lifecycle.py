@@ -43,8 +43,10 @@ def run():
     st = agent_extension.get_extension_status()
     check("Extension ping records status as 'connected'", st == "connected")
 
-    # 2. Simulate extension turned off / disconnected
-    agent_extension.mark_extension_disconnected()
+    # 2. Simulate confirmed Off (employee disabled extension).
+    # mark_extension_disconnected() is async (MV3 suspend vs real Off); the Off
+    # marker is what the confirm path writes when Off is verified.
+    agent_extension._write_extension_off_marker()
     st = agent_extension.get_extension_status()
     check("Extension disconnect webhook records status as 'off'", st == "off")
 

@@ -23,7 +23,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 BG_DIR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(BG_DIR, "agent"))
-sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts", "gateway_proxy_parts"))
+sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts"))
 
 import agent_extension as ax
 import agent_desktop_apps as ada
@@ -88,7 +88,7 @@ test("make_site_blocked_response HTML status 403", doc_flow.response.status_code
 test("make_site_blocked_response HTML content-type", "text/html" in doc_flow.response.headers.get("Content-Type", ""))
 test(
     "make_site_blocked_response HTML body card",
-    b"Website Blocked by Gateway Guard" in doc_flow.response.content
+    b"Website Blocked by YP-Raksha" in doc_flow.response.content
     and b"YP-Raksha Enterprise Security" in doc_flow.response.content
     and b"organization's security policy" in doc_flow.response.content,
 )
@@ -109,6 +109,28 @@ print("\n" + "="*70)
 print(" 2. Testing Desktop App Detection & Process Mapping")
 print("="*70)
 
+# Apps Monitor ON for catalog hosts (desktop_app_for_process is gated by 3rd Target toggle).
+_apps_hosts = [
+    "chatgpt.com",
+    "claude.ai",
+    "copilot.microsoft.com",
+    "gemini.google.com",
+    "www.google.com",
+    "chat.deepseek.com",
+    "www.perplexity.ai",
+]
+ax.apps_monitor_hosts = lambda: list(_apps_hosts)
+
+def _host_eq(got: str, expected: str) -> bool:
+    """Compare hosts ignoring www. prefix (catalog vs Target spelling)."""
+    g = (got or "").strip().lower()
+    e = (expected or "").strip().lower()
+    if g.startswith("www."):
+        g = g[4:]
+    if e.startswith("www."):
+        e = e[4:]
+    return g == e
+
 # Standard process names
 for proc, expected_host in [
     ("chatgpt.exe", "chatgpt.com"),
@@ -121,16 +143,28 @@ for proc, expected_host in [
     ("perplexity.exe", "www.perplexity.ai"),
 ]:
     app_info = ada.desktop_app_for_process(proc)
-    test(f"desktop_app_for_process maps {proc} -> {expected_host}", app_info is not None and app_info[0] == expected_host)
+    test(
+        f"desktop_app_for_process maps {proc} -> {expected_host}",
+        app_info is not None and _host_eq(app_info[0], expected_host),
+        detail=f"got={app_info[0]!r}" if app_info else "None",
+    )
 
 # WebView2 child process mapping for Copilot / ChatGPT windows
 ada._window_title = lambda hwnd: "Microsoft Copilot"
 app_webview = ada.desktop_app_for_process("msedgewebview2.exe", hwnd=1234)
-test("desktop_app_for_process maps msedgewebview2.exe with Copilot title", app_webview is not None and app_webview[0] == "copilot.microsoft.com")
+test(
+    "desktop_app_for_process maps msedgewebview2.exe with Copilot title",
+    app_webview is not None and _host_eq(app_webview[0], "copilot.microsoft.com"),
+    detail=f"got={app_webview[0]!r}" if app_webview else "None",
+)
 
 ada._window_title = lambda hwnd: "ChatGPT"
 app_webview_cg = ada.desktop_app_for_process("msedgewebview2.exe", hwnd=5678)
-test("desktop_app_for_process maps msedgewebview2.exe with ChatGPT title", app_webview_cg is not None and app_webview_cg[0] == "chatgpt.com")
+test(
+    "desktop_app_for_process maps msedgewebview2.exe with ChatGPT title",
+    app_webview_cg is not None and _host_eq(app_webview_cg[0], "chatgpt.com"),
+    detail=f"got={app_webview_cg[0]!r}" if app_webview_cg else "None",
+)
 
 
 print("\n" + "="*70)

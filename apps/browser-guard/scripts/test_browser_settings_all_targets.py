@@ -33,7 +33,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 BG_DIR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(BG_DIR, "agent"))
-sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts", "gateway_proxy_parts"))
+sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts"))
 
 import agent_http as ah
 import agent_extension as ax
@@ -57,6 +57,7 @@ TARGET_DOMAINS = [
 ]
 
 ax.monitored_hosts = lambda: list(TARGET_DOMAINS)
+ax.apps_monitor_hosts = lambda: list(TARGET_DOMAINS)
 ax.dynamic_rules = lambda: []
 
 passed = 0
@@ -298,6 +299,8 @@ print("\n" + "=" * 80)
 print(" 8. Testing Native Desktop App Governance Backstop")
 print("=" * 80)
 
+# Apps Monitor must be on for desktop backstop (3rd Target toggle).
+ax.apps_monitor_hosts = lambda: list(TARGET_DOMAINS)
 ada._desktop_gov = lambda: {
     "block_upload": True,
     "upload_target_websites": "all",

@@ -1959,12 +1959,15 @@ class BrowserAIInterceptor:
             is_nav = sec_dest == "document" or sec_mode == "navigate" or (not sec_dest and "text/html" in accept_hdr)
             if not is_nav:
                 return
-            # A SERP click is a cross-site navigation. Typed URLs ("none") and in-site
-            # links (same-origin/same-site) are never search clicks.
-            if sec_site:
-                if sec_site != "cross-site":
-                    return
-            elif not _pending_serp_clicks_recent():
+            # A SERP click is normally cross-site. Brave (and some strict modes) may send
+            # sec-fetch-site=none with no Referer — still accept when the extension already
+            # posted a pending SERP hint for this destination.
+            hint_waiting = _pending_serp_clicks_recent()
+            if sec_site in ("same-origin", "same-site"):
+                return
+            if sec_site and sec_site != "cross-site" and not hint_waiting:
+                return
+            if not sec_site and not hint_waiting:
                 # No Fetch-Metadata (old Safari): only check when a hint is already waiting.
                 return
             if self._is_search_engine_host(h_lower):
@@ -2314,12 +2317,40 @@ class BrowserAIInterceptor:
                             raw_q = _q("q", "query")
                             if raw_q and not self._is_junk_search_query(raw_q):
                                 searched_query = raw_q
-                    target = _q("url", "u", "target", "to", "dest")
+                    target = _q("url", "u", "target", "to", "dest", "qurl")
                     if target.startswith("//"):
                         target = "https:" + target
-                    if target.startswith("http") and ("/redirect" in path_l or path_l.startswith("/out") or path_l.startswith("/click")):
+                    is_brave_go = (
+                        path_l.startswith("/go")
+                        or path_l.startswith("/go/")
+                        or "/go/v1" in path_l
+                    )
+                    is_brave_redirect = (
+                        is_brave_go
+                        or "/redirect" in path_l
+                        or path_l.startswith("/out")
+                        or path_l.startswith("/click")
+                    )
+                    if target.startswith("http") and is_brave_redirect:
                         clicked_url = target
                         searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
+                    elif is_brave_go:
+                        # /go/v1 with no ?url= — stash query; response Location fills clicked_url.
+                        go_q = (
+                            _extract_search_query_from_url(referer)
+                            or _q("q", "query")
+                            or (str(recent_sess.get("query") or "").strip() if sess_valid and recent_sess else "")
+                        )
+                        if go_q and not self._is_junk_search_query(go_q):
+                            try:
+                                flow.metadata["yp_brave_go_query"] = go_q[:500]
+                                flow.metadata["yp_brave_go_browser"] = browser
+                                flow.metadata["yp_brave_go_client_ip"] = client_ip
+                                flow.metadata["yp_brave_go_incognito"] = bool(
+                                    sess_valid and recent_sess and recent_sess.get("is_incognito")
+                                )
+                            except Exception:
+                                pass
 
                 elif engine == "Yahoo":
                     raw_q = _q("p", "q", "query")
@@ -3376,6 +3407,97 @@ class BrowserAIInterceptor:
         resp = flow.response
         if resp is None or resp.stream or (resp.status_code or 0) == 101:
             return
+        # Brave Search /go/v1 → Location: real result URL (extension may not unwrap).
+        try:
+            go_q = ""
+            try:
+                go_q = str((flow.metadata or {}).get("yp_brave_go_query") or "").strip()
+            except Exception:
+                go_q = ""
+            code = int(resp.status_code or 0)
+            if go_q and 300 <= code < 400:
+                loc = (resp.headers.get("Location") or resp.headers.get("location") or "").strip()
+                if loc.startswith("//"):
+                    loc = "https:" + loc
+                elif loc and not loc.startswith("http"):
+                    try:
+                        import urllib.parse
+                        loc = urllib.parse.urljoin(flow.request.url, loc)
+                    except Exception:
+                        loc = ""
+                if loc.startswith("http"):
+                    # Prefer external destinations (skip looping back to Brave SERP chrome).
+                    loc_host = ""
+                    try:
+                        import urllib.parse
+                        loc_host = (urllib.parse.urlparse(loc).netloc or "").lower()
+                    except Exception:
+                        loc_host = ""
+                    if loc_host and "brave.com" not in loc_host and "bravesoftware" not in loc_host:
+                        browser = str((flow.metadata or {}).get("yp_brave_go_browser") or "Brave")
+                        client_ip = str((flow.metadata or {}).get("yp_brave_go_client_ip") or get_client_ip(flow))
+                        is_incognito = bool((flow.metadata or {}).get("yp_brave_go_incognito"))
+                        event_key = f"click:{client_ip}:{loc}"
+                        if not is_duplicate_event("search-engine-click", event_key, ttl=8):
+                            mark_duplicate_event("search-engine-click", event_key)
+                            try:
+                                import urllib.parse
+                                p = urllib.parse.urlparse(loc)
+                                domain = (p.netloc or "").replace("www.", "")
+                                slug = (
+                                    p.path.strip("/").split("/")[-1].replace("-", " ").replace("_", " ")
+                                    if p.path.strip("/") else ""
+                                )
+                                clicked_title = (
+                                    f"{domain} - {slug[:45].title()}"
+                                    if slug and len(slug) >= 3 else (domain or loc[:50])
+                                )
+                            except Exception:
+                                clicked_title = loc[:50]
+                            wire_fields = _agent_wire_fields() if "_agent_wire_fields" in globals() else {}
+                            payload = {
+                                "engine": "Brave Search",
+                                "browser": browser,
+                                "is_incognito": is_incognito,
+                                "query": go_q[:500],
+                                "clicked_url": loc[:2000],
+                                "clicked_title": clicked_title,
+                                "url": loc[:2000],
+                                "host": (flow.request.pretty_host or ""),
+                                "client_ip": client_ip,
+                                **wire_fields,
+                            }
+
+                            def _post_brave_go(p=payload):
+                                try:
+                                    import json
+                                    import ssl
+                                    import urllib.request
+                                    ssl_ctx = ssl.create_default_context()
+                                    ssl_ctx.check_hostname = False
+                                    ssl_ctx.verify_mode = ssl.CERT_NONE
+                                    r = urllib.request.Request(
+                                        f"{str(GATEWAY_BACKEND_URL).rstrip('/')}/api/browser-ai/search-logs",
+                                        data=json.dumps(p).encode("utf-8"),
+                                        headers=_backend_headers({"Content-Type": "application/json"}),
+                                        method="POST",
+                                    )
+                                    with urllib.request.urlopen(r, context=ssl_ctx, timeout=8):
+                                        pass
+                                    print(
+                                        f"[Gateway Proxy] SEARCH LOGGED | Brave Search ({p.get('browser')}) | "
+                                        f"Query={p.get('query')!r} Click={p.get('clicked_url')!r} (/go Location)"
+                                    )
+                                except Exception as e:
+                                    print(f"[Gateway Proxy WARNING] Brave /go click log failed: {e}")
+
+                            threading.Thread(target=_post_brave_go, daemon=True).start()
+                        try:
+                            flow.metadata.pop("yp_brave_go_query", None)
+                        except Exception:
+                            pass
+        except Exception as go_ex:
+            print(f"[Gateway Proxy WARNING] Brave /go Location parse: {go_ex}")
         # Claude Code replies are live SSE — never buffer or inspect them.
         _rh = (flow.request.pretty_host or "").lower()
         if _rh == "api.anthropic.com" or _rh.endswith(".api.anthropic.com"):

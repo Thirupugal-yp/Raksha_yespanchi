@@ -2627,18 +2627,14 @@
     return str;
   }
 
+  // Normalize invisible / bidi markers (single definition — used by composer + DLP paths).
   function stripInvisible(str) {
-
-    if (!str) return "";
-
-    return String(str)
-
-      .replace(/[\u200b-\u200f\ufeff\u202a-\u202e\u2060-\u206f\u00a0]/g, "")
-
+    if (!str || typeof str !== "string") return "";
+    return str
+      .replace(/[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]/g, "")
+      .replace(/\u00A0/g, " ")
       .replace(/\s+/g, " ")
-
       .trim();
-
   }
 
 
@@ -5054,15 +5050,15 @@
 
     try {
 
+      // Domain is intentionally omitted — content/background use tab hostname only
+      // (page-supplied domain was a cookie-wipe spoof vector).
       window.postMessage({
 
         source: "gateway-guard-page",
 
         nonce: guardNonce,
 
-        type: "force_logout_cookies",
-
-        domain: location.hostname
+        type: "force_logout_cookies"
 
       }, "*");
 
@@ -7782,24 +7778,6 @@
     } catch (e2) {}
 
     return results;
-
-  }
-
-
-
-  // Normalize invisible characters, zero-width spaces, and bidi control markers
-
-  function stripInvisible(str) {
-
-    if (!str || typeof str !== "string") return "";
-
-    return str
-
-      .replace(/[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]/g, "")
-
-      .replace(/\u00A0/g, " ")
-
-      .trim();
 
   }
 
@@ -13749,6 +13727,66 @@
   // window.Request native passthrough
   var origFetch = window.fetch;
 
+  // Session/auth GET probes we may inspect — never third-party ad/tracker GETs.
+  // (Grok CSP blocks stackadapt/onelink/etc.; DevTools was blaming page_hook for those.)
+  function isSessionProbeFetchUrl(u) {
+    var s = String(u || "");
+    if (!s) return false;
+    return (
+      s.indexOf("/session") >= 0 ||
+      s.indexOf("/me") >= 0 ||
+      s.indexOf("/user") >= 0 ||
+      s.indexOf("/auth") >= 0 ||
+      s.indexOf("/account") >= 0 ||
+      s.indexOf("/profile") >= 0 ||
+      s.indexOf("/organization") >= 0 ||
+      s.indexOf("/org") >= 0 ||
+      s.indexOf("/bootstrap") >= 0 ||
+      s.indexOf("/userInfo") >= 0 ||
+      s.indexOf("/current_user") >= 0 ||
+      s.indexOf("/batchexecute") >= 0 ||
+      s.indexOf("BardChatUi") >= 0
+    );
+  }
+
+  function isSameOriginOrRelativeFetchUrl(u) {
+    try {
+      var s = String(u || "");
+      if (!s || s.indexOf("://") < 0) return true; // relative / blob / data
+      if (typeof location === "undefined" || !location.origin) return false;
+      return s.indexOf(location.origin) === 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Site CSP connect-src noise (page ads/pixels) — not Guard failures. Keep Errors quiet.
+  try {
+    if (typeof console !== "undefined" && typeof console.error === "function" && !console.__ypRakshaCspQuiet) {
+      var _origConsoleError = console.error.bind(console);
+      console.error = function () {
+        try {
+          var msg = "";
+          for (var ci = 0; ci < arguments.length; ci++) {
+            var a = arguments[ci];
+            msg += (typeof a === "string" ? a : (a && a.message) ? String(a.message) : "") + " ";
+          }
+          if (/Content Security Policy|violates the following Content Security Policy/i.test(msg)) {
+            if (/stackadapt|onelink\.me|doubleclick|googleadservices|googlesyndication|facebook\.net|connect\.facebook|analytics\.tiktok|mixpanel|hcaptcha|stripe\.com|plaid\.com|bat\.bing|scorecardresearch|quantserve|adservice|adnxs|taboola|outbrain|hotjar|fullstory|sentry\.io\/api/i.test(msg)) {
+              return;
+            }
+            // Generic connect-src block attributed through our fetch wrapper — page tracker, not DLP.
+            if (/page_hook\.js|Refused to connect|Fetch API cannot load/i.test(msg) && /connect-src/i.test(msg)) {
+              return;
+            }
+          }
+        } catch (_) {}
+        return _origConsoleError.apply(console, arguments);
+      };
+      console.__ypRakshaCspQuiet = true;
+    }
+  } catch (_) {}
+
   if (typeof origFetch === "function") {
 
     window.fetch = function (input, init) {
@@ -13769,37 +13807,16 @@
 
       if (method !== "POST" && method !== "PUT" && method !== "PATCH") {
 
+        // Only same-origin session/auth GETs are inspected. Third-party trackers
+        // (stackadapt/onelink/ads) passthrough immediately — Grok CSP blocks those
+        // and DevTools was blaming page_hook for the site's own connect-src refusals.
+        if (!(isSessionProbeFetchUrl(url) && isSameOriginOrRelativeFetchUrl(url))) {
+          return origFetch.apply(this, arguments);
+        }
+
         var pGet = origFetch.apply(this, arguments);
 
-        if (typeof url === "string" && (
-
-          url.indexOf("/session") >= 0 ||
-
-          url.indexOf("/me") >= 0 ||
-
-          url.indexOf("/user") >= 0 ||
-
-          url.indexOf("/auth") >= 0 ||
-
-          url.indexOf("/account") >= 0 ||
-
-          url.indexOf("/profile") >= 0 ||
-
-          url.indexOf("/organization") >= 0 ||
-
-          url.indexOf("/org") >= 0 ||
-
-          url.indexOf("/bootstrap") >= 0 ||
-
-          url.indexOf("/userInfo") >= 0 ||
-
-          url.indexOf("/current_user") >= 0 ||
-
-          url.indexOf("/batchexecute") >= 0 ||
-
-          url.indexOf("BardChatUi") >= 0
-
-        )) {
+        if (typeof url === "string" && isSessionProbeFetchUrl(url)) {
 
           pGet.then(function (r) {
 

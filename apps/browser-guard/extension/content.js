@@ -313,6 +313,15 @@
     return hostInConfiguredSites(location.hostname, raw);
   }
 
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function cleanNoticeMessage(msg, fallback) {
     var s = (msg || "").trim();
     if (!s) return fallback || "Action restricted by corporate security policy.";
@@ -356,8 +365,8 @@
         "z-index:2147483647;background:rgba(15,23,42,0.96);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);" +
         "color:#f9fafb;border:1px solid #ef4444;border-radius:12px;padding:9px 14px;box-shadow:0 10px 30px rgba(0,0,0,0.5);" +
         "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;transition:opacity 0.2s ease;pointer-events:none;";
-      var heading = customTitle || "Clipboard Restricted";
-      var bodyMsg = customMessage || cleanNoticeMessage(clipboardPolicy.message, "Clipboard copy-paste into or from AI tools is restricted by corporate security policy.");
+      var heading = escapeHtml(customTitle || "Clipboard Restricted");
+      var bodyMsg = escapeHtml(customMessage || cleanNoticeMessage(clipboardPolicy.message, "Clipboard copy-paste into or from AI tools is restricted by corporate security policy."));
       box.innerHTML =
         '<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">' +
           '<span style="font-size:13px;line-height:1;">🛡️</span>' +
@@ -813,7 +822,7 @@
         "z-index:2147483647;background:rgba(15,23,42,0.96);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);" +
         "color:#f9fafb;border:1px solid #ef4444;border-radius:12px;padding:9px 14px;box-shadow:0 10px 30px rgba(0,0,0,0.5);" +
         "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;transition:opacity 0.2s ease;pointer-events:none;";
-      var bodyMsg = cleanNoticeMessage(dragDropPolicy.message, "File drag and drop is restricted by corporate security policy.");
+      var bodyMsg = escapeHtml(cleanNoticeMessage(dragDropPolicy.message, "File drag and drop is restricted by corporate security policy."));
       box.innerHTML =
         '<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">' +
           '<span style="font-size:13px;line-height:1;">🛡️</span>' +
@@ -966,7 +975,7 @@
       curtain = document.createElement("div");
       curtain.id = "yp-blur-curtain";
       curtain.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;background:#0a0f1d;opacity:0.98;backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);z-index:2147483646;pointer-events:none;display:flex;align-items:center;justify-content:center;color:#f87171;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:20px;font-weight:700;";
-      var sMsg = cleanNoticeMessage(screenshotPolicy.message, "Screen capture and recording is restricted on this AI workspace by corporate security policy.");
+      var sMsg = escapeHtml(cleanNoticeMessage(screenshotPolicy.message, "Screen capture and recording is restricted on this AI workspace by corporate security policy."));
       curtain.innerHTML =
         '<div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;max-width:480px;padding:24px;">' +
           '<div style="display:flex;align-items:center;gap:10px;">' +
@@ -1392,11 +1401,14 @@
     if (!msg.nonce || msg.nonce !== guardNonce) return;
 
     if (msg.type === "force_logout_cookies") {
+      // Never forward page-supplied domain — attacker can spoof msg.domain after reading
+      // dataset.guardNonce. Background uses sender.tab URL host only.
       try {
         chrome.runtime.sendMessage({
-          type: "force_logout_cookies",
-          domain: msg.domain || location.hostname
-        }, function () {});
+          type: "force_logout_cookies"
+        }, function () {
+          void (chrome.runtime && chrome.runtime.lastError);
+        });
       } catch (_) {}
       return;
     }
@@ -1435,7 +1447,11 @@
           nonce: guardNonce,
           type: "session_authorization_result",
           id: msg.id,
-          result: result || { decision: "allow", reason_code: "FAIL_OPEN_DISCONNECTED" }
+          result: result || {
+            decision: "block",
+            reason_code: "FAIL_CLOSED_DISCONNECTED",
+            message: "Corporate Domain Validation could not be verified. Sign-in blocked until Guard reconnects."
+          }
         }, "*");
       }
 
@@ -1484,10 +1500,14 @@
               });
               return;
             }
+            // Design: when Domain Validation is ON but EXE/gateway unreachable and we
+            // cannot classify the email locally, fail-closed (block) — personal accounts
+            // must not slip through while corporate enforcement is configured.
             sendAuthResult({
-              decision: "allow",
-              reason_code: "FAIL_OPEN_DISCONNECTED",
-              message: "Gateway session verification unavailable; failing open to preserve browsing."
+              decision: "block",
+              reason_code: "FAIL_CLOSED_DISCONNECTED",
+              message: corporatePolicy.blockMessage ||
+                "Corporate Domain Validation could not be verified. Sign-in blocked until Guard reconnects."
             });
             return;
           }
@@ -1782,10 +1802,24 @@
       return "";
     }
 
+    function isEngineClickWrapperPath(path) {
+      path = String(path || "").toLowerCase();
+      return (
+        path.indexOf("/url") === 0 ||
+        path.indexOf("/ck/") === 0 ||
+        path.indexOf("/l/") === 0 ||
+        path.indexOf("/go") === 0 ||
+        path.indexOf("/redirect") === 0 ||
+        path.indexOf("/out") === 0 ||
+        path.indexOf("/click") === 0
+      );
+    }
+
     function unwrapResultUrl(href) {
       try {
         var u = new URL(href, location.href);
         var host = (u.hostname || "").toLowerCase();
+        var path = (u.pathname || "").toLowerCase();
         if (host.indexOf("google.") >= 0 && (u.pathname === "/url" || u.pathname.indexOf("/url") === 0)) {
           var dest = u.searchParams.get("url") || u.searchParams.get("q") || u.searchParams.get("qurl") || "";
           if (/^https?:\/\//i.test(dest)) return dest;
@@ -1798,26 +1832,66 @@
           var du = u.searchParams.get("uddg") || u.searchParams.get("u") || "";
           if (/^https?:\/\//i.test(du)) return decodeURIComponent(du);
         }
+        // Brave Search cloaked clicks: /go/v1, /redirect, /out, /click
+        if (host.indexOf("brave.com") >= 0) {
+          if (isEngineClickWrapperPath(path)) {
+            var br = u.searchParams.get("url") || u.searchParams.get("u") || u.searchParams.get("target") ||
+              u.searchParams.get("to") || u.searchParams.get("dest") || u.searchParams.get("qurl") || "";
+            if (br) {
+              try { br = decodeURIComponent(br); } catch (_) {}
+              if (br.indexOf("//") === 0) br = "https:" + br;
+              if (/^https?:\/\//i.test(br)) return br;
+            }
+          }
+        }
         return u.href;
       } catch (_) {
         return href || "";
       }
     }
 
+    // Brave /go/v1 often has no ?url= — pull real destination from the result card.
+    function resolveBraveGoDest(anchor, href) {
+      try {
+        var u = new URL(href || (anchor && anchor.href) || "", location.href);
+        var path = (u.pathname || "").toLowerCase();
+        if (path.indexOf("/go") !== 0) return "";
+        var q = u.searchParams.get("url") || u.searchParams.get("u") || u.searchParams.get("target") || "";
+        if (q) {
+          try { q = decodeURIComponent(q); } catch (_) {}
+          if (q.indexOf("//") === 0) q = "https:" + q;
+          if (/^https?:\/\//i.test(q)) return q;
+        }
+        if (!anchor || !anchor.closest) return "";
+        var card = anchor.closest("article, li, .snippet, [data-type], [class*='result'], [class*='snippet'], div");
+        if (!card) return "";
+        var cite = card.querySelector("cite, .url, [class*='cite'], [class*='site-url'], a[href^='http']:not([href*='search.brave.com'])");
+        if (cite) {
+          var raw = (cite.getAttribute("href") || cite.getAttribute("title") || cite.textContent || "").trim();
+          raw = raw.split(/\s+/)[0].replace(/[.,;:]+$/, "");
+          if (raw.indexOf("//") === 0) raw = "https:" + raw;
+          if (raw && !/^https?:\/\//i.test(raw) && raw.indexOf(".") > 0) raw = "https://" + raw;
+          if (/^https?:\/\//i.test(raw) && raw.toLowerCase().indexOf("brave.com") < 0) return raw;
+        }
+        var dataH = anchor.getAttribute("data-href") || anchor.getAttribute("data-url") ||
+          card.getAttribute("data-href") || card.getAttribute("data-url") || "";
+        if (/^https?:\/\//i.test(dataH)) return dataH;
+      } catch (_) {}
+      return "";
+    }
+
     function sameSearchHost(destHref) {
       try {
-        var dh = new URL(destHref, location.href).hostname.toLowerCase().replace(/^www\./, "");
+        var u = new URL(destHref, location.href);
+        var path = (u.pathname || "").toLowerCase();
+        // Cloaked engine redirects are real result clicks (same host as SERP).
+        if (isEngineClickWrapperPath(path)) return false;
+        var dh = (u.hostname || "").toLowerCase().replace(/^www\./, "");
         var sh = (location.hostname || "").toLowerCase().replace(/^www\./, "");
         if (!dh || !sh) return true;
         if (dh === sh) return true;
         // Stay-on-engine navigations (Images/News/settings) are not result clicks
-        if (isSearchEngineHost(dh) && isSearchEngineHost(sh)) {
-          var path = new URL(destHref, location.href).pathname.toLowerCase();
-          if (path.indexOf("/url") === 0 || path.indexOf("/ck/") === 0 || path.indexOf("/l/") === 0) {
-            return false;
-          }
-          return true;
-        }
+        if (isSearchEngineHost(dh) && isSearchEngineHost(sh)) return true;
         return false;
       } catch (_) {
         return true;
@@ -1825,10 +1899,12 @@
     }
 
     var lastSent = { key: "", ts: 0 };
-    function reportSerpClick(href) {
+    function reportSerpClick(href, anchor) {
       if (!isSearchEngineHost(location.hostname)) return;
       var query = serpQueryFromLocation();
       var dest = unwrapResultUrl(href);
+      var fromDom = resolveBraveGoDest(anchor, href);
+      if (fromDom) dest = fromDom;
       if (!query || !dest || sameSearchHost(dest)) return;
       var key = query + "|" + dest;
       var now = Date.now();
@@ -1877,7 +1953,7 @@
         if (!t || !t.closest) return;
         var a = t.closest("a[href]");
         if (!a || !a.href) return;
-        reportSerpClick(a.href);
+        reportSerpClick(a.href, a);
       } catch (_) {}
     }
 

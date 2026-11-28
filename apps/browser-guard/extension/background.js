@@ -279,13 +279,26 @@ function storeIfChanged(next, done) {
 }
 
 function fetchJson(url) {
+  // Abort hung EXE connections so _syncInFlight cannot stick forever (no more sync).
+  var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  var timer = null;
+  if (ctrl) {
+    timer = setTimeout(function () {
+      try { ctrl.abort(); } catch (_) {}
+    }, 8000);
+  }
   return fetch(url, {
     method: "GET",
     cache: "no-store",
-    headers: { "X-Browser-Guard-Extension": "1" }
+    headers: { "X-Browser-Guard-Extension": "1" },
+    signal: ctrl ? ctrl.signal : undefined
   }).then(function (r) {
+    if (timer) clearTimeout(timer);
     if (!r.ok) throw new Error("status " + r.status);
     return r.json();
+  }).catch(function (err) {
+    if (timer) clearTimeout(timer);
+    throw err;
   });
 }
 
@@ -612,7 +625,25 @@ if (chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg) return false;
     if (msg.type === "force_logout_cookies" || msg.type === "clear_site_cookies") {
-      var dom = String(msg.domain || "").toLowerCase().replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
+      // SECURITY: never trust msg.domain from the page (nonce is readable via
+      // dataset.guardNonce). Only the sender tab's hostname may be cleared.
+      var dom = "";
+      try {
+        var tabUrl = (sender && sender.tab && sender.tab.url) || "";
+        if (tabUrl.indexOf("http://") === 0 || tabUrl.indexOf("https://") === 0) {
+          dom = new URL(tabUrl).hostname.toLowerCase().replace(/^www\./, "");
+        }
+      } catch (_) {
+        dom = "";
+      }
+      // Reject empty / public-suffix-only hosts ("com", "co.uk") — would wipe too much.
+      var publicSuffixOnly = !dom || dom.indexOf(".") < 0 ||
+        /^(com|net|org|io|ai|co|uk|gov|edu|info|biz)$/i.test(dom) ||
+        /^(co|com|org|net|gov|ac)\.[a-z]{2}$/i.test(dom);
+      if (publicSuffixOnly) {
+        try { sendResponse({ ok: false, error: "invalid_tab_host" }); } catch (_) {}
+        return false;
+      }
       try {
         if (chrome.cookies && chrome.cookies.getAll) {
           chrome.cookies.getAll({}, function (allCookies) {
@@ -623,12 +654,11 @@ if (chrome.runtime && chrome.runtime.onMessage) {
             for (var ci = 0; ci < allCookies.length; ci++) {
               var c = allCookies[ci];
               var cDomain = (c.domain || "").toLowerCase().replace(/^\./, "");
-              var matchesTarget = false;
-              if (dom) {
-                matchesTarget = (cDomain === dom || cDomain.endsWith("." + dom) || areRelatedAIHosts(cDomain, dom));
-              } else {
-                matchesTarget = cDomain.includes("claude.ai") || cDomain.includes("anthropic.com");
-              }
+              var matchesTarget = (
+                cDomain === dom ||
+                cDomain.endsWith("." + dom) ||
+                areRelatedAIHosts(cDomain, dom)
+              );
               if (matchesTarget) {
                 var protocol = c.secure ? "https:" : "http:";
                 var url = protocol + "//" + c.domain.replace(/^\./, "") + c.path;
@@ -828,8 +858,9 @@ function watchAgent() {
 function ensureSyncAlarm() {
   if (chrome.alarms && chrome.alarms.create) {
     chrome.alarms.create("guard-sync", { periodInMinutes: 0.5 });
-    // ~15s MV3-safe keepalive (Chrome min period); combined with /extension/wait for live Off detect.
-    chrome.alarms.create("guard-keepalive", { periodInMinutes: 0.25 });
+    // Chrome min periodInMinutes is 0.5 (30s); Safari min is 1. Use 0.5 to avoid
+    // console warnings and match the real schedule (live Off still uses /extension/wait).
+    chrome.alarms.create("guard-keepalive", { periodInMinutes: 0.5 });
   }
 }
 
