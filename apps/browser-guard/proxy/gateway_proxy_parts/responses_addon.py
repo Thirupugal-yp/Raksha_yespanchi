@@ -1194,7 +1194,10 @@ def _gm_block_response(flow, msg: str) -> None:
 
 
 def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "") -> None:
-    """Guard only + not ChatGPT/Claude: Warn/Redact shows an OS notification (no page UI)."""
+    """Browser sites: Warn and Redact → OS notification on every target site (ChatGPT / Claude too).
+
+    Block notifies in make_blocked_response. Desktop apps are handled by agent_desktop_apps.
+    """
     try:
         act = str(action or "").lower()
         rule = rule or "Security Policy"
@@ -1212,7 +1215,9 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "")
 def _gemini_popup(decision: tuple, prompt: str) -> None:
     """Gemini's own UI only spins on a 403 — tell the user why with a desktop popup.
 
-    Called once per NEW decision (cache hits / re-send blocks stay silent).
+    Called on EVERY send (new decision, cached retry and re-send of a blocked prompt).
+    Block, Redact and Warn all notify. The notifier collapses only the 2-3 echoes
+    of one Send, so each separate Send still shows its popup.
     """
     try:
         allowed, rule, action, _red, reply, _err = decision
@@ -1237,6 +1242,10 @@ def _handle_gemini_webchannel(flow) -> None:
     body = flow.request.get_text(strict=False) or ""
     if _gm_resend_of_blocked(body):
         print("[Gateway Proxy] GEMINI re-send of a blocked prompt — blocked again")
+        _show_desktop_notification(
+            "YP-Raksha · Blocked (Security Policy)",
+            "This message is blocked by company security policy.",
+        )
         _gm_block_response(flow, "This prompt was blocked by company security policy.")
         return
     prompt, context = _gemini_webchannel_parts(body)
@@ -1251,6 +1260,7 @@ def _handle_gemini_webchannel(flow) -> None:
     hit = _gm_recent.get(prompt)
     if hit and now - hit[0] < 30:
         decision = hit[1]  # WebChannel retries the same send
+        _gemini_popup(decision, prompt)  # same prompt sent again → popup again
     else:
         ask_panel = _gm_surface["glic"] > _gm_surface["app"] and now - _gm_surface["glic"] < 600
         prev = getattr(_client_ua_tls, "force_monitor", "")

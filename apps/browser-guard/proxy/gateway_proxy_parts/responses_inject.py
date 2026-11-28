@@ -653,12 +653,14 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     if not reply or not flow.websocket:
         return
 
+    # Block always notifies on browser sites (ChatGPT / Claude included).
+    first = reply.replace("⛔", "").strip().splitlines()
+    body = " ".join(x.strip() for x in first if x.strip() and "blocked by yp-raksha" not in x.lower()) or reply
+    notify_if_no_inpage_ui(host, "YP-Raksha Security (Blocked)", body)
+
     # Guard only + not ChatGPT/Claude → the outbound frame is already dropped;
-    # tell the user with an OS notification instead of a chat bubble.
+    # the OS notification above is the only message (no chat bubble).
     if not guard_inpage_ui_allowed(host):
-        first = reply.replace("⛔", "").strip().splitlines()
-        body = " ".join(x.strip() for x in first if x.strip() and "blocked by yp-raksha" not in x.lower()) or reply
-        _show_desktop_notification("YP-Raksha Security (Blocked)", body)
         print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}")
         return
 
@@ -726,17 +728,48 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     _run_on_event_loop(_send)
 
 
-_NOTIFY_DEDUPE_SEC = 5.0
+# One user Send reaches Guard 2-3 times within a fraction of a second (parallel / retried
+# requests). Collapse only those echoes — every separate Send must notify again, however
+# often the same message is sent.
+_NOTIFY_DEDUPE_SEC = 1.5
 _notify_history: dict[tuple[str, str], float] = {}
 
 
-def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
-    """Warn/Redact on a non-ChatGPT/Claude site with Guard only → OS notification. True if shown."""
+def _is_desktop_app_traffic(host: str) -> bool:
+    """True when the request comes from a desktop AI app.
+
+    Desktop apps get their own Block/Warn dialog from agent_desktop_apps (ChatGPT / Claude
+    included), so the proxy must not add a second popup for them.
+    """
+    h = (host or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    canon = h
     try:
-        if guard_inpage_ui_allowed(host):
-            return False
+        _hit, _canon, _plat = detect_target(h)
+        canon = (_canon or h).lower()
+    except Exception:
+        pass
+    try:
+        _ccm = globals().get("classify_client_monitor")
+        if not callable(_ccm):
+            from extract_office_backend import classify_client_monitor as _ccm
+        return _ccm(canon) == "app"
     except Exception:
         return False
+
+
+def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
+    """Browser site Block/Warn → OS notification on EVERY target site.
+
+    ChatGPT / Claude included, extension on or off. Desktop apps are skipped here because
+    agent_desktop_apps already shows their notification. True if shown.
+    """
+    try:
+        if _is_desktop_app_traffic(host):
+            return False
+    except Exception:
+        pass
     _show_desktop_notification(title, message)
     return True
 
