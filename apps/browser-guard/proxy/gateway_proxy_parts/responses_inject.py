@@ -658,11 +658,10 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     body = " ".join(x.strip() for x in first if x.strip() and "blocked by yp-raksha" not in x.lower()) or reply
     notify_if_no_inpage_ui(host, "YP-Raksha Security (Blocked)", body)
 
-    # Guard only + not ChatGPT/Claude → the outbound frame is already dropped;
-    # the OS notification above is the only message (no chat bubble).
-    if not guard_inpage_ui_allowed(host):
-        print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}")
-        return
+    # Notification-only on every browser site: the outbound frame is already dropped and
+    # no chat bubble is injected (ChatGPT / Claude included).
+    print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}")
+    return
 
     try:
         from mitmproxy import ctx
@@ -860,23 +859,23 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
         x in path_l_early for x in ("/files", "/upload", "/attachments")
     )
 
-    # Guard only + not ChatGPT/Claude → still blocked, but no in-page bubble:
-    # the OS notification above is the only message the user sees.
-    if not guard_inpage_ui_allowed(host):
-        print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {host_l} | rule={rule_triggered}")
-        if is_upload_ep:
-            flow.response = http.Response.make(
-                403,
-                b'{"error":"blocked","status":"blocked","blocked":true}',
-                {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "upload"},
-            )
-            return
-        _silent_block_response(flow, common_headers, path=path, raw_body=raw_body, accept=accept)
-        try:
-            flow.response.headers["X-Gateway-Blocked"] = "prompt"
-        except Exception:
-            pass
+    # Block is notification-only on EVERY browser site (ChatGPT / Claude included).
+    # No fake assistant reply and no in-page bubble: the request is killed silently and the
+    # OS notification above is the only message. The typed text stays in the composer.
+    print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {host_l} | rule={rule_triggered}")
+    if is_upload_ep:
+        flow.response = http.Response.make(
+            403,
+            b'{"error":"blocked","status":"blocked","blocked":true}',
+            {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "upload"},
+        )
         return
+    _silent_block_response(flow, common_headers, path=path, raw_body=raw_body, accept=accept)
+    try:
+        flow.response.headers["X-Gateway-Blocked"] = "prompt"
+    except Exception:
+        pass
+    return
     # Wire-format routing: detect from REQUEST SHAPE (path/body/Accept) — not hostname lists.
     messages_parts_body = None
     try:
