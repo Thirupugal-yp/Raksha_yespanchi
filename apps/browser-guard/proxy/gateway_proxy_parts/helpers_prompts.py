@@ -228,6 +228,15 @@ def _has_user_chat_payload(obj: dict) -> bool:
         v = obj.get(k)
         if isinstance(v, str) and v.strip():
             return True
+    # Single user turn (Vercel AI SDK / Arena / many Next.js chats):
+    # {"message":{"role":"user","parts":[{"type":"text","text":..}]},"timezone":..}.
+    # Its "timezone" key used to mark the whole Send as Copilot sync noise.
+    one = obj.get("message")
+    if isinstance(one, dict):
+        author = one.get("author")
+        role = str((author.get("role") if isinstance(author, dict) else one.get("role")) or "").lower()
+        if role in ("user", "human") and any(one.get(k) for k in ("content", "parts", "text")):
+            return True
     # Generic detector used for ANY admin-added Target domain (no product list),
     # e.g. Perplexity {"params":{"timezone":..},"query_str":..}.
     detector = globals().get("_body_has_user_send_payload")
@@ -238,6 +247,25 @@ def _has_user_chat_payload(obj: dict) -> bool:
         except Exception:
             pass
     return False
+
+
+_TYPEAHEAD_HOST_PREFIXES = ("suggest.", "suggestions.", "autosuggest.", "autocomplete.", "typeahead.")
+_TYPEAHEAD_PATH_MARKERS = ("/suggest/ws", "/autosuggest", "/autocomplete", "/typeahead", "/suggestions/ws")
+
+
+def is_typeahead_channel(host: str, path: str = "") -> bool:
+    """Autosuggest while TYPING (Perplexity suggest.perplexity.ai/suggest/ws, …) — never a Send.
+
+    Each keystroke ("h", "hi", "hii") used to become a Prompt Log row, and the real
+    Send with the same text was then skipped as a duplicate (not evaluated / redacted).
+    """
+    h = (host or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    if h.startswith(_TYPEAHEAD_HOST_PREFIXES):
+        return True
+    p = (path or "").lower().split("?", 1)[0]
+    return any(m in p for m in _TYPEAHEAD_PATH_MARKERS)
 
 
 def _signalr_control_frame(obj) -> bool:

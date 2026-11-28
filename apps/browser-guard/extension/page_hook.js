@@ -87,6 +87,13 @@
   var passKey = false;
   var passClick = false;
   var _passUntil = 0;
+  // One Send press = pointerdown+mousedown × document+window. Without a latch,
+  // hard-guard (Copilot/Gemini/…) runs ask()+resend twice → "stopped generating".
+  var _earlySendGestureKey = "";
+  var _earlySendGestureUntil = 0;
+  var _hardGuardBusyUntil = 0;
+  var _hardGuardBusyKey = "";
+  var _redactResendBusyUntil = 0;
   var pending = (typeof window !== "undefined" && window.pending) || {};
   var pendingEvaluations = (typeof window !== "undefined" && window.pendingEvaluations) || {};
 
@@ -1804,47 +1811,90 @@
     });
   }
 
+  function _dispatchComposerEnter(target) {
+    if (!target) return false;
+    try { target.focus(); } catch (_) {}
+    var ke = { key: "Enter", code: "Enter", bubbles: true, cancelable: true, composed: true, keyCode: 13, which: 13 };
+    try { target.dispatchEvent(new KeyboardEvent("keydown", ke)); } catch (_) {}
+    try { target.dispatchEvent(new KeyboardEvent("keypress", ke)); } catch (_) {}
+    try { target.dispatchEvent(new KeyboardEvent("keyup", ke)); } catch (_) {}
+    return true;
+  }
+
+  function _findRedactResendComposer(enterTarget) {
+    try {
+      if (enterTarget && enterTarget.isConnected) return enterTarget;
+    } catch (_) {}
+    try {
+      var active = getDeepActiveElement() || document.activeElement;
+      if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT" ||
+          active.isContentEditable || (active.getAttribute && active.getAttribute("contenteditable") === "true"))) {
+        return active;
+      }
+    } catch (_) {}
+    try {
+      var deep = querySelectorAllDeep(
+        "copilot-composer textarea, copilot-text-input textarea, cib-text-input textarea, " +
+        "textarea[placeholder*='Message' i], textarea[aria-label*='Message' i], " +
+        "[contenteditable='true'][role='textbox'], textarea"
+      );
+      for (var i = 0; i < deep.length; i++) {
+        var el = deep[i];
+        if (!el) continue;
+        var r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) return el;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   function finishRedactAndResend(opts) {
     opts = opts || {};
     var original = opts.original || "";
     var redactedText = opts.redactedText || "";
     var btn = opts.btn || null;
     var enterTarget = opts.enterTarget || null;
+    var nowFin = Date.now();
+    if (nowFin < _redactResendBusyUntil) return;
+    _redactResendBusyUntil = nowFin + (isCopilotChatHost() ? 2200 : 1200);
     _lastRedactedOriginal = original;
     _lastRedactedReplacement = redactedText;
-    _lastRedactedTime = Date.now();
+    _lastRedactedTime = nowFin;
     _lastRedactedPromptText = redactedText;
     _lastHandledPromptText = redactedText;
-    _lastHandledPromptTime = Date.now();
+    _lastHandledPromptTime = nowFin;
     _lastAskDecision = opts.decision || { action: "Redacted", redacted_prompt: redactedText, blocked: false };
     setComposerText(redactedText);
     if (opts.message) showBubble(opts.message, opts.rule || "Data Redaction", "redact");
     passKey = true;
     passClick = true;
-    _passUntil = Date.now() + Math.max(_PASS_RESEND_MS, isCopilotChatHost() ? 2000 : _PASS_RESEND_MS);
+    _passUntil = nowFin + Math.max(_PASS_RESEND_MS, isCopilotChatHost() ? 2500 : _PASS_RESEND_MS);
+    var resendDelay = isCopilotChatHost() ? 280 : _REDACT_RESEND_DELAY_MS;
     setTimeout(function () {
       try {
+        // Copilot: keyboard Enter path is stable; synthetic Send often becomes Stop.
+        if (isCopilotChatHost()) {
+          if (_dispatchComposerEnter(_findRedactResendComposer(enterTarget))) return;
+        }
         var sb = findComposerSendButton() || (btn && btn.isConnected ? btn : null);
         if ((sb && isStopLikeControl(sb)) || (!sb && btn && isStopLikeControl(btn))) {
-          // The site is already generating (its button turned into Stop ■): the
-          // message went out — clicking now would STOP the answer. Do nothing.
+          // Already generating — do not click Stop.
         } else if (sb) {
           try { sb.click(); } catch (_) {}
-        } else if (btn && btn.isConnected) {
+        } else if (btn && btn.isConnected && !isStopLikeControl(btn)) {
           try { btn.click(); } catch (_) {}
-        } else if (enterTarget) {
-          try {
-            enterTarget.dispatchEvent(new KeyboardEvent("keydown", {
-              key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13
-            }));
-          } catch (_) {}
+        } else {
+          _dispatchComposerEnter(_findRedactResendComposer(enterTarget));
         }
       } finally {
-        passClick = false;
-        passKey = false;
+        var clearPassMs = isCopilotChatHost() ? 700 : 80;
+        setTimeout(function () {
+          passClick = false;
+          passKey = false;
+        }, clearPassMs);
         scheduleRedactComposerClear(redactedText);
       }
-    }, isCopilotChatHost() ? 120 : _REDACT_RESEND_DELAY_MS);
+    }, resendDelay);
   }
 
   function isGeminiSendNetworkUrl(url) {
@@ -1880,28 +1930,29 @@
   function geminiSyntheticResend(btn) {
     passClick = true;
     passKey = true;
-    _passUntil = Date.now() + _PASS_RESEND_MS;
+    _passUntil = Date.now() + Math.max(_PASS_RESEND_MS, isCopilotChatHost() ? 2000 : _PASS_RESEND_MS);
+    var delay = isCopilotChatHost() ? 280 : 0;
     setTimeout(function () {
       try {
+        if (isCopilotChatHost()) {
+          if (_dispatchComposerEnter(_findRedactResendComposer(null))) return;
+        }
         var sb = findComposerSendButton() || (btn && btn.isConnected ? btn : null);
+        if (sb && isStopLikeControl(sb)) return;
         if (sb) {
           try { sb.click(); } catch (_) {}
+        } else if (btn && btn.isConnected && !isStopLikeControl(btn)) {
+          try { btn.click(); } catch (_) {}
         } else {
-          var el = getDeepActiveElement() || document.activeElement;
-          if (el) {
-            try {
-              el.dispatchEvent(new KeyboardEvent("keydown", {
-                key: "Enter", code: "Enter", keyCode: 13, which: 13,
-                bubbles: true, cancelable: true
-              }));
-            } catch (_) {}
-          }
+          _dispatchComposerEnter(_findRedactResendComposer(null));
         }
       } finally {
-        passClick = false;
-        passKey = false;
+        setTimeout(function () {
+          passClick = false;
+          passKey = false;
+        }, isCopilotChatHost() ? 600 : 40);
       }
-    }, 0);
+    }, delay);
   }
 
   function logGeminiPromptDecision(text, effectiveFiles, action, rule, extra) {
@@ -1934,6 +1985,17 @@
   // Gemini hard gate: stop native send FIRST, then allow only via synthetic resend.
   function geminiHardGuardSend(e, text, effectiveFiles, btn) {
     stopSendEvent(e);
+    // Critical for Copilot: without this, native pointerup/click still sends, then
+    // our resend hits Stop → "I've stopped generating".
+    swallowNativeSendFollowUp(btn);
+    var nowHg = Date.now();
+    var hgKey = String(text || "").slice(0, 240) + "#" + String((effectiveFiles || []).length) + "#" + String((stagedImages || []).length);
+    if (nowHg < _hardGuardBusyUntil && hgKey === _hardGuardBusyKey) {
+      return true;
+    }
+    _hardGuardBusyKey = hgKey;
+    _hardGuardBusyUntil = nowHg + 1800;
+    _passUntil = Math.max(_passUntil, nowHg + 1800);
     if (sessionBlocked) {
       if (!_corpBannerActive && !_corpLogoutInitiated && !document.getElementById("yp-corp-policy-banner")) {
         showBubble(sessionBlockedReason || "Corporate policy restricts personal accounts. Please sign in with your corporate account.", "Corporate Policy Block", "block");
@@ -1984,20 +2046,20 @@
         var act = String((dec && dec.action) || "").toLowerCase();
         if (act === "redacted" || act === "redact") {
           var red = (dec && dec.redacted_prompt) || text;
-          _lastRedactedOriginal = text;
-          _lastRedactedReplacement = red;
-          _lastRedactedTime = Date.now();
-          _lastRedactedPromptText = red;
-          _lastHandledPromptText = red;
-          _lastHandledPromptTime = Date.now();
-          setComposerText(red);
           logGeminiPromptDecision(text, logFiles, "Redacted", (dec && dec.rule) || "", {
             original_prompt: text,
             redacted_prompt: red,
             is_blocked: false
           });
-          geminiSyntheticResend(btn);
-          scheduleRedactComposerClear(red);
+          // Use Copilot-tuned resend (Enter + Stop guard + busy latch), not delay-0 click.
+          finishRedactAndResend({
+            original: text,
+            redactedText: red,
+            btn: btn,
+            decision: dec,
+            message: (dec && dec.message) || "Sensitive text was redacted before sending.",
+            rule: (dec && dec.rule) || "Data Redaction"
+          });
           return;
         }
         if (act === "warned" || act === "warn") {
@@ -2219,11 +2281,19 @@
   // Gemini Material send starts on pointerdown/mousedown — click-only intercept is too late.
   // On Gemini we ALWAYS kill the native event first, then synthetic-resend only if allowed.
   function handleEarlySendPointerGuard(e) {
-    if (!armed || passClick || passKey || Date.now() < _passUntil) return;
+    if (!armed || passClick || passKey) return;
     if (e && e.button != null && e.button !== 0) return;
     var btn = resolveSendButtonFromEvent(e);
     if (isAttachOrPlusControl(btn)) return;
     if (!isSendLikeControl(btn) && !(btn && btn.getAttribute && btn.getAttribute("data-yp-send-locked") === "1")) return;
+
+    // While a prior Send is being rewritten/resend, keep stopping native follow-ups.
+    if (Date.now() < _passUntil || Date.now() < _hardGuardBusyUntil) {
+      stopSendEvent(e);
+      swallowNativeSendFollowUp(btn);
+      return;
+    }
+
     beginSendUiGate();
     var effectiveFiles = isHardGuardChatHost()
       ? filesForHardGuardSend()
@@ -2232,7 +2302,17 @@
     if (isTelemetryOrNoisePayload(text)) return;
     if (!text && effectiveFiles.length === 0 && stagedImages.length === 0) return;
 
-    // Gemini/DeepSeek (and locked Send): hard-stop native event, then synthetic allow only.
+    var nowPtr = Date.now();
+    var gestureKey = String(text || "").slice(0, 240) + "#" + String((effectiveFiles || []).length) + "#" + String((stagedImages || []).length);
+    if (nowPtr < _earlySendGestureUntil && gestureKey === _earlySendGestureKey) {
+      stopSendEvent(e);
+      swallowNativeSendFollowUp(btn);
+      return;
+    }
+    _earlySendGestureKey = gestureKey;
+    _earlySendGestureUntil = nowPtr + 900;
+
+    // Gemini/DeepSeek/Copilot/ChatGPT (and locked Send): hard-stop native event, then synthetic allow only.
     if (isHardGuardChatHost() || _composerSendLocked) {
       geminiHardGuardSend(e, text, effectiveFiles, btn);
       return;
@@ -2293,9 +2373,28 @@
     if (earlyAct === "redacted" || earlyAct === "redact") {
       stopSendEvent(e);
       swallowNativeSendFollowUp(btn);
+      var earlyRed = (clientDecision && clientDecision.redacted_prompt) || text;
+      // UI Send must Prompt-Log like Enter (click handler is skipped under _passUntil).
+      try {
+        window.postMessage({
+          source: "gateway-guard-page",
+          nonce: guardNonce,
+          id: "redact_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
+          prompt: text,
+          original_prompt: text,
+          redacted_prompt: earlyRed,
+          files: effectiveFiles || [],
+          upload_images: stagedImages || [],
+          host: location.hostname,
+          url: location.href,
+          is_blocked: false,
+          action: "Redacted",
+          rule: (clientDecision && clientDecision.rule) || ""
+        }, "*");
+      } catch (_) {}
       finishRedactAndResend({
         original: text,
-        redactedText: (clientDecision && clientDecision.redacted_prompt) || text,
+        redactedText: earlyRed,
         btn: btn,
         decision: clientDecision,
         message: (clientDecision && clientDecision.message) || "Sensitive text was redacted before sending.",
@@ -12599,7 +12698,10 @@
           );
           var sendBtn = sendBtns.length ? sendBtns[sendBtns.length - 1] : null;
           if (sendBtn) sendBtn.click();
-          else target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13 }));
+          else {
+            var _ollamaEnterTarget = (typeof actualTarget !== "undefined" && actualTarget) || (typeof btn !== "undefined" && btn) || (e && e.target) || document.activeElement;
+            if (_ollamaEnterTarget) _ollamaEnterTarget.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13 }));
+          }
         } finally {
           passKey = false;
           passClick = false;
@@ -13157,7 +13259,10 @@
           );
           var sendBtn = sendBtns.length ? sendBtns[sendBtns.length - 1] : null;
           if (sendBtn) sendBtn.click();
-          else target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13 }));
+          else {
+            var _ollamaEnterTarget = (typeof actualTarget !== "undefined" && actualTarget) || (typeof btn !== "undefined" && btn) || (e && e.target) || document.activeElement;
+            if (_ollamaEnterTarget) _ollamaEnterTarget.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13 }));
+          }
         } finally {
           passKey = false;
           passClick = false;
@@ -13482,7 +13587,10 @@
           );
           var sendBtn = sendBtns.length ? sendBtns[sendBtns.length - 1] : null;
           if (sendBtn) sendBtn.click();
-          else target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13 }));
+          else {
+            var _ollamaEnterTarget = (typeof actualTarget !== "undefined" && actualTarget) || (typeof btn !== "undefined" && btn) || (e && e.target) || document.activeElement;
+            if (_ollamaEnterTarget) _ollamaEnterTarget.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, keyCode: 13, which: 13 }));
+          }
         } finally {
           passKey = false;
           passClick = false;
@@ -15180,6 +15288,46 @@
   //  - strips dropped (Blocked/Redact) files from the outgoing chat JSON (backup if the
   //    site's attachment chip could not be removed),
   //  - learns upload id <-> file name from upload responses (needed for the strip).
+  // Site CSP (connect-src) blocks the site's own ad/analytics fetches (Grok → t.co/adsct,
+  // stackadapt, …). When such a fetch runs through our wrapper, Chrome lists the CSP
+  // violation as a YP-Raksha extension error. Learn those hosts from the browser's own
+  // securitypolicyviolation event and answer later fetches to them with the same
+  // TypeError the browser would give — the native call (and its error) never happens.
+  var _CSP_BLOCK_KEY = "__yp_raksha_csp_blocked";
+  var _CSP_BLOCK_TTL_MS = 24 * 3600 * 1000;
+  var _cspBlockedHosts = {};
+  function _cspHostOf(u) {
+    try {
+      var s = typeof u === "string" ? u : (u && u.url) || "";
+      if (!s) return "";
+      return new URL(s, location.href).hostname.toLowerCase();
+    } catch (_) { return ""; }
+  }
+  try {
+    var _savedCsp = JSON.parse(localStorage.getItem(_CSP_BLOCK_KEY) || "{}") || {};
+    for (var _ch in _savedCsp) {
+      if (Object.prototype.hasOwnProperty.call(_savedCsp, _ch) && Date.now() - Number(_savedCsp[_ch] || 0) < _CSP_BLOCK_TTL_MS) {
+        _cspBlockedHosts[_ch] = Number(_savedCsp[_ch]);
+      }
+    }
+  } catch (_) {}
+  try {
+    document.addEventListener("securitypolicyviolation", function (ev) {
+      try {
+        var dir = String(ev.effectiveDirective || ev.violatedDirective || "");
+        if (dir.indexOf("connect-src") !== 0) return;
+        var h = _cspHostOf(ev.blockedURI);
+        if (!h || h === String(location.hostname || "").toLowerCase()) return;
+        _cspBlockedHosts[h] = Date.now();
+        try { localStorage.setItem(_CSP_BLOCK_KEY, JSON.stringify(_cspBlockedHosts)); } catch (_) {}
+      } catch (_) {}
+    }, true);
+  } catch (_) {}
+  function isCspBlockedFetch(input) {
+    var h = _cspHostOf(input);
+    return !!(h && _cspBlockedHosts[h] && Date.now() - _cspBlockedHosts[h] < _CSP_BLOCK_TTL_MS);
+  }
+
   (function installSendFileFilterFetch() {
     var innerFetch = window.fetch;
     if (typeof innerFetch !== "function") return;
@@ -15189,6 +15337,8 @@
         l.indexOf("/convert_document") >= 0 || l.indexOf("/media/upload") >= 0;
     }
     window.fetch = function (input, init) {
+      // Same result the browser gives for a CSP-blocked fetch — without the native call.
+      if (isCspBlockedFetch(input)) return Promise.reject(new TypeError("Failed to fetch"));
       if (!armed) return innerFetch.apply(this, arguments);
       var callInit = init;
       var u = "";
@@ -15938,17 +16088,10 @@
 
 
 
-  // Hook navigator.sendBeacon (Safe Passthrough: background analytics/telemetry must NEVER trigger prompt block alerts)
-
-  if (typeof navigator.sendBeacon === "function") {
-
-    var origSendBeacon = navigator.sendBeacon.bind(navigator);
-
-    navigator.sendBeacon = function (url, data) {
-      return origSendBeacon(url, data);
-    };
-
-  }
+  // navigator.sendBeacon is deliberately NOT wrapped. A pure pass-through wrapper did
+  // nothing, but it put page_hook.js on the call stack, so Chrome listed the site's own
+  // blocked ad/analytics beacons (e.g. Grok → t.co/adsct, refused by Grok's CSP) as
+  // YP-Raksha extension errors. Beacons are analytics only — never prompt sends.
 
 
 

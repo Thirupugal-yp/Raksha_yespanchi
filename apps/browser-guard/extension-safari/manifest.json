@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "YP-Raksha",
-  "version": "1.5.10",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnBYIh+6FWcCDTtTqKZOeWZOuH5eovj9zLOLCCVGFXp7MlLJXeUv9gl/22x76zaGIaO4+mNyJ+fAR3FwMFxT5BNQ63AwJcj04svIoZL9Y4bmR5M1y9OU7NvPeF862W6l0KLNFehSwKyTgtdMyESDjb0zekPL8USoSJG6e91ynu+f4IAF9ImXPxtx+JijngKPPToqAZf8vWBIum9E2cp3UjXwGQjYZxdmAAfZCalf9toyIPKkEzC8xhXk9vJITENFnS8sf+/px0qjOmuUkJDpXVO6CS7EQ+Cr1kGREsSEkdSJ85B+nDfzLPh7UPNZvdBSMIKwdAfY5RpTLhjeCO32M0wIDAQAB",
+  "version": "1.5",
   "description": "Enterprise AI Security Guard - Real-time Data Leak Prevention (DLP) for AI browsers.",
   "icons": {
     "16": "icon16.png",
@@ -22,18 +23,17 @@
   "background": {
     "service_worker": "background.js"
   },
+  "incognito": "spanning",
   "browser_specific_settings": {
     "gecko": {
       "id": "yp-raksha@gateway.guard",
       "strict_min_version": "115.0"
-    },
-    "safari": {
-      "strict_min_version": "17.0"
     }
   },
   "permissions": [
     "storage",
     "alarms",
+    "downloads",
     "cookies"
   ],
   "host_permissions": [

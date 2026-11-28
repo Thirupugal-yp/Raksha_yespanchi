@@ -1391,6 +1391,9 @@ class BrowserAIInterceptor:
         if self._is_search_engine_host((host or "").lower().strip(".")):
             # Search Logs already recorded separately — never Prompt-predict a SERP.
             return
+        if is_typeahead_channel(host, flow.request.path or ""):
+            # Keystroke autosuggest ("h", "hi", …) — the real Send gets its own row.
+            return
         try:
             bind_client_ua(str(flow.request.headers.get("User-Agent", "") or ""))
         except Exception:
@@ -3632,6 +3635,8 @@ class BrowserAIInterceptor:
             msg.kill()
             print(f"[Gateway Proxy] SITE BLOCKED (websocket) -> {b_domain} ({b_platform})")
             return
+        if is_typeahead_channel(host, flow.request.path or ""):
+            return  # keystroke autosuggest — the real Send is evaluated on its own request
         is_target, domain, platform = detect_target(host)
         if not is_target:
             # WS chat hub on another domain, opened from an admin Target page.

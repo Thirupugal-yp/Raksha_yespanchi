@@ -185,7 +185,7 @@ def get_extension_version() -> str:
                     return v
     except Exception:
         pass
-    return "1.5.8"
+    return "1.5"
 
 EXTENSION_VERSION = get_extension_version()
 _sites_lock = threading.Lock()

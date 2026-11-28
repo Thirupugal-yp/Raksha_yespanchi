@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One command on Mac: Guard .app + Safari extension + ZIP (v1.5.6+)
+# One command on Mac: Guard .app + Safari extension + ZIP (v1.5+)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
