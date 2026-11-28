@@ -1825,7 +1825,10 @@
     setTimeout(function () {
       try {
         var sb = findComposerSendButton() || (btn && btn.isConnected ? btn : null);
-        if (sb) {
+        if ((sb && isStopLikeControl(sb)) || (!sb && btn && isStopLikeControl(btn))) {
+          // The site is already generating (its button turned into Stop ■): the
+          // message went out — clicking now would STOP the answer. Do nothing.
+        } else if (sb) {
           try { sb.click(); } catch (_) {}
         } else if (btn && btn.isConnected) {
           try { btn.click(); } catch (_) {}
@@ -2170,6 +2173,49 @@
     try { e.stopImmediatePropagation(); } catch (_) {}
   }
 
+  // A Send stopped on pointerdown still gets the browser's own pointerup/click on the
+  // same button. Copilot sends on that click → the message went out natively, and our
+  // resend click then landed on the Stop (■) button → "I've stopped generating".
+  // Swallow that one native follow-up so only OUR resend reaches the site.
+  var _swallowNativeSendUntil = 0;
+  var _swallowNativeSendBtn = null;
+  function swallowNativeSendFollowUp(btn) {
+    _swallowNativeSendUntil = Date.now() + 1500;
+    _swallowNativeSendBtn = btn || null;
+  }
+  function isStopLikeControl(el) {
+    try {
+      if (!el || !el.getAttribute) return false;
+      var lbl = ((el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "") + " " +
+        (el.getAttribute("data-testid") || "") + " " + (el.getAttribute("data-test-id") || "")).toLowerCase();
+      return /\bstop\b|stop generating|stop responding|cancel response/.test(lbl);
+    } catch (_) { return false; }
+  }
+  function handleNativeSendFollowUp(e) {
+    // Only the user's real (trusted) follow-up is swallowed; our own resend
+    // btn.click() is untrusted and must pass even while passClick is on.
+    if (!_swallowNativeSendUntil || !e || !e.isTrusted) return;
+    if (Date.now() > _swallowNativeSendUntil) { _swallowNativeSendUntil = 0; _swallowNativeSendBtn = null; return; }
+    if (e && e.button != null && e.button !== 0) return;
+    var b = null;
+    try { b = resolveSendButtonFromEvent(e); } catch (_) { b = null; }
+    if (!b) {
+      try {
+        var el = (e.composedPath && e.composedPath()[0]) || e.target;
+        b = el && el.closest ? el.closest("button,[role='button']") : null;
+      } catch (_) { b = null; }
+    }
+    if (!b) return;
+    var same = _swallowNativeSendBtn && (b === _swallowNativeSendBtn || (b.contains && b.contains(_swallowNativeSendBtn)) || (_swallowNativeSendBtn.contains && _swallowNativeSendBtn.contains(b)));
+    if (!same && !isSendLikeControl(b) && !isStopLikeControl(b)) return;
+    stopSendEvent(e);
+    if (e.type === "click") { _swallowNativeSendUntil = 0; _swallowNativeSendBtn = null; }
+  }
+  // window capture runs before every document-level handler (ours and the site's).
+  window.addEventListener("pointerup", handleNativeSendFollowUp, true);
+  window.addEventListener("mouseup", handleNativeSendFollowUp, true);
+  window.addEventListener("click", handleNativeSendFollowUp, true);
+
   // Gemini Material send starts on pointerdown/mousedown — click-only intercept is too late.
   // On Gemini we ALWAYS kill the native event first, then synthetic-resend only if allowed.
   function handleEarlySendPointerGuard(e) {
@@ -2194,6 +2240,7 @@
 
     if (sessionBlocked) {
       stopSendEvent(e);
+      swallowNativeSendFollowUp(btn);
       if (!_corpBannerActive && !_corpLogoutInitiated && !document.getElementById("yp-corp-policy-banner")) {
         showBubble(sessionBlockedReason || "Corporate policy restricts personal accounts. Please sign in with your corporate account.", "Corporate Policy Block", "block");
       }
@@ -2219,6 +2266,7 @@
     var clientDecision = evaluateClientRules(text, effectiveFiles);
     if (clientDecision && clientDecision.blocked) {
       stopSendEvent(e);
+      swallowNativeSendFollowUp(btn);
       markUiSendBlocked(text, clientDecision);
       // Every Send attempt logs — no duplicate skip.
       showBubble(clientDecision.message, clientDecision.rule, "block");
@@ -2244,6 +2292,7 @@
     var earlyAct = String((clientDecision && clientDecision.action) || "").toLowerCase();
     if (earlyAct === "redacted" || earlyAct === "redact") {
       stopSendEvent(e);
+      swallowNativeSendFollowUp(btn);
       finishRedactAndResend({
         original: text,
         redactedText: (clientDecision && clientDecision.redacted_prompt) || text,
