@@ -307,14 +307,36 @@ function withGovernanceFallback(data, serverHost) {
   if (data.block_clipboard !== undefined || data.block_upload !== undefined || !serverHost) {
     return Promise.resolve(data);
   }
-  return fetchJson("https://" + serverHost + "/api/browser-ai/rules?for=agent")
-    .then(function (gdata) {
-      if (!gdata || !("block_clipboard" in gdata || "block_upload" in gdata)) return data;
-      var merged = Object.assign({}, gdata, { rules: data.rules });
-      if (Array.isArray(data.restricted_extensions)) merged.restricted_extensions = data.restricted_extensions;
-      return merged;
-    })
-    .catch(function () { return data; });
+  // Include Guard identity so Customer/Team/User scoped policies resolve the same
+  // way as the proxy agent path (for=agent alone only returns Common).
+  return new Promise(function (resolve) {
+    chrome.storage.local.get(
+      ["agent_id", "contact_email", "username", "ad_upn", "domain_user"],
+      function (id) {
+        var q = "for=agent";
+        if (id && id.agent_id) q += "&agent_id=" + encodeURIComponent(id.agent_id);
+        var email = (id && (id.contact_email || id.ad_upn)) || "";
+        var username = (id && (id.username || id.domain_user)) || "";
+        var upn = (id && id.ad_upn) || "";
+        if (email) q += "&email=" + encodeURIComponent(email);
+        if (username) q += "&username=" + encodeURIComponent(username);
+        if (upn) q += "&upn=" + encodeURIComponent(upn);
+        fetchJson("https://" + serverHost + "/api/browser-ai/rules?" + q)
+          .then(function (gdata) {
+            if (!gdata || !("block_clipboard" in gdata || "block_upload" in gdata)) {
+              resolve(data);
+              return;
+            }
+            var merged = Object.assign({}, gdata, { rules: data.rules });
+            if (Array.isArray(data.restricted_extensions)) {
+              merged.restricted_extensions = data.restricted_extensions;
+            }
+            resolve(merged);
+          })
+          .catch(function () { resolve(data); });
+      }
+    );
+  });
 }
 
 var _syncQueued = false;
@@ -365,13 +387,19 @@ function syncBackgroundRules(done) {
             return;
           }
           serverHost = gatewayHost(data.server_host) || serverHost;
-          storeIfChanged({
+          var sitePatch = {
             cached_sites: data.hosts,
             cached_blocked_sites: Array.isArray(data.blocked_hosts) ? data.blocked_hosts : [],
             apps_monitor_hosts: Array.isArray(data.apps_monitor_hosts) ? data.apps_monitor_hosts : [],
             cached_apps_monitor_sites: Array.isArray(data.apps_monitor_hosts) ? data.apps_monitor_hosts : [],
             server_host: serverHost
-          });
+          };
+          if (data.agent_id) sitePatch.agent_id = String(data.agent_id);
+          if (data.contact_email) sitePatch.contact_email = String(data.contact_email);
+          if (data.username) sitePatch.username = String(data.username);
+          if (data.ad_upn) sitePatch.ad_upn = String(data.ad_upn);
+          if (data.domain_user) sitePatch.domain_user = String(data.domain_user);
+          storeIfChanged(sitePatch);
         })
         .catch(function () { });
 
@@ -387,6 +415,13 @@ function syncBackgroundRules(done) {
             return data;
           }
           serverHost = gatewayHost(data.server_host) || serverHost;
+          var idPatch = {};
+          if (data.agent_id) idPatch.agent_id = String(data.agent_id);
+          if (data.contact_email) idPatch.contact_email = String(data.contact_email);
+          if (data.username) idPatch.username = String(data.username);
+          if (data.ad_upn) idPatch.ad_upn = String(data.ad_upn);
+          if (data.domain_user) idPatch.domain_user = String(data.domain_user);
+          if (Object.keys(idPatch).length) storeIfChanged(idPatch);
           return withGovernanceFallback(data, serverHost);
         })
         .then(function (data) {
@@ -838,7 +873,9 @@ withGuardInstanceId(function () {
     });
   }
 
-  // Adaptive keepalive (Win+Mac): Connected → slower ping/sync; else fast for Mode B handoff.
+  // Adaptive keepalive (Win+Mac Chrome/Edge/Brave/Safari builds share this logic):
+  // Connected → slower ping/sync (less laptop CPU). Searching/Off path → fast so
+  // Guard Mode B engages quickly when the employee turns the extension off.
   var _pingTimer = null;
   var _syncTimer = null;
   function _linkStatus(done) {
@@ -864,6 +901,8 @@ withGuardInstanceId(function () {
     if (_syncTimer) clearTimeout(_syncTimer);
     try { syncBackgroundRules(); } catch (_) {}
     _linkStatus(function (st) {
+      // Connected: 5s is enough for admin Target updates without burning CPU.
+      // Not connected: 2s so policy is ready the moment Guard Mode B takes over.
       var ms = st === "connected" ? 5000 : 2000;
       _syncTimer = setTimeout(scheduleSync, ms);
     });

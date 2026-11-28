@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "YP-Raksha",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Bmf11mn2DrtfBUVkz+hXd7gFPnRLWTwqPyq9ko0j1C6IKesq1ymZhz+noh4le1C7yE5ZR6Fiynqkx8LsZ+tzPLr0xbV9Qq9yaUT2YyNSYZnEM3VwHTRdR0PCJXYH4LEn1ug2G0kMIKcZed5S0ggmUriN1wDrGXEgvdXLFz7N11H0/uD0Qf+7DRASFEY2R4xca6USSnotqdX+IB+XLiHHbDqwIGpoujafJFbyXHT2O6rBwVmPmnrvLAeW05F4r1PLI+4QjF3ShswCCC/Wx15gNjiia7AweTrOaqXTZj81P7ZF2lL8QzbTwDTosbzlj8pfj8d0f4cp2ZItZv7p171JQIDAQAB",
-  "version": "1.5.7",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnBYIh+6FWcCDTtTqKZOeWZOuH5eovj9zLOLCCVGFXp7MlLJXeUv9gl/22x76zaGIaO4+mNyJ+fAR3FwMFxT5BNQ63AwJcj04svIoZL9Y4bmR5M1y9OU7NvPeF862W6l0KLNFehSwKyTgtdMyESDjb0zekPL8USoSJG6e91ynu+f4IAF9ImXPxtx+JijngKPPToqAZf8vWBIum9E2cp3UjXwGQjYZxdmAAfZCalf9toyIPKkEzC8xhXk9vJITENFnS8sf+/px0qjOmuUkJDpXVO6CS7EQ+Cr1kGREsSEkdSJ85B+nDfzLPh7UPNZvdBSMIKwdAfY5RpTLhjeCO32M0wIDAQAB",
+  "version": "1.5.6",
   "description": "Enterprise AI Security Guard - Real-time Data Leak Prevention (DLP) for AI browsers.",
   "icons": {
     "16": "icon16.png",
