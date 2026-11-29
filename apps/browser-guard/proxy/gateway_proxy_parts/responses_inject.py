@@ -943,14 +943,56 @@ def _guard_hud_recent(window_s: float = 5.0) -> bool:
         return False
 
 
-def _guard_popup(title: str, message: str, is_block: bool, warn: bool = False) -> bool:
+_POPUP_RULE_IN_TITLE = re.compile(r"\(([^()]+)\)\s*$")
+_POPUP_GENERIC_RULES = ("blocked", "warning", "warned", "redacted", "security policy", "dlp block")
+
+
+def _canonical_popup_text(title: str, message: str, kind: str, host: str = "") -> tuple[str, str]:
+    """Browser-site popup text identical to desktop apps (guard_platform.guard_notice_text):
+    'YP-Raksha - Blocked: <Rule>' + headline + '<App>  |  Rule: <Rule>' (+ Reason, tip).
+    Already-canonical titles pass through untouched. Never raises."""
+    try:
+        from guard_platform import guard_notice_text
+
+        t = (title or "").strip()
+        msg = (message or "").strip()
+        if t.lower().startswith("yp-raksha - "):
+            return t, msg
+        m = _POPUP_RULE_IN_TITLE.search(t)
+        rule = (m.group(1).strip() if m else "")
+        if rule.lower() in _POPUP_GENERIC_RULES:
+            rule = ""
+        label = {"block": "Blocked", "warn": "Warning", "redact": "Redacted"}.get(kind, "Blocked")
+        low = msg.lower()
+        if low.startswith("sensitive data hidden") or "it was hidden and only the masked" in low:
+            label, notice_kind, reason = "Blocked", "block_masked", ""
+        elif kind in ("warn", "redact"):
+            notice_kind, reason = kind, msg
+        else:
+            notice_kind, reason = "block", msg
+        reason = " ".join(reason.replace("⛔", " ").split())
+        rl = reason.lower()
+        if (
+            notice_kind == "redact"
+            or "blocked by yp-raksha" in rl
+            or rl in ("restricted content", "this message contains restricted content.")
+        ):
+            reason = ""
+        new_title = f"YP-Raksha - {label}: {rule}" if rule else f"YP-Raksha - {label}"
+        return new_title, guard_notice_text(notice_kind, host, rule, reason)
+    except Exception:
+        return title, message
+
+
+def _guard_popup(title: str, message: str, is_block: bool, warn: bool = False, host: str = "") -> bool:
     """The ONE YP-Raksha popup (same as desktop apps): ✕ + auto-close. True if shown."""
     try:
         from guard_platform import show_guard_popup
 
         t = (title or "").lower()
         kind = "warn" if (warn or "warn" in t) else ("redact" if ("redact" in t and not is_block) else "block")
-        return show_guard_popup(title, message, kind)
+        c_title, c_msg = _canonical_popup_text(title, message, kind, host)
+        return show_guard_popup(c_title, c_msg, kind)
     except Exception:
         return False
 
@@ -970,11 +1012,11 @@ def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
         pass
     if _guard_hud_recent():
         return False  # Guard popup already on screen — one warning per Send
-    _show_desktop_notification(title, message)
+    _show_desktop_notification(title, message, host)
     return True
 
 
-def _show_desktop_notification(title: str, message: str) -> None:
+def _show_desktop_notification(title: str, message: str, host: str = "") -> None:
     """Display non-blocking native OS notification (Windows balloon / macOS Notification Center)."""
     import sys, subprocess, threading
     # Same Send often hits Guard 2–3 times — one popup per message.
@@ -1012,7 +1054,7 @@ def _show_desktop_notification(title: str, message: str) -> None:
                 else:
                     user32.MessageBoxW(None, safe_msg, safe_title, u_type)
             elif sys.platform == "darwin":
-                if _guard_popup(title or "YP-Raksha", message or "", is_block):
+                if _guard_popup(title or "YP-Raksha", message or "", is_block, host=host):
                     return
                 try:
                     subprocess.run(
@@ -1128,7 +1170,7 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
     if not _browser_popup_suppressed(host):
         # ONE popup per Send (was notification popup + a second block dialog on
         # ChatGPT/Claude). Both helpers also stay silent behind a fresh Guard popup.
-        _show_desktop_notification(_block_title, raw_reason)
+        _show_desktop_notification(_block_title, raw_reason, host)
     msg_json = json.dumps(msg)
     msg_escaped = (
         msg.replace("\\", "\\\\")

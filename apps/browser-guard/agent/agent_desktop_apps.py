@@ -986,6 +986,34 @@ def _is_symbol_or_json_junk(text: str) -> bool:
     return False
 
 
+_BARE_URL_RE = re.compile(
+    r"(?i)^(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d{2,5})?(?:[/?#]\S*)$"
+)
+_BARE_HOST_RE = re.compile(
+    r"(?i)^(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$"
+)
+_NOISE_BARE_HOSTS = (
+    "chatgpt.com", "chat.openai.com", "openai.com", "claude.ai", "gemini.google.com",
+    "copilot.microsoft.com", "chat.deepseek.com", "perplexity.ai", "raksha.yespanchi.com",
+    "yespanchi.com", "google.com", "bing.com",
+)
+
+
+def _looks_like_bare_url(text: str) -> bool:
+    """Scheme-less address-bar text ("chatgpt.com/c/…", "raksha.yespanchi.com/x?y") is not a prompt."""
+    t = (text or "").strip()
+    if not t or len(t) > 2048 or any(c.isspace() for c in t):
+        return False
+    if _BARE_URL_RE.match(t):
+        return True
+    if _BARE_HOST_RE.match(t):
+        h = t.lower()
+        if h.startswith("www."):
+            h = h[4:]
+        return h in _NOISE_BARE_HOSTS or any(h.endswith("." + d) for d in _NOISE_BARE_HOSTS)
+    return False
+
+
 def _usable_prompt(text: str) -> bool:
     """True for composer text. Window URLs, placeholders, and chat transcripts are not prompts."""
     cleaned = (text or "").strip()
@@ -994,6 +1022,8 @@ def _usable_prompt(text: str) -> bool:
     if _is_placeholder_prompt(cleaned):
         return False
     if _is_symbol_or_json_junk(cleaned):
+        return False
+    if _looks_like_bare_url(cleaned):
         return False
     lowered = cleaned.lower()
     if lowered.startswith(("app://", "http://", "https://", "chrome://", "file://")):
@@ -2609,43 +2639,11 @@ def _detailed_notice(kind: str, host: str = "", rule: str = "", reason: str = ""
     """Short, clean pop-up text: what happened, where/which rule, why, what to do.
 
     kind: block | warn | redact | file | site | corporate | governance | redact_fail
+    Same text as browser-site popups (guard_platform.guard_notice_text).
     """
-    dom = _normalize_dom(host) if host else ""
-    app = _APP_NAMES.get(dom) or (dom.split(".")[0].capitalize() if dom else "This app")
-    headline = {
-        "block": "Message blocked - not sent.",
-        "block_masked": "Sensitive data hidden - only the masked message was sent.",
-        "file": "File blocked - not sent.",
-        "site": f"{app} is blocked by company policy.",
-        "corporate": "Please use your company account.",
-        "governance": "This action is blocked by company policy.",
-        "redact_fail": "Message not sent - sensitive data could not be hidden.",
-        "warn": "Warning: this message may contain restricted content.",
-        "redact": "Sensitive details were hidden before sending.",
-    }.get(kind, "Blocked by company policy.")
-    tip = {
-        "block": "Remove the sensitive details and try again.",
-        "file": "Remove the restricted file and try again.",
-        "site": "Use a company-approved AI tool.",
-        "corporate": "Sign in with your company email and try again.",
-        "governance": "Contact IT if you need this for work.",
-        "redact_fail": "Remove the sensitive details and try again.",
-        "warn": "Make sure this is allowed before you share it.",
-        "redact": "",
-        "block_masked": "",
-    }.get(kind, "")
-    meta = app
-    if rule:
-        meta += f"  |  Rule: {rule}"
-    lines = [headline, "", meta]
-    r = (reason or "").strip()
-    if kind != "site" and r and r.lower() not in (rule or "").lower() and r.lower() != headline.lower() and len(r) < 160:
-        lines.append(f"Reason: {r}")
-    if files:
-        lines.append(f"File: {files[:80]}")
-    if tip:
-        lines += ["", tip]
-    return "\n".join(lines)
+    from guard_platform import guard_notice_text
+
+    return guard_notice_text(kind, host, rule, reason, files)
 
 
 def _mac_applescript_str(s: str, limit: int = 500) -> str:
@@ -2938,6 +2936,10 @@ def _one_line(text: str) -> str:
 
 def write_prompt_log(kind: str, url: str, prompt: str, action: str = "", file_name: str = "") -> None:
     """Append the full prompt to the Guard log the user is tailing."""
+    # Predict rows are evaluation noise unless the text is a real composer prompt
+    # (never page URLs, UI error dumps, placeholders or transcript scrapes).
+    if kind == "PROMPT PREDICT" and not _usable_prompt(prompt or ""):
+        return
     body = _one_line(prompt)
     line = f"[Gateway Guard] {kind} | to={url}"
     if file_name:
@@ -8800,6 +8802,51 @@ def _mac_ax_element_text(el) -> str:
     return ""
 
 
+_ADDRESS_BAR_HINTS = (
+    "address and search", "address bar", "smart search", "search or enter address",
+    "enter address", "location bar", "omnibox", "urlbar",
+    "browser_address", "kbrowserurlfield", "url field",
+)
+
+
+def _mac_focused_is_address_bar(pid: int = 0) -> bool:
+    """True when the focused AX element is a browser address/search bar (not a chat composer)."""
+    try:
+        from ApplicationServices import (  # type: ignore
+            AXUIElementCopyAttributeValue,
+            AXUIElementCreateApplication,
+            AXUIElementCreateSystemWide,
+            kAXFocusedUIElementAttribute,
+            kAXTitleAttribute,
+        )
+
+        focused = None
+        if pid:
+            err, focused = AXUIElementCopyAttributeValue(
+                AXUIElementCreateApplication(int(pid)), kAXFocusedUIElementAttribute, None
+            )
+            if err != 0:
+                focused = None
+        if focused is None:
+            err, focused = AXUIElementCopyAttributeValue(
+                AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute, None
+            )
+            if err != 0 or focused is None:
+                return False
+        parts: list[str] = []
+        for attr in ("AXDescription", "AXIdentifier", kAXTitleAttribute, "AXPlaceholderValue", "AXHelp"):
+            try:
+                e, v = AXUIElementCopyAttributeValue(focused, attr, None)
+                if e == 0 and v:
+                    parts.append(str(v))
+            except Exception:
+                pass
+        hay = " ".join(parts).lower()
+        return bool(hay) and any(h in hay for h in _ADDRESS_BAR_HINTS)
+    except Exception:
+        return False
+
+
 def _mac_ax_focused_text(pid: int = 0) -> str:
     """Read focused AX value via ApplicationServices (preferred) or System Events.
 
@@ -9127,6 +9174,9 @@ def _mac_composer_text(host: str) -> str:
                 _mac_arm_electron_a11y(pid)
             except Exception:
                 pass
+        # Browser address/search bar focused: Enter there navigates, it is not a chat send.
+        if _mac_focused_is_address_bar(pid):
+            return ""
         ax = (_mac_focused_text(pid=pid) or "").strip()
         if not ax or not _usable_prompt(ax) or _is_placeholder_prompt(ax) or _looks_like_transcript(ax):
             ax = (_mac_tree_composer(pid, host) or "").strip()
@@ -9815,6 +9865,32 @@ def _mac_block_mask_and_send(host: str, prompt: str, rule_name: str, kind: str, 
     return True
 
 
+_MASK_RESIDUE_WINDOW = 120.0
+
+
+def _strip_masked_residue(host: str, raw: str) -> str:
+    """Drop a leading Guard-masked string left in the composer from the previous send."""
+    try:
+        got = _last_sent_prompt.get(host)
+        if not got or not raw:
+            return raw
+        prev, at = got
+        prev = (prev or "").strip()
+        if (
+            prev
+            and "XXX" in prev
+            and time.monotonic() - float(at) < _MASK_RESIDUE_WINDOW
+            and raw.startswith(prev)
+            and raw != prev
+        ):
+            rest = raw[len(prev):].strip()
+            if rest:
+                return rest
+    except Exception:
+        pass
+    return raw
+
+
 def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
     """Run prompt (+ best-effort file) policy on Send/Enter. Return True to allow native send.
 
@@ -9877,6 +9953,12 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
         except Exception:
             pass
         raw, src = "", "stale-duplicate"
+    # Masked residue: the app did not clear the composer after a Guard-masked send, so the new
+    # text is appended to the old "XXXXXX". Evaluate/log only the new part ("XXXXXX613002" → "613002").
+    if raw:
+        _stripped = _strip_masked_residue(host, raw)
+        if _stripped != raw:
+            raw, src = _stripped, src + "+residue-stripped"
     print(
         f"[Gateway Guard] macOS send text source={src} | {host} | chars={len(raw)} "
         f"buffer_chars={len(buf)} field_chars={len(field)}",
@@ -11323,6 +11405,20 @@ def _mac_worker(stop_event: threading.Event) -> None:
             # predict row / popup for it (was logging "XXXXXX Allowed" noise).
             if text and _mac_recently_sent(host, text):
                 last["predicted"] = text
+            if text:
+                # Leftover Guard mask ("XXXXXX") still in the composer, or old mask + new typing.
+                try:
+                    _got_ls = _last_sent_prompt.get(host)
+                    if (
+                        _got_ls
+                        and "XXX" in (_got_ls[0] or "")
+                        and time.monotonic() - float(_got_ls[1]) < _MASK_RESIDUE_WINDOW
+                        and text.strip() == (_got_ls[0] or "").strip()
+                    ):
+                        last["predicted"] = text
+                except Exception:
+                    pass
+                text = _strip_masked_residue(host, text)
             if (
                 text
                 and text != last.get("open_baseline")

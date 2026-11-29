@@ -695,6 +695,27 @@ def _is_api_metadata_envelope(t: str) -> bool:
     return bool(_API_METADATA_KEYS.intersection(obj.keys()))
 
 
+_UI_ERROR_TEXT_RE = re.compile(
+    r"(?i)(internal error encountered|error code\s*\d+\s*:\s*\{\s*status\s*:|caused by:\s*error\b)"
+)
+_BROWSER_STACK_FRAME_RE = re.compile(r"(?m)^\s*at\s+[^\n(]*\(https?://[^\s)]+:\d+:\d+\)")
+
+
+_BARE_URL_RE = re.compile(
+    r"(?i)^(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d{2,5})?(?:[/?#]\S*)$"
+)
+
+
+def _is_ui_error_or_stacktrace(t: str) -> bool:
+    """Web-app error banners / JS stack traces (Gemini '500 Internal error', 'at X (https://...)')
+    are page UI, never something the user typed. Never a prompt."""
+    if not t:
+        return False
+    if _UI_ERROR_TEXT_RE.search(t[:1200]):
+        return True
+    return len(_BROWSER_STACK_FRAME_RE.findall(t[:6000])) >= 2
+
+
 def looks_like_user_prompt(text: str) -> bool:
     """
     Accept ANY user-typed prompt: 1 char to 100k+, any language (Tamil, Arabic,
@@ -750,6 +771,14 @@ def looks_like_user_prompt(text: str) -> bool:
     ):
         return False
     if "responded:" in t_norm and re.search(r"\bjust now\b|\d+\s*(min|minute|hour|sec|second)s?\s*ago\b", t_norm):
+        return False
+
+    # Web-app error banner / JS stack trace copied from a page — never a user prompt,
+    # checked before the Unicode bypass so Tamil/other text around it cannot slip through.
+    if _is_ui_error_or_stacktrace(t):
+        return False
+    # Scheme-less address-bar text ("chatgpt.com/c/<id>", "host.tld/path?x") — a page URL, not a prompt.
+    if _BARE_URL_RE.match(t):
         return False
 
     # ── Non-Latin / Unicode scripts → ALWAYS a user prompt ──────────────────

@@ -87,7 +87,7 @@ test("Redact decision untouched", ccr._block_as_full_mask((True, "Mobile", "Reda
 
 print("\n== 4. Proxy: Gemini popup / notify for masked block")
 shown = []
-ra._show_desktop_notification = lambda t, m: shown.append(t)
+ra._show_desktop_notification = lambda t, m, host="": shown.append(t)
 # Extension OFF: Guard popups are allowed.
 ra._browser_popup_suppressed = lambda host: False
 ra._gemini_popup((True, "Pin", "Redacted", "m", ccr.BLOCK_MASK_NOTICE, ""), "p", ask_panel=False)
@@ -204,6 +204,34 @@ finally:
     if _prev_dir is None:
         os.environ.pop("GATEWAY_GUARD_UNPACKED_DIR", None)
     _sp.run(["chflags", "-R", "nouchg", _tmp])
+
+print("\n== 13. Gemini WebChannel: Block -> mask rewrite never falls back to an empty 403 ('thinking' hang)")
+import base64 as _b64, urllib.parse as _up
+ra.get_guard_rules = lambda: [{"name": "Pin", "regex": re.compile(r"(?<!\d)\d{6}(?!\d)"), "action": "BLOCK"}]
+def _ld(f, b):
+    return ra._pb_encode_varint((f << 3) | 2) + ra._pb_encode_varint(len(b)) + b
+def _gm_body(*typed, ctx=None):
+    parts = []
+    for i, t in enumerate(typed):
+        inner = _ld(2, _ld(9, _ld(1, t.encode())))
+        if ctx:
+            inner += _ld(5, ctx.encode())
+        parts.append((f"req{i}___data__", _b64.b64encode(inner).decode()))
+    return _up.urlencode(parts)
+def _gm_raws(body):
+    return [_b64.b64decode(v) for k, v in _up.parse_qsl(body) if k.endswith("___data__")]
+_b = _gm_body("my pin 613002\n")
+_p, _ = ra._gemini_webchannel_parts(_b)
+_nb = ra._gemini_rewrite_prompt(_b, _p, "my pin XXXXXX")
+test("typed text with trailing newline is rewritten", _nb is not None and b"my pin XXXXXX\n" in _gm_raws(_nb)[0])
+_nb = ra._gemini_rewrite_prompt(_gm_body("pin 613002", "pin 613002"), "pin 613002", "pin XXXXXX")
+test("every req*___data__ field masked", _nb is not None and all(b"613002" not in r for r in _gm_raws(_nb)))
+_b = _gm_body("hello there", ctx="earlier turn pin 613002 here")
+_pairs = ra._gm_mask_context(ra._gemini_webchannel_parts(_b)[1])
+test("context BLOCK value is maskable", _pairs == [("earlier turn pin 613002 here", "earlier turn pin XXXXXX here")], str(_pairs))
+_nb = ra._gemini_rewrite_strings(_b, _pairs or [])
+test("context masked in-flight", _nb is not None and b"613002" not in _gm_raws(_nb)[0])
+test("missing string stays fail-closed", ra._gemini_rewrite_strings(_b, [("absent 613002", "x")]) is None)
 
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
 print("ALL BLOCK-AS-FULL-MASK CHECKS PASSED!" if not failed else "SOME CHECKS FAILED")

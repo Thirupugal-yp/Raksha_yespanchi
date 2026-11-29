@@ -46,7 +46,7 @@ def data_dir() -> str:
 # Floating, all Spaces, non-activating (never steals the chat app's focus),
 # ✕ close button, closes itself after GUARD_POPUP_SECONDS.
 # ---------------------------------------------------------------------------
-GUARD_POPUP_SECONDS = 1.0
+GUARD_POPUP_SECONDS = 1.5
 
 _MAC_HUD_JS = r"""
 ObjC.import('Cocoa');
@@ -114,6 +114,71 @@ function run(argv) {
   p.orderOut(null);
 }
 """
+
+
+GUARD_APP_NAMES = {
+    "chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "openai.com": "ChatGPT",
+    "claude.ai": "Claude", "anthropic.com": "Claude",
+    "gemini.google.com": "Gemini", "bard.google.com": "Gemini",
+    "www.google.com": "Google Ask", "google.com": "Google Ask",
+    "copilot.microsoft.com": "Microsoft Copilot", "copilot.cloud.microsoft": "Microsoft Copilot",
+    "chat.deepseek.com": "DeepSeek", "deepseek.com": "DeepSeek",
+    "perplexity.ai": "Perplexity", "www.perplexity.ai": "Perplexity",
+}
+
+
+def guard_app_name(host: str) -> str:
+    dom = (host or "").strip().lower().lstrip("*.")
+    if dom.startswith("www."):
+        dom = dom[4:]
+    if not dom:
+        return "This app"
+    if dom in GUARD_APP_NAMES:
+        return GUARD_APP_NAMES[dom]
+    for d, name in GUARD_APP_NAMES.items():
+        if dom.endswith("." + d):
+            return name
+    return dom.split(".")[0].capitalize()
+
+
+def guard_notice_text(kind: str, host: str = "", rule: str = "", reason: str = "", files: str = "") -> str:
+    """Popup body shared by desktop apps (agent) and browser sites (proxy).
+
+    kind: block | block_masked | warn | redact | file | site | corporate | governance | redact_fail
+    """
+    app = guard_app_name(host)
+    headline = {
+        "block": "Message blocked - not sent.",
+        "block_masked": "Sensitive data hidden - only the masked message was sent.",
+        "file": "File blocked - not sent.",
+        "site": f"{app} is blocked by company policy.",
+        "corporate": "Please use your company account.",
+        "governance": "This action is blocked by company policy.",
+        "redact_fail": "Message not sent - sensitive data could not be hidden.",
+        "warn": "Warning: this message may contain restricted content.",
+        "redact": "Sensitive details were hidden before sending.",
+    }.get(kind, "Blocked by company policy.")
+    tip = {
+        "block": "Remove the sensitive details and try again.",
+        "file": "Remove the restricted file and try again.",
+        "site": "Use a company-approved AI tool.",
+        "corporate": "Sign in with your company email and try again.",
+        "governance": "Contact IT if you need this for work.",
+        "redact_fail": "Remove the sensitive details and try again.",
+        "warn": "Make sure this is allowed before you share it.",
+    }.get(kind, "")
+    meta = app
+    if rule:
+        meta += f"  |  Rule: {rule}"
+    lines = [headline, "", meta]
+    r = (reason or "").strip()
+    if kind != "site" and r and r.lower() not in (rule or "").lower() and r.lower() != headline.lower() and len(r) < 160:
+        lines.append(f"Reason: {r}")
+    if files:
+        lines.append(f"File: {files[:80]}")
+    if tip:
+        lines += ["", tip]
+    return "\n".join(lines)
 
 
 def _hud_files() -> tuple[str, str]:

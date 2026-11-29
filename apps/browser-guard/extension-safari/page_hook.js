@@ -4378,7 +4378,7 @@
 
         "transition:opacity 0.25s ease-out;opacity:0;pointer-events:none;";
 
-      _screenshotShieldEl.innerHTML =
+      _setOwnHtml(_screenshotShieldEl,
 
         '<div style="width:72px;height:72px;border-radius:50%;background:rgba(239,68,68,0.18);border:2px solid #ef4444;display:flex;align-items:center;justify-content:center;font-size:36px;margin-bottom:16px;">🛡️</div>' +
 
@@ -4394,7 +4394,7 @@
 
         'Monitored &amp; Protected by YP-Raksha Browser Guard' +
 
-        '</div>';
+        '</div>');
 
       (document.body || document.documentElement).appendChild(_screenshotShieldEl);
 
@@ -5244,7 +5244,7 @@
 
 
 
-    overlay.innerHTML =
+    _setOwnHtml(overlay,
 
       '<div style="max-width:520px;width:100%;background:linear-gradient(160deg, #0f172a 0%, #1e293b 100%);color:#f8fafc;' +
 
@@ -5278,7 +5278,7 @@
 
       '  </div>' +
 
-      '</div>';
+      '</div>');
 
 
 
@@ -8358,7 +8358,7 @@
         document.execCommand("delete", false, null);
       } catch (_) {}
       try {
-        target.innerHTML = "<p><br></p>";
+        _resetEditableToEmpty(target);
       } catch (_) {
         try { target.textContent = ""; } catch (__) {}
       }
@@ -8369,6 +8369,38 @@
       }
       try { target.dispatchEvent(new Event("change", { bubbles: true, composed: true })); } catch (_) {}
     }
+  }
+
+  // Trusted Types (Gemini / Google pages enforce require-trusted-types-for 'script'):
+  // a plain-string innerHTML write is blocked AND reported as an extension error.
+  // Composer resets use DOM nodes; our static overlay markup goes through a policy.
+  function _emptyParagraph() {
+    var p = document.createElement("p");
+    p.appendChild(document.createElement("br"));
+    return p;
+  }
+  function _resetEditableToEmpty(el) {
+    if (typeof el.replaceChildren === "function") el.replaceChildren(_emptyParagraph());
+    else { while (el.firstChild) el.removeChild(el.firstChild); el.appendChild(_emptyParagraph()); }
+  }
+  var _ypTtPolicy;  // undefined = not tried, null = unavailable
+  function _ypHtml(html) {
+    if (_ypTtPolicy === undefined) {
+      _ypTtPolicy = null;
+      try {
+        if (window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
+          _ypTtPolicy = window.trustedTypes.createPolicy("yp-raksha-guard", { createHTML: function (x) { return x; } });
+        }
+      } catch (_) { _ypTtPolicy = null; }
+    }
+    return _ypTtPolicy ? _ypTtPolicy.createHTML(html) : html;
+  }
+  /** Our own static markup only (never page/user HTML). Falls back to plain text. */
+  function _setOwnHtml(el, html) {
+    try { el.innerHTML = _ypHtml(html); return; } catch (_) {}
+    try {
+      el.textContent = String(html).replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+    } catch (__) {}
   }
 
   function clearComposerEmpty() {
@@ -8745,7 +8777,7 @@
       } catch (eSel) {}
       try {
         if ((target.innerText || target.textContent || "").trim()) {
-          target.innerHTML = "<p><br></p>";
+          _resetEditableToEmpty(target);
         }
       } catch (_) {
         try { target.textContent = ""; } catch (__) {}
@@ -10613,7 +10645,8 @@
 
 
 
-      var prevVal = isInput ? activeEl.value : activeEl.innerHTML;
+      var prevVal = isInput ? activeEl.value : "";
+      var prevNodes = isInput ? null : Array.prototype.map.call(activeEl.childNodes, function (n) { return n.cloneNode(true); });
 
       var prevText = isInput ? activeEl.value : (activeEl.innerText || activeEl.textContent || "");
 
@@ -10651,7 +10684,7 @@
 
                   if (postUndoText !== prevText) {
 
-                    activeEl.innerHTML = prevVal;
+                    if (typeof activeEl.replaceChildren === "function") activeEl.replaceChildren.apply(activeEl, prevNodes.map(function (n) { return n.cloneNode(true); }));
 
                     try {
 
@@ -12387,6 +12420,14 @@
       if (ptClean.indexOf('"messages"') >= 0 && ptClean.indexOf('"role"') >= 0 && ptClean.indexOf('"content"') >= 0) return true;
     }
 
+    // Web-app error banner / JS stack trace copied from a page (Gemini "error code 1: {status: 500,
+    // message: Internal error encountered.}" + "at X (https://...:l:c)" frames) — page UI, never a prompt.
+    if (/internal error encountered/i.test(ptRaw) ||
+        /error code\s*\d+\s*:\s*\{\s*status\s*:/i.test(ptRaw) ||
+        /caused by:\s*error\b/i.test(ptRaw)) return true;
+    if ((ptRaw.match(/(^|\n)\s*at\s+[^\n(]*\(https?:\/\/[^\s)]+:\d+:\d+\)/g) || []).length >= 2) return true;
+    // Scheme-less address-bar text ("chatgpt.com/c/<id>", "host.tld/path?x") — a page URL, not a prompt.
+    if (/^(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d{2,5})?[\/?#]\S*$/i.test(ptRaw)) return true;
     if (ptClean.indexOf("plsenvironmentquery") >= 0) return true;
     if (ptClean.indexOf("assign copilot license") >= 0) return true;
     if (ptClean === "@ upload_attachment" || ptClean === "@upload_attachment" || ptClean === "upload_attachment") return true;

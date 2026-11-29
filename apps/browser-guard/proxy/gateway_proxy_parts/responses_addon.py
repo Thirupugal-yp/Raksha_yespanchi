@@ -1123,25 +1123,74 @@ def _pb_replace(buf: bytes, old: bytes, new: bytes, depth: int = 0) -> tuple[byt
     return (bytes(out), True) if changed else (buf, False)
 
 
-def _gemini_rewrite_prompt(body: str, old: str, new: str) -> str | None:
-    """Return the form body with the typed prompt replaced (Redact), or None."""
+def _gm_replace_one(raw: bytes, old: str, new: str) -> tuple[bytes, bool]:
+    """Replace one protobuf string. The parser strips text, so the wire string may
+    carry the user's leading/trailing whitespace ("pin 613002\\n"): match on the
+    stripped value too, keeping that whitespace around the masked text."""
+    nb, ok = _pb_replace(raw, old.encode("utf-8"), new.encode("utf-8"))
+    if ok:
+        return nb, True
+    o, w = (old or "").strip(), (new or "").strip()
+    if not o:
+        return raw, False
+    for _p, s in _pb_strings(raw):
+        if s != o and s.strip() == o:
+            nb2, ok2 = _pb_replace(nb, s.encode("utf-8"), s.replace(o, w, 1).encode("utf-8"))
+            if ok2:
+                nb, ok = nb2, True
+    return nb, ok
+
+
+def _gemini_rewrite_strings(body: str, repl: list[tuple[str, str]]) -> str | None:
+    """Return the form body with every (old → new) string replaced in EVERY
+    ___data__ field (WebChannel batches/retransmits the same send in req0, req1 …).
+    Fail-closed: None unless every pair was found and replaced at least once."""
+    repl = [(o, n) for o, n in (repl or []) if o and n is not None and o != n]
+    if not repl:
+        return None
     try:
         pairs = _gm_url.parse_qsl(body or "", keep_blank_values=True)
     except Exception:
         return None
-    done = False
+    hit = [False] * len(repl)
     rebuilt = []
     for k, v in pairs:
-        if k.endswith("___data__") and not done:
+        if k.endswith("___data__"):
             try:
                 raw = _gm_b64.b64decode(v + "=" * (-len(v) % 4))
-                nb, ok = _pb_replace(raw, old.encode("utf-8"), new.encode("utf-8"))
-                if ok:
-                    v, done = _gm_b64.b64encode(nb).decode("ascii"), True
+                changed = False
+                for idx, (o, n) in enumerate(repl):
+                    raw, ok = _gm_replace_one(raw, o, n)
+                    if ok:
+                        hit[idx] = changed = True
+                if changed:
+                    v = _gm_b64.b64encode(raw).decode("ascii")
             except Exception:
                 pass
         rebuilt.append((k, v))
-    return _gm_url.urlencode(rebuilt) if done else None
+    return _gm_url.urlencode(rebuilt) if all(hit) else None
+
+
+def _gemini_rewrite_prompt(body: str, old: str, new: str) -> str | None:
+    """Return the form body with the typed prompt replaced (Redact), or None."""
+    return _gemini_rewrite_strings(body, [(old, new)])
+
+
+def _gm_mask_context(context: list[str]) -> list[tuple[str, str]] | None:
+    """Full-mask page-context / history strings that hit a BLOCK rule.
+    [] = nothing to mask, None = a hit that cannot be masked (stay a hard Block)."""
+    out: list[tuple[str, str]] = []
+    for c in context or []:
+        if _local_block_hit([c]) is None:
+            continue
+        try:
+            masked, still = full_mask_prompt(c)
+        except Exception:
+            return None
+        if still or not masked or masked == c:
+            return None
+        out.append((c, masked))
+    return out
 
 
 def _gemini_webchannel_prompt(body: str) -> str:
@@ -1254,7 +1303,7 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
             return
         if _browser_popup_suppressed("gemini.google.com"):
             return  # extension ON: in-page warning only
-        _show_desktop_notification(title, msg)
+        _show_desktop_notification(title, msg, "gemini.google.com")
     except Exception:
         pass
 
@@ -1269,6 +1318,7 @@ def _handle_gemini_webchannel(flow) -> None:
             _show_desktop_notification(
                 "YP-Raksha · Blocked (Security Policy)",
                 "This message is blocked by company security policy.",
+                "gemini.google.com",
             )
         _gm_block_response(flow, "This prompt was blocked by company security policy.")
         return
@@ -1277,6 +1327,14 @@ def _handle_gemini_webchannel(flow) -> None:
         # Context-only send: no Prompt Log row, but never let a BLOCK value slip by.
         hit_rule = _local_block_hit(context) if context else None
         if hit_rule is not None:
+            # Guard policy: Block → full mask & send. An empty 403 here left Gemini
+            # spinning on "thinking" forever, so mask the context and forward it.
+            ctx_pairs = _gm_mask_context(context)
+            new_body = _gemini_rewrite_strings(body, ctx_pairs) if ctx_pairs else None
+            if new_body is not None:
+                flow.request.set_text(new_body)
+                print(f"[Gateway Proxy] GEMINI page context masked in-flight | rule={hit_rule.get('name', 'rule')}")
+                return
             print(f"[Gateway Proxy] GEMINI page context blocked | rule={hit_rule.get('name', 'rule')}")
             _gm_block_response(flow, _security_reply_text(hit_rule.get("name", "rule"), hit_rule.get("warning_message", "")))
         return  # keep-alive / ack / session setup / page context
@@ -1299,10 +1357,16 @@ def _handle_gemini_webchannel(flow) -> None:
             if decision[0] and context:
                 hit_rule = _local_block_hit(context)
                 if hit_rule is not None:
-                    decision = (
-                        False, hit_rule.get("name", "rule"), "Blocked", prompt,
-                        _security_reply_text(hit_rule.get("name", "rule"), hit_rule.get("warning_message", "")), "",
-                    )
+                    if _gm_mask_context(context) is None:
+                        decision = (
+                            False, hit_rule.get("name", "rule"), "Blocked", prompt,
+                            _security_reply_text(hit_rule.get("name", "rule"), hit_rule.get("warning_message", "")), "",
+                        )
+                    else:
+                        # Context (history / page text) carries a BLOCK value: masked at
+                        # rewrite time below, the typed prompt keeps its own decision.
+                        _red0 = decision[3] if str(decision[2]).lower().startswith("redact") else prompt
+                        decision = (True, hit_rule.get("name", "rule"), "Redacted", _red0 or prompt, BLOCK_MASK_NOTICE, "")
         except Exception as e:
             print(f"[Gateway Proxy] Gemini eval failed (allowed): {e}")
             return
@@ -1327,11 +1391,20 @@ def _handle_gemini_webchannel(flow) -> None:
         )
     allowed, rule, _action, _red, reply, _err = decision
     if allowed:
+        repl: list[tuple[str, str]] = []
         if str(_action).lower().startswith("redact") and _red and _red != prompt:
-            new_body = _gemini_rewrite_prompt(body, prompt, _red)
+            repl.append((prompt, _red))
+        ctx_pairs = _gm_mask_context(context) if context else []
+        if ctx_pairs is None:
+            _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
+            _gm_block_response(flow, reply or f"Blocked by YP-Raksha security policy ({rule or 'rule'}).")
+            return
+        repl.extend(p for p in ctx_pairs if p[0] != prompt)
+        if repl:
+            new_body = _gemini_rewrite_strings(body, repl)
             if new_body is not None:
                 flow.request.set_text(new_body)
-                print(f"[Gateway Proxy] GEMINI redacted in-flight | {len(prompt)}→{len(_red)} chars")
+                print(f"[Gateway Proxy] GEMINI redacted in-flight | {len(repl)} string(s) | {len(prompt)}→{len(_red or prompt)} chars")
             else:
                 # Could not rewrite safely → never leak the raw sensitive text.
                 _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
