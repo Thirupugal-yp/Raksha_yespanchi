@@ -6763,6 +6763,9 @@
   // A masked Block is still a BLOCK for the user: red Block bubble with the rule's own block message.
   function _bmBubbleKind(dec) { return (dec && dec.block_masked) ? "block" : "redact"; }
   var _BM_HARD_RULE_RE = /site|corporate|verification|account|upload|file/i;
+  // false = a plain-text BLOCK rule hard-blocks the prompt (not sent, same warning as before).
+  // true  = legacy "Block as full-mask Redact" behaviour (masked prompt is sent).
+  var _BM_TEXT_MASK_SEND = false;
   function _bmFullMaskValue(m) {
     if (/[A-Za-z]{4,}/.test(m)) return m.replace(/[A-Za-z0-9]/g, "X");
     if (/[0-9]/.test(m)) return m.replace(/[0-9]/g, "X");
@@ -7005,7 +7008,7 @@
           if (act === "BLOCK" || act === "BLOCKED") {
 
             // Guard policy: plain-text BLOCK is masked and sent like Redact (decided after the loop).
-            if (matchedFiles.length === 0 && fileItems.length === 0 && pMatch && !_BM_HARD_RULE_RE.test(rName)) {
+            if (_BM_TEXT_MASK_SEND && matchedFiles.length === 0 && fileItems.length === 0 && pMatch && !_BM_HARD_RULE_RE.test(rName)) {
               textBlockRules.push(r);
               if (!firstTextBlock) {
                 firstTextBlock = {

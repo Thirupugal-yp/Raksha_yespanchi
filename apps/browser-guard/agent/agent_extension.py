@@ -4796,6 +4796,9 @@ _BLOCK_MASK_RECENT: dict = {}
 _BLOCK_MASK_RECENT_LOCK = threading.Lock()
 _BLOCK_MASK_HARD_KEYS = ("site", "corporate", "verification", "account", "upload", "file")
 BLOCK_MASK_MESSAGE = "Sensitive data was blocked and hidden. Only the masked message was sent."
+# False = a text BLOCK hard-blocks the prompt (never sent; same warning as before).
+# True  = legacy "Block as full-mask Redact" behaviour (masked prompt is sent).
+BLOCK_TEXT_MASK_SEND = False
 
 
 def _ext_block_as_full_redact(dec: dict, text: str, files, images, is_blocked: bool) -> dict:
@@ -4807,6 +4810,8 @@ def _ext_block_as_full_redact(dec: dict, text: str, files, images, is_blocked: b
     Files / site / corporate blocks and text that cannot be fully masked stay hard Blocks.
     """
     try:
+        if not BLOCK_TEXT_MASK_SEND:
+            return dec
         if not isinstance(dec, dict) or is_blocked:
             return dec
         if not dec.get("blocked") or str(dec.get("action") or "") != "Blocked":
