@@ -1795,10 +1795,20 @@
     }
   }
 
+  function isClaudeChatHost() {
+    try {
+      var h = String((location && location.hostname) || "").toLowerCase();
+      return h.indexOf("claude.ai") >= 0 || h.indexOf("anthropic.com") >= 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Sites where native Send / shadow chips drop staged files — hard-stop + snapshot Send.
   // ChatGPT included: same full staged-bytes snapshot (no 10s fallback gap vs Gemini/DeepSeek/Copilot).
+  // Claude included: Enter/click goes through ask() + handleDecision so the in-page Block/Warn toast shows.
   function isHardGuardChatHost() {
-    return isGeminiChatHost() || isDeepSeekChatHost() || isCopilotChatHost() || isChatGptChatHost();
+    return isGeminiChatHost() || isDeepSeekChatHost() || isCopilotChatHost() || isChatGptChatHost() || isClaudeChatHost();
   }
 
   function redactClearDelays() {
