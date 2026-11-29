@@ -355,6 +355,8 @@ IGNORE_PATH_PATTERNS = [
     "/uc/", "/uc", "/web_push",
     "/ces/v1/t", "/ces/v1/rgstr", "/ces/v1", "/ces/", "/ces", "/telemetry", "/analytics", "/segment",
     "/log", "/ping", "/tracking", "/monitoring",
+    # Web-app JS error reports (Gemini /_/BardChatUi/jserror) — stack traces, never prompts
+    "/jserror", "/cspreport",
     "/metrics", "/web-reports", "/title", "/rgstr", "/beacon", "/health",
     # ChatGPT / OpenAI non-prompt API calls
     "/sentinel/", "/conversation/init", "/generate_autocompletions",

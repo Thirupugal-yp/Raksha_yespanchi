@@ -1232,8 +1232,12 @@ def _gm_resend_of_blocked(body: str) -> bool:
                 raw = _gm_b64.b64decode(v + "=" * (-len(v) % 4))
             except Exception:
                 continue
-            if any(b in raw for b in _gm_blocked):
-                return True
+            # Only the typed-message slot counts. A raw substring check matched b"ok"
+            # inside every page-context send Ask Gemini makes on tab/app switch →
+            # endless "Blocked" popups after one blocked prompt.
+            for p, txt in _pb_strings(raw):
+                if p[-len(_GM_PROMPT_PATH):] == _GM_PROMPT_PATH and txt.strip().encode("utf-8") in _gm_blocked:
+                    return True
     return False
 
 
@@ -1314,12 +1318,7 @@ def _handle_gemini_webchannel(flow) -> None:
     body = flow.request.get_text(strict=False) or ""
     if _gm_resend_of_blocked(body):
         print("[Gateway Proxy] GEMINI re-send of a blocked prompt — blocked again")
-        if not _browser_popup_suppressed("gemini.google.com"):
-            _show_desktop_notification(
-                "YP-Raksha · Blocked (Security Policy)",
-                "This message is blocked by company security policy.",
-                "gemini.google.com",
-            )
+        # No popup: the original Send already showed one; WebChannel retries are not new Sends.
         _gm_block_response(flow, "This prompt was blocked by company security policy.")
         return
     prompt, context = _gemini_webchannel_parts(body)
@@ -2894,6 +2893,13 @@ class BrowserAIInterceptor:
         # image URLs in them as 4 "attached files" and Pin-matched digits in the
         # image hashes → Blocked file rows on every Gemini page load.
         if (host or "").lower() == "gemini.google.com" and "/data/batchexecute" in (flow.request.path or ""):
+            _send_eval_state.evaluated = True
+            return
+        # Web-app JS error reports (Ask Gemini /_/BardChatUi/jserror on every tab-context
+        # failure). The stack "(<anonymous>:5:448702)" Pin-matched → Blocked popup while
+        # typing. Never a user Send — skip before any extractor (query-string path too).
+        _p0 = (flow.request.path or "").split("?", 1)[0].lower()
+        if _p0.endswith("/jserror") or _p0.endswith("/cspreport"):
             _send_eval_state.evaluated = True
             return
 

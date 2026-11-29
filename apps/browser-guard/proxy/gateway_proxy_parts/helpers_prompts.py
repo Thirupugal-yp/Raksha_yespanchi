@@ -698,7 +698,14 @@ def _is_api_metadata_envelope(t: str) -> bool:
 _UI_ERROR_TEXT_RE = re.compile(
     r"(?i)(internal error encountered|error code\s*\d+\s*:\s*\{\s*status\s*:|caused by:\s*error\b)"
 )
-_BROWSER_STACK_FRAME_RE = re.compile(r"(?m)^\s*at\s+[^\n(]*\(https?://[^\s)]+:\d+:\d+\)")
+_BROWSER_STACK_FRAME_RE = re.compile(
+    r"(?m)^\s*at\s+[^\n(]*\((?:https?://[^\s)]+|<anonymous>|chrome-extension://[^\s)]+|webpack://[^\s)]+):\d+:\d+\)"
+)
+# "Error: getContextFromFocusedTab failed: …\n    at X (<anonymous>:5:448702)" — one frame is enough
+# when the text opens with a JS error name (Ask Gemini panel jserror reports).
+_JS_ERROR_HEAD_RE = re.compile(r"^(?:Uncaught\s+)?(?:[A-Z][A-Za-z]*)?Error:\s")
+# Gemini build label sent in jserror bodies ("boq_gemini-web-uiserver_20261125.05_p0").
+_BOQ_BUILD_LABEL_RE = re.compile(r"(?i)^boq_[a-z0-9_.-]+_\d{8}\.\d+_p\d+$")
 
 
 _BARE_URL_RE = re.compile(
@@ -713,7 +720,12 @@ def _is_ui_error_or_stacktrace(t: str) -> bool:
         return False
     if _UI_ERROR_TEXT_RE.search(t[:1200]):
         return True
-    return len(_BROWSER_STACK_FRAME_RE.findall(t[:6000])) >= 2
+    if _BOQ_BUILD_LABEL_RE.match(t.strip()):
+        return True
+    frames = len(_BROWSER_STACK_FRAME_RE.findall(t[:6000]))
+    if frames >= 1 and _JS_ERROR_HEAD_RE.match(t.lstrip()):
+        return True
+    return frames >= 2
 
 
 def looks_like_user_prompt(text: str) -> bool:

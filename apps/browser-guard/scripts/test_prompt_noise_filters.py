@@ -94,5 +94,22 @@ ada._last_sent_prompt[host] = ("pin is XXXXXX", time.monotonic())
 test("masked sentence prefix stripped", ada._strip_masked_residue(host, "pin is XXXXXX and more") == "and more")
 ada._last_sent_prompt.pop(host, None)
 
+print("\n== 5. Ask Gemini jserror reports (tab switch noise)")
+GM_ERR = [
+    "Error: getContextFromFocusedTab failed: permission denied\n    at GlicBrowserHostImpl.getContextFromFocusedTab (<anonymous>:5:448702)",
+    "Error: getContextFromFocusedTab failed: tab not found\n    at GlicBrowserHostImpl.getContextFromFocusedTab (<anonymous>:5:448702)",
+    "boq_gemini-web-uiserver_20261125.05_p0",
+]
+for t in GM_ERR:
+    test(f"jserror text not a prompt: {t[:40]!r}", not hp.looks_like_user_prompt(t))
+test("Error: in plain prose still a prompt", hp.looks_like_user_prompt("Error: my code fails, why?"))
+try:
+    import config_caches_rules as ccr
+except ModuleNotFoundError:
+    ccr = None  # needs mitmproxy (proxy runtime)
+if ccr is not None:
+    test("jserror path ignored", ccr._path_has_ignore_pattern("/_/BardChatUi/jserror"))
+    test("chat path not ignored", not ccr._path_has_ignore_pattern("/_/BardChatUi/data/batchexecute"))
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

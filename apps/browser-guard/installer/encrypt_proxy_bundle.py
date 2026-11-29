@@ -125,6 +125,10 @@ def main() -> int:
                 try:
                     shutil.copy2(code_enc, app_res / "gateway_guard_code.enc")
                     shutil.copy2(OUTPUT_ENC, app_res / "gateway_proxy_parts.enc")
+                    # browser_ai_proxy._load_parts() reads parts/gateway_proxy_parts.enc
+                    # FIRST — refreshing only the Resources root left the old engine live.
+                    if (app_res / "gateway_proxy_parts").is_dir():
+                        shutil.copy2(OUTPUT_ENC, app_res / "gateway_proxy_parts" / "gateway_proxy_parts.enc")
                     print(f"  -> Deployed into {app_res}")
                     # Changing files inside a signed .app breaks its seal ("a sealed
                     # resource is missing or invalid") → re-sign it (macOS only).
