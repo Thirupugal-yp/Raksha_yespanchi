@@ -663,6 +663,16 @@ def main() -> int:
             if not (RELEASE_MAC / "YP_Raksha_macOS.zip").is_file() and not (RELEASE_DIR / "YP_Raksha_macOS.zip").is_file():
                 package_macos_zip()
 
+        # _refresh_env_into_macos_bundles() edits files inside the loose .app after it was
+        # signed, which invalidates the seal. Re-sign so release/mac/YP_Raksha.app verifies.
+        loose_app = RELEASE_MAC / "YP_Raksha.app"
+        sign_helper = INSTALLER_DIR / "codesign_identity.sh"
+        if loose_app.is_dir() and sign_helper.is_file():
+            subprocess.run(
+                ["bash", "-c", f'source "{sign_helper}" && raksha_sign_app "{loose_app}"'],
+                cwd=str(BG_DIR),
+            )
+
         step_banner(6, "Assemble Master Decoupled Suite (mac + extension; Windows optional)")
         run_py(SCRIPTS_DIR / "build_master_suite.py", args=["--skip-prep", "--allow-partial"])
         organize_release_directory()

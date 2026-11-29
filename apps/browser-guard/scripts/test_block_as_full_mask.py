@@ -88,13 +88,21 @@ test("Redact decision untouched", ccr._block_as_full_mask((True, "Mobile", "Reda
 print("\n== 4. Proxy: Gemini popup / notify for masked block")
 shown = []
 ra._show_desktop_notification = lambda t, m: shown.append(t)
+# Extension OFF: Guard popups are allowed.
+ra._browser_popup_suppressed = lambda host: False
 ra._gemini_popup((True, "Pin", "Redacted", "m", ccr.BLOCK_MASK_NOTICE, ""), "p", ask_panel=False)
-test("Gemini web: masked Block shows Blocked popup", shown and "Blocked" in shown[-1], str(shown))
+test("Gemini web: masked Block shows Blocked popup (extension off)", shown and "Blocked" in shown[-1], str(shown))
 shown.clear()
 ra._gemini_popup((True, "Mobile number", "Redacted", "m", "", ""), "p", ask_panel=False)
 test("Gemini web: plain Redact stays silent", not shown)
 ra._gemini_popup((False, "Pin", "Blocked", "p", "blocked", ""), "p")
-test("Hard Block still notifies", shown and "Blocked" in shown[-1])
+test("Hard Block still notifies (extension off)", shown and "Blocked" in shown[-1])
+# Extension ON: the in-page warning is the only warning, no Guard popup.
+shown.clear()
+ra._browser_popup_suppressed = lambda host: True
+ra._gemini_popup((False, "Pin", "Blocked", "p", "blocked", ""), "p")
+ra._gemini_popup((True, "Pin", "Redacted", "m", ccr.BLOCK_MASK_NOTICE, ""), "p", ask_panel=False)
+test("Extension on: no Guard popup for Gemini Block", not shown, str(shown))
 
 print("\n== 5. Proxy: Gemini page-asset names are not uploads (log noise)")
 for junk in (

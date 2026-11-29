@@ -918,12 +918,29 @@ def _is_desktop_app_traffic(host: str) -> bool:
         return False
 
 
-def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
-    """Browser site Block/Warn → OS notification on EVERY target site.
+def _browser_popup_suppressed(host: str) -> bool:
+    """True when Guard must NOT show its own popup for this browser site.
 
-    ChatGPT / Claude included, extension on or off. Desktop apps are skipped here because
+    Extension ON (Connected): the extension's in-page warning is the only warning.
+    Extension OFF: Guard shows the popup. Desktop apps are never suppressed here
+    (the extension does not run in them).
+    """
+    try:
+        if _is_desktop_app_traffic(host):
+            return False
+        return bool(is_guard_extension_active())
+    except Exception:
+        return False
+
+
+def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
+    """Browser site Block/Warn → OS notification, only while the extension is OFF.
+
+    Extension ON: the in-page warning replaces it. Desktop apps are skipped here because
     agent_desktop_apps already shows their notification. True if shown.
     """
+    if _browser_popup_suppressed(host):
+        return False
     try:
         if _is_desktop_app_traffic(host):
             return False
@@ -1075,9 +1092,10 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
     else:
         msg = f"⛔ Blocked by YP-Raksha Security Policy\n\n{raw_reason}"
     _block_title = f"YP-Raksha Security ({rule_triggered or 'DLP Block'})"
-    _show_desktop_notification(_block_title, raw_reason)
-    if _is_block_dialog_host(host):
-        _show_block_dialog(_block_title, raw_reason)
+    if not _browser_popup_suppressed(host):
+        _show_desktop_notification(_block_title, raw_reason)
+        if _is_block_dialog_host(host):
+            _show_block_dialog(_block_title, raw_reason)
     msg_json = json.dumps(msg)
     msg_escaped = (
         msg.replace("\\", "\\\\")

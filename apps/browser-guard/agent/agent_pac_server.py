@@ -243,7 +243,18 @@ _BLOCK_MASK_NOTIFIED: dict = {}
 
 
 def _notify_block_masked_async(host: str, result: dict) -> None:
-    """A BLOCK rule hit was masked and sent (Guard policy): show the 'Blocked' warning, never delay Send."""
+    """A BLOCK rule hit was masked and sent (Guard policy): show the 'Blocked' warning, never delay Send.
+
+    Extension ON: the extension's in-page toast is the only warning (no Guard popup on top).
+    Extension OFF: Guard shows the desktop popup instead.
+    """
+    try:
+        from agent_desktop_apps import _extension_live
+
+        if _extension_live():
+            return
+    except Exception:
+        pass
     rule = str(result.get("rule") or "Security Policy")
     _k = f"{host}|{rule}"
     import time as _t

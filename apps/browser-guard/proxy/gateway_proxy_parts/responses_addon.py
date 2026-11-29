@@ -1259,6 +1259,8 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
             title, msg = f"YP-Raksha · Warning ({rule})", (reply or "This message contains restricted content.")
         else:
             return
+        if _browser_popup_suppressed("gemini.google.com"):
+            return  # extension ON: in-page warning only
         _show_desktop_notification(title, msg)
     except Exception:
         pass
@@ -1270,10 +1272,11 @@ def _handle_gemini_webchannel(flow) -> None:
     body = flow.request.get_text(strict=False) or ""
     if _gm_resend_of_blocked(body):
         print("[Gateway Proxy] GEMINI re-send of a blocked prompt — blocked again")
-        _show_desktop_notification(
-            "YP-Raksha · Blocked (Security Policy)",
-            "This message is blocked by company security policy.",
-        )
+        if not _browser_popup_suppressed("gemini.google.com"):
+            _show_desktop_notification(
+                "YP-Raksha · Blocked (Security Policy)",
+                "This message is blocked by company security policy.",
+            )
         _gm_block_response(flow, "This prompt was blocked by company security policy.")
         return
     prompt, context = _gemini_webchannel_parts(body)
