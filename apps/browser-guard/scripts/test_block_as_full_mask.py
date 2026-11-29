@@ -157,6 +157,31 @@ rows = [p for p in _posts if p and "613002" in json.dumps(p)]
 test("exactly one backend row with the original text", len(rows) == 1, f"rows={len(rows)}")
 test("page echo is deduped, still reports Blocked", r2.get("action") == "Blocked" and r2.get("deduped") is True)
 
+print("\n== 9. Proxy: masked re-send after extension Block must pass (Gemini 'thinking' hang)")
+_blk_rec = {"host": "gemini.google.com", "preview": "XXXXXX", "files": [], "time": time.time(),
+            "is_blocked": True, "action": "Blocked", "rule": "Pin", "message": "pin"}
+_local_ok = (True, "", "Allowed", "XXXXXX", "")
+test("masked send of Blocked record passes", ccr._blocked_eval_is_masked_send("XXXXXX", _blk_rec, _local_ok))
+test("raw violating text still blocked", not ccr._blocked_eval_is_masked_send("613002", _blk_rec, _local_ok))
+test("local rule still blocking -> stays blocked", not ccr._blocked_eval_is_masked_send("XXXXXX", _blk_rec, (False, "Pin", "Blocked", "x", "")))
+test("file record stays blocked", not ccr._blocked_eval_is_masked_send("XXXXXX", dict(_blk_rec, files=["a.pdf"]), _local_ok))
+
+print("\n== 10. Gemini settings-RPC fragment is not a prompt (invite_friends noise rows)")
+_blob = 'invite_friends","45654979":true,"45620031":false,"613002","x":1'
+test("settings blob is wire junk", ccr._is_google_wire_blob(_blob))
+test("numeric-key flag map is wire junk", ccr._is_google_wire_blob('foo bar "45654979":true'))
+for _t in ("613002", "how are u", "hi", "my pin 613002 ok", '{"a": 1, "b": "613002"}', 'say "hello", please'):
+    test(f"real text kept: {_t[:24]}", not ccr._is_google_wire_blob(_t))
+
+print("\n== 11. AI-site page URLs are never prompts (ChatGPT / Gemini / Copilot / Claude ...)")
+for _u in ("chatgpt.com/c/6a1b2c3d-1111-2222-3333-444455556666", "https://chatgpt.com/c/abc",
+           "gemini.google.com/app/f6cf5a69a04e1253?hl=en-IN", "copilot.cloud.microsoft/chat?f=1234",
+           "https://claude.ai/chat/0a1b2c3d", "chat.mistral.ai/chat/abc", "https://www.perplexity.ai/search/xyz"):
+    test(f"URL noise: {_u[:40]}", ccr._is_ai_chrome_url(_u) and not hp.looks_like_user_prompt(_u))
+for _t in ("613002", "how are u", "see chatgpt.com/c/abc for details", "hi"):
+    test(f"typed kept: {_t}", not ccr._is_ai_chrome_url(_t))
+test("page_hook noise gate has URL + fragment rules", "AI-site page URL alone" in open(os.path.join(BG_DIR, "extension", "page_hook.js"), encoding="utf-8").read())
+
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
 print("ALL BLOCK-AS-FULL-MASK CHECKS PASSED!" if not failed else "SOME CHECKS FAILED")
 sys.exit(1 if failed else 0)

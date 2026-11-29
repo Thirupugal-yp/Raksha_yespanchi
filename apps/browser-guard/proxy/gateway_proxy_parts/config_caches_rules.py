@@ -1965,6 +1965,21 @@ def evaluate_prompt_coalesced(
     return conv
 
 
+def _blocked_eval_is_masked_send(prompt: str, eval_rec: dict, local) -> bool:
+    """Extension Block-as-mask: the client already logged "Blocked" and re-sent the text with the
+    value masked (XXXXXX). That masked text must pass (else Gemini hangs on a 403 forever).
+    Safe only when: text-only record, wire text shows a mask run, and local rules no longer block it.
+    """
+    try:
+        if eval_rec.get("files"):
+            return False
+        if local is not None and (not local[0] or str(local[2] or "").lower() == "blocked"):
+            return False
+        return bool(_MASK_RUN_RE.search((prompt or "").lower()))
+    except Exception:
+        return False
+
+
 def _evaluate_prompt_coalesced_raw(
     platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str,
 ) -> tuple[bool, str, str, str, str]:
@@ -2004,6 +2019,10 @@ def _evaluate_prompt_coalesced_raw(
         b_msg = str(eval_rec.get("message") or _security_reply_text(b_rule, ""))
         if eval_rec.get("is_blocked") or ev_act in ("blocked", "block"):
             # Extension/desktop already logged Block — enforce only, never 2nd Prompt Log.
+            if _blocked_eval_is_masked_send(prompt, eval_rec, local):
+                dec = (True, b_rule, "Redacted", prompt, "")
+                remember_guard_decision(domain, prompt, dec)
+                return dec
             dec = (False, b_rule, "Blocked", prompt, b_msg)
             remember_guard_decision(domain, prompt, dec)
             return dec
@@ -2102,6 +2121,8 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
         b_msg = str(eval_rec.get("message") or _security_reply_text(b_rule, ""))
         if eval_rec.get("is_blocked") or ev_act in ("blocked", "block"):
             # Extension/desktop already logged — enforce Block without a second Prompt Log row.
+            if _blocked_eval_is_masked_send(prompt, eval_rec, local):
+                return True, b_rule, "Redacted", prompt, ""
             return False, b_rule, "Blocked", prompt, b_msg
         if local[2] in ("Redacted", "Warned"):
             return local
@@ -3207,6 +3228,12 @@ def _is_google_wire_blob(text: str) -> bool:
         or t.startswith("[null,'[[[")
     ):
         return True
+    # Settings/feature-flag RPC fragments cut mid-string, e.g. invite_friends","45654979":true,...
+    # (starts with a bare identifier then a stray closing quote; pasted JSON starts with { [ or ").
+    if re.match(r'^[A-Za-z_][\w.\-]*"\s*[,:\]]', t):
+        return True
+    if re.search(r'"\d{5,}"\s*:\s*(?:true|false|null|-?\d|\[|\{|")', t):
+        return True
     # Batchexecute / protobuf fragment markers.
     if t.startswith("%.") or re.match(r"^%[.\w@\s]+\[", t) or "[null,[[" in t:
         return True
@@ -3329,22 +3356,30 @@ def _looks_like_filename_only(text: str) -> bool:
     return bool(re.fullmatch(r"[\w\-.]+\.[a-z0-9]{2,8}", t, re.IGNORECASE))
 
 
+_AI_CHAT_HOST_HINTS = (
+    "chatgpt.com", "chat.openai.com", "openai.com", "claude.ai", "anthropic.com",
+    "gemini.google.com", "bard.google.com", "copilot.microsoft.com", "copilot.cloud.microsoft",
+    "m365.cloud.microsoft", "cloud.microsoft", "bing.com", "chat.deepseek.com", "deepseek.com",
+    "perplexity.ai", "chat.mistral.ai", "mistral.ai", "grok.com", "x.ai", "poe.com",
+    "meta.ai", "you.com", "huggingface.co", "kimi.com", "qwen.ai", "chat.qwen.ai",
+)
+
+
 def _is_ai_chrome_url(text: str) -> bool:
-    """True when the string is a Gemini/Bard/ChatGPT page URL, not typed chat."""
+    """True when the string is only an AI-site page URL (chatgpt.com/c/<id>, gemini.google.com/app/<id>,
+    copilot.cloud.microsoft/chat?f=...), with or without scheme - never typed chat."""
     t = (text or "").strip()
-    if not re.match(r"^https?://", t, re.I):
+    if not t or len(t) > 600 or re.search(r"\s", t):
         return False
+    cand = t if re.match(r"^[a-z][a-z0-9+.\-]*://", t, re.I) else "https://" + t
     try:
-        u = urllib.parse.urlparse(t)
+        u = urllib.parse.urlparse(cand)
     except Exception:
         return False
     host = (u.hostname or "").lower()
-    path = (u.path or "").lower()
-    query = (u.query or "").lower()
-    ai_hosts = ("chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com", "chat.deepseek.com", "perplexity.ai")
-    if any(h in host for h in ai_hosts) and (path in ("", "/", "/app") or "hl=" in query):
-        return True
-    return False
+    if not host or "." not in host:
+        return False
+    return any(host == h or host.endswith("." + h) for h in _AI_CHAT_HOST_HINTS)
 
 
 def _is_clear_protocol_junk(text: str) -> bool:

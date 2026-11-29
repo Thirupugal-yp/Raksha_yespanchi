@@ -12391,6 +12391,11 @@
       ptClean.indexOf("gemini-pro") === 0 || ptClean.indexOf("gemini-flash") === 0
     )) return true;
     if (ptClean.indexOf("wordprocessingml") >= 0 || ptClean.indexOf("openxmlformats") >= 0) return true;
+    // AI-site page URL alone (chatgpt.com/c/<id>, gemini.google.com/app/<id>, copilot.../chat?f=...) is navigation, not a prompt.
+    if (!/\s/.test(ptRaw) && ptRaw.length <= 600 &&
+        /^(?:[a-z][a-z0-9+.\-]*:\/\/)?(?:[a-z0-9\-]+\.)*(?:chatgpt\.com|openai\.com|claude\.ai|anthropic\.com|gemini\.google\.com|bard\.google\.com|copilot\.microsoft\.com|copilot\.cloud\.microsoft|cloud\.microsoft|bing\.com|deepseek\.com|perplexity\.ai|mistral\.ai|grok\.com|x\.ai|poe\.com|meta\.ai|huggingface\.co|kimi\.com|qwen\.ai)(?:[\/?#:]|$)/i.test(ptRaw)) return true;
+    // Feature-flag / settings RPC fragment cut mid-string (invite_friends","45654979":true,...).
+    if (/^[A-Za-z_][\w.\-]*"\s*[,:\]]/.test(ptRaw) || /"\d{5,}"\s*:\s*(?:true|false|null|-?\d|\[|\{|")/.test(ptRaw)) return true;
     if (ptClean.indexOf("ic3product") >= 0 || ptClean.indexOf("copilotconsumer") >= 0) return true;
     if (ptClean.indexOf("getuserproperties") >= 0 || ptClean.indexOf("getmigrationstatus") >= 0 || ptClean.indexOf("getispicassouser") >= 0) return true;
     if (ptClean.indexOf('{"action"') === 0 || ptClean.indexOf('{"target"') === 0) return true;

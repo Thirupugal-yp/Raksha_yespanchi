@@ -579,22 +579,30 @@ def extract_event_send_prompt(content: str) -> str:
     return ""
 
 
+_AI_CHAT_HOST_HINTS = (
+    "chatgpt.com", "chat.openai.com", "openai.com", "claude.ai", "anthropic.com",
+    "gemini.google.com", "bard.google.com", "copilot.microsoft.com", "copilot.cloud.microsoft",
+    "m365.cloud.microsoft", "cloud.microsoft", "bing.com", "chat.deepseek.com", "deepseek.com",
+    "perplexity.ai", "chat.mistral.ai", "mistral.ai", "grok.com", "x.ai", "poe.com",
+    "meta.ai", "you.com", "huggingface.co", "kimi.com", "qwen.ai", "chat.qwen.ai",
+)
+
+
 def _is_ai_chrome_url(text: str) -> bool:
-    """True when the string is a Gemini/Bard/ChatGPT page URL, not typed chat."""
+    """True when the string is only an AI-site page URL (chatgpt.com/c/<id>, gemini.google.com/app/<id>,
+    copilot.cloud.microsoft/chat?f=...), with or without scheme - never typed chat."""
     t = (text or "").strip()
-    if not re.match(r"^https?://", t, re.I):
+    if not t or len(t) > 600 or re.search(r"\s", t):
         return False
+    cand = t if re.match(r"^[a-z][a-z0-9+.\-]*://", t, re.I) else "https://" + t
     try:
-        u = urllib.parse.urlparse(t)
+        u = urllib.parse.urlparse(cand)
     except Exception:
         return False
     host = (u.hostname or "").lower()
-    path = (u.path or "").lower()
-    query = (u.query or "").lower()
-    # Page/navigation URLs on an admin-monitored host — not typed chat text.
-    if detect_target(host)[0] and (path in ("", "/", "/app") or "hl=" in query):
-        return True
-    return False
+    if not host or "." not in host:
+        return False
+    return any(host == h or host.endswith("." + h) for h in _AI_CHAT_HOST_HINTS)
 
 
 _FILE_EXTENSION_RE = re.compile(
