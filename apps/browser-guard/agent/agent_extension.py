@@ -1311,6 +1311,10 @@ def _full_mask_match(m) -> str:
     """Hide every sensitive char of one match. Digits → X when the match has digits
     (keeps the boundary letter/space the PIN/phone regex consumes), else letters+digits."""
     v = m.group(0)
+    # Identifier-like values (PAN ABCDE1234F, EMP-ABCD1234 ...) carry a run of 4+ letters:
+    # those letters are part of the secret too, so hide every letter and digit.
+    if re.search(r"[A-Za-z]{4,}", v):
+        return "".join("X" if ch.isalnum() else ch for ch in v)
     if any(ch.isdigit() for ch in v):
         return "".join("X" if ch.isdigit() else ch for ch in v)
     return "".join("X" if ch.isalnum() else ch for ch in v)
