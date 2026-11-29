@@ -195,7 +195,7 @@ PLISTEOF
   fi
   if [[ -n "$CERT" && -f "$CERT" ]]; then
     cp -f "$CERT" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
-    cp -f "$CERT" "$APP/Contents/Resources/mitmproxy-ca-cert.pem" 2>/dev/null || true
+    # Do NOT write into the signed .app bundle (breaks codesign seal). CA lives in USER_DATA.
     chown "$CONSOLE_USER" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
     # Root can write System.keychain trust without prompting the employee.
     # Do not swallow add-trust failure — verify+thumb below still hard-fail the pkg.

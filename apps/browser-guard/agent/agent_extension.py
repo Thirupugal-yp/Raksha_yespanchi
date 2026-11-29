@@ -5029,18 +5029,36 @@ def _find_chrome() -> str:
     return ""
 
 
+def _mac_uchg(path: str, locked: bool) -> None:
+    """macOS: toggle Guard's own immutable flag on the extension folder (no-op elsewhere)."""
+    if sys.platform != "darwin" or not os.path.exists(path):
+        return
+    try:
+        subprocess.run(["chflags", "-R", "uchg" if locked else "nouchg", path],
+                       capture_output=True, timeout=60)
+    except Exception:
+        pass
+
+
 def _write_unpacked(base_url: str) -> str:
     src = extension_source_dir()
     dst = _unpacked_dir()
-    if os.path.isdir(dst):
-        shutil.rmtree(dst, ignore_errors=True)
-    os.makedirs(dst, exist_ok=True)
-    shutil.copytree(
-        src,
-        dst,
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("*.pem", "*.crx", "*.zip", "*.xpi"),
-    )
+    # Guard locks its own extension copy (uchg). Unlock only for this rewrite, then re-lock,
+    # so the update actually lands and the tamper protection stays on.
+    _mac_uchg(dst, locked=False)
+    try:
+        if os.path.isdir(dst):
+            shutil.rmtree(dst, ignore_errors=True)
+        os.makedirs(dst, exist_ok=True)
+        shutil.copytree(
+            src,
+            dst,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("*.pem", "*.crx", "*.zip", "*.xpi"),
+        )
+    except Exception:
+        _mac_uchg(dst, locked=True)
+        raise
     srv_host = ""
     try:
         from agent_config import GATEWAY_BACKEND_URL
@@ -5078,6 +5096,7 @@ def _write_unpacked(base_url: str) -> str:
                 json.dump(man_data, f, indent=2)
         except Exception:
             pass
+    _mac_uchg(dst, locked=True)
     return dst
 
 

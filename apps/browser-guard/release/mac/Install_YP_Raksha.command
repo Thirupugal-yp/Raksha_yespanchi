@@ -224,7 +224,7 @@ if [[ -z "$CERT" ]]; then
 fi
 if [[ -n "$CERT" && -f "$CERT" ]]; then
   cp -f "$CERT" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
-  cp -f "$CERT" "$DEST/Contents/Resources/mitmproxy-ca-cert.pem" 2>/dev/null || true
+  # Do NOT write into the signed .app bundle (breaks codesign seal). CA lives in USER_DATA.
   # Always (re)trust System keychain at install — purge stale mitmproxy CAs first so
   # Chrome/Safari/Claude never show NET::ERR_CERT / privacy errors from an old CA.
   echo "Trusting YP Raksha CA in System keychain (admin password once — required, zero cert errors)..."

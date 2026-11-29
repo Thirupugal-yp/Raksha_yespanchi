@@ -182,6 +182,29 @@ for _t in ("613002", "how are u", "see chatgpt.com/c/abc for details", "hi"):
     test(f"typed kept: {_t}", not ccr._is_ai_chrome_url(_t))
 test("page_hook noise gate has URL + fragment rules", "AI-site page URL alone" in open(os.path.join(BG_DIR, "extension", "page_hook.js"), encoding="utf-8").read())
 
+print("\n== 12. Extension folder: locked copy is rewritten and re-locked (update lands, tamper lock kept)")
+import subprocess as _sp, tempfile as _tf
+_tmp = os.path.join(_tf.mkdtemp(), "guard_extension")
+os.makedirs(_tmp)
+_old = os.path.join(_tmp, "page_hook.js")
+open(_old, "w").write("OLD")
+_sp.run(["chflags", "-R", "uchg", _tmp])
+_prev_dir = os.environ.get("GATEWAY_GUARD_UNPACKED_DIR")
+os.environ["GATEWAY_GUARD_UNPACKED_DIR"] = _tmp
+_prev_src = ax.extension_source_dir
+ax.extension_source_dir = lambda: os.path.join(BG_DIR, "extension")
+try:
+    ax._write_unpacked("http://127.0.0.1:18195")
+    _new = open(_old, encoding="utf-8").read()
+    test("locked extension file updated", "AI-site page URL alone" in _new)
+    _flags = _sp.run(["ls", "-lO", _tmp], capture_output=True, text=True).stdout
+    test("folder re-locked after rewrite", "uchg" in _flags)
+finally:
+    ax.extension_source_dir = _prev_src
+    if _prev_dir is None:
+        os.environ.pop("GATEWAY_GUARD_UNPACKED_DIR", None)
+    _sp.run(["chflags", "-R", "nouchg", _tmp])
+
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
 print("ALL BLOCK-AS-FULL-MASK CHECKS PASSED!" if not failed else "SOME CHECKS FAILED")
 sys.exit(1 if failed else 0)
