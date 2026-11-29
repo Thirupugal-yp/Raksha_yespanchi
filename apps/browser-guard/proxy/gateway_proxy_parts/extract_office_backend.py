@@ -2508,6 +2508,11 @@ def classify_client_monitor(domain: str = "") -> str:
     def _sticky_app() -> bool:
         return bool(is_desktop_monitor_active and is_desktop_monitor_active(domain))
 
+    # A real browser UA (Chrome/Safari/Edge/Firefox, no desktop-AI markers) is a browser tab.
+    # The sticky "desktop app was just active for this domain" flag must never turn it into App.
+    def _ua_browser_tab() -> bool:
+        return _ua_is_browser(ua) and not _ua_desktop()
+
     if peer_ip in ("127.0.0.1", "::1", "localhost"):
         proc = _process_name_for_local_port(port)
         if proc:
@@ -2541,7 +2546,11 @@ def classify_client_monitor(domain: str = "") -> str:
             # WKWebView-based desktop app — the process alone can't decide.
             # Desktop UA / sticky → App; Safari UA → Browser.
             if pnorm.startswith("com.apple.webkit"):
-                if _ua_desktop() or _sticky_app():
+                if _ua_desktop():
+                    return "app"
+                if _ua_browser_tab():
+                    return "browser"
+                if _sticky_app():
                     return "app"
                 return "browser"
             # Real browser process — sticky must not override.
@@ -2551,16 +2560,22 @@ def classify_client_monitor(domain: str = "") -> str:
             if "electron" in pnorm or "electron" in (ua or "").lower() or _ua_desktop() or _sticky_app():
                 return "app"
             return "browser"
-        # Mac: lsof miss is common — sticky/family before Chrome-like UA.
-        if _ua_desktop() or _sticky_app():
+        # Mac: lsof miss is common. Browser UA wins over the sticky flag (Chrome tabs were
+        # logged as Monitor=App for 10 min after any desktop AI check on the same domain).
+        if _ua_desktop():
+            return "app"
+        if _ua_browser_tab():
+            return "browser"
+        if _sticky_app():
             return "app"
     if _ua_desktop():
         return "app"
-    # Desktop sticky BEFORE ua-browser: Mac ChatGPT/Claude UA looks like Chrome.
+    # Real browser UA first: ChatGPT/Claude/Perplexity desktop UAs are excluded by _ua_is_browser.
+    if _ua_browser_tab():
+        return "browser"
+    # Desktop sticky for non-browser UAs (Electron / unknown shells).
     if _sticky_app():
         return "app"
-    if _ua_is_browser(ua):
-        return "browser"
     return "browser"
 
 
