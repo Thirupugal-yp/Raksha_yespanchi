@@ -1215,23 +1215,16 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "")
             if not is_block_masked_reply(reply_text):
                 return  # Redact is silent on browser sites — the masked text simply goes out.
             # A Block that was masked and sent: show the Blocked warning, message still goes out.
-            title, msg = f"YP-Raksha · Blocked ({rule})", "This message contains blocked data. It was hidden and only the masked text was sent."
-            if notify_if_no_inpage_ui(host, title, msg):
-                _show_guard_dialog(title, msg, "YP-Raksha found blocked data in your message.", icon="caution", tail="Only the masked message was sent.")
+            title, msg = f"YP-Raksha · Blocked ({rule})", "Sensitive data hidden - only the masked message was sent."
+            # ONE popup per Send (was popup + a second dialog). notify_if_no_inpage_ui
+            # also stays silent when the Guard's own popup is already showing.
+            notify_if_no_inpage_ui(host, title, msg)
             return
         if act.startswith("warn") or act == "alert":
             title, msg = f"YP-Raksha · Warning ({rule})", ((reply_text or "").strip() or "This message contains restricted content.")
         else:
             return
-        if notify_if_no_inpage_ui(host, title, msg):
-            # Warn / Redact on browser sites: banner + popup dialog (Focus-proof).
-            _show_guard_dialog(
-                title,
-                msg,
-                "YP-Raksha found a policy match in your message.",
-                icon="caution",
-                tail="Your message was sent." if (act.startswith("warn") or act == "alert") else "",
-            )
+        notify_if_no_inpage_ui(host, title, msg)
     except Exception:
         pass
 

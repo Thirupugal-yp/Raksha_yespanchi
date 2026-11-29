@@ -39,6 +39,142 @@ def data_dir() -> str:
         pass
     return path
 
+# ---------------------------------------------------------------------------
+# YP-Raksha popup (macOS) — ONE look for every app and every website.
+# Used by the agent (desktop apps + extension-OFF browser hook) AND the proxy
+# (all target sites), so a Send never shows different / stacked warnings.
+# Floating, all Spaces, non-activating (never steals the chat app's focus),
+# ✕ close button, closes itself after GUARD_POPUP_SECONDS.
+# ---------------------------------------------------------------------------
+GUARD_POPUP_SECONDS = 1.0
+
+_MAC_HUD_JS = r"""
+ObjC.import('Cocoa');
+function run(argv) {
+  var title = argv[0] || 'YP-Raksha', body = argv[1] || '', kind = argv[2] || 'block';
+  var secs = parseFloat(argv[3] || '6');
+  $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  var colors = {block: [0.90, 0.22, 0.22], redact: [0.22, 0.62, 0.92], warn: [0.96, 0.66, 0.10]};
+  var c = colors[kind] || colors.block;
+  var scr = $.NSScreen.mainScreen.visibleFrame;
+  var w = 460, h = 150;
+  var rect = $.NSMakeRect(scr.origin.x + scr.size.width - w - 18, scr.origin.y + scr.size.height - h - 14, w, h);
+  var p = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(rect, 128, $.NSBackingStoreBuffered, false);
+  p.setLevel(1000);
+  p.setCollectionBehavior(1 | 16 | 256);
+  p.setHidesOnDeactivate(false);
+  p.setOpaque(false);
+  p.setBackgroundColor($.NSColor.clearColor);
+  p.setHasShadow(true);
+  var v = p.contentView;
+  v.setWantsLayer(true);
+  v.layer.setCornerRadius(12);
+  v.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.13, 0.97).CGColor);
+  var bar = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 6, h));
+  bar.setWantsLayer(true);
+  bar.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0], c[1], c[2], 1).CGColor);
+  v.addSubview(bar);
+  function label(text, y, hgt, size, bold, rgb) {
+    var t = $.NSTextField.alloc.initWithFrame($.NSMakeRect(20, y, w - 34, hgt));
+    t.setStringValue(text);
+    t.setBezeled(false); t.setDrawsBackground(false); t.setEditable(false); t.setSelectable(false);
+    t.setFont(bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
+    t.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(rgb[0], rgb[1], rgb[2], 1));
+    t.cell.setWraps(true);
+    t.cell.setLineBreakMode($.NSLineBreakByTruncatingTail);
+    v.addSubview(t);
+  }
+  label(title, h - 40, 24, 15, true, c);
+  label(body, 10, h - 52, 12.5, false, [0.92, 0.92, 0.94]);
+  // ✕ close button (top-right). Non-activating panel: clicking it never steals focus
+  // from the chat app. Clicks are caught in the event loop below.
+  var cx = w - 30, cy = h - 30, cs = 22;
+  var xb = $.NSTextField.alloc.initWithFrame($.NSMakeRect(cx, cy, cs, cs));
+  xb.setStringValue('✕');
+  xb.setBezeled(false); xb.setDrawsBackground(false); xb.setEditable(false); xb.setSelectable(false);
+  xb.setAlignment(2);
+  xb.setFont($.NSFont.boldSystemFontOfSize(14));
+  xb.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.75, 0.75, 0.78, 1));
+  v.addSubview(xb);
+  var app = $.NSApplication.sharedApplication;
+  app.finishLaunching;
+  p.orderFrontRegardless;
+  var end = $.NSDate.dateWithTimeIntervalSinceNow(secs);
+  while ($.NSDate.date.compare(end) < 0) {
+    var ev = app.nextEventMatchingMaskUntilDateInModeDequeue(
+      $.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(0.05), $.NSDefaultRunLoopMode, true);
+    if (ev && !ev.isNil()) {
+      if (ev.type == $.NSEventTypeLeftMouseDown && ev.window && !ev.window.isNil() && ev.window.isEqual(p)) {
+        var pt = ev.locationInWindow;
+        if (pt.x >= cx - 6 && pt.x <= cx + cs + 6 && pt.y >= cy - 6 && pt.y <= cy + cs + 6) break;
+      }
+      app.sendEvent(ev);
+    }
+  }
+  p.orderOut(null);
+}
+"""
+
+
+def _hud_files() -> tuple[str, str]:
+    d = data_dir()
+    return os.path.join(d, "hud.pid"), os.path.join(d, "hud_last.txt")
+
+
+def show_guard_popup(title: str, message: str, kind: str = "block", secs: float = 0) -> bool:
+    """Show the YP-Raksha popup (macOS). Replaces any popup still on screen, from ANY
+    Guard process (agent or proxy) — never a stack. True when shown. Never raises."""
+    if not IS_MAC:
+        return False
+    try:
+        dur = float(secs or GUARD_POPUP_SECONDS)
+        dur = max(1.0, min(15.0, dur))
+        pid_file, stamp_file = _hud_files()
+        try:
+            with open(pid_file, "r", encoding="utf-8") as f:
+                old = int((f.read() or "0").strip() or 0)
+            if old > 0:
+                # Only kill it if that pid is still our osascript popup (pid reuse guard).
+                r = subprocess.run(["/bin/ps", "-p", str(old), "-o", "command="],
+                                   capture_output=True, text=True, timeout=2, check=False)
+                if "osascript" in (r.stdout or ""):
+                    os.kill(old, 15)
+        except Exception:
+            pass
+        proc = subprocess.Popen(
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_HUD_JS,
+             (title or "YP-Raksha")[:120], (message or "").strip()[:600],
+             kind if kind in ("block", "redact", "warn") else "block", f"{dur:.1f}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            with open(pid_file, "w", encoding="utf-8") as f:
+                f.write(str(proc.pid))
+            with open(stamp_file, "w", encoding="utf-8") as f:
+                f.write(f"{time.time():.3f}")
+        except Exception:
+            pass
+        return True
+    except Exception as exc:
+        print(f"[Gateway Guard] popup failed ({exc})", flush=True)
+        return False
+
+
+def guard_popup_recent(window_s: float = 5.0) -> bool:
+    """True when a Guard popup was shown in the last `window_s` seconds (any process)."""
+    if not IS_MAC:
+        return False
+    try:
+        with open(_hud_files()[1], "r", encoding="utf-8") as f:
+            at = float((f.read() or "0").strip() or 0)
+        return 0 <= time.time() - at < window_s
+    except Exception:
+        return False
+
+
 
 def log_hint_path() -> str:
     if IS_WIN:

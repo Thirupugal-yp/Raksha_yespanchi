@@ -2991,6 +2991,7 @@
 
       armed = true;
 
+      try { purgeOnAiPageOpen(); } catch (_) {}
       try { maybePurgeRestoredComposer(); } catch (_) {}
 
     }
@@ -8393,6 +8394,54 @@
       scrub(window.localStorage);
       scrub(window.sessionStorage);
     } catch (_) {}
+  }
+
+  // Every AI chat page open (ChatGPT / Claude / Gemini / Copilot / ...): old typed text must never
+  // come back. Drop the site's stored unsent drafts and wipe any composer text the site restored,
+  // unless the user has already started typing on this page.
+  var _aiUserTypedThisPage = false;
+  var _aiPageOpenPurgeInstalled = false;
+  function isAiChatPageForPurge() {
+    try {
+      var h = String((location && location.hostname) || "").toLowerCase();
+      return (
+        isChatGptChatHost() ||
+        isGeminiChatHost() ||
+        isCopilotChatHost() ||
+        isDeepSeekChatHost() ||
+        h.indexOf("claude.ai") >= 0 ||
+        h.indexOf("perplexity.ai") >= 0 ||
+        h.indexOf("mistral.ai") >= 0
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+  function purgeOnAiPageOpen() {
+    if (!isAiChatPageForPurge()) return;
+    if (!_aiPageOpenPurgeInstalled) {
+      _aiPageOpenPurgeInstalled = true;
+      var markTyped = function () { _aiUserTypedThisPage = true; };
+      try {
+        document.addEventListener("keydown", markTyped, true);
+        document.addEventListener("input", markTyped, true);
+        document.addEventListener("paste", markTyped, true);
+      } catch (_) {}
+      // Leaving the page: drop unsent drafts so the next open starts empty.
+      try {
+        window.addEventListener("pagehide", function () { purgeAiComposerDraftStorage(); });
+      } catch (_) {}
+    }
+    purgeAiComposerDraftStorage();
+    var openDelays = [0, 400, 1200, 2500];
+    for (var oi = 0; oi < openDelays.length; oi++) {
+      setTimeout(function () {
+        try {
+          purgeAiComposerDraftStorage();
+          if (!_aiUserTypedThisPage) clearComposerEmpty();
+        } catch (_) {}
+      }, openDelays[oi]);
+    }
   }
 
   // After site unblock reload: drop restored unsent drafts so Guard does not re-catch old typed text.

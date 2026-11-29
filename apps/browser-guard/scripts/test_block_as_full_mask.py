@@ -128,6 +128,7 @@ test("client text Block is deferred and masked", "textBlockRules.push(r)" in src
 test("Prompt Log action Blocked for block_masked", src.count("_bmLogAction(") >= 8)
 test("masked Block shows red Block bubble, not Redact", src.count("_bmBubbleKind(") >= 6 and "Only the masked message was sent" not in src)
 test("masked Block uses the rule's own block message", "message: firstTextBlock.message ||" in src)
+test("AI page open: old drafts purged + restored composer text wiped", "purgeOnAiPageOpen(); " in src and "function purgeOnAiPageOpen()" in src and "clearComposerEmpty();" in src)
 cs = open(os.path.join(BG_DIR, "extension", "content.js"), encoding="utf-8").read()
 test("content.js forwards block_masked", "block_masked: Boolean(msg.block_masked)" in cs)
 

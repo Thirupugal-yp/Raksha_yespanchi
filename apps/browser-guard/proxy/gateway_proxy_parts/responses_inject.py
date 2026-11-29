@@ -933,6 +933,28 @@ def _browser_popup_suppressed(host: str) -> bool:
         return False
 
 
+def _guard_hud_recent(window_s: float = 5.0) -> bool:
+    """True when a Guard popup (agent or proxy) was shown for this Send (macOS)."""
+    try:
+        from guard_platform import guard_popup_recent
+
+        return guard_popup_recent(window_s)
+    except Exception:
+        return False
+
+
+def _guard_popup(title: str, message: str, is_block: bool, warn: bool = False) -> bool:
+    """The ONE YP-Raksha popup (same as desktop apps): ✕ + auto-close. True if shown."""
+    try:
+        from guard_platform import show_guard_popup
+
+        t = (title or "").lower()
+        kind = "warn" if (warn or "warn" in t) else ("redact" if ("redact" in t and not is_block) else "block")
+        return show_guard_popup(title, message, kind)
+    except Exception:
+        return False
+
+
 def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
     """Browser site Block/Warn → OS notification, only while the extension is OFF.
 
@@ -946,6 +968,8 @@ def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
             return False
     except Exception:
         pass
+    if _guard_hud_recent():
+        return False  # Guard popup already on screen — one warning per Send
     _show_desktop_notification(title, message)
     return True
 
@@ -954,6 +978,8 @@ def _show_desktop_notification(title: str, message: str) -> None:
     """Display non-blocking native OS notification (Windows balloon / macOS Notification Center)."""
     import sys, subprocess, threading
     # Same Send often hits Guard 2–3 times — one popup per message.
+    if _guard_hud_recent():
+        return  # Guard popup already on screen — one warning per Send
     key = ((title or "").strip(), (message or "").strip())
     now = time.monotonic()
     if len(_notify_history) > 100:
@@ -986,6 +1012,8 @@ def _show_desktop_notification(title: str, message: str) -> None:
                 else:
                     user32.MessageBoxW(None, safe_msg, safe_title, u_type)
             elif sys.platform == "darwin":
+                if _guard_popup(title or "YP-Raksha", message or "", is_block):
+                    return
                 try:
                     subprocess.run(
                         ["osascript", "-e", f'display notification "{safe_msg}" with title "{safe_title}" subtitle "DLP Guardrail"'],
@@ -1033,11 +1061,16 @@ def _show_guard_dialog(title: str, message: str, body_prefix: str, icon: str = "
     import sys, subprocess, threading
     if sys.platform != "darwin":
         return
+    if _guard_hud_recent():
+        return  # Guard popup already on screen — one warning per Send
     key = (("dialog:" + (title or "").strip()), (message or "").strip())
     now = time.monotonic()
     if now - _notify_history.get(key, -1e9) < _NOTIFY_DEDUPE_SEC:
         return
     _notify_history[key] = now
+
+    if _guard_popup(title or "YP-Raksha", message or "", icon == "stop", warn=(icon != "stop" and "warn" in (title or "").lower())):
+        return
 
     def _run():
         try:
@@ -1093,9 +1126,9 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
         msg = f"⛔ Blocked by YP-Raksha Security Policy\n\n{raw_reason}"
     _block_title = f"YP-Raksha Security ({rule_triggered or 'DLP Block'})"
     if not _browser_popup_suppressed(host):
+        # ONE popup per Send (was notification popup + a second block dialog on
+        # ChatGPT/Claude). Both helpers also stay silent behind a fresh Guard popup.
         _show_desktop_notification(_block_title, raw_reason)
-        if _is_block_dialog_host(host):
-            _show_block_dialog(_block_title, raw_reason)
     msg_json = json.dumps(msg)
     msg_escaped = (
         msg.replace("\\", "\\\\")

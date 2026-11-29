@@ -131,7 +131,19 @@ def main() -> int:
                     if sys.platform == "darwin":
                         import subprocess
                         app_bundle = app_res.parent.parent
-                        ident = os.environ.get("RAKSHA_CODESIGN_ID", "").strip() or "-"
+                        ident = os.environ.get("RAKSHA_CODESIGN_ID", "").strip()
+                        if not ident:
+                            # Same stable identity as build_macos.sh — ad-hoc here would
+                            # void Accessibility/Input Monitoring grants on every encrypt.
+                            helper = Path(__file__).resolve().parent / "codesign_identity.sh"
+                            try:
+                                ident = subprocess.run(
+                                    ["bash", "-c", f'source "{helper}" && raksha_codesign_identity'],
+                                    capture_output=True, text=True, check=False, timeout=20,
+                                ).stdout.strip()
+                            except Exception:
+                                ident = ""
+                        ident = ident or "-"
                         r = subprocess.run(
                             ["codesign", "--force", "--deep", "--sign", ident, str(app_bundle)],
                             capture_output=True, text=True, check=False,

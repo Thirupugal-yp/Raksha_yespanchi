@@ -2614,6 +2614,7 @@ def _detailed_notice(kind: str, host: str = "", rule: str = "", reason: str = ""
     app = _APP_NAMES.get(dom) or (dom.split(".")[0].capitalize() if dom else "This app")
     headline = {
         "block": "Message blocked - not sent.",
+        "block_masked": "Sensitive data hidden - only the masked message was sent.",
         "file": "File blocked - not sent.",
         "site": f"{app} is blocked by company policy.",
         "corporate": "Please use your company account.",
@@ -2631,6 +2632,7 @@ def _detailed_notice(kind: str, host: str = "", rule: str = "", reason: str = ""
         "redact_fail": "Remove the sensitive details and try again.",
         "warn": "Make sure this is allowed before you share it.",
         "redact": "",
+        "block_masked": "",
     }.get(kind, "")
     meta = app
     if rule:
@@ -2677,48 +2679,6 @@ def _mac_dialog_body_expr(text: str, limit: int = 1800) -> str:
     return " & return & ".join(parts)
 
 
-_MAC_HUD_JS = r"""
-ObjC.import('Cocoa');
-function run(argv) {
-  var title = argv[0] || 'YP-Raksha', body = argv[1] || '', kind = argv[2] || 'block';
-  var secs = parseFloat(argv[3] || '6');
-  $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
-  var colors = {block: [0.90, 0.22, 0.22], redact: [0.22, 0.62, 0.92], warn: [0.96, 0.66, 0.10]};
-  var c = colors[kind] || colors.block;
-  var scr = $.NSScreen.mainScreen.visibleFrame;
-  var w = 460, h = 150;
-  var rect = $.NSMakeRect(scr.origin.x + scr.size.width - w - 18, scr.origin.y + scr.size.height - h - 14, w, h);
-  var p = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(rect, 128, $.NSBackingStoreBuffered, false);
-  p.setLevel(1000);
-  p.setCollectionBehavior(1 | 16 | 256);
-  p.setHidesOnDeactivate(false);
-  p.setOpaque(false);
-  p.setBackgroundColor($.NSColor.clearColor);
-  p.setHasShadow(true);
-  var v = p.contentView;
-  v.setWantsLayer(true);
-  v.layer.setCornerRadius(12);
-  v.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.13, 0.97).CGColor);
-  var bar = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 6, h));
-  bar.setWantsLayer(true);
-  bar.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0], c[1], c[2], 1).CGColor);
-  v.addSubview(bar);
-  function label(text, y, hgt, size, bold, rgb) {
-    var t = $.NSTextField.alloc.initWithFrame($.NSMakeRect(20, y, w - 34, hgt));
-    t.setStringValue(text);
-    t.setBezeled(false); t.setDrawsBackground(false); t.setEditable(false); t.setSelectable(false);
-    t.setFont(bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
-    t.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(rgb[0], rgb[1], rgb[2], 1));
-    t.cell.setWraps(true);
-    t.cell.setLineBreakMode($.NSLineBreakByTruncatingTail);
-    v.addSubview(t);
-  }
-  label(title, h - 40, 24, 15, true, c);
-  label(body, 10, h - 52, 12.5, false, [0.92, 0.92, 0.94]);
-  p.orderFrontRegardless;
-  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(secs));
-}
-"""
 _mac_hud_proc = None
 _mac_hud_lock = threading.Lock()
 
@@ -2733,35 +2693,14 @@ def _notice_kind(title: str, message: str) -> str:
     return "block"
 
 
-def _mac_show_hud(title: str, message: str, kind: str, t_ms: int) -> bool:
-    """Floating non-activating YP-Raksha popup (macOS). True when shown. Never raises.
+def _mac_show_hud(title: str, message: str, kind: str, t_ms: int = 0) -> bool:
+    """YP-Raksha popup (macOS) — shared with the proxy so every app and every site
+    shows the SAME single warning (✕ + auto-close, one on screen at a time).
+    `t_ms` is ignored: one duration everywhere (guard_platform.GUARD_POPUP_SECONDS)."""
+    with _mac_hud_lock:
+        from guard_platform import show_guard_popup
 
-    Replaces any popup still on screen (repeated Enter on a Blocked prompt shows
-    one fresh popup, never a stack).
-    """
-    global _mac_hud_proc
-    try:
-        secs = max(4.0, min(15.0, (t_ms or 8000) / 1000.0))
-        body = (message or "").strip()[:600]
-        with _mac_hud_lock:
-            old = _mac_hud_proc
-            if old is not None and old.poll() is None:
-                try:
-                    old.terminate()
-                except Exception:
-                    pass
-            _mac_hud_proc = subprocess.Popen(
-                ["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_HUD_JS,
-                 title[:120], body, kind, f"{secs:.1f}"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        return True
-    except Exception as exc:
-        print(f"[Gateway Guard] macOS popup failed ({exc}) — falling back to dialog.", flush=True)
-        return False
+        return show_guard_popup(title, message, kind)
 
 
 def _notify(
@@ -5828,11 +5767,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     blocked = False
                     _notify(
                         f"YP-Raksha - Blocked: {_bm_rule}",
-                        _detailed_notice(
-                            "block", host, _bm_rule,
-                            "Sensitive data was blocked and hidden. Only the masked message was sent.",
-                            _bm_masked,
-                        ),
+                        _detailed_notice("block_masked", host, _bm_rule, "", _bm_masked),
                         modal=False,
                         timeout_ms=8000,
                         owner_hwnd=_app_notify_hwnd(host),
@@ -9460,6 +9395,8 @@ def _mac_focused_files() -> list[str]:
 
 def _mac_clear_composer() -> None:
     """Select-all + delete in the focused field so a Blocked prompt cannot be sent."""
+    if not _mac_target_still_focused("composer clear"):
+        return  # would wipe another app's text; the blocked prompt was never sent anyway
     try:
         subprocess.run(
             [
@@ -9503,6 +9440,8 @@ def _mac_fast_replace_composer_text(text: str, timeout_s: float = 0.6) -> bool:
         _fn, _fb, fg_pid = _mac_frontmost_app_state()
     except Exception:
         fg_pid = 0
+    if not _mac_target_still_focused("composer paste"):
+        return False
     try:
         pb.clearContents()
         pb.setString_forType_(text, NSPasteboardTypeString)
@@ -9600,6 +9539,8 @@ def _mac_replace_composer_text_slow(text: str) -> bool:
         return False
     global _mac_injecting
     for _attempt in range(4):
+        if not _mac_target_still_focused("composer paste (slow)"):
+            return False
         try:
             prev = _mac_injecting
             _mac_injecting = True
@@ -9853,15 +9794,10 @@ def _mac_block_mask_and_send(host: str, prompt: str, rule_name: str, kind: str, 
         pass
     _notify(
         f"YP-Raksha - Blocked: {rule_name or 'Policy'}",
-        _detailed_notice(
-            "block",
-            host,
-            rule_name or "Policy",
-            "Sensitive data was blocked and hidden. Only the masked message was sent.",
-            masked,
-        ),
+        _detailed_notice("block_masked", host, rule_name or "Policy", "", masked),
         modal=True,
-        timeout_ms=8000,
+        # Browser (extension OFF): one quick toast, gone in ~1 s. Desktop apps keep 8 s.
+        timeout_ms=1000 if monitor == "browser" else 8000,
     )
     # Send-lock UI refresh is cosmetic — off the critical path.
     threading.Thread(
@@ -10045,14 +9981,22 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
             pass
 
     # App monitor only when a desktop AI app is frontmost (Mode B browser stays Browser).
+    # monitor="browser" lets Redact/Block-mask go "on the wire" (composer untouched) —
+    # safe ONLY if the prompt really travels through the proxy. Desktop ChatGPT (Codex)
+    # sends via its own codex binary, outside the proxy, so a wrong "browser" leaks the
+    # raw prompt. Decide that from AX keyboard focus alone: the top-window fallback in
+    # _mac_frontmost_app_state() returned Chrome (window on another display/Space)
+    # while ChatGPT held the keyboard → "redacted (wire)" → PIN sent unmasked.
     try:
         an, bi, pid = _mac_frontmost_app_state()
         if _mac_app_for_name(an, bi, pid):
             from guard_platform import mark_desktop_monitor_active
 
             mark_desktop_monitor_active(host)
-        elif _mac_browser_kind(bi, an):
-            monitor = "browser"
+        else:
+            fan, fbi, _fpid = _mac_focused_app_via_ax()
+            if (fan or fbi) and _mac_browser_kind(fbi, fan):
+                monitor = "browser"
     except Exception:
         pass
 
@@ -10218,14 +10162,15 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
         _notify(
             f"YP-Raksha - {'Blocked' if decision.get('block_masked') else 'Redacted'}: {rule_name}",
             _detailed_notice(
-                "block" if decision.get("block_masked") else "redact",
+                "block_masked" if decision.get("block_masked") else "redact",
                 host,
                 rule_name,
-                str(decision.get("message") or "Sensitive details were hidden before sending."),
+                "" if decision.get("block_masked") else str(decision.get("message") or ""),
                 masked,
             ),
             modal=False,
-            timeout_ms=5000,
+            # Browser (extension OFF): one quick toast, gone in ~1 s. Desktop apps keep 5 s.
+            timeout_ms=1000 if monitor == "browser" else 5000,
             send_dialog=True,
         )
         print(
@@ -10592,6 +10537,31 @@ def _mac_browser_target_for(
     if not host:
         return None
     return host, f"https://{host}/"
+
+
+# PID of the app whose Enter/Send is being decided (AX keyboard focus at Send time).
+# Cmd+A / Cmd+V / Return are synthesized as global HID events — they land in whatever
+# app holds focus *now*. If focus moved during the decision (another app activated),
+# the masked text was pasted and sent into THAT app. Never inject into a different app.
+_mac_send_target_pid = 0
+
+
+def _mac_target_still_focused(what: str = "inject") -> bool:
+    """False when keyboard focus is now a different app than the Send target."""
+    target = int(_mac_send_target_pid or 0)
+    if not target:
+        return True
+    try:
+        _n, _b, cur = _mac_focused_app_via_ax()
+    except Exception:
+        cur = 0
+    if cur and int(cur) != target:
+        print(
+            f"[Gateway Guard] macOS {what} skipped — focus moved (target pid={target}, now pid={cur})",
+            flush=True,
+        )
+        return False
+    return True
 
 
 def _mac_post_return_key() -> None:
@@ -11202,6 +11172,11 @@ def _mac_worker(stop_event: threading.Event) -> None:
                         _mac_post_click(int(point[0]), int(point[1]))
                         print(f"[Gateway Guard] macOS stop-click passed (not a send) | {host}", flush=True)
                         continue
+                    global _mac_send_target_pid
+                    try:
+                        _mac_send_target_pid = int(_mac_focused_app_via_ax()[2] or 0)
+                    except Exception:
+                        _mac_send_target_pid = 0
                     allow = False
                     try:
                         allow = bool(_mac_evaluate_send(host, url, snap, kind=kind))
@@ -11238,6 +11213,8 @@ def _mac_worker(stop_event: threading.Event) -> None:
                             allow = bool(_mac_evaluate_send(host, url, live_now, kind=kind))
                         except Exception:
                             allow = False
+                    if allow and not _mac_target_still_focused("send replay"):
+                        allow = False  # fail-closed: never press Send/Return in another app
                     if allow:
                         if kind == "send-click":
                             if point and len(point) >= 2:
@@ -11246,6 +11223,7 @@ def _mac_worker(stop_event: threading.Event) -> None:
                             _mac_post_return_key()
                 finally:
                     _mac_send_busy = False
+                    _mac_send_target_pid = 0
                 continue
 
             if not active:

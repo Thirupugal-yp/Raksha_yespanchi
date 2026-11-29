@@ -185,6 +185,15 @@ fi
 mkdir -p "$APP_REL/Contents/Resources"
 printf '%s\n' "$VERSION" > "$APP_REL/Contents/Resources/VERSION.txt"
 printf '%s\n' "$VERSION" > release/VERSION.txt
+# Chromium extension inside the app itself (not only the ZIP's staged copy): the
+# installer stages <app>/Contents/Resources/extension, and extension_source_dir()
+# reads manifest.json from there. Without it a release/mac install had only endpoint.js.
+if [[ -d "extension" ]]; then
+  rm -rf "$APP_REL/Contents/Resources/extension"
+  mkdir -p "$APP_REL/Contents/Resources/extension"
+  cp -R "extension"/. "$APP_REL/Contents/Resources/extension/"
+  find "$APP_REL/Contents/Resources/extension" \( -name '.DS_Store' -o -name '._*' \) -delete 2>/dev/null || true
+fi
 # Writing VERSION.txt into the bundle breaks PyInstaller's seal -> re-sign (stable identity when available).
 # shellcheck source=installer/codesign_identity.sh
 source "$ROOT/installer/codesign_identity.sh"

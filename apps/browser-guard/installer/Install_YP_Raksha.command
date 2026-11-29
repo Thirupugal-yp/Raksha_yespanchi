@@ -99,19 +99,33 @@ mkdir -p "$USER_DATA"
 # Mark update so PAC failsafe does not report Tampered while Guard is replaced
 touch "$USER_DATA/update_in_progress.flag" 2>/dev/null || true
 mkdir -p "$DEST/Contents/Resources"
+# Writing into the signed .app breaks its code seal ("a sealed resource is missing or
+# invalid"). Only touch the bundle when it lacks the file or holds different text;
+# the per-user copy is always refreshed (config is read from USER_DATA before Resources).
+_bundle_put() {  # _bundle_put <src> <name> [enc] — enc: skip if bundle already has one
+  local src="$1" dst="$DEST/Contents/Resources/$2"
+  if [[ -f "$dst" ]]; then
+    [[ "${3:-}" == "enc" ]] && return 0      # same-build ciphertext (random nonce, never cmp-equal)
+    cmp -s "$src" "$dst" && return 0
+  fi
+  cp -f "$src" "$dst" 2>/dev/null || true
+  echo "NOTE: wrote $2 into the app bundle (seal changed)"
+}
 if [[ -f "$DIR/gateway_guard_config.json" ]]; then
-  cp -f "$DIR/gateway_guard_config.json" "$DEST/Contents/Resources/gateway_guard_config.json"
+  _bundle_put "$DIR/gateway_guard_config.json" gateway_guard_config.json
   cp -f "$DIR/gateway_guard_config.json" "$USER_DATA/gateway_guard_config.json"
 fi
 if [[ -f "$DIR/VERSION.txt" ]]; then
-  cp -f "$DIR/VERSION.txt" "$DEST/Contents/Resources/VERSION.txt"
+  _bundle_put "$DIR/VERSION.txt" VERSION.txt
   cp -f "$DIR/VERSION.txt" "$USER_DATA/VERSION.txt"
 fi
-# Hot-deploy encrypted Guard code from this package (one-run updates everything)
+# Encrypted Guard code from this package → per-user copy. The bundle already ships the
+# same build's gateway_guard_code.enc (proxy parts live in Frameworks/gateway_proxy_parts/);
+# newer code arrives via the verified proxy_bundle hot-update channel, not here.
 for _enc in gateway_guard_code.enc gateway_proxy_parts.enc; do
   if [[ -f "$DIR/$_enc" ]]; then
     cp -f "$DIR/$_enc" "$USER_DATA/$_enc" 2>/dev/null || true
-    cp -f "$DIR/$_enc" "$DEST/Contents/Resources/$_enc" 2>/dev/null || true
+    [[ "$_enc" == gateway_guard_code.enc ]] && _bundle_put "$DIR/$_enc" "$_enc" enc
     echo "Updated $_enc"
   fi
 done
