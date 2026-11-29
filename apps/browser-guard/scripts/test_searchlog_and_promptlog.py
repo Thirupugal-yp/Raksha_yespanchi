@@ -345,7 +345,12 @@ recorded_prompts.clear()
 res_blocked = ada._check("chatgpt.com", "https://chatgpt.com/", "Here is my pan number ABCDE1234F", eval_only=False)
 time.sleep(0.5)  # background POST thread; 50 ms was flaky on a busy machine
 
-test("Blocked prompt decision is Blocked", res_blocked.get("action") == "Blocked")
+# A TEXT Block travels the Redact path with a full mask; block_masked keeps the "Blocked" label.
+test(
+    "Blocked prompt decision is Blocked (hard block or full-mask block)",
+    res_blocked.get("action") == "Blocked"
+    or (res_blocked.get("action") == "Redacted" and res_blocked.get("block_masked") is True),
+)
 test("Blocked prompt was posted to intercept", len(recorded_prompts) > 0)
 if len(recorded_prompts) > 0:
     p_blk = recorded_prompts[-1]
