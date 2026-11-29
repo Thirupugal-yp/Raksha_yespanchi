@@ -4830,7 +4830,8 @@ def _ext_block_as_full_redact(dec: dict, text: str, files, images, is_blocked: b
             action="Redacted",
             redacted_prompt=masked,
             block_masked=True,
-            message=BLOCK_MASK_MESSAGE,
+            # Show the rule's own Block message (red Block bubble), not a generic "redacted" notice.
+            message=str(dec.get("message") or "").strip() or BLOCK_MASK_MESSAGE,
         )
         return out
     except Exception:

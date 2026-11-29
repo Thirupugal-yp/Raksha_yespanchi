@@ -9,7 +9,8 @@
 #   identifier "com.yespanchi.raksha" and certificate root = H"<cert>"
 #
 # Order: $RAKSHA_CODESIGN_ID → "Developer ID Application" (production / notarize)
-#        → "YP Raksha Dev Signing" (local self-signed dev cert) → ad-hoc "-".
+#        → "YP Raksha Dev Signing" (local self-signed dev cert)
+#        → "Apple Development/Distribution" (Xcode cert) → ad-hoc "-".
 
 raksha_codesign_identity() {
   if [[ -n "${RAKSHA_CODESIGN_ID:-}" ]]; then
@@ -29,6 +30,16 @@ raksha_codesign_identity() {
   dev="$(printf '%s\n' "$all" | grep -F '"YP Raksha Dev Signing"' | head -n1 | awk '{print $2}')"
   if [[ -n "$dev" ]]; then
     echo "$dev"
+    return
+  fi
+  # Apple Development / Distribution (Xcode account cert): requirement is
+  # identifier + Apple anchor + team leaf — stable across rebuilds, so TCC grants stick.
+  # Without this a dev Mac with only an Xcode cert silently fell back to ad-hoc and
+  # every rebuild dropped Accessibility + Input Monitoring (ChatGPT desktop unguarded).
+  local appledev
+  appledev="$(printf '%s\n' "$all" | grep -E '"Apple (Development|Distribution):' | grep -v 'REVOKED\|EXPIRED' | head -n1 | awk '{print $2}')"
+  if [[ -n "$appledev" ]]; then
+    echo "$appledev"
     return
   fi
   echo "-"

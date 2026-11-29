@@ -1865,7 +1865,7 @@
     _lastHandledPromptTime = nowFin;
     _lastAskDecision = opts.decision || { action: "Redacted", redacted_prompt: redactedText, blocked: false };
     setComposerText(redactedText);
-    if (opts.message) showBubble(opts.message, opts.rule || "Data Redaction", "redact");
+    if (opts.message) showBubble(opts.message, opts.rule || "Data Redaction", _bmBubbleKind(opts.decision));
     passKey = true;
     passClick = true;
     _passUntil = nowFin + Math.max(_PASS_RESEND_MS, isCopilotChatHost() ? 2500 : _PASS_RESEND_MS);
@@ -6749,6 +6749,8 @@
   // row must still say Blocked with the original text.
   function _bmBlockedFlag(dec) { return !!(dec && dec.block_masked); }
   function _bmLogAction(dec) { return (dec && dec.block_masked) ? "Blocked" : "Redacted"; }
+  // A masked Block is still a BLOCK for the user: red Block bubble with the rule's own block message.
+  function _bmBubbleKind(dec) { return (dec && dec.block_masked) ? "block" : "redact"; }
   var _BM_HARD_RULE_RE = /site|corporate|verification|account|upload|file/i;
   function _bmFullMaskValue(m) {
     if (/[A-Za-z]{4,}/.test(m)) return m.replace(/[A-Za-z0-9]/g, "X");
@@ -7243,7 +7245,7 @@
             blocked: false,
             action: "Redacted",
             block_masked: true,
-            message: "Sensitive data was blocked and hidden. Only the masked message was sent.",
+            message: firstTextBlock.message || "This request was blocked by corporate security policy.",
             rule: firstTextBlock.rule,
             rule_name: firstTextBlock.rule_name,
             rule_reason: firstTextBlock.rule_reason,
@@ -9256,7 +9258,7 @@
 
       if (decision.redacted_prompt) setComposerText(decision.redacted_prompt);
 
-      showBubble(decision.message || "Sensitive text was redacted before sending.", decision.rule, "redact");
+      showBubble(decision.message || "Sensitive text was redacted before sending.", decision.rule, _bmBubbleKind(decision));
 
       showFileSummaryOnAllowedSend(decision, false);
 
@@ -14618,7 +14620,7 @@
 
         _lastHandledPromptText = fetchDecision.redacted_prompt;
 
-        showBubble(fetchDecision.message || "Sensitive text was redacted before sending.", fetchDecision.rule, "redact");
+        showBubble(fetchDecision.message || "Sensitive text was redacted before sending.", fetchDecision.rule, _bmBubbleKind(fetchDecision));
         // Delay clear so Copilot/DeepSeek can finish accepting the masked send (early wipe aborts reply).
         scheduleRedactComposerClear(fetchDecision.redacted_prompt);
         scrubRenderedPrompt(promptText, fetchDecision.redacted_prompt);
@@ -15399,7 +15401,7 @@
 
         if (rewrittenXhr) {
 
-          showBubble(clientDecision.message || "Sensitive text was redacted before sending.", clientDecision.rule, "redact");
+          showBubble(clientDecision.message || "Sensitive text was redacted before sending.", clientDecision.rule, _bmBubbleKind(clientDecision));
 
           return origXHRSend.call(this, rewrittenXhr);
 
@@ -15862,7 +15864,7 @@
 
             var wsAct = String((wsDecision && wsDecision.action) || "").toLowerCase();
             if ((wsAct === "redacted" || wsAct === "redact") && wsDecision.redacted_prompt) {
-              showBubble(wsDecision.message || "Sensitive text was redacted before sending.", wsDecision.rule, "redact");
+              showBubble(wsDecision.message || "Sensitive text was redacted before sending.", wsDecision.rule, _bmBubbleKind(wsDecision));
               var wsOrigToSend = (promptText && !promptText.toUpperCase().startsWith("[REDACTED]")) ? promptText : (_lastRedactedOriginal || promptText);
               coalescePplxPromptLog(wsOrigToSend, function () {
                 return {
