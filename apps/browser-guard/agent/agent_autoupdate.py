@@ -183,20 +183,139 @@ def _download_and_install_windows(server_version: str) -> bool:
         return False
 
 
-def _mac_install_dest() -> str:
-    """Prefer replacing the already-installed location."""
-    home_app = os.path.expanduser("~/Applications/Gateway_Guard.app")
-    sys_app = "/Applications/Gateway_Guard.app"
-    if os.path.isdir(home_app):
-        return home_app
-    if os.path.isdir(sys_app):
-        return sys_app
-    if not os.path.isdir(os.path.expanduser("~/Applications")):
-        try:
-            os.makedirs(os.path.expanduser("~/Applications"), exist_ok=True)
-        except Exception:
-            return sys_app
-    return home_app
+_SKIP_FILE = "autoupdate_skip.json"
+_SKIP_SECONDS = 6 * 3600
+
+
+def _skip_path() -> str:
+    try:
+        from guard_platform import data_dir
+        return os.path.join(data_dir(), _SKIP_FILE)
+    except Exception:
+        return ""
+
+
+def _update_skipped(server_version: str) -> bool:
+    import json
+    try:
+        with open(_skip_path(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d.get("version") == server_version and time.time() < float(d.get("until") or 0)
+    except Exception:
+        return False
+
+
+def _skip_update(server_version: str, reason: str) -> None:
+    """Never retry a broken / mismatched server package in a loop (it killed Guard)."""
+    import json
+    print(f"[Gateway Guard AutoUpdate] NOT installing v{server_version}: {reason} — skipping it for "
+          f"{_SKIP_SECONDS // 3600}h (fix the package on the server).")
+    try:
+        with open(_skip_path(), "w", encoding="utf-8") as f:
+            json.dump({"version": server_version, "until": time.time() + _SKIP_SECONDS, "reason": reason}, f)
+    except Exception:
+        pass
+
+
+def _mac_verify_app(app_path: str, server_version: str) -> str:
+    """'' when the downloaded .app is intact and is the advertised version, else the reason."""
+    import plistlib
+    try:
+        with open(os.path.join(app_path, "Contents", "Info.plist"), "rb") as f:
+            ver = str(plistlib.load(f).get("CFBundleShortVersionString") or "").strip()
+    except Exception as e:
+        return f"Info.plist unreadable ({e})"
+    if server_version and server_version != "latest" and ver != server_version.strip():
+        return f"server advertises v{server_version} but its package contains v{ver or '?'}"
+
+    def _verify() -> tuple[int, str]:
+        r = subprocess.run(["codesign", "--verify", "--deep", "--strict", app_path],
+                           capture_output=True, text=True, check=False)
+        return r.returncode, (r.stderr or "").strip()
+
+    rc, err = _verify()
+    if rc != 0 and "sealed resource is missing or invalid" in err:
+        # The server swaps in this company's gateway_guard_config.json inside the .app
+        # when it serves the zip — that alone breaks the seal. Re-seal locally (ad-hoc)
+        # and accept only if the bundle then verifies cleanly.
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app_path],
+                       capture_output=True, text=True, check=False)
+        rc, err = _verify()
+    if rc != 0:
+        return "app bundle broken (" + (err.splitlines() or ["?"])[0][:160] + ")"
+    return ""
+
+
+def _mac_running_bundle() -> str:
+    """The .app this Guard runs from (…/X.app/Contents/MacOS/X), or ""."""
+    exe = os.path.realpath(sys.executable or "")
+    marker = ".app/Contents/MacOS/"
+    if marker in exe:
+        return exe.split(marker, 1)[0] + ".app"
+    return ""
+
+
+def _mac_install_dest(new_app_name: str = "") -> str:
+    """Replace the app Guard actually runs from; fall back to ~/Applications/<same name>.
+
+    The old code targeted the legacy Gateway_Guard.app name, so a YP_Raksha install
+    never replaced itself (a root-owned /Applications copy cannot be replaced without
+    admin rights — then the per-user copy is used and the LaunchAgent follows it).
+    """
+    running = _mac_running_bundle()
+    name = os.path.basename(running) if running else (new_app_name or "YP_Raksha.app")
+    # Ownership, not os.access: Guard's own immutable lock (chflags uchg) makes the
+    # bundle report "not writable" though we can unlock it (_mac_clear_dest does).
+    try:
+        own_it = bool(running) and os.stat(running).st_uid == os.getuid()
+    except OSError:
+        own_it = False
+    if running and own_it and os.access(os.path.dirname(running), os.W_OK):
+        return running
+    home_dir = os.path.expanduser("~/Applications")
+    try:
+        os.makedirs(home_dir, exist_ok=True)
+    except Exception:
+        pass
+    return os.path.join(home_dir, name)
+
+
+def _mac_clear_dest(dest: str) -> None:
+    """Remove the old bundle even though Guard locked it (chflags uchg) against deletion."""
+    import shutil
+    if not os.path.lexists(dest):
+        return
+    subprocess.run(["chflags", "-R", "nouchg", dest], check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        shutil.rmtree(dest)
+        return
+    except Exception:
+        pass
+    aside = f"{dest}.old-{int(time.time())}"
+    os.rename(dest, aside)
+    shutil.rmtree(aside, ignore_errors=True)
+
+
+def _mac_point_launch_agent(app_dest: str) -> None:
+    """Keep the LaunchAgent on the copy we just installed (else a reboot starts the old one)."""
+    import plistlib
+    plist = os.path.expanduser("~/Library/LaunchAgents/com.yespanchi.raksha.plist")
+    exe = os.path.join(app_dest, "Contents", "MacOS", os.path.splitext(os.path.basename(app_dest))[0])
+    try:
+        if not (os.path.isfile(plist) and os.path.isfile(exe)):
+            return
+        with open(plist, "rb") as f:
+            data = plistlib.load(f)
+        args = list(data.get("ProgramArguments") or [])
+        if args and args[0] == exe:
+            return
+        data["ProgramArguments"] = [exe] + args[1:]
+        with open(plist, "wb") as f:
+            plistlib.dump(data, f)
+        print(f"[Gateway Guard AutoUpdate] LaunchAgent now starts {exe}")
+    except Exception as e:
+        print(f"[Gateway Guard AutoUpdate] LaunchAgent update skipped: {e}")
 
 
 def _mac_stop_guard() -> None:
@@ -231,23 +350,17 @@ def _download_and_install_mac(server_version: str) -> bool:
     try:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         os.makedirs(tmp_dir, exist_ok=True)
+        # Python zipfile writes symlinks as plain files → every .app framework
+        # (Python.framework/Versions/Current, …) came out broken: "code object is not
+        # signed at all" and macOS refused to launch the update. ditto keeps them.
         with zipfile.ZipFile(tmp_zip, "r") as z:
             for info in z.infolist():
-                name = info.filename.replace("\\", "/")
-                if name.startswith("/") or ".." in name.split("/"):
-                    print(f"[Gateway Guard AutoUpdate] Skipping unsafe zip path: {info.filename}")
-                    continue
-                dest = os.path.realpath(os.path.join(tmp_dir, name))
-                root_real = os.path.realpath(tmp_dir)
-                if not dest.startswith(root_real + os.sep) and dest != root_real:
-                    print(f"[Gateway Guard AutoUpdate] Skipping zip-slip path: {info.filename}")
-                    continue
-                if info.is_dir():
-                    os.makedirs(dest, exist_ok=True)
-                else:
-                    os.makedirs(os.path.dirname(dest), exist_ok=True)
-                    with z.open(info) as src, open(dest, "wb") as out:
-                        out.write(src.read())
+                n = info.filename.replace("\\", "/")
+                if n.startswith("/") or ".." in n.split("/"):
+                    raise ValueError(f"unsafe path in package: {info.filename}")
+        d = subprocess.run(["ditto", "-x", "-k", tmp_zip, tmp_dir], capture_output=True, text=True, check=False)
+        if d.returncode != 0:
+            raise RuntimeError(f"ditto unzip failed: {(d.stderr or '').strip()[:200]}")
     except Exception as e:
         print(f"[Gateway Guard AutoUpdate] Extract failed: {e}")
         return False
@@ -285,14 +398,28 @@ def _download_and_install_mac(server_version: str) -> bool:
         print("[Gateway Guard AutoUpdate] No .app or install script found")
         return False
 
+    bad = _mac_verify_app(app_path, server_version)
+    if bad:
+        _skip_update(server_version, bad)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return False
+
     print(f"[Gateway Guard AutoUpdate] Installing .app from {app_path}")
     try:
-        _mac_stop_guard()
-        dest = _mac_install_dest()
-        shutil.rmtree(dest, ignore_errors=True)
+        dest = _mac_install_dest(os.path.basename(app_path))
+        # Failsafe watcher: a marker < 3 min old means "update", not "Tampered".
+        try:
+            from guard_platform import data_dir
+            with open(os.path.join(data_dir(), "update_in_progress.flag"), "w", encoding="utf-8") as f:
+                f.write(str(int(time.time())))
+        except Exception:
+            pass
+        _mac_clear_dest(dest)
         parent = os.path.dirname(dest)
         os.makedirs(parent, exist_ok=True)
-        shutil.copytree(app_path, dest, symlinks=True)
+        # ditto (not copytree) keeps the bundle's symlinks + signature seal intact.
+        subprocess.run(["ditto", app_path, dest], check=True, capture_output=True)
+        _mac_point_launch_agent(dest)
 
         # Keep VERSION.txt in Resources so next check matches server (sidecar).
         res = os.path.join(dest, "Contents", "Resources")
@@ -363,6 +490,8 @@ def check_and_update_if_needed() -> None:
             server_ver = _get_server_version()
             if not server_ver:
                 return
+            if _update_skipped(server_ver):
+                return  # this server package failed verification recently — no install loop
             if not _versions_differ(AGENT_VERSION, server_ver):
                 print(f"[Gateway Guard AutoUpdate] Up to date (v{AGENT_VERSION})")
                 return

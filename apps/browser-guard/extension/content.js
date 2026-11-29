@@ -1600,6 +1600,7 @@
       rule: msg.rule || "",
       blocked_reason: msg.blocked_reason || msg.rule || "",
       eval_only: Boolean(msg.eval_only),
+      send_log: Boolean(msg.send_log),
       excluded_files: Array.isArray(msg.excluded_files) ? msg.excluded_files : [],
       excluded_verdict: msg.excluded_verdict || "",
       browser: detectCurrentBrowser(),

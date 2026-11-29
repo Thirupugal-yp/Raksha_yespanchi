@@ -442,6 +442,7 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             original_prompt=str(data.get("original_prompt") or ""),
             eval_only=bool(data.get("eval_only")),
             monitor=str(data.get("monitor") or data.get("source") or "browser"),
+            send_log=bool(data.get("send_log")),
         )
         self._json(200, result)
 

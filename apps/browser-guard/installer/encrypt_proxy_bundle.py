@@ -126,6 +126,18 @@ def main() -> int:
                     shutil.copy2(code_enc, app_res / "gateway_guard_code.enc")
                     shutil.copy2(OUTPUT_ENC, app_res / "gateway_proxy_parts.enc")
                     print(f"  -> Deployed into {app_res}")
+                    # Changing files inside a signed .app breaks its seal ("a sealed
+                    # resource is missing or invalid") → re-sign it (macOS only).
+                    if sys.platform == "darwin":
+                        import subprocess
+                        app_bundle = app_res.parent.parent
+                        ident = os.environ.get("RAKSHA_CODESIGN_ID", "").strip() or "-"
+                        r = subprocess.run(
+                            ["codesign", "--force", "--deep", "--sign", ident, str(app_bundle)],
+                            capture_output=True, text=True, check=False,
+                        )
+                        print(f"  -> Re-signed {app_bundle.name} ({'ad-hoc' if ident == '-' else ident})"
+                              + ("" if r.returncode == 0 else f" FAILED: {r.stderr.strip()[:160]}"))
                 except Exception as e:
                     print(f"  -> App Resources deploy failed ({app_res}): {e}")
 

@@ -1971,7 +1971,10 @@
         is_blocked: /^(blocked|block|verification failed)$/i.test(String(action || "").trim()),
         action: action || "Allowed",
         rule: rule || "",
-        eval_only: true
+        eval_only: true,
+        // Real Send attempt (Enter / Send button). Agent persists Blocked/Redacted rows —
+        // they never reach the wire, so the proxy cannot log them (Copilot "log varala").
+        send_log: true
       };
       if (extra && typeof extra === "object") {
         for (var k in extra) {
@@ -15055,9 +15058,31 @@
       } catch (_) {}
     }, true);
   } catch (_) {}
+  // Grok/X pages: their connect-src never allows these ad/pixel hosts (t.co, stackadapt,
+  // onelink). Seed them so the FIRST call is also answered without the native request —
+  // otherwise Chrome lists that first CSP violation under YP-Raksha > Errors.
+  var _GROK_CSP_TRACKER_SUFFIXES = [
+    "t.co", "ads-twitter.com", "stackadapt.com", "onelink.me", "adjust.com", "branch.io"
+  ];
+  function _isGrokCspPage() {
+    try {
+      var ph = String(location.hostname || "").toLowerCase();
+      return /(^|\.)(grok\.com|x\.ai|x\.com|twitter\.com)$/.test(ph);
+    } catch (_) { return false; }
+  }
+  function _isSeededGrokTrackerHost(h) {
+    if (!h || !_isGrokCspPage()) return false;
+    for (var i = 0; i < _GROK_CSP_TRACKER_SUFFIXES.length; i++) {
+      var sfx = _GROK_CSP_TRACKER_SUFFIXES[i];
+      if (h === sfx || (h.length > sfx.length && h.slice(-(sfx.length + 1)) === "." + sfx)) return true;
+    }
+    return false;
+  }
   function isCspBlockedFetch(input) {
     var h = _cspHostOf(input);
-    return !!(h && _cspBlockedHosts[h] && Date.now() - _cspBlockedHosts[h] < _CSP_BLOCK_TTL_MS);
+    if (!h) return false;
+    if (_isSeededGrokTrackerHost(h)) return true;
+    return !!(_cspBlockedHosts[h] && Date.now() - _cspBlockedHosts[h] < _CSP_BLOCK_TTL_MS);
   }
 
   (function installSendFileFilterFetch() {
@@ -15134,6 +15159,18 @@
   }
 
   XMLHttpRequest.prototype.send = function (body) {
+    // Site-CSP-blocked tracker (Grok → t.co/adsctp …): fail it ourselves like the browser
+    // would, so the native request (and its CSP error) is never issued from page_hook.js.
+    try {
+      if (isCspBlockedFetch(this._ggUrl)) {
+        var _xBlocked = this;
+        setTimeout(function () {
+          try { _xBlocked.dispatchEvent(new ProgressEvent("error")); } catch (_) {}
+          try { _xBlocked.dispatchEvent(new ProgressEvent("loadend")); } catch (_) {}
+        }, 0);
+        return;
+      }
+    } catch (_) {}
     // Per-file Send filter: drop not-sent files from chat JSON (backup layer).
     if (armed && typeof body === "string") {
       try {
@@ -15402,8 +15439,16 @@
       try { payload = fn(); } catch (_) { payload = null; }
       if (!payload || typeof payload !== "object") return;
       try {
-        payload.prompt = finalText.slice(0, 500);
-        if (payload.original_prompt) payload.original_prompt = finalText;
+        // Redacted rows: the composer draft now holds the MASKED text (we rewrote it),
+        // so never let it overwrite the original prompt in the Prompt Log.
+        var isRedactLog = /^redact/i.test(String(payload.action || ""));
+        var draftMasked = /X{3,}|\*{3,}|\[REDACTED\]/i.test(finalText);
+        if (!isRedactLog && !draftMasked) {
+          payload.prompt = finalText.slice(0, 500);
+          if (payload.original_prompt) payload.original_prompt = finalText;
+        } else if (payload.original_prompt) {
+          payload.prompt = String(payload.original_prompt).slice(0, 500);
+        }
       } catch (_) {}
       _pplxDraftLoggedText = finalText;
       _pplxDraftLoggedTime = Date.now();

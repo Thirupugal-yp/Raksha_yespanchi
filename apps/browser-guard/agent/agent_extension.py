@@ -81,14 +81,23 @@ def _pem_path() -> str:
         common_pem = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "Gateway", "Guard", "guard_extension.pem")
         if os.path.isfile(common_pem):
             return common_pem
+    data_pem = ""
     try:
-        p = os.path.join(data_dir(), "guard_extension.pem")
-        if os.path.isfile(p):
-            return p
+        data_pem = os.path.join(data_dir(), "guard_extension.pem")
+        if os.path.isfile(data_pem):
+            return data_pem
+    except Exception:
+        data_pem = ""
+    # Source checkout only (apps/browser-guard/agent/…). Installed Guard runs from the
+    # encrypted bundle where __file__ is virtual and parents[1] resolved to "/" →
+    # "Read-only file system: '/.secrets'" on every start.
+    try:
+        bg_root = Path(__file__).resolve().parents[1]
+        if (bg_root / "agent").is_dir() and str(bg_root) not in ("/", ""):
+            return os.path.join(str(bg_root), ".secrets", "guard_extension.pem")
     except Exception:
         pass
-    bg_root = Path(__file__).resolve().parents[1]
-    return os.path.join(str(bg_root), ".secrets", "guard_extension.pem")
+    return data_pem or os.path.join(os.path.expanduser("~"), ".gateway_guard_extension.pem")
 
 
 def _crx_path() -> str:
@@ -1298,6 +1307,52 @@ def redact_prompt_text(text: str, rule_name: str = "") -> str:
     return out
 
 
+def _full_mask_match(m) -> str:
+    """Hide every sensitive char of one match. Digits → X when the match has digits
+    (keeps the boundary letter/space the PIN/phone regex consumes), else letters+digits."""
+    v = m.group(0)
+    if any(ch.isdigit() for ch in v):
+        return "".join("X" if ch.isdigit() else ch for ch in v)
+    return "".join("X" if ch.isalnum() else ch for ch in v)
+
+
+def full_mask_block_text(text: str) -> tuple[str, bool]:
+    """Guard mode: a BLOCK-rule prompt is sent fully masked (613002 → XXXXXX).
+
+    Returns (masked_text, still_violating). Masks every active BLOCK and REDACT rule,
+    repeating until stable (regex boundaries consume a char, so back-to-back values
+    need a 2nd pass). still_violating=True → caller must hard-block (fail-closed).
+    """
+    out = text or ""
+    rxs = []
+    for rule in dynamic_rules():
+        action = str(rule.get("action") or "").upper()
+        if action not in ("BLOCK", "BLOCKED", "REDACT", "REDACTED"):
+            continue
+        try:
+            rxs.append(_compile_rule_pattern(str(rule.get("pattern") or "")))
+        except Exception:
+            continue
+    for _ in range(6):
+        prev = out
+        for rx in rxs:
+            try:
+                out = rx.sub(_full_mask_match, out)
+            except Exception:
+                continue
+        if out == prev:
+            break
+    still = False
+    for rx in rxs:
+        try:
+            if rx.search(out):
+                still = True
+                break
+        except Exception:
+            continue
+    return out, still
+
+
 TEXT_REDACTABLE_EXTENSIONS = {
     ".txt", ".csv", ".tsv", ".json", ".xml", ".html", ".htm",
     ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".c", ".cpp",
@@ -1408,8 +1463,14 @@ def _publish_extension_predict_logs(
     file_verdicts: dict | None = None,
     violating_files: list | None = None,
     eval_id: str = "",
+    persist: bool = False,
 ) -> None:
-    """Async Prompt Log rows for extension attach/predict (eval_only). Never raises / never blocks Send."""
+    """Async Prompt Log rows for extension attach/predict (eval_only). Never raises / never blocks Send.
+
+    persist=True: real Send attempt (Enter / Send button) that was Blocked/Redacted in the page and
+    never reaches the wire (Copilot/Gemini/DeepSeek hard-guard). Backend drops evaluation_only rows,
+    so these must be posted as normal intercepts or the Prompt Log row never appears.
+    """
     try:
         from agent_config import GATEWAY_BACKEND_URL
         from agent_http import _http_json
@@ -1480,8 +1541,8 @@ def _publish_extension_predict_logs(
                 "method": "POST",
                 "source": "browser_extension",
                 "monitor": "browser",
-                "evaluation_only": True,
-                "phase": "predict",
+                "evaluation_only": not persist,
+                "phase": "send" if persist else "predict",
                 "action": f_act,
                 "rule": f_rule,
                 "status": f"{f_act} ({f_rule})" if f_rule else f_act,
@@ -2954,6 +3015,7 @@ def check_prompt(
     original_prompt: str = "",
     eval_only: bool = False,
     monitor: str = "browser",
+    send_log: bool = False,
 ) -> dict:
     """Evaluate browser extension prompts, files, and images against Gateway DLP policies."""
     import base64
@@ -3772,6 +3834,11 @@ def check_prompt(
                 file_verdicts=file_verdicts,
                 violating_files=all_violating,
                 eval_id=str(eval_id or ""),
+                # Persist only hard outcomes of a real Send: Allowed/Warned text reaches the
+                # wire and is logged by the proxy (persisting here would duplicate the row).
+                persist=bool(send_log) and str(act_out or "").strip().lower() in (
+                    "blocked", "redacted", "verification failed"
+                ),
             )
             _record_extension_eval(
                 host=host,

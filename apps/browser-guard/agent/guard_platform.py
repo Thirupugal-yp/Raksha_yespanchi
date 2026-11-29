@@ -298,7 +298,7 @@ def show_message(title: str, text: str, error: bool = False) -> None:
             return
     if IS_MAC:
         # Same timed-dialog model as Windows MessageBox (install/lifecycle notices).
-        icon = "stop" if error else "caution"
+        icon = "0" if error else "2"  # numeric: `stop` clashes with System Events terms (-2741)
         safe_title = (
             (title or "YP-Raksha")
             .replace("\\", "\\\\")
@@ -1885,7 +1885,7 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
                 os.remove(path)
         except PermissionError as e:
             _mac_policy_denied_roots.add(root)
-            print(f"[Gateway Guard WARNING] Mac Chromium policy not writable ({root}): {e} — not retrying.")
+            print(f"[Gateway Guard] Mac Chromium JSON policy skipped ({os.path.basename(os.path.dirname(os.path.dirname(root)))}): macOS reads policy from MDM profiles, not this folder.")
         except Exception as e:
             print(f"[Gateway Guard WARNING] Mac Chromium policy write failed ({root}): {e}")
 

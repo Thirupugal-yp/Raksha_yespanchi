@@ -471,7 +471,12 @@ def main() -> None:
             except Exception as exc:
                 print(f"[Gateway Guard WARNING] Runtime clear on exit: {exc}")
         if signum is not None:
-            sys.exit(0)
+            # SIGTERM = Guard was stopped from outside (kill, update hand-off, crash
+            # tooling). Exit non-zero so launchd relaunches it: a LaunchAgent loaded
+            # with KeepAlive {SuccessfulExit=false} (older installs) never restarted
+            # an exit-0 Guard and the laptop stayed unprotected. Turn Off / Uninstall
+            # run `launchctl bootout` first, so they still stop Guard for good.
+            sys.exit(75 if signum == signal.SIGTERM else 0)
 
     atexit.register(cleanup_and_exit)
     signal.signal(signal.SIGINT, cleanup_and_exit)

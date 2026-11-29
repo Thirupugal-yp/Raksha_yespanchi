@@ -102,6 +102,166 @@ def guard_inpage_ui_allowed(host: str) -> bool:
     return False
 
 
+# ── Guard-only "clear the type box on block" page helper ───────────────────────────
+# Injected (by the proxy) into HTML pages of Target sites other than ChatGPT/Claude.
+# It does nothing until Guard answers a Send with its own block reply
+# (X-Gateway-Blocked header, HTTP 400): then it empties the composer the user just
+# sent from — like a normal send — while the OS popup says why. Some sites (Perplexity)
+# put the text back after a failed send, so it clears again a few times.
+GUARD_CLEAR_JS = r"""(function(){
+  try { if (window.__ypRakshaClear) return; window.__ypRakshaClear = true; } catch (e) { return; }
+  var last = null;
+  // Guard's block reply sets the cookie __yp_rk_block=<ms>. Watching document.cookie
+  // works however the site sends (own fetch copy, worker, Service Worker) — no
+  // network request of our own (a Service Worker answered those with its 404 shell).
+  var pollTimer = null, sentAt = 0, handled = 0;
+  function blockCookie(){
+    var m = document.cookie.match(/(?:^|;\s*)__yp_rk_block=(\d+)/);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  function armPoll(){
+    sentAt = Date.now();
+    var tries = 0;
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(function(){
+      if (++tries > 40) { clearInterval(pollTimer); pollTimer = null; return; }
+      var at = blockCookie();
+      if (at && at >= sentAt - 1500 && at > handled) {
+        handled = at; clearInterval(pollTimer); pollTimer = null; onBlocked();
+      }
+    }, 200);
+  }
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Enter' && !e.shiftKey && editable(e.target)) armPoll();
+  }, true);
+  document.addEventListener('click', function(e){
+    var b = e.target && e.target.closest && e.target.closest('button,[role="button"]');
+    if (b && last) armPoll();
+  }, true);
+  function editable(el){
+    if (!el || el.nodeType !== 1) return null;
+    var t = el.closest && el.closest('textarea,input[type="text"],input:not([type]),[contenteditable="true"],[contenteditable=""],[role="textbox"]');
+    return t || null;
+  }
+  function remember(e){ var t = editable(e && e.target) || editable(document.activeElement); if (t) last = t; }
+  document.addEventListener('focusin', remember, true);
+  document.addEventListener('input', remember, true);
+  document.addEventListener('keydown', function(e){ if (e.key === 'Enter') remember(e); }, true);
+  document.addEventListener('pointerdown', function(){ var t = editable(document.activeElement); if (t) last = t; }, true);
+  function clearBox(){
+    var el = (last && last.isConnected) ? last : editable(document.activeElement);
+    if (!el) return;
+    try {
+      if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+        var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        var setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+        if (!el.value) return;
+        setter.call(el, '');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        var txt = function(){ return (el.textContent || '').trim(); };
+        if (!txt()) return;
+        // 1) Lexical (Perplexity, …): its own API — it ignores execCommand.
+        var ed = el.__lexicalEditor;
+        if (ed && ed.getEditorState && ed.parseEditorState) {
+          try {
+            var st = ed.getEditorState().toJSON();
+            st.root.children = [{ children: [], direction: null, format: '', indent: 0, type: 'paragraph', version: 1 }];
+            ed.setEditorState(ed.parseEditorState(st));
+          } catch (e) {}
+          if (!txt()) return;
+        }
+        el.focus();
+        var sel = window.getSelection(); var r = document.createRange();
+        r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r);
+        // 2) Editors driven by beforeinput (Lexical, Slate, …).
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'deleteContentBackward' }));
+        if (!txt()) return;
+        // 3) ProseMirror / plain contenteditable.
+        r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r);
+        document.execCommand('delete');
+        if (txt()) { el.innerHTML = ''; }
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+      }
+    } catch (e) {}
+  }
+  function onBlocked(){ [0, 60, 300, 900, 1800, 3000, 5000].forEach(function(ms){ setTimeout(clearBox, ms); }); }
+  function isBlock(status, hdr){ return (status === 400 || status === 403) && !!hdr; }
+  try {
+    var of = window.fetch;
+    if (typeof of === 'function') {
+      window.fetch = function(){
+        var p = of.apply(this, arguments);
+        try { p.then(function(r){ try { if (isBlock(r.status, r.headers.get('x-gateway-blocked'))) onBlocked(); } catch (e) {} }, function(){}); } catch (e) {}
+        return p;
+      };
+    }
+  } catch (e) {}
+  try {
+    var oo = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function(){
+      var x = this;
+      try { x.addEventListener('load', function(){ try { if (isBlock(x.status, x.getResponseHeader('x-gateway-blocked'))) onBlocked(); } catch (e) {} }); } catch (e) {}
+      return oo.apply(this, arguments);
+    };
+  } catch (e) {}
+})();"""
+
+
+def _set_block_cookie(flow: http.HTTPFlow, host: str) -> None:
+    """Short-lived, script-readable marker the page helper watches (__yp_rk_block=<ms>)."""
+    try:
+        h = (host or flow.request.pretty_host or "").lower().strip(".")
+        labels = h.split(".")
+        # Shared parent domain so api.site.com replies reach the site.com page.
+        dom = ".".join(labels[-2:]) if len(labels) >= 2 else h
+        cookie = (f"__yp_rk_block={int(time.time() * 1000)}; Path=/; Max-Age=60; "
+                  f"Domain={dom}; SameSite=Lax; Secure")
+        flow.response.headers.add("Set-Cookie", cookie) if hasattr(flow.response.headers, "add") \
+            else flow.response.headers.__setitem__("Set-Cookie", cookie)
+    except Exception:
+        pass
+
+
+def inject_guard_clear_script(flow: http.HTTPFlow) -> bool:
+    """Add GUARD_CLEAR_JS to a Target page's HTML (CSP-nonce aware). True when injected."""
+    import secrets as _secrets
+    resp = flow.response
+    try:
+        body = resp.get_text(strict=False) or ""
+    except Exception:
+        return False
+    if not body or "__ypRakshaClear" in body:
+        return False
+    low = body[:20000].lower()
+    pos = low.find("<head")
+    if pos >= 0:
+        pos = low.find(">", pos) + 1
+    elif low.find("<html") >= 0:
+        pos = low.find(">", low.find("<html")) + 1
+    else:
+        return False
+    if pos <= 0:
+        return False
+    nonce = _secrets.token_urlsafe(16)
+    # Strict CSP: allow exactly this one script via a nonce (do not weaken the policy).
+    for hname in ("Content-Security-Policy", "Content-Security-Policy-Report-Only"):
+        csp = resp.headers.get(hname)
+        if not csp:
+            continue
+        parts = [p.strip() for p in csp.split(";") if p.strip()]
+        names = [p.split()[0].lower() for p in parts]
+        target = "script-src-elem" if "script-src-elem" in names else ("script-src" if "script-src" in names else ("default-src" if "default-src" in names else ""))
+        if target:
+            i = names.index(target)
+            if "'unsafe-inline'" not in parts[i] or "'nonce-" in parts[i] or "'sha" in parts[i]:
+                parts[i] = parts[i] + f" 'nonce-{nonce}'"
+            resp.headers[hname] = "; ".join(parts)
+    tag = f'<script nonce="{nonce}">{GUARD_CLEAR_JS}</script>'
+    resp.set_text(body[:pos] + tag + body[pos:])
+    return True
+
+
 # Same rule/send must not paint 3 chat bubbles (Claude multi-request / multi-file).
 _BLOCK_UI_DEDUPE_TTL = 1.2
 _block_ui_history: dict[tuple[str, str], float] = {}
@@ -785,29 +945,57 @@ def _show_desktop_notification(title: str, message: str) -> None:
         return
     _notify_history[key] = now
 
+    # Same popup the desktop-app guard shows (agent_desktop_apps): a banner alone is
+    # dropped by macOS when YP_Raksha has no Notification Center permission / Focus is
+    # on, so browser blocks were silent. A timed popup is always visible and closes itself.
+    is_block = any(k in f"{title} {message}".lower() for k in ("block", "violation", "restricted"))
+    popup_secs = 7
+
+    def _osa_str(s: str, limit: int) -> str:
+        s = " ".join(str(s or "").replace("\\", " ").replace('"', "'").split())
+        return s[:limit]
+
     def _run():
         try:
-            safe_title = (title or "YP-Raksha Security").replace('"', '').replace("'", "")
-            safe_msg = (message or "Policy violation detected.").replace('"', '').replace("'", "")[:120]
+            safe_title = _osa_str(title or "YP-Raksha Security", 120) or "YP-Raksha Security"
+            safe_msg = _osa_str(message or "Policy violation detected.", 450) or "Policy violation detected."
             if sys.platform == "win32":
-                ps_code = (
-                    "[reflection.assembly]::loadwithpartialname('System.Windows.Forms') | Out-Null; "
-                    "$n = New-Object System.Windows.Forms.NotifyIcon; "
-                    "$n.Icon = [System.Drawing.SystemIcons]::Shield; "
-                    "$n.Visible = $True; "
-                    f"$n.ShowBalloonTip(2000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Warning); "
-                    "Start-Sleep -Seconds 2; $n.Dispose()"
-                )
-                subprocess.run(
-                    ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_code],
-                    timeout=5, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
+                import ctypes
+                user32 = ctypes.windll.user32
+                # MB_ICONERROR / MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND — desktop parity.
+                u_type = (0x10 if is_block else 0x30) | 0x00040000 | 0x00010000
+                if hasattr(user32, "MessageBoxTimeoutW"):
+                    user32.MessageBoxTimeoutW(None, safe_msg, safe_title, u_type, 0, popup_secs * 1000)
+                else:
+                    user32.MessageBoxW(None, safe_msg, safe_title, u_type)
             elif sys.platform == "darwin":
-                osa = f'display notification "{safe_msg}" with title "{safe_title}" subtitle "DLP Guardrail"'
-                subprocess.run(["osascript", "-e", osa], timeout=3, check=False)
-        except Exception:
-            pass
-    threading.Thread(target=_run, daemon=True).start()
+                try:
+                    subprocess.run(
+                        ["osascript", "-e", f'display notification "{safe_msg}" with title "{safe_title}" subtitle "DLP Guardrail"'],
+                        capture_output=True, timeout=3, check=False,
+                    )
+                except Exception:
+                    pass
+                # Numeric icons: inside `tell application "System Events"` the word
+                # `stop` is a System Events term → compile error -2741 (0=stop, 2=caution).
+                icon = "0" if is_block else "2"
+                dialog = (
+                    f'display dialog "{safe_msg}" with title "{safe_title}" '
+                    f'buttons {{"OK"}} default button 1 with icon {icon} giving up after {popup_secs}'
+                )
+                d = subprocess.run(
+                    ["osascript", "-e", 'tell application "System Events"', "-e", "activate", "-e", dialog, "-e", "end tell"],
+                    capture_output=True, text=True, timeout=popup_secs + 8, check=False,
+                )
+                if d.returncode != 0 and "giving up" not in (d.stdout or ""):
+                    err = (d.stderr or "").strip()
+                    if err and "-128" not in err:  # -128 = user pressed OK/cancel
+                        print(f"[Gateway Proxy] macOS popup failed: {err[:200]}")
+                        # Fallback without System Events (no Automation permission).
+                        subprocess.run(["osascript", "-e", dialog], capture_output=True, timeout=popup_secs + 8, check=False)
+        except Exception as e:
+            print(f"[Gateway Proxy] notification failed: {e}")
+    threading.Thread(target=_run, name="guard-block-popup", daemon=True).start()
 
 
 _BLOCK_DIALOG_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai")

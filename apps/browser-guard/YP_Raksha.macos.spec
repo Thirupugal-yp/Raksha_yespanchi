@@ -125,8 +125,8 @@ app = BUNDLE(
     info_plist={
         "CFBundleDisplayName": "YP Raksha",
         "CFBundleName": "YP Raksha",
-        "CFBundleShortVersionString": "1.5",
-        "CFBundleVersion": "1.5",
+        "CFBundleShortVersionString": "1.5.7",
+        "CFBundleVersion": "1.5.7",
         "LSBackgroundOnly": False,
         "NSHighResolutionCapable": True,
         "NSAppleEventsUsageDescription": (

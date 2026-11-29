@@ -243,6 +243,7 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
     stop_event.wait(4)
     proxy_was_down = False
     fail_streak = 0
+    offline_pac_applied = False  # cached-Target PAC written once per outage (no reload loop)
     while not stop_event.is_set():
         try:
             # Uninstall in progress — never re-arm PAC / ProxyServer (Cursor ECONNREFUSED).
@@ -271,18 +272,35 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
                         from agent_pac_orchestration import pac_fail_open_direct
 
                         pac_fail_open_direct("local proxy down")
-                    else:
-                        # Backend cut: browsers DIRECT. Also wipe sticky hard-proxy leftovers
-                        # so Cursor/Node never keep a dead 18103 pointer from older builds.
+                    elif not offline_pac_applied:
+                        # Backend cut but Guard's own proxy is up: keep checking Target AI
+                        # sites with the CACHED Target list + rules (local regex runs in the
+                        # proxy). Every other site stays DIRECT, so browsing never breaks.
+                        # Only with no cache at all do we fall back to all-DIRECT.
                         from agent_pac_orchestration import _fail_open_clear_hard_proxy_paths
+                        import agent_config as _cfg
+                        from agent_pac_content import build_pac_from_targets
 
-                        write_local_pac(
-                            "// Gateway Guard — server connection cut; fail open until connection returns.\n"
-                            'function FindProxyForURL(url, host) { return "DIRECT"; }\n'
-                        )
+                        cached_pac = None
+                        try:
+                            advertise = (_cfg.PAC_ADVERTISE_ADDR or _cfg.PROXY_ADDR or "").strip()
+                            cached_pac = build_pac_from_targets(advertise or _cfg.PROXY_ADDR)
+                        except Exception as build_ex:
+                            print(f"[Gateway Guard WARNING] offline PAC from cache failed: {build_ex}")
+                        if cached_pac and "PROXY" in cached_pac:
+                            write_local_pac(cached_pac)
+                            print("[Gateway Guard] Server connection cut (3 checks) — Target AI sites stay on Guard "
+                                  "with cached targets + rules; other sites DIRECT.")
+                        else:
+                            write_local_pac(
+                                "// Gateway Guard — server connection cut and no cached Target list; fail open.\n"
+                                'function FindProxyForURL(url, host) { return "DIRECT"; }\n'
+                            )
+                            print("[Gateway Guard] Server connection cut (3 checks), no cached targets — PAC fail-open DIRECT.")
+                        # Desktop tools (Cursor/Node) must not keep a sticky hard proxy pointer.
                         _fail_open_clear_hard_proxy_paths()
                         apply_pac_with_bust(silent=True, force_new=True)
-                        print("[Gateway Guard] Server connection cut (3 checks) — PAC fail-open DIRECT (browsers stay online).")
+                        offline_pac_applied = True
                     proxy_was_down = True
             else:
                 if fail_streak > 0 or proxy_was_down:
@@ -298,6 +316,7 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
                         print(f"[Gateway Guard WARNING] restore desktop proxy after health: {restore_ex}")
                     print("[Gateway Guard] Proxy healthy again — PAC restored (forced browser refetch).")
                     proxy_was_down = False
+                    offline_pac_applied = False
                 else:
                     # Healthy steady-state: do NOT rotate ?v= (avoids mid-session disconnects).
                     ensure_pac_still_on(silent=True)

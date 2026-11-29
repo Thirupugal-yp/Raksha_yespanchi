@@ -1169,6 +1169,51 @@ SITE_WATCH_JS = """(function(){
 })();"""
 
 
+BLOCK_EVENT_PATH = "/__yp_raksha/blocked"
+_last_block_at: dict[str, float] = {}
+
+
+def _block_key(host: str) -> str:
+    h = _normalize_domain(host or "")
+    try:
+        hit, canon, _plat = detect_target(h)
+        if hit and canon:
+            return _normalize_domain(canon)
+    except Exception:
+        pass
+    return h
+
+
+def note_guard_block(host: str) -> None:
+    """Remember when Guard blocked a Send for this site (page helper clears the box)."""
+    try:
+        now = time.time()
+        _last_block_at[_block_key(host)] = now
+        if len(_last_block_at) > 500:
+            _last_block_at.clear()
+    except Exception:
+        pass
+
+
+def is_block_event_request(flow: http.HTTPFlow) -> bool:
+    try:
+        path = (flow.request.path or "").split("?", 1)[0]
+        return path == BLOCK_EVENT_PATH and (flow.request.method or "").upper() in ("GET", "HEAD")
+    except Exception:
+        return False
+
+
+def make_block_event_response(flow: http.HTTPFlow) -> None:
+    """Last Guard block time for this site — asked by the page helper on its own origin."""
+    import json as _json
+    at = _last_block_at.get(_block_key(flow.request.pretty_host or ""), 0.0)
+    flow.response = http.Response.make(
+        200,
+        _json.dumps({"at": at}).encode("utf-8"),
+        {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"},
+    )
+
+
 def is_site_status_request(flow: http.HTTPFlow) -> bool:
     try:
         path = (flow.request.path or "").split("?", 1)[0]
@@ -1297,6 +1342,19 @@ _last_ext_status = "unknown"
 _last_ext_status_checked_at = 0.0
 
 
+def _live_extension_copy_status(data_dir_path: str):
+    """True if any extension copy is 'connected', False if copies exist but none is,
+    None when the per-copy list is missing/unreadable (keep the old sticky rule)."""
+    try:
+        with open(os.path.join(data_dir_path, "extension_instances.json"), "r", encoding="utf-8") as f:
+            rows = json.load(f)
+        if not isinstance(rows, dict) or not rows:
+            return None
+        return any(str((r or {}).get("status") or "").lower() == "connected" for r in rows.values())
+    except Exception:
+        return None
+
+
 def is_guard_extension_active() -> bool:
     """Check if YP-Raksha browser extension is paired (sticky Connected).
 
@@ -1329,11 +1387,18 @@ def is_guard_extension_active() -> bool:
                 return False
             try:
                 float(content)  # paired timestamp → sticky connected
-                _last_ext_status = "connected"
-                return True
             except (ValueError, TypeError):
                 _last_ext_status = "installed"
                 return False
+            # The sticky timestamp never turns "off" by itself: Guard's live per-copy
+            # list (extension_instances.json) does. A copy switched Off kept Guard in
+            # "extension On" mode → no popup / page helper for Guard-only browsers.
+            live = _live_extension_copy_status(d)
+            if live is not None:
+                _last_ext_status = "connected" if live else "off"
+                return live
+            _last_ext_status = "connected"
+            return True
     except Exception:
         pass
     _last_ext_status = "installed"
@@ -1532,6 +1597,37 @@ def consume_extension_eval_id(eval_id: str) -> None:
 _EXT_RENAME_CLAIMS: dict = {}  # (record time, extension file) -> proxy file it already covered
 
 
+_MASK_RUN_RE = re.compile(r"(x{3,}|\*{3,})")
+_MASK_ANY_RE = re.compile(r"(x+|\*+)")
+
+
+def _masked_prompt_matches(wire_p: str, original_p: str) -> bool:
+    """True when wire_p is original_p with some characters masked as XXX / *** runs.
+
+    Both inputs are already whitespace-normalised and lower-cased (X → x).
+    """
+    if not wire_p or not original_p or not _MASK_RUN_RE.search(wire_p):
+        return False
+    if len(wire_p) != len(original_p):
+        # Previews are capped (100 chars) — compare the common prefix only when capped.
+        n = min(len(wire_p), len(original_p))
+        if n < 100:
+            return False
+        wire_p, original_p = wire_p[:n], original_p[:n]
+    # Masks can be split by spaces ("4573 47xx xxxx") — once a 3+ run proves masking,
+    # every x/* run is a wildcard (a real "x" in the original still matches ".").
+    parts = _MASK_ANY_RE.split(wire_p)
+    pattern = "".join(
+        (".{%d}" % len(seg)) if _MASK_ANY_RE.fullmatch(seg) else re.escape(seg)
+        for seg in parts
+        if seg
+    )
+    try:
+        return re.fullmatch(pattern, original_p, flags=re.S) is not None
+    except re.error:
+        return False
+
+
 def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = "", eval_id: str = "") -> dict | None:
     """Find recent evaluation record from the browser extension within the last 60 seconds."""
     try:
@@ -1658,6 +1754,18 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
                     or (len(p_clean) >= 4 and p_clean in item_p)
                     or (len(item_p) >= 4 and item_p in p_clean)
                 )
+                # Extension already Redacted this prompt and re-sent the MASKED text
+                # (e.g. "86786XXXXX"). The record keeps the original, so plain text compare
+                # misses → proxy logged a 2nd "Allowed" row with the masked text.
+                if not matched and str(item.get("action") or "").lower() in ("redacted", "redact"):
+                    matched = _masked_prompt_matches(p_clean, item_p)
+                # Guard mode Block → full mask & send: the wire carries "XXXXXX" for a prompt
+                # Guard already logged as Blocked. Let the masked send through (no 2nd row).
+                if not matched and is_item_blocked and not item_files and _masked_prompt_matches(p_clean, item_p):
+                    masked_item = dict(item)
+                    masked_item["action"] = "Redacted"
+                    masked_item["is_blocked"] = False
+                    return masked_item
                 if matched:
                     return item
 
@@ -1771,7 +1879,74 @@ def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blo
         pass
 
 
+def _full_mask_value(m) -> str:
+    v = m.group(0)
+    if any(ch.isdigit() for ch in v):
+        return "".join("X" if ch.isdigit() else ch for ch in v)
+    return "".join("X" if ch.isalnum() else ch for ch in v)
+
+
+def full_mask_prompt(prompt: str) -> tuple[str, bool]:
+    """Mask every BLOCK/REDACT rule value fully (613002 → XXXXXX). (masked, still_violating)."""
+    out = prompt or ""
+    rules = [
+        r for r in list(get_guard_rules())
+        if (r.get("action") or "BLOCK").upper() in ("BLOCK", "REDACT") and r.get("regex") is not None
+    ]
+    for _ in range(6):
+        prev = out
+        for r in rules:
+            try:
+                out = r["regex"].sub(_full_mask_value, out)
+            except Exception:
+                continue
+        if out == prev:
+            break
+    still = any(rule_matches_prompt(r, out) for r in rules)
+    return out, still
+
+
+def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
+    """Guard policy: a TEXT Block is sent fully masked instead of dropped.
+
+    Blocked → ("Redacted", masked) so the normal wire rewrite runs — and that rewrite is
+    fail-closed (miss → request blocked), so the original never leaves. Site / corporate
+    blocks and anything we cannot fully mask stay hard Blocks.
+    """
+    try:
+        allowed, rule, action, _fwd, msg = decision
+    except Exception:
+        return decision
+    if allowed and str(action or "").lower() != "blocked":
+        return decision
+    rl = str(rule or "").lower()
+    if not prompt or not rule or "site" in rl or "corporate" in rl or "file" in rl:
+        return decision
+    try:
+        masked, still = full_mask_prompt(prompt)
+    except Exception:
+        return decision
+    if still or not masked or masked == prompt:
+        return decision
+    print(f"[Gateway Proxy] BLOCK→MASK forward | rule={rule} | chars={len(masked)}")
+    return True, rule, "Redacted", masked, ""
+
+
 def evaluate_prompt_coalesced(
+    platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str,
+) -> tuple[bool, str, str, str, str]:
+    """Prompt decision + Guard 'Block → full mask & send' conversion (see _block_as_full_mask)."""
+    dec = _evaluate_prompt_coalesced_raw(platform, domain, prompt, client_ip, url, method)
+    conv = _block_as_full_mask(dec, prompt)
+    if conv is not dec:
+        try:
+            remember_guard_decision(domain, prompt, conv)
+        except Exception:
+            pass
+    return conv
+
+
+def _evaluate_prompt_coalesced_raw(
     platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str,
 ) -> tuple[bool, str, str, str, str]:
     """One evaluate per domain+prompt; parallel ChatGPT retries reuse the same decision."""
@@ -1866,6 +2041,12 @@ def _log_proxy_block_once(platform: str, domain: str, prompt: str, client_ip: st
     """
     try:
         if is_duplicate_event(domain, "proxy-block-log|" + (prompt or "")[:500], ttl=1.2):
+            return
+    except Exception:
+        pass
+    # Guard (Enter/Send gate) or the extension already wrote the Blocked row → no 2nd row.
+    try:
+        if get_extension_eval_record(domain, prompt) is not None:
             return
     except Exception:
         pass

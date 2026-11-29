@@ -2386,8 +2386,16 @@ def _keyboard_proc(n_code, w_param, l_param):
                         vk == _VK_RETURN
                         and not _key_down(_VK_SHIFT)
                         and not _key_down(_VK_MENU)
-                        and (_desktop_target_active(b_host) or _browser_site_in_targets(b_host))
-                        and (_host_has_pending_files(b_host) or _has_staged_app_files_nowait(b_host))
+                        and not _key_down(_VK_CONTROL)
+                        and (
+                            # Extension OFF: text prompts on AI Target Websites get the
+                            # desktop Enter gate too (Block never sent / Redact / Warn).
+                            _browser_prompt_target(b_host)
+                            or (
+                                (_desktop_target_active(b_host) or _browser_site_in_targets(b_host))
+                                and (_host_has_pending_files(b_host) or _has_staged_app_files_nowait(b_host))
+                            )
+                        )
                     ):
                         if _send_busy:
                             return 1
@@ -2669,6 +2677,93 @@ def _mac_dialog_body_expr(text: str, limit: int = 1800) -> str:
     return " & return & ".join(parts)
 
 
+_MAC_HUD_JS = r"""
+ObjC.import('Cocoa');
+function run(argv) {
+  var title = argv[0] || 'YP-Raksha', body = argv[1] || '', kind = argv[2] || 'block';
+  var secs = parseFloat(argv[3] || '6');
+  $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  var colors = {block: [0.90, 0.22, 0.22], redact: [0.22, 0.62, 0.92], warn: [0.96, 0.66, 0.10]};
+  var c = colors[kind] || colors.block;
+  var scr = $.NSScreen.mainScreen.visibleFrame;
+  var w = 460, h = 150;
+  var rect = $.NSMakeRect(scr.origin.x + scr.size.width - w - 18, scr.origin.y + scr.size.height - h - 14, w, h);
+  var p = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(rect, 128, $.NSBackingStoreBuffered, false);
+  p.setLevel(1000);
+  p.setCollectionBehavior(1 | 16 | 256);
+  p.setHidesOnDeactivate(false);
+  p.setOpaque(false);
+  p.setBackgroundColor($.NSColor.clearColor);
+  p.setHasShadow(true);
+  var v = p.contentView;
+  v.setWantsLayer(true);
+  v.layer.setCornerRadius(12);
+  v.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.13, 0.97).CGColor);
+  var bar = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 6, h));
+  bar.setWantsLayer(true);
+  bar.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0], c[1], c[2], 1).CGColor);
+  v.addSubview(bar);
+  function label(text, y, hgt, size, bold, rgb) {
+    var t = $.NSTextField.alloc.initWithFrame($.NSMakeRect(20, y, w - 34, hgt));
+    t.setStringValue(text);
+    t.setBezeled(false); t.setDrawsBackground(false); t.setEditable(false); t.setSelectable(false);
+    t.setFont(bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
+    t.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(rgb[0], rgb[1], rgb[2], 1));
+    t.cell.setWraps(true);
+    t.cell.setLineBreakMode($.NSLineBreakByTruncatingTail);
+    v.addSubview(t);
+  }
+  label(title, h - 40, 24, 15, true, c);
+  label(body, 10, h - 52, 12.5, false, [0.92, 0.92, 0.94]);
+  p.orderFrontRegardless;
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(secs));
+}
+"""
+_mac_hud_proc = None
+_mac_hud_lock = threading.Lock()
+
+
+def _notice_kind(title: str, message: str) -> str:
+    """block | redact | warn — one colour per outcome, same on every app/site."""
+    t = (title or "").lower()
+    if "redact" in t and "fail" not in t:
+        return "redact"
+    if "warn" in t:
+        return "warn"
+    return "block"
+
+
+def _mac_show_hud(title: str, message: str, kind: str, t_ms: int) -> bool:
+    """Floating non-activating YP-Raksha popup (macOS). True when shown. Never raises.
+
+    Replaces any popup still on screen (repeated Enter on a Blocked prompt shows
+    one fresh popup, never a stack).
+    """
+    global _mac_hud_proc
+    try:
+        secs = max(4.0, min(15.0, (t_ms or 8000) / 1000.0))
+        body = (message or "").strip()[:600]
+        with _mac_hud_lock:
+            old = _mac_hud_proc
+            if old is not None and old.poll() is None:
+                try:
+                    old.terminate()
+                except Exception:
+                    pass
+            _mac_hud_proc = subprocess.Popen(
+                ["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_HUD_JS,
+                 title[:120], body, kind, f"{secs:.1f}"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        return True
+    except Exception as exc:
+        print(f"[Gateway Guard] macOS popup failed ({exc}) — falling back to dialog.", flush=True)
+        return False
+
+
 def _notify(
     title: str,
     text: str,
@@ -2707,6 +2802,12 @@ def _notify(
         t_ms = 12000 if modal else 7000
 
     if IS_MAC:
+        # Same YP-Raksha popup for every app and every website (Block / Redact / Warn):
+        # floating, all Spaces, ignores Focus/Do Not Disturb, and NEVER takes keyboard
+        # focus — so Guard's own Return/click replay after Redact/Warn still reaches the app.
+        if _mac_show_hud(safe_title, message, _notice_kind(safe_title, message), t_ms):
+            return
+
         def _show_mac() -> None:
             try:
                 ttl = _mac_applescript_str(safe_title, 200)
@@ -2756,7 +2857,7 @@ def _notify(
                     return
                 body_expr = _mac_dialog_body_expr(message, 1800)
                 give_up = max(3, min(20, int(round(t_ms / 1000.0))))
-                icon_name = "stop" if is_block else "caution"
+                icon_name = "0" if is_block else "2"  # numeric: `stop` clashes with System Events terms (-2741)
                 # Banner first (fast), then timed dialog — matches Windows MessageBox feel.
                 try:
                     subprocess.run(
@@ -3163,15 +3264,72 @@ def _check(
     action: str = "",
     monitor: str = "app",
 ) -> dict:
+    """Policy check + Guard rule: a TEXT Block travels the exact Redact path.
+
+    _check_raw logs the attempt as Blocked (original text). The returned decision is then
+    turned into Redacted with a FULL mask (613002 → XXXXXX), so every Redact-capable flow
+    (desktop composer, browser tab, proxy) sends the masked text — one code path, same
+    format. `block_masked` keeps the popup title "Blocked". Files / site / corporate
+    blocks, and text that cannot be fully masked, stay hard Blocks.
+    """
+    dec = _check_raw(
+        host, url, prompt, eval_only, files,
+        is_blocked=is_blocked, rule=rule, action=action, monitor=monitor,
+    )
+    return _block_as_full_redact(dec, prompt, files)
+
+
+def _block_as_full_redact(dec: dict, prompt: str, files: list | None) -> dict:
+    try:
+        if not isinstance(dec, dict) or not _is_block_decision(dec):
+            return dec
+        if files or (dec.get("violating_files") or []):
+            return dec
+        rule_name = str(dec.get("rule") or "")
+        low = rule_name.lower()
+        if not prompt or not rule_name or "site" in low or "corporate" in low or "verification" in low:
+            return dec
+        from agent_extension import full_mask_block_text
+
+        masked, still = full_mask_block_text(prompt)
+        masked = (masked or "").strip()
+        if still or not masked or masked == (prompt or "").strip():
+            return dec
+        out = dict(dec)
+        out.update(
+            blocked=False,
+            action="Redacted",
+            redacted_prompt=masked,
+            block_masked=True,
+            message="Sensitive data was blocked and hidden. Only the masked message was sent.",
+        )
+        return out
+    except Exception:
+        return dec
+
+
+def _check_raw(
+    host: str,
+    url: str,
+    prompt: str,
+    eval_only: bool,
+    files: list | None = None,
+    *,
+    is_blocked: bool = False,
+    rule: str = "",
+    action: str = "",
+    monitor: str = "app",
+) -> dict:
     """Evaluate desktop app prompts and staged files directly in the native agent EXE.
     Desktop applications are protected strictly via native OS hooks and UI automation,
     completely independent of the browser extension.
     """
-    try:
-        from guard_platform import mark_desktop_monitor_active
-        mark_desktop_monitor_active(host)
-    except Exception:
-        pass
+    if (monitor or "app").strip().lower() != "browser":
+        try:
+            from guard_platform import mark_desktop_monitor_active
+            mark_desktop_monitor_active(host)
+        except Exception:
+            pass
 
     clean_host = _normalize_dom(host)
     from agent_extension import (
@@ -4742,6 +4900,78 @@ def _browser_tab_host(hwnd: int) -> str:
     return ent[0] if ent else ""
 
 
+# Hosts whose prompt request the Guard proxy reads AND rewrites on the wire
+# (Prompt Log shows "REDACTED rewrite OK" for each). For these, Redact / Block→mask is
+# applied in the network — the composer is never touched, so the user sees no change.
+# Rewrite is fail-closed: a miss blocks the request, the original never leaves.
+_WIRE_MASK_HOSTS = (
+    "chatgpt.com",
+    "chat.openai.com",
+    "claude.ai",
+    "chat.deepseek.com",
+    "perplexity.ai",
+    "chat.mistral.ai",
+    "chat.z.ai",
+    "chat.qwen.ai",
+)
+_wire_proxy_up: dict = {"at": 0.0, "ok": False}
+
+
+def _wire_mask_ok(host: str, monitor: str = "app") -> bool:
+    """True when this host's send can be masked by the proxy instead of the composer.
+
+    Browser tabs only: desktop apps may send prompts outside the proxy (Codex desktop's
+    prompt traffic never reaches the MitM) — they keep the composer mask so the
+    original can never go out.
+    """
+    if (monitor or "app") != "browser":
+        return False
+    h = _normalize_dom(host)
+    if not h or not any(h == d or h.endswith("." + d) for d in _WIRE_MASK_HOSTS):
+        return False
+    now = time.monotonic()
+    if now - float(_wire_proxy_up.get("at") or 0) < 3.0:
+        return bool(_wire_proxy_up.get("ok"))
+    ok = False
+    try:
+        import socket
+
+        port = 18103
+        try:
+            from agent_config import PROXY_PORT  # type: ignore
+
+            port = int(PROXY_PORT or port)
+        except Exception:
+            pass
+        with socket.create_connection(("127.0.0.1", port), timeout=0.15):
+            ok = True
+    except Exception:
+        ok = False
+    _wire_proxy_up.update(at=now, ok=ok)
+    return ok
+
+
+_browser_prompt_target_cache: dict[str, tuple[float, bool]] = {}
+
+
+def _browser_prompt_target(host: str) -> bool:
+    """Extension OFF: browser tab is an AI Target Website → Guard gates Enter/Send for text too.
+
+    Called per keystroke from the event tap / keyboard hook → 3s per-host cache.
+    """
+    if not host or _extension_live():
+        return False
+    now = time.monotonic()
+    got = _browser_prompt_target_cache.get(host)
+    if got and now - got[0] < 3.0:
+        return got[1]
+    val = bool(_browser_site_in_targets(host))
+    if len(_browser_prompt_target_cache) > 256:
+        _browser_prompt_target_cache.clear()
+    _browser_prompt_target_cache[host] = (now, val)
+    return val
+
+
 def _browser_site_in_targets(host: str) -> bool:
     """Admin Target Website only (no 'any DLP rule → every site' shortcut used for apps)."""
     try:
@@ -5228,6 +5458,14 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             send_hwnd = int(send_hwnd or 0)
         except Exception:
             send_hwnd = 0
+    # Extension OFF browser tab → Prompt Log Monitor=Browser (not the sticky desktop App).
+    _send_mon = "app"
+    try:
+        _fg_bn, _fg_h = _foreground()
+        if _is_browser_exe(_fg_bn):
+            _send_mon = "browser"
+    except Exception:
+        _send_mon = "app"
     if not text:
         element, text = _prompt_text(uia, host, hwnd=send_hwnd)
         if text and (not _usable_prompt(text) or _is_symbol_or_json_junk(text)):
@@ -5540,11 +5778,12 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     is_blocked=True,
                     rule=str(sticky.get("rule") or "Client Security Rule"),
                     action="Blocked",
+                    monitor=_send_mon,
                 ) or sticky
                 if not _is_block_decision(decision):
                     decision = sticky
             else:
-                decision = _check(host, url, text, eval_only=False, files=staged) or {}
+                decision = _check(host, url, text, eval_only=False, files=staged, monitor=_send_mon) or {}
         except Exception as exc:
             print(f"[Gateway Guard] Desktop send check failed ({host}): {exc}", flush=True)
             decision = sticky if (
@@ -5563,6 +5802,43 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             f"| chars={len(text)}",
             flush=True,
         )
+
+        # Guard mode Block on a TEXT prompt → full mask (613002 → XXXXXX) + send now,
+        # with the Block popup. Files / site / corporate blocks stay hard blocks.
+        if blocked and text and not staged and not (decision.get("violating_files") or []):
+            _bm_rule = str(decision.get("rule") or "Policy Blocked")
+            _bm_low = _bm_rule.lower()
+            if "site" not in _bm_low and "corporate" not in _bm_low:
+                try:
+                    from agent_extension import full_mask_block_text
+
+                    _bm_masked, _bm_still = full_mask_block_text(text)
+                    _bm_masked = (_bm_masked or "").strip()
+                except Exception:
+                    _bm_masked, _bm_still = "", True
+                if (
+                    _bm_masked
+                    and not _bm_still
+                    and _bm_masked != text.strip()
+                    and (_wire_mask_ok(host, _send_mon) or _replace_composer_text(uia, element, _bm_masked))
+                ):
+                    with _typed_lock:
+                        _store_typed(host, _bm_masked, False)
+                    text = _bm_masked
+                    blocked = False
+                    _notify(
+                        f"YP-Raksha - Blocked: {_bm_rule}",
+                        _detailed_notice(
+                            "block", host, _bm_rule,
+                            "Sensitive data was blocked and hidden. Only the masked message was sent.",
+                            _bm_masked,
+                        ),
+                        modal=False,
+                        timeout_ms=8000,
+                        owner_hwnd=_app_notify_hwnd(host),
+                    )
+                    time.sleep(0.08)
+                    print(f"[Gateway Guard] Desktop BLOCK→MASKED send | {host} | chars={len(_bm_masked)}", flush=True)
 
         if blocked:
             msg = str(decision.get("message") or "This prompt was blocked before send.")
@@ -5610,7 +5886,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 _clear_pending_decision(host)
                 _last_sent_prompt[host] = (text.strip(), time.monotonic())
                 return
-            replaced = _replace_composer_text(uia, element, masked)
+            replaced = _wire_mask_ok(host, _send_mon) or _replace_composer_text(uia, element, masked)
             if not replaced:
                 fail_msg = "Could not apply redaction in the app composer. Prompt was not sent."
                 _notify(
@@ -5630,7 +5906,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             text = masked
             rule_name = str(decision.get("rule") or "Data Redaction")
             _notify(
-                f"YP-Raksha - Redacted: {rule_name}",
+                f"YP-Raksha - {'Blocked' if decision.get('block_masked') else 'Redacted'}: {rule_name}",
                 _detailed_notice("redact", host, rule_name, str(decision.get("message") or ""), masked),
                 modal=False,
                 timeout_ms=5000,
@@ -8456,6 +8732,13 @@ _mac_send_rects_at = 0.0
 _MAC_SEND_RECTS_TTL = 1.2
 
 
+_mac_a11y_enhanced_pids: set[int] = set()
+# Worker's latest AX attachment-chip scan (refreshed every ~0.12 s while an AI app is
+# focused). Send reuses it instead of a fresh tree walk on the Enter critical path.
+_mac_files_cache: dict = {"at": 0.0, "host": "", "labels": []}
+_mac_send_t: dict = {}
+
+
 def _mac_arm_electron_a11y(pid: int) -> None:
     """Wake Electron/Chromium AX tree (AXManualAccessibility) for ChatGPT/Claude/Gemini/…. Never raises."""
     if not pid:
@@ -8470,9 +8753,17 @@ def _mac_arm_electron_a11y(pid: int) -> None:
             AXUIElementSetAttributeValue,
         )
 
-        AXUIElementSetAttributeValue(
-            AXUIElementCreateApplication(int(pid)), "AXManualAccessibility", True
-        )
+        app_el = AXUIElementCreateApplication(int(pid))
+        err = AXUIElementSetAttributeValue(app_el, "AXManualAccessibility", True)
+        if err != 0:
+            # Some Electron builds (ChatGPT/Codex desktop) reject AXManualAccessibility
+            # (-25205 unsupported) → AX tree stays off and the composer reads empty.
+            # Chromium also wakes its tree on AXEnhancedUserInterface.
+            try:
+                AXUIElementSetAttributeValue(app_el, "AXEnhancedUserInterface", True)
+                _mac_a11y_enhanced_pids.add(int(pid))
+            except Exception:
+                pass
         _mac_a11y_armed_at[int(pid)] = now
         if len(_mac_a11y_armed_at) > 64:
             _mac_disarm_electron_a11y_except(int(pid))
@@ -8508,6 +8799,14 @@ def _mac_disarm_electron_a11y_except(keep_pid: int = 0) -> None:
             )
         except Exception:
             pass
+        if int(p) in _mac_a11y_enhanced_pids:
+            try:
+                AXUIElementSetAttributeValue(
+                    AXUIElementCreateApplication(int(p)), "AXEnhancedUserInterface", False
+                )
+            except Exception:
+                pass
+            _mac_a11y_enhanced_pids.discard(int(p))
         _mac_a11y_armed_at.pop(p, None)
 
 
@@ -9180,7 +9479,116 @@ def _mac_clear_composer() -> None:
         pass
 
 
+def _mac_fast_replace_composer_text(text: str, timeout_s: float = 0.6) -> bool:
+    """In-process replace (~50–150 ms): NSPasteboard + CGEvent Cmd+A / Cmd+V, then poll AX.
+
+    The old path spawned osascript/System Events with fixed delays (0.7 s+ per try,
+    retries up to ~3 s) — users could watch the text change. Restores the user's
+    clipboard afterwards. Returns True only when AX confirms the masked text.
+    """
+    global _mac_injecting
+    body_s = (text or "").strip()
+    if not body_s:
+        return False
+    try:
+        import Quartz  # type: ignore
+        from AppKit import NSPasteboard, NSPasteboardTypeString  # type: ignore
+    except Exception:
+        return False
+    pb = NSPasteboard.generalPasteboard()
+    prev_inject = _mac_injecting
+    ok = False
+    live = ""
+    try:
+        _fn, _fb, fg_pid = _mac_frontmost_app_state()
+    except Exception:
+        fg_pid = 0
+    try:
+        pb.clearContents()
+        pb.setString_forType_(text, NSPasteboardTypeString)
+        _mac_injecting = True
+        src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+        cmd = Quartz.kCGEventFlagMaskCommand
+        for keycode in (0, 9):  # a, v
+            for down in (True, False):
+                ev = Quartz.CGEventCreateKeyboardEvent(src, keycode, down)
+                Quartz.CGEventSetFlags(ev, cmd)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+            time.sleep(0.012)
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            time.sleep(0.015)
+            try:
+                # pid-scoped AX only — the no-pid path falls back to a 1.5 s osascript scan.
+                live = (_mac_focused_text(pid=fg_pid) or "").strip() if fg_pid else ""
+            except Exception:
+                live = ""
+            if live and (live == body_s or (body_s in live and len(live) <= len(body_s) + 2)):
+                ok = True
+                break
+        if not ok:
+            print(
+                f"[Gateway Guard] macOS fast replace verify miss | pid={fg_pid} "
+                f"| live_chars={len(live)} want_chars={len(body_s)}",
+                flush=True,
+            )
+    except Exception as exc:
+        print(f"[Gateway Guard] macOS fast replace failed: {exc}", flush=True)
+        ok = False
+    finally:
+        _mac_injecting = prev_inject
+    return ok
+
+
 def _mac_replace_composer_text(text: str) -> bool:
+    """Replace composer: fast in-process paste (2 tries), osascript path as last resort.
+
+    True ONLY when the composer is confirmed (AX) to hold `text` — callers send right
+    after, so an unverified replace must never count (the original would go out).
+    The user's clipboard is restored once, after every attempt is finished.
+    """
+    t0 = time.monotonic()
+    pb = None
+    prev_clip = None
+    try:
+        from AppKit import NSPasteboard, NSPasteboardTypeString  # type: ignore
+
+        pb = NSPasteboard.generalPasteboard()
+        prev_clip = pb.stringForType_(NSPasteboardTypeString)
+    except Exception:
+        pb = None
+    ok = False
+    try:
+        for _try in range(2):
+            if _mac_fast_replace_composer_text(text):
+                ok = True
+                print(
+                    f"[Gateway Guard] macOS composer replaced (fast#{_try + 1}) in "
+                    f"{int((time.monotonic() - t0) * 1000)} ms",
+                    flush=True,
+                )
+                break
+        if not ok:
+            print("[Gateway Guard] macOS fast replace unverified — slow path", flush=True)
+            ok = _mac_replace_composer_text_slow(text)
+    finally:
+        if pb is not None:
+            def _restore(prev=prev_clip):
+                time.sleep(0.5)
+                try:
+                    from AppKit import NSPasteboardTypeString as _T  # type: ignore
+
+                    pb.clearContents()
+                    if prev is not None:
+                        pb.setString_forType_(prev, _T)
+                except Exception:
+                    pass
+
+            threading.Thread(target=_restore, daemon=True).start()
+    return ok
+
+
+def _mac_replace_composer_text_slow(text: str) -> bool:
     """Replace composer via clipboard Cmd+A/V (Windows redact-in-composer parity).
 
     Retries + AX verify so sensitive tokens are actually replaced before Send
@@ -9240,11 +9648,53 @@ def _mac_replace_composer_text(text: str) -> bool:
                 pass
             if ax_ok:
                 return True
-            # AX empty / unavailable: accept clipboard match only on final retry.
-            if clip_ok and not ax_readable and _attempt >= 3:
-                return True
+            # Clipboard match alone is NOT proof the composer changed (the app may still
+            # hold the original) — never report success without AX confirmation.
         except Exception:
             _mac_injecting = False
+    return False
+
+
+def _mac_point_is_stop_control(x: int, y: int) -> bool:
+    """True when the AX element at (x, y) is a Stop / Cancel-generation button.
+
+    Worker-only (AX IPC). ChatGPT/Codex/Claude swap Send → Stop while replying; clicks on
+    it were evaluated as sends and logged a junk "Allowed" PROMPT SEND row.
+    """
+    try:
+        from ApplicationServices import (  # type: ignore
+            AXUIElementCopyAttributeValue,
+            AXUIElementCopyElementAtPosition,
+            AXUIElementCreateSystemWide,
+        )
+
+        err, el = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), float(x), float(y), None)
+        if err != 0 or el is None:
+            return False
+        node = el
+        for _ in range(3):  # icon → button → group
+            hay = ""
+            for attr in ("AXTitle", "AXDescription", "AXHelp", "AXIdentifier"):
+                try:
+                    _e, v = AXUIElementCopyAttributeValue(node, attr, None)
+                    if _e == 0 and v:
+                        hay += " " + str(v)
+                except Exception:
+                    pass
+            low = hay.lower()
+            if any(t in low for t in ("stop", "cancel", "interrupt", "abort")) and not any(
+                t in low for t in ("send", "submit")
+            ):
+                return True
+            try:
+                _ep, parent = AXUIElementCopyAttributeValue(node, "AXParent", None)
+                if _ep != 0 or parent is None:
+                    break
+                node = parent
+            except Exception:
+                break
+    except Exception:
+        return False
     return False
 
 
@@ -9297,7 +9747,9 @@ def _mac_click_is_send_fast() -> bool:
         w = int(main.size.width)
         h = int(main.size.height)
         band = max(220, int(h * 0.34)) if pending else int(h * 0.28)
-        x_min = int(w * (0.42 if pending else 0.40))
+        # Send sits at the RIGHT end of the composer. 0.40 caught plain clicks into the
+        # text box (each logged a half-typed "Allowed" PROMPT SEND row).
+        x_min = int(w * (0.42 if pending else 0.62))
         return y >= (h - band) and x >= x_min
     except Exception:
         return False
@@ -9360,8 +9812,100 @@ def _mac_click_is_send() -> bool:
         return False
 
 
+def _mac_block_mask_and_send(host: str, prompt: str, rule_name: str, kind: str, monitor: str = "app") -> bool:
+    """Guard mode Block on a TEXT prompt: hide every sensitive value (613002 → XXXXXX),
+    put the masked text in the composer and let it send now — with the same Block popup.
+
+    True  → masked text is in the composer; caller replays Enter/click (send).
+    False → could not mask/verify → caller hard-blocks (fail-closed, never sends original).
+    """
+    if not prompt or "site" in (rule_name or "").lower() or "corporate" in (rule_name or "").lower():
+        return False
+    _bt0 = time.monotonic()
+    try:
+        from agent_extension import full_mask_block_text
+
+        masked, still = full_mask_block_text(prompt)
+    except Exception as exc:
+        print(f"[Gateway Guard] block-mask failed: {exc}", flush=True)
+        return False
+    masked = (masked or "").strip()
+    if still or not masked or masked == prompt.strip():
+        return False
+    _bt_mask = time.monotonic()
+    wire = _wire_mask_ok(host, monitor)
+    if wire:
+        # Proxy masks on the wire (fail-closed). Composer untouched → nothing visible.
+        pass
+    elif not _mac_replace_composer_text(masked):
+        # _mac_replace_composer_text returns True ONLY after AX confirms the masked
+        # text is in the composer — no second read needed (that cost ~200 ms).
+        return False
+    _bt_rep = time.monotonic()
+    try:
+        if not wire:
+            with _typed_lock:
+                _store_typed(host, masked, False)
+        _last_sent_prompt[host] = (masked, time.monotonic())
+        _last_host_send_time[host] = time.monotonic()
+        _mac_just_sent[host] = ((prompt.strip() if wire else masked), time.monotonic())
+    except Exception:
+        pass
+    _notify(
+        f"YP-Raksha - Blocked: {rule_name or 'Policy'}",
+        _detailed_notice(
+            "block",
+            host,
+            rule_name or "Policy",
+            "Sensitive data was blocked and hidden. Only the masked message was sent.",
+            masked,
+        ),
+        modal=True,
+        timeout_ms=8000,
+    )
+    # Send-lock UI refresh is cosmetic — off the critical path.
+    threading.Thread(
+        target=lambda: sync_desktop_send_visual_lock(host, prompt_blocked=False, file_blocked=False),
+        daemon=True,
+    ).start()
+    print(
+        f"[Gateway Guard] macOS {kind} BLOCK→MASKED send ({'wire' if wire else 'composer'}) "
+        f"| {host} | chars={len(masked)} | mask={int((_bt_mask - _bt0) * 1000)} ms "
+        f"replace={int((_bt_rep - _bt_mask) * 1000)} ms total={int((time.monotonic() - _bt0) * 1000)} ms",
+        flush=True,
+    )
+    if not wire:
+        time.sleep(0.03)
+    return True
+
+
 def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
-    """Run prompt (+ best-effort file) policy on Send/Enter. Return True to allow native send."""
+    """Run prompt (+ best-effort file) policy on Send/Enter. Return True to allow native send.
+
+    A NOT-sent (Blocked) prompt must never be remembered as "just sent": the next Enter
+    would read it as a stale duplicate, treat the composer as empty and replay Return —
+    the blocked message then went out on the 2nd/3rd Enter.
+    """
+    t0 = time.monotonic()
+    allow = _mac_evaluate_send_inner(host, url, text, kind=kind)
+    if not allow:
+        _mac_just_sent.pop(host, None)
+    _t = dict(_mac_send_t)
+
+    def _ms(a: str, b: str) -> str:
+        return str(int((_t[b] - _t[a]) * 1000)) if a in _t and b in _t else "-"
+
+    print(
+        f"[Gateway Guard] macOS {kind} decided in {int((time.monotonic() - t0) * 1000)} ms "
+        f"| {host} | send={'yes' if allow else 'no'} | read={_ms('t0', 'read')} "
+        f"files={_ms('read', 'files')} check={_ms('files', 'check')}",
+        flush=True,
+    )
+    return allow
+
+
+def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
+    monitor = "app"
     # The composer field (AX) reconciled with the key buffer — NOT the raw buffer.
     # The raw buffer can't replay mid-text edits / autocorrect, so Prompt Logs showed
     # "onlly" for a sent "only" and dropped whole corrected chunks.
@@ -9373,10 +9917,13 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         buf = snap or (typed_prompt(host) or "").strip()
     except Exception:
         buf = snap
+    _mac_send_t.clear()
+    _mac_send_t["t0"] = time.monotonic()
     try:
         field = (_mac_composer_text(host) or "").strip()
     except Exception:
         field = ""
+    _mac_send_t["read"] = time.monotonic()
     raw = _reconcile_composer_texts(buf, field) if (buf and field) else (field or buf)
     raw = (raw or "").strip()
     if not raw:
@@ -9436,6 +9983,16 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     if _is_block_decision(sticky) and not files_meta and not (sticky.get("violating_files") or []):
         rule_name = str(sticky.get("rule") or "Policy Blocked")
         msg = str(sticky.get("message") or "This prompt was blocked before send.")
+        # Prompt Logs: every Send attempt is a Blocked row (original text), in background.
+        threading.Thread(
+            target=lambda: _check(
+                host, url, prompt, eval_only=False, is_blocked=True,
+                rule=rule_name, action="Blocked", monitor=monitor,
+            ),
+            daemon=True,
+        ).start()
+        if _mac_block_mask_and_send(host, prompt, rule_name, kind, monitor):
+            return True
         notice_kind = (
             "site"
             if "entire website" in rule_name.lower() or "site block" in rule_name.lower()
@@ -9466,7 +10023,12 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     # AX chips only when we still need file context (no staged + DLP on).
     if not files_meta and _file_dlp_active(host):
         try:
-            for label in _mac_focused_files():
+            _fc = _mac_files_cache
+            if _fc.get("host") == host and time.monotonic() - float(_fc.get("at") or 0) < 1.5:
+                _labels = list(_fc.get("labels") or [])
+            else:
+                _labels = _mac_focused_files()
+            for label in _labels:
                 name = os.path.basename(label) if label else label
                 if not name or name in seen_names:
                     continue
@@ -9489,12 +10051,15 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             from guard_platform import mark_desktop_monitor_active
 
             mark_desktop_monitor_active(host)
+        elif _mac_browser_kind(bi, an):
+            monitor = "browser"
     except Exception:
         pass
 
     if not prompt and not files_meta:
         return True
 
+    _mac_send_t["files"] = time.monotonic()
     if prompt:
         write_prompt_log("PROMPT SEND", url, prompt)
     try:
@@ -9507,11 +10072,14 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
                 is_blocked=True,
                 rule=str(sticky.get("rule") or "Client Security Rule"),
                 action="Blocked",
+                monitor=monitor,
             ) or sticky
             if not _is_block_decision(decision):
                 decision = sticky
         else:
-            decision = _check(host, url, prompt or "(file attachment)", eval_only=False, files=files_meta) or {}
+            decision = _check(
+                host, url, prompt or "(file attachment)", eval_only=False, files=files_meta, monitor=monitor
+            ) or {}
     except Exception as exc:
         print(f"[Gateway Guard] macOS send check failed: {exc}", flush=True)
         decision = {
@@ -9521,6 +10089,7 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
         }
 
     action = str(decision.get("action") or "Allowed")
+    _mac_send_t["check"] = time.monotonic()
     if prompt:
         write_prompt_log("PROMPT SEND", url, prompt, action=action)
     if files_meta:
@@ -9538,6 +10107,13 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     if _is_block_decision(decision):
         msg = str(decision.get("message") or "This prompt was blocked before send.")
         rule_name = str(decision.get("rule") or "Policy Blocked")
+        if (
+            prompt
+            and not files_meta
+            and not (decision.get("violating_files") or [])
+            and _mac_block_mask_and_send(host, prompt, rule_name, kind, monitor)
+        ):
+            return True
         notice_kind = (
             "site"
             if "entire website" in rule_name.lower() or "site block" in rule_name.lower()
@@ -9601,7 +10177,8 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
                 pass
             print(f"[Gateway Guard] macOS {kind} REDACT FAIL → BLOCK | {host}", flush=True)
             return False
-        if not _mac_replace_composer_text(masked):
+        _wire_r = _wire_mask_ok(host, monitor)
+        if not _wire_r and not _mac_replace_composer_text(masked):
             fail_msg = "Could not apply redaction in the app composer. Prompt was not sent."
             _notify(
                 "YP-Raksha - Redaction Failed",
@@ -9627,17 +10204,21 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             print(f"[Gateway Guard] macOS {kind} REDACT APPLY FAIL | {host}", flush=True)
             return False
         try:
-            with _typed_lock:
-                _store_typed(host, masked, False)
+            if not _wire_r:
+                with _typed_lock:
+                    _store_typed(host, masked, False)
             _last_sent_prompt[host] = (masked, time.monotonic())
             _last_host_send_time[host] = time.monotonic()
+            # Composer holds the masked text (or, wire mask, still the original) —
+            # either way not a "changed" prompt for the pre-send re-check.
+            _mac_just_sent[host] = ((prompt or "").strip() if _wire_r else masked, time.monotonic())
         except Exception:
             pass
         rule_name = str(decision.get("rule") or "Data Redaction")
         _notify(
-            f"YP-Raksha - Redacted: {rule_name}",
+            f"YP-Raksha - {'Blocked' if decision.get('block_masked') else 'Redacted'}: {rule_name}",
             _detailed_notice(
-                "redact",
+                "block" if decision.get("block_masked") else "redact",
                 host,
                 rule_name,
                 str(decision.get("message") or "Sensitive details were hidden before sending."),
@@ -9647,9 +10228,13 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             timeout_ms=5000,
             send_dialog=True,
         )
-        print(f"[Gateway Guard] macOS {kind} redacted in-app | {host} | chars={len(masked)}", flush=True)
-        # Brief settle so Electron commits paste before native Enter/click (browser parity).
-        time.sleep(0.08)
+        print(
+            f"[Gateway Guard] macOS {kind} redacted ({'wire' if _wire_r else 'composer'}) | {host} | chars={len(masked)}",
+            flush=True,
+        )
+        if not _wire_r:
+            # Brief settle so Electron commits paste before native Enter/click (browser parity).
+            time.sleep(0.03)
         # Keep masked text in buffer until after send; clear on next allowed path.
         return True
 
@@ -10155,17 +10740,10 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 def _pol(kind: str, h: str = "") -> bool:
                     return _app_policy(kind, h or host)
             else:
-                # Browser fast path: plain typing (no Cmd, not Return) needs no
-                # Guard action in a browser — pass through before any lookup.
-                if type_ == kCGEventKeyDown:
-                    kc = int(CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode))
-                    if kc not in _RETURN_KEYS and not (
-                        int(CGEventGetFlags(event)) & Quartz.kCGEventFlagMaskCommand
-                    ):
-                        return event
                 app_name, bundle_id = front
                 # Extension OFF → Guard enforces Browser Settings on Chrome/Safari/Edge/…
                 # Tap must NOT osascript (freezes keyboard). Cache miss → pass event through.
+                # (cache-only lookup: a dict read, safe per keystroke)
                 bt = _mac_browser_target_for(app_name, bundle_id, allow_osascript=False)
                 if not bt:
                     return event
@@ -10277,9 +10855,20 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 # Desktop apps: buffer typing + queue Enter (Windows _jobs parity).
                 # Extension OFF browser: queue Enter when staged files need Guard enforce.
                 if not is_desktop:
-                    if keycode in _RETURN_KEYS and not (flags & Quartz.kCGEventFlagMaskShift):
-                        if _file_dlp_active(host) and (
-                            _host_has_pending_files(host) or _has_staged_app_files_nowait(host)
+                    # Extension OFF: an AI Target Website gets the SAME Enter gate as the
+                    # desktop apps — swallow, read the composer, check rules, then
+                    # Block (never sent) / Redact / Warn / Allow + notify. Previously only
+                    # file sends were held, so text prompts left before the proxy saw them.
+                    prompt_target = _browser_prompt_target(host)
+                    if prompt_target and not cmd:
+                        try:
+                            _mac_note_key(host, keycode, flags, chars)
+                        except Exception:
+                            pass
+                    if keycode in _RETURN_KEYS and not (flags & Quartz.kCGEventFlagMaskShift) and not cmd:
+                        if prompt_target or (
+                            _file_dlp_active(host)
+                            and (_host_has_pending_files(host) or _has_staged_app_files_nowait(host))
                         ):
                             _mac_queue_send("enter", host, url, "")
                             return None  # swallow — worker may re-inject Return
@@ -10333,9 +10922,23 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
         if not tap:
             if not _notified_perm:
                 _notified_perm = True
+                # Say exactly which grant is missing (ad-hoc rebuilds silently lose TCC).
+                _diag = []
+                try:
+                    from ApplicationServices import AXIsProcessTrusted  # type: ignore
+
+                    _diag.append(f"accessibility={bool(AXIsProcessTrusted())}")
+                except Exception as _e:
+                    _diag.append(f"accessibility=? ({_e})")
+                for _fn in ("CGPreflightListenEventAccess", "CGPreflightPostEventAccess"):
+                    try:
+                        _diag.append(f"{_fn[11:]}={bool(getattr(Quartz, _fn)())}")
+                    except Exception as _e:
+                        _diag.append(f"{_fn[11:]}=? ({_e})")
+                _diag.append(f"exe={sys.executable}")
                 print(
                     "[Gateway Guard] macOS event tap create failed — enable Accessibility + Input Monitoring "
-                    "for YP Raksha (System Settings → Privacy & Security).",
+                    "for YP Raksha (System Settings → Privacy & Security). " + " ".join(_diag),
                     flush=True,
                 )
                 try:
@@ -10441,6 +11044,41 @@ def _mac_worker(stop_event: threading.Event) -> None:
         daemon=True,
     ).start()
 
+    def _mac_warmup() -> None:
+        """Load AppKit / pasteboard / AX bindings now, not on the first Enter.
+
+        The first masked send paid ~0.5–0.7 s for these imports (1.2 s total)."""
+        t0 = time.monotonic()
+        try:
+            from AppKit import NSPasteboard, NSPasteboardTypeString  # type: ignore  # noqa: F401
+
+            NSPasteboard.generalPasteboard().stringForType_(NSPasteboardTypeString)
+        except Exception:
+            pass
+        try:
+            import Quartz  # type: ignore
+
+            Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+        except Exception:
+            pass
+        try:
+            from ApplicationServices import (  # type: ignore  # noqa: F401
+                AXUIElementCopyAttributeValue,
+                AXUIElementCopyElementAtPosition,
+                AXUIElementCreateSystemWide,
+            )
+        except Exception:
+            pass
+        try:
+            from agent_extension import full_mask_block_text, redact_prompt_text  # noqa: F401
+
+            full_mask_block_text("warmup 000000")
+        except Exception:
+            pass
+        print(f"[Gateway Guard] macOS send path warmed in {int((time.monotonic() - t0) * 1000)} ms", flush=True)
+
+    threading.Thread(target=_mac_warmup, name="desktop-ai-mac-warmup", daemon=True).start()
+
     last = {
         "text": "",
         "predicted": "",
@@ -10480,10 +11118,22 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     last["fg_desktop"] = False
                     last["pair"] = None
                 # AX tree only for the focused monitored AI app — others go back to normal speed.
+                # Extension OFF browser on an AI Target Website also needs it (composer read at Enter).
+                keep_pid = int(last.get("fg_pid") or 0) if last.get("fg_desktop") else 0
+                if not keep_pid and not pair:
+                    try:
+                        bt_w = _mac_browser_target_for(
+                            str(last.get("app_name") or ""),
+                            str(last.get("bundle_id") or ""),
+                            allow_osascript=False,
+                        )
+                        if bt_w and _browser_prompt_target(bt_w[0]):
+                            keep_pid = int(last.get("fg_pid") or 0)
+                            _mac_arm_electron_a11y(keep_pid)
+                    except Exception:
+                        pass
                 try:
-                    _mac_disarm_electron_a11y_except(
-                        int(last.get("fg_pid") or 0) if last.get("fg_desktop") else 0
-                    )
+                    _mac_disarm_electron_a11y_except(keep_pid)
                 except Exception:
                     pass
             active = bool(last.get("fg_desktop"))
@@ -10547,6 +11197,11 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     point = job[4] if len(job) > 4 else None
                     if not host:
                         continue
+                    if kind == "send-click" and point and _mac_point_is_stop_control(int(point[0]), int(point[1])):
+                        # Stop / Cancel generating sits where Send was — not a send.
+                        _mac_post_click(int(point[0]), int(point[1]))
+                        print(f"[Gateway Guard] macOS stop-click passed (not a send) | {host}", flush=True)
+                        continue
                     allow = False
                     try:
                         allow = bool(_mac_evaluate_send(host, url, snap, kind=kind))
@@ -10564,6 +11219,25 @@ def _mac_worker(stop_event: threading.Event) -> None:
                             )
                         except Exception:
                             pass
+                    # Re-check right before replay: text typed/pasted after the policy
+                    # check (or a partial first read) must never ride out unchecked.
+                    for _recheck in range(2):
+                        if not allow:
+                            break
+                        try:
+                            live_now = (_mac_composer_text(host) or "").strip()
+                        except Exception:
+                            live_now = ""
+                        if not live_now or not _usable_prompt(live_now):
+                            break  # empty / same text as just evaluated (recently-sent guard)
+                        print(
+                            f"[Gateway Guard] macOS composer changed before send — re-check | {host} | chars={len(live_now)}",
+                            flush=True,
+                        )
+                        try:
+                            allow = bool(_mac_evaluate_send(host, url, live_now, kind=kind))
+                        except Exception:
+                            allow = False
                     if allow:
                         if kind == "send-click":
                             if point and len(point) >= 2:
@@ -10637,12 +11311,20 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 text = ""
             try:
                 file_labels = _mac_focused_files()
+                _mac_files_cache["at"] = time.monotonic()
+                _mac_files_cache["host"] = host
+                _mac_files_cache["labels"] = list(file_labels or [])
             except Exception:
                 file_labels = []
             files_key = "|".join(file_labels)
             now = time.monotonic()
             focus_key = f"{app_name}|{host}|{fg_pid}"
             if focus_key != str(last.get("focus_key") or ""):
+                # Warm the send path for this app (AX + rect cache) before the first Enter.
+                try:
+                    _mac_refresh_send_rects(fg_pid)
+                except Exception:
+                    pass
                 # App just focused / opened: snapshot composer. Do NOT predict leftover draft.
                 last["focus_key"] = focus_key
                 last["open_baseline"] = text
@@ -10659,6 +11341,10 @@ def _mac_worker(stop_event: threading.Event) -> None:
             # "Allowed" rows ("1.ipa nadha", "1.ipa anda", …). ~0.9s still warns within ~1s.
             # Skip text that was already in the composer when the app gained focus.
             predict_settle = 0.9
+            # Text Guard itself just masked/sent (XXXXXX) is not a new user prompt — no
+            # predict row / popup for it (was logging "XXXXXX Allowed" noise).
+            if text and _mac_recently_sent(host, text):
+                last["predicted"] = text
             if (
                 text
                 and text != last.get("open_baseline")

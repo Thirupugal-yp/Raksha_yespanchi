@@ -748,6 +748,11 @@ def _log_skipped_chat_send(flow: http.HTTPFlow) -> None:
             return
     except Exception:
         pass
+    # Error reports / telemetry are never chat Sends (Gemini /jserror, /cspreport, …).
+    _pl = path.lower()
+    if any(m in _pl for m in ("jserror", "cspreport", "/telemetry", "/analytics", "/rum", "/metrics",
+                              "mark_viewed", "/event_logging", "/client/settings/report")):
+        return
     looks_chat = _path_has_chat_marker(path.lower()) or any(
         k in head for k in ('"messages"', '"prompt"', '"parts"', '"query', '"message"', '"input"')
     )
@@ -1062,7 +1067,7 @@ def _gemini_webchannel_parts(body: str) -> tuple[str, list[str]]:
 _gm_context_seen: set = set()
 
 
-def _pb_varint(n: int) -> bytes:
+def _pb_encode_varint(n: int) -> bytes:
     out = bytearray()
     while True:
         b = n & 0x7F
@@ -1112,7 +1117,7 @@ def _pb_replace(buf: bytes, old: bytes, new: bytes, depth: int = 0) -> tuple[byt
             else:
                 sub = False
             changed = changed or sub
-            out += key_bytes + _pb_varint(len(chunk)) + chunk
+            out += key_bytes + _pb_encode_varint(len(chunk)) + chunk
         else:
             return buf, False  # not protobuf — leave untouched
     return (bytes(out), True) if changed else (buf, False)
@@ -1186,6 +1191,11 @@ def _gm_resend_of_blocked(body: str) -> bool:
 def _gm_block_response(flow, msg: str) -> None:
     import json as _json
 
+    try:
+        note_guard_block(flow.request.pretty_host or "gemini.google.com")
+    except Exception:
+        pass
+
     flow.response = http.Response.make(
         403,
         _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": f"YP-Raksha: {msg}"}}).encode("utf-8"),
@@ -1202,8 +1212,8 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "")
         act = str(action or "").lower()
         rule = rule or "Security Policy"
         if act.startswith("redact"):
-            title, msg = f"YP-Raksha · Redacted ({rule})", "Sensitive details were hidden before sending."
-        elif act.startswith("warn") or act == "alert":
+            return  # Redact is silent on browser sites — the masked text simply goes out.
+        if act.startswith("warn") or act == "alert":
             title, msg = f"YP-Raksha · Warning ({rule})", ((reply_text or "").strip() or "This message contains restricted content.")
         else:
             return
@@ -1220,7 +1230,7 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "")
         pass
 
 
-def _gemini_popup(decision: tuple, prompt: str) -> None:
+def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None:
     """Gemini's own UI only spins on a 403 — tell the user why with a desktop popup.
 
     Called on EVERY send (new decision, cached retry and re-send of a blocked prompt).
@@ -1234,6 +1244,8 @@ def _gemini_popup(decision: tuple, prompt: str) -> None:
         if not allowed or act.startswith("block"):
             title, msg = f"YP-Raksha · Blocked ({rule})", (reply or "This message is blocked by company security policy.")
         elif act.startswith("redact"):
+            if not ask_panel:
+                return  # Gemini web (browser): Redact is silent, popup only for Block.
             title, msg = f"YP-Raksha · Redacted ({rule})", "Sensitive details were hidden before sending to Gemini."
         elif act.startswith("warn") or act == "alert":
             title, msg = f"YP-Raksha · Warning ({rule})", (reply or "This message contains restricted content.")
@@ -1295,7 +1307,7 @@ def _handle_gemini_webchannel(flow) -> None:
         _gm_recent[prompt] = (now, decision)
         if len(_gm_recent) > 200:
             _gm_recent.clear()
-        _gemini_popup(decision, prompt)
+        _gemini_popup(decision, prompt, ask_panel=ask_panel)
         print(
             f"[Gateway Proxy] GEMINI {'ASK (app)' if ask_panel else 'WEB'} | action={decision[2]} "
             f"rule={decision[1] or '-'} | prompt={prompt[:80]!r}"
@@ -1315,6 +1327,60 @@ def _handle_gemini_webchannel(flow) -> None:
         return  # Allowed / Warned pass through (Warned is logged by the backend)
     _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
     _gm_block_response(flow, reply or f"Blocked by YP-Raksha security policy ({rule or 'rule'}).")
+
+
+_KILL_SW_JS = """// YP-Raksha: Service Worker disabled on this site so Guard's page checks load.
+self.addEventListener('install', function () { self.skipWaiting(); });
+self.addEventListener('activate', function (event) {
+  event.waitUntil((async function () {
+    try { await self.registration.unregister(); } catch (e) {}
+    try {
+      var cs = await self.clients.matchAll({ type: 'window' });
+      cs.forEach(function (c) { try { c.navigate(c.url); } catch (e) {} });
+    } catch (e) {}
+  })());
+});
+"""
+
+
+def _is_target_service_worker_script(flow) -> bool:
+    """Browser fetching/updating a Service Worker script on a popup-only Target site."""
+    try:
+        if (flow.request.headers.get("service-worker") or "").lower() != "script":
+            return False
+        h = (flow.request.pretty_host or "").lower().strip(".")
+        if h.startswith("www."):
+            h = h[4:]
+        if any(h == d or h.endswith("." + d) for d in _INPAGE_UI_HOSTS):
+            return False
+        hit, _d, _p = detect_target(h)
+        return bool(hit)
+    except Exception:
+        return False
+
+
+def _wants_guard_clear_script(flow, host: str) -> bool:
+    """Top-level HTML page of a Target site that Guard handles with popup-only blocks."""
+    req, resp = flow.request, flow.response
+    if (req.method or "").upper() != "GET" or resp is None or int(resp.status_code or 0) != 200:
+        return False
+    if "text/html" not in (resp.headers.get("content-type", "") or "").lower():
+        return False
+    dest = (req.headers.get("sec-fetch-dest") or "").lower()
+    if dest and dest != "document":
+        return False
+    try:
+        if int(resp.headers.get("content-length") or 0) > 8_000_000:
+            return False
+    except ValueError:
+        pass
+    h = (host or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    if any(h == d or h.endswith("." + d) for d in _INPAGE_UI_HOSTS):
+        return False
+    is_target, _dom, _plat = detect_target(h)
+    return bool(is_target)
 
 
 class BrowserAIInterceptor:
@@ -1341,7 +1407,7 @@ class BrowserAIInterceptor:
             if _is_gemini_webchannel_send(flow):
                 flow.request.stream = False  # need the body (small form POST)
                 return
-            if is_site_status_request(flow):
+            if is_site_status_request(flow) or is_block_event_request(flow) or _is_target_service_worker_script(flow):
                 flow.request.stream = False  # answered by request() below, never upstream
                 return
             blocked, _, _ = detect_site_block(flow.request.pretty_host or "")
@@ -2754,6 +2820,19 @@ class BrowserAIInterceptor:
         if is_site_status_request(flow):
             make_site_status_response(flow)
             return
+        # Page helper: "did Guard just block my Send?" (clears the type box).
+        if is_block_event_request(flow):
+            make_block_event_response(flow)
+            return
+        # A Service Worker serves the page from cache → Guard's page helper never loads
+        # (Perplexity). Replace the worker script with a self-unregistering one.
+        if _is_target_service_worker_script(flow):
+            flow.response = http.Response.make(200, _KILL_SW_JS.encode("utf-8"), {
+                "Content-Type": "application/javascript; charset=utf-8",
+                "Cache-Control": "no-store",
+            })
+            print(f"[Gateway Proxy] service worker replaced (unregisters) | {flow.request.pretty_host}")
+            return
 
         # Full-site lock FIRST (before Search Log parse) so Block lands in the same second.
         # A streamed GET used to skip this and leave the website half-open.
@@ -3551,6 +3630,15 @@ class BrowserAIInterceptor:
             print(f"[Gateway Proxy WARNING] download gate: {dl_ex}")
         host = (flow.request.pretty_host or "").lower()
         path = (flow.request.path or "").lower()
+        # Target page HTML (not ChatGPT/Claude, which show Guard's message in-chat):
+        # buffer it so response() can add the "clear the type box on block" helper.
+        try:
+            if _wants_guard_clear_script(flow, host):
+                resp.stream = False
+                flow.metadata["yp_inject_clear"] = True
+                return
+        except Exception:
+            pass
         if "gemini.google.com" in host or "bard.google.com" in host or "streamgenerate" in path:
             resp.stream = True
             return
@@ -3563,6 +3651,13 @@ class BrowserAIInterceptor:
         byte PUT and only return {id, filename} after. Request-side cache then
         stays 'attachment' unless we bind here.
         """
+        if flow.metadata.pop("yp_inject_clear", False):
+            try:
+                if inject_guard_clear_script(flow):
+                    print(f"[Gateway Proxy] page helper added | {flow.request.pretty_host}")
+            except Exception as inj_ex:
+                print(f"[Gateway Proxy WARNING] page helper inject: {inj_ex}")
+            return
         try:
             host = flow.request.pretty_host
             method = (flow.request.method or "").upper()

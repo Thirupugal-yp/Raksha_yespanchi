@@ -480,7 +480,13 @@ func readGuardReleaseVersion() string {
 // Windows-only publishes may bump VERSION.txt ahead of the Darwin binary — Mac downloads
 // must advertise the .app plist version so fleets do not enter an infinite update loop.
 func readGuardMacReleaseVersion() string {
+	// Current layout (release/mac/YP_Raksha.app — the same app inside the served
+	// release/mac/YP_Raksha_macOS.zip) wins over the legacy release/Gateway_Guard.app.
+	// A stale legacy .app left on the server used to pin every Mac at its old version.
 	for _, p := range []string{
+		filepath.Join("apps", "browser-guard", "release", "mac", "YP_Raksha.app", "Contents", "Info.plist"),
+		filepath.Join("release", "mac", "YP_Raksha.app", "Contents", "Info.plist"),
+		"/app/release/mac/YP_Raksha.app/Contents/Info.plist",
 		filepath.Join("apps", "browser-guard", "release", "Gateway_Guard.app", "Contents", "Info.plist"),
 		filepath.Join("release", "Gateway_Guard.app", "Contents", "Info.plist"),
 	} {
@@ -506,6 +512,10 @@ func readGuardMacReleaseVersion() string {
 	}
 	// Sidecar written by package_macos.ps1
 	for _, p := range []string{
+		filepath.Join("apps", "browser-guard", "release", "mac", "YP_Raksha.app", "Contents", "Resources", "VERSION.txt"),
+		filepath.Join("release", "mac", "YP_Raksha.app", "Contents", "Resources", "VERSION.txt"),
+		filepath.Join("apps", "browser-guard", "release", "mac", "VERSION.txt"),
+		filepath.Join("release", "mac", "VERSION.txt"),
 		filepath.Join("apps", "browser-guard", "release", "Gateway_Guard.app", "Contents", "Resources", "VERSION.txt"),
 		filepath.Join("release", "Gateway_Guard.app", "Contents", "Resources", "VERSION.txt"),
 	} {
