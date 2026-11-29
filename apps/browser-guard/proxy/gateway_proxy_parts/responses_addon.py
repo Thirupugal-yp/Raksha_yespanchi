@@ -1207,7 +1207,15 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "")
             title, msg = f"YP-Raksha · Warning ({rule})", ((reply_text or "").strip() or "This message contains restricted content.")
         else:
             return
-        notify_if_no_inpage_ui(host, title, msg)
+        if notify_if_no_inpage_ui(host, title, msg):
+            # Warn / Redact on browser sites: banner + popup dialog (Focus-proof).
+            _show_guard_dialog(
+                title,
+                msg,
+                "YP-Raksha found a policy match in your message.",
+                icon="caution",
+                tail="Your message was sent." if (act.startswith("warn") or act == "alert") else "",
+            )
     except Exception:
         pass
 
@@ -2683,6 +2691,21 @@ class BrowserAIInterceptor:
         except Exception:
             pass
         try:
+            _dbg_raw = flow.request.content or b""
+            _dbg_dec = flow.request.get_content(strict=False) or b""
+            _dbg_hit = any(p in _dbg_raw or p in _dbg_dec for p in (b"613002", b"867676"))
+            _dbg_host = (flow.request.pretty_host or "").lower()
+            if _dbg_hit or ("chatgpt.com" in _dbg_host and b"conversation" in (flow.request.path or "").lower().encode()):
+                print(
+                    f"[DBG REQ] {flow.request.method} {_dbg_host}{(flow.request.path or '')[:90]} "
+                    f"enc={flow.request.headers.get('Content-Encoding', '-')} "
+                    f"ct={flow.request.headers.get('Content-Type', '-')[:40]} "
+                    f"raw_len={len(_dbg_raw)} pin_in_body={_dbg_hit}",
+                    flush=True,
+                )
+        except Exception:
+            pass
+        try:
             self._request_impl(flow)
         finally:
             try:
@@ -3630,6 +3653,19 @@ class BrowserAIInterceptor:
             return
 
         msg = flow.websocket.messages[-1]
+        try:
+            _dbg_ws = websocket_frame_text(msg) or ""
+            _dbg_raw_ws = msg.content if isinstance(msg.content, (bytes, bytearray)) else str(msg.content).encode("utf-8", "ignore")
+            _dbg_hit_ws = any(p in _dbg_raw_ws for p in (b"613002", b"867676")) or ("613002" in _dbg_ws or "867676" in _dbg_ws)
+            if _dbg_hit_ws or "chatgpt" in (flow.request.pretty_host or "").lower():
+                print(
+                    f"[DBG WS] from_client={msg.from_client} type={getattr(msg, 'type', '?')} "
+                    f"host={flow.request.pretty_host} path={(flow.request.path or '')[:90]} "
+                    f"len={len(_dbg_raw_ws)} pin_in_frame={_dbg_hit_ws}",
+                    flush=True,
+                )
+        except Exception:
+            pass
         if not msg.from_client:
             return
         try:

@@ -810,6 +810,59 @@ def _show_desktop_notification(title: str, message: str) -> None:
     threading.Thread(target=_run, daemon=True).start()
 
 
+_BLOCK_DIALOG_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai")
+
+
+def _is_block_dialog_host(host: str) -> bool:
+    """ChatGPT / Claude web: Block also shows a popup dialog (works with extension off)."""
+    h = (host or "").lower().strip(".")
+    return any(h == d or h.endswith("." + d) for d in _BLOCK_DIALOG_HOSTS)
+
+
+def _show_guard_dialog(title: str, message: str, body_prefix: str, icon: str = "stop", tail: str = "") -> None:
+    """macOS popup dialog for Block / Warn / Redact on browser sites. Non-blocking, auto-closes after 15 s.
+
+    display dialog is not silenced by Focus / Do Not Disturb, unlike banner notifications.
+    icon: "stop" for Block, "caution" for Warn / Redact.
+    """
+    import sys, subprocess, threading
+    if sys.platform != "darwin":
+        return
+    key = (("dialog:" + (title or "").strip()), (message or "").strip())
+    now = time.monotonic()
+    if now - _notify_history.get(key, -1e9) < _NOTIFY_DEDUPE_SEC:
+        return
+    _notify_history[key] = now
+
+    def _run():
+        try:
+            safe_title = (title or "YP-Raksha Security").replace('"', '').replace("'", "").replace("\\", "")
+            safe_msg = (message or "Policy violation detected.").replace('"', '').replace("'", "").replace("\\", "")[:200]
+            body = f"{body_prefix}\n\n{safe_msg}"
+            if tail:
+                body = f"{body}\n\n{tail}"
+            body = body.replace("\n", " ")
+            osa = (
+                f'display dialog "{body}" with title "{safe_title}" '
+                f'buttons {{"OK"}} default button 1 with icon {icon} giving up after 15'
+            )
+            subprocess.run(["osascript", "-e", osa], timeout=25, check=False)
+        except Exception:
+            pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _show_block_dialog(title: str, message: str) -> None:
+    """Block dialog on ChatGPT / Claude (text stays in the chat box)."""
+    _show_guard_dialog(
+        title,
+        message,
+        "Blocked by YP-Raksha Security Policy.",
+        icon="stop",
+        tail="Your text is still in the chat box.",
+    )
+
+
 def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, reply_text: str = "") -> None:
     """
     Inject a clean in-chat security reply (HTTP 200) so the website shows a
@@ -833,7 +886,10 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
         msg = f"⛔ Blocked by YP-Raksha Security Policy\n\nYour message violates organization security policy{rule_info}: {raw_reason}."
     else:
         msg = f"⛔ Blocked by YP-Raksha Security Policy\n\n{raw_reason}"
-    _show_desktop_notification(f"YP-Raksha Security ({rule_triggered or 'DLP Block'})", raw_reason)
+    _block_title = f"YP-Raksha Security ({rule_triggered or 'DLP Block'})"
+    _show_desktop_notification(_block_title, raw_reason)
+    if _is_block_dialog_host(host):
+        _show_block_dialog(_block_title, raw_reason)
     msg_json = json.dumps(msg)
     msg_escaped = (
         msg.replace("\\", "\\\\")

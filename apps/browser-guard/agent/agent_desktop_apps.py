@@ -2675,6 +2675,7 @@ def _notify(
     modal: bool = True,
     timeout_ms: int = 0,
     owner_hwnd: int = 0,
+    send_dialog: bool = False,
 ) -> None:
     """Native alert — same model on Windows and macOS.
 
@@ -2731,6 +2732,27 @@ def _notify(
                         )
                     except Exception as exc:
                         print(f"[Gateway Guard] macOS banner failed: {exc}", flush=True)
+                    if send_dialog:
+                        # Send-time Warn / Redact: banner + popup dialog (Focus-proof).
+                        # No System Events activate here, so the chat app keeps focus.
+                        try:
+                            d_body = _mac_dialog_body_expr(message, 1800)
+                            d_give = max(3, min(20, int(round(t_ms / 1000.0))))
+                            d_icon = "stop" if is_block else "caution"
+                            d_script = (
+                                f"display dialog {d_body} with title \"{ttl}\" "
+                                f'buttons {{"OK"}} default button 1 with icon {d_icon} '
+                                f"giving up after {int(d_give)}"
+                            )
+                            subprocess.run(
+                                ["osascript", "-e", d_script],
+                                capture_output=True,
+                                text=True,
+                                timeout=max(14, d_give + 6),
+                                check=False,
+                            )
+                        except Exception as exc:
+                            print(f"[Gateway Guard] macOS send dialog failed: {exc}", flush=True)
                     return
                 body_expr = _mac_dialog_body_expr(message, 1800)
                 give_up = max(3, min(20, int(round(t_ms / 1000.0))))
@@ -5613,6 +5635,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 modal=False,
                 timeout_ms=5000,
                 owner_hwnd=_app_notify_hwnd(host),
+                send_dialog=True,
             )
             time.sleep(0.08)
             print(f"[Gateway Guard] Desktop redacted in-app | {host} | chars={len(masked)}", flush=True)
@@ -9622,6 +9645,7 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
             ),
             modal=False,
             timeout_ms=5000,
+            send_dialog=True,
         )
         print(f"[Gateway Guard] macOS {kind} redacted in-app | {host} | chars={len(masked)}", flush=True)
         # Brief settle so Electron commits paste before native Enter/click (browser parity).
@@ -10699,6 +10723,7 @@ def _mac_worker(stop_event: threading.Event) -> None:
                                     msg,
                                     modal=False,
                                     timeout_ms=3000,
+                                    send_dialog=True,
                                 )
                             except Exception:
                                 pass
@@ -10712,6 +10737,7 @@ def _mac_worker(stop_event: threading.Event) -> None:
                                     str(decision.get("rule") or "Sensitive Data Detected"),
                                     msg,
                                     modal=False,
+                                    send_dialog=True,
                                     timeout_ms=3000,
                                 )
                             except Exception:
