@@ -498,9 +498,6 @@ _governance_cache: dict = {
     "file_extension_target_websites": "none",
     "upload_warning": "",
     "upload_target_websites": "",
-    "file_extension_mode": "block_listed",
-    "restricted_file_extensions": "",
-    "allowed_file_extensions": "",
     "block_clipboard": False,
     "clipboard_target_websites": "",
     "block_drag_drop": False,
@@ -702,7 +699,7 @@ def ingest_chrome_storage(data: dict) -> None:
     if not backend_live and isinstance(rules, list) and rules:
         active_rules = []
         for r in rules:
-            if isinstance(r, dict):
+            if isinstance(r, dict) and r.get("active") is not False:
                 pat = str(r.get("pattern") or "").strip()
                 if pat:
                     active_rules.append({
@@ -881,41 +878,50 @@ def _parse_rules_payload(data: dict) -> list[dict]:
                     "warning_message": str(r.get("warning_message") or ""),
                     "description": str(r.get("description") or ""),
                 })
-    if "block_clipboard" in data or "block_upload" in data or "enable_ollama_inspection" in data:
+    if any(k in data for k in _GOVERNANCE_PAYLOAD_KEYS):
+        # Master switch off (enabled=false) turns every Browser Settings control off.
+        on = data.get("enabled") is not False
         _governance_cache = {
-            "block_upload": bool(data.get("block_upload")),
+            "block_upload": on and bool(data.get("block_upload")),
             "upload_warning": str(data.get("upload_warning") or ""),
             "upload_target_websites": str(data.get("upload_target_websites") or ""),
             "file_extension_mode": str(data.get("file_extension_mode") or "block_listed"),
             "restricted_file_extensions": str(data.get("restricted_file_extensions") or ""),
             "allowed_file_extensions": str(data.get("allowed_file_extensions") or ""),
-            "block_file_extension": bool(data.get("block_file_extension")),
+            "block_file_extension": on and bool(data.get("block_file_extension")),
             "file_extension_block_message": str(data.get("file_extension_block_message") or ""),
             "file_extension_target_websites": str(data.get("file_extension_target_websites") or ""),
-            "block_clipboard": bool(data.get("block_clipboard")),
+            "block_clipboard": on and bool(data.get("block_clipboard")),
             "clipboard_target_websites": str(data.get("clipboard_target_websites") or ""),
-            "block_drag_drop": bool(data.get("block_drag_drop")),
+            "block_drag_drop": on and bool(data.get("block_drag_drop")),
             "drag_drop_target_websites": str(data.get("drag_drop_target_websites") or ""),
-            "block_download": bool(data.get("block_download")),
+            "block_download": on and bool(data.get("block_download")),
             "download_target_websites": str(data.get("download_target_websites") or ""),
             "governance_target_websites": str(data.get("governance_target_websites") or ""),
             "governance_block_message": str(data.get("governance_block_message") or ""),
             "clipboard_block_message": str(data.get("clipboard_block_message") or ""),
             "drag_drop_block_message": str(data.get("drag_drop_block_message") or ""),
             "download_block_message": str(data.get("download_block_message") or ""),
-            "block_screenshot": bool(data.get("block_screenshot")),
+            "block_screenshot": on and bool(data.get("block_screenshot")),
             "screenshot_block_message": str(data.get("screenshot_block_message") or ""),
             "screenshot_target_websites": str(data.get("screenshot_target_websites") or ""),
-            "enforce_corporate_domains": bool(data.get("enforce_corporate_domains")),
+            "enforce_corporate_domains": on and bool(data.get("enforce_corporate_domains")),
             "corporate_email_domains": str(data.get("corporate_email_domains") or ""),
             "allowed_workspace_ids": str(data.get("allowed_workspace_ids") or ""),
             "corporate_target_websites": str(data.get("corporate_target_websites") or ""),
             "corporate_block_message": str(data.get("corporate_block_message") or ""),
-            "enable_ollama_inspection": bool(data.get("enable_ollama_inspection")),
+            "enable_ollama_inspection": on and bool(data.get("enable_ollama_inspection")),
             "ollama_inspection_target_websites": str(data.get("ollama_inspection_target_websites") or ""),
             "ollama_block_message": str(data.get("ollama_block_message") or ""),
         }
     return active_rules
+
+
+# Any of these in a /rules payload means the backend sent Browser Settings (refresh the cache).
+_GOVERNANCE_PAYLOAD_KEYS = (
+    "enabled", "block_upload", "block_file_extension", "block_clipboard", "block_drag_drop",
+    "block_download", "block_screenshot", "enforce_corporate_domains", "enable_ollama_inspection",
+)
 
 
 def _persist_rules_cache(active_rules: list[dict], now: float) -> None:
@@ -974,6 +980,47 @@ def _schedule_rules_refresh() -> None:
                 _rules_refreshing = False
 
     threading.Thread(target=_run, name="rules-refresh", daemon=True).start()
+
+
+_CANON_LOG_ACTIONS = {
+    "block": "Blocked", "blocked": "Blocked",
+    "redact": "Redacted", "redacted": "Redacted",
+    "warn": "Warned", "warned": "Warned", "alert": "Warned",
+    "allow": "Allowed", "allowed": "Allowed",
+    "verification failed": "Verification Failed",
+    "bot answered": "Bot Answered",
+}
+
+
+def canonical_log_action(action: str) -> str:
+    """Backend action -> Prompt Log label. Unknown multi-word labels keep their own casing."""
+    raw = str(action or "").strip()
+    return _CANON_LOG_ACTIONS.get(raw.lower(), raw)
+
+
+_RULE_ACTION_RANK = {"BLOCK": 3, "REDACT": 2, "WARN": 1}
+
+
+def normalize_rule_action(action) -> str:
+    """Canonical rule action: BLOCK / REDACT / WARN / ALLOW (unknown fails safe to BLOCK)."""
+    a = str(action or "").strip().upper()
+    if a in ("REDACT", "REDACTED", "MASK", "MASKED"):
+        return "REDACT"
+    if a in ("WARN", "WARNED", "WARNING", "ALERT"):
+        return "WARN"
+    if a in ("ALLOW", "ALLOWED", "PASS", "LOG", "LOG_ONLY"):
+        return "ALLOW"
+    return "BLOCK"
+
+
+def rule_action_rank(action) -> int:
+    return _RULE_ACTION_RANK.get(normalize_rule_action(action), 0) if action else 0
+
+
+def rules_by_priority(rules: list[dict]) -> list[dict]:
+    """Rules in decision order (BLOCK, REDACT, WARN); ALLOW rules are dropped."""
+    out = [r for r in (rules or []) if normalize_rule_action(r.get("action")) != "ALLOW"]
+    return sorted(out, key=lambda r: -rule_action_rank(r.get("action") or "BLOCK"))
 
 
 def dynamic_rules() -> list[dict]:
@@ -1175,7 +1222,8 @@ def _guard_normalize_anchors(body: str) -> str:
 
 def _compile_rule_pattern(raw: str):
     pattern, extra = _guard_regex_portable(raw)
-    flags = re.IGNORECASE
+    # ASCII classes: \b \w \d behave like Go RE2 and JS (no u flag).
+    flags = re.IGNORECASE | re.ASCII
     if "m" in extra:
         flags |= re.MULTILINE
     if "s" in extra:
@@ -1286,16 +1334,11 @@ def mask_sensitive_value(val: str) -> str:
 
 def redact_prompt_text(text: str, rule_name: str = "") -> str:
     """Mask the text that matched a redact rule. The warning stays in the card, not in the site request."""
-    rules = dynamic_rules()
-    chosen = []
-    for rule in rules:
-        action = str(rule.get("action") or "").upper()
-        if action not in ("REDACT", "REDACTED"):
-            continue
-        if rule_name and str(rule.get("name") or "") == rule_name:
-            chosen = [rule]
-            break
-        chosen.append(rule)
+    # Every REDACT rule that matches is masked, not only the one that named the decision.
+    chosen = [
+        rule for rule in dynamic_rules()
+        if rule.get("action") and normalize_rule_action(rule.get("action")) == "REDACT"
+    ]
     out = text or ""
     for rule in chosen:
         try:
@@ -2814,6 +2857,20 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
     return result or raw_text
 
 
+def control_target_raw(gov: dict, target_key: str) -> str:
+    """Per-control Target Websites list (same rule as the extension and the dashboard).
+
+    Empty / "none" = the control is off for every site; "ALL" / "*" = every monitored Target.
+    governance_target_websites is only a legacy mirror of the clipboard list, so it must never
+    leak into other controls.
+    """
+    gov = gov or {}
+    raw = str(gov.get(target_key) or "").strip()
+    if not raw and target_key == "clipboard_target_websites":
+        raw = str(gov.get("governance_target_websites") or "").strip()
+    return raw
+
+
 def _is_control_active_for_site(host: str, configured_sites: str) -> bool:
     raw = (configured_sites or "").strip()
     if not raw or raw.lower() == "none":
@@ -3469,6 +3526,10 @@ def _check_prompt_raw(
                 if len(violating_ext_files) == 1 else
                 f"Files {f_str} ({types_str}) are restricted by corporate DLP policy. Please remove these files before sending."
             )
+        # Admin's own File Extension warning (Browser Settings) wins over the generated text.
+        custom_msg = str(_governance_cache.get("file_extension_block_message") or "").strip()
+        if custom_msg:
+            msg = custom_msg
         return {
             "blocked": True,
             "action": "Blocked",
@@ -3505,11 +3566,11 @@ def _check_prompt_raw(
     raw_prompt_text = (prompt or "").strip()
 
     # Early governance trigger detection (evaluated only when policy is enabled and active for host)
-    drag_target = str(_governance_cache.get("drag_drop_target_websites") or _governance_cache.get("governance_target_websites") or "")
-    clip_target = str(_governance_cache.get("clipboard_target_websites") or _governance_cache.get("governance_target_websites") or "")
-    shot_target = str(_governance_cache.get("screenshot_target_websites") or _governance_cache.get("governance_target_websites") or "")
-    dl_target = str(_governance_cache.get("download_target_websites") or _governance_cache.get("governance_target_websites") or "")
-    corp_target = str(_governance_cache.get("corporate_target_websites") or _governance_cache.get("governance_target_websites") or "")
+    drag_target = control_target_raw(_governance_cache, "drag_drop_target_websites")
+    clip_target = control_target_raw(_governance_cache, "clipboard_target_websites")
+    shot_target = control_target_raw(_governance_cache, "screenshot_target_websites")
+    dl_target = control_target_raw(_governance_cache, "download_target_websites")
+    corp_target = control_target_raw(_governance_cache, "corporate_target_websites")
 
     if bool(_governance_cache.get("block_drag_drop")) and _is_control_active_for_site(host, drag_target) and (raw_prompt_text.startswith("--drag drop") or "[drag" in raw_prompt_text.lower()):
         is_blocked = True
@@ -3545,6 +3606,9 @@ def _check_prompt_raw(
             pat = str(r.get("pattern") or "")
             if not pat:
                 continue
+            # ALLOW rules never change the decision.
+            if normalize_rule_action(r.get("action")) == "ALLOW":
+                continue
             try:
                 rx = _compile_rule_pattern(pat)
                 p_match = bool(raw_prompt_text and rx.search(raw_prompt_text))
@@ -3566,10 +3630,11 @@ def _check_prompt_raw(
                     p_words = _collect_rule_match_words(rx, eval_text)
 
                 if p_match or f_matches:
-                    r_act = str(r.get("action") or "BLOCK").upper()
+                    r_act = normalize_rule_action(r.get("action"))
                     r_name = str(r.get("name") or "Security Policy")
                     r_reason = str(r.get("warning_message") or r.get("description") or "").strip()
-                    if not matched_rule_dict or r_act in ("BLOCK", "BLOCKED"):
+                    # Strongest action wins: BLOCK > REDACT > WARN.
+                    if not matched_rule_dict or rule_action_rank(r_act) > rule_action_rank(matched_action):
                         matched_rule_dict = r
                         rule = r_name
                         matched_action = r_act
@@ -3584,10 +3649,10 @@ def _check_prompt_raw(
                             for w in words:
                                 if w not in matched_words_all:
                                     matched_words_all.append(w)
-                            if fm not in file_violation_map or r_act in ("BLOCK", "BLOCKED"):
+                            if fm not in file_violation_map or rule_action_rank(r_act) > rule_action_rank(file_violation_map[fm].get("action")):
                                 file_violation_map[fm] = {
-                                    "is_blocked": r_act in ("BLOCK", "BLOCKED"),
-                                    "action": "Blocked" if r_act in ("BLOCK", "BLOCKED") else ("Warned" if r_act in ("WARN", "WARNED", "ALERT") else "Redacted"),
+                                    "is_blocked": r_act == "BLOCK",
+                                    "action": {"BLOCK": "Blocked", "REDACT": "Redacted", "WARN": "Warned"}[r_act],
                                     "rule": r_name,
                                     "message": r_reason,
                                     "matched_words": words,
@@ -3668,7 +3733,10 @@ def _check_prompt_raw(
         _rule_l = str(rule or "").lower()
         # Honor extension Send-stop — never re-label as Allowed after a successful re-extract.
         # Prefer client Redact/Warn over bare is_blocked (excluded-file posts always set is_blocked).
-        if act_u in ("REDACT", "REDACTED") or _client_act_l in ("redacted", "redact"):
+        if act_u in ("BLOCK", "BLOCKED") and matched_rule_dict:
+            # Agent's own BLOCK rule match outranks a client Redact/Warn label.
+            act_u = "BLOCK"
+        elif act_u in ("REDACT", "REDACTED") or _client_act_l in ("redacted", "redact"):
             act_u = "REDACT"
         elif act_u in ("WARN", "WARNED", "ALERT") or _client_act_l in ("warned", "warn", "alert"):
             act_u = "WARN"
@@ -3946,7 +4014,7 @@ def _check_prompt_raw(
                 "file_verdicts": {fn: "Blocked" for fn in all_v},
                 "redacted_prompt": "",
             }
-        for r in dynamic_rules():
+        for r in rules_by_priority(dynamic_rules()):
             pat = str(r.get("pattern") or "")
             if pat:
                 try:
@@ -3964,7 +4032,7 @@ def _check_prompt_raw(
                         p_match = True
 
                     if p_match or f_matches:
-                        act = str(r.get("action") or "BLOCK").upper()
+                        act = normalize_rule_action(r.get("action"))
                         r_name = str(r.get("name") or "Security Policy")
                         r_reason = str(r.get("warning_message") or r.get("description") or "").strip()
                         reason_display = f" (Reason: {r_reason})" if (r_reason and r_reason.lower() != r_name.lower()) else (f" ({r_reason})" if r_reason else "")
@@ -4547,7 +4615,7 @@ def _check_prompt_raw(
 
     # Instant local DLP first so Send/Predict never waits on a slow backend.
     local_decision = None
-    for r in dynamic_rules():
+    for r in rules_by_priority(dynamic_rules()):
         pat = str(r.get("pattern") or "")
         if not pat:
             continue
@@ -4555,7 +4623,7 @@ def _check_prompt_raw(
             rx = _compile_rule_pattern(pat)
             if not rx.search(text):
                 continue
-            act = str(r.get("action") or "BLOCK").upper()
+            act = normalize_rule_action(r.get("action"))
             r_name = str(r.get("name") or "Security Policy")
             warn_msg = str(r.get("warning_message") or "")
             if act in ("BLOCK", "BLOCKED"):
@@ -4705,7 +4773,7 @@ def _check_prompt_raw(
         code_out, data_out = _queue_or_post(payload, sync_timeout=(10**9 if _has_files_payload else 35))
         if code_out == 200 and isinstance(data_out, dict):
             allowed_be = bool(data_out.get("allowed", True))
-            action_be = str(data_out.get("action") or ("Allowed" if allowed_be else "Blocked")).capitalize()
+            action_be = canonical_log_action(data_out.get("action") or ("Allowed" if allowed_be else "Blocked"))
             rule_be = str(data_out.get("rule_triggered") or "")
             warn_msg = str(data_out.get("warning_message") or "")
             redacted_p = str(data_out.get("redacted_prompt") or "")
@@ -4794,7 +4862,6 @@ def _check_prompt_raw(
 
 _BLOCK_MASK_RECENT: dict = {}
 _BLOCK_MASK_RECENT_LOCK = threading.Lock()
-_BLOCK_MASK_HARD_KEYS = ("site", "corporate", "verification", "account", "upload", "file")
 BLOCK_MASK_MESSAGE = "Sensitive data was blocked and hidden. Only the masked message was sent."
 # False = a text BLOCK hard-blocks the prompt (never sent; same warning as before).
 # True  = legacy "Block as full-mask Redact" behaviour (masked prompt is sent).
@@ -4818,9 +4885,12 @@ def _ext_block_as_full_redact(dec: dict, text: str, files, images, is_blocked: b
             return dec
         if files or images or (dec.get("violating_files") or []):
             return dec
-        rule_name = str(dec.get("rule") or "")
-        low = rule_name.lower()
-        if not rule_name or any(k in low for k in _BLOCK_MASK_HARD_KEYS):
+        rule_name = str(dec.get("rule") or "").strip()
+        # Only an admin regex BLOCK rule can be masked; policy blocks stay hard Blocks.
+        if not rule_name or not any(
+            str(r.get("name") or "").strip() == rule_name and normalize_rule_action(r.get("action")) == "BLOCK"
+            for r in dynamic_rules()
+        ):
             return dec
         clean = re.sub(r"[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]", "", text or "").replace("\u00A0", " ").strip()
         if not clean:
@@ -4843,6 +4913,25 @@ def _ext_block_as_full_redact(dec: dict, text: str, files, images, is_blocked: b
         return dec
 
 
+_GOV_EVENT_RECENT: dict = {}
+_GOV_EVENT_RECENT_LOCK = threading.Lock()
+_GOV_EVENT_DEDUPE_SEC = 1.2
+
+
+def _governance_event_kind(prompt: str) -> str:
+    """Browser Settings event class of a governance log prompt ('' for a normal prompt)."""
+    p = (prompt or "").lstrip().lower()
+    if p.startswith("--copy paste"):
+        tag = p.split("[", 1)[1].split("]", 1)[0] if "[" in p else ""
+        # Right-click on a selection is reported as a copy by page_hook.js and as a
+        # context-menu block by content.js: same user action.
+        return "clipboard-copy" if ("copy" in tag or "context menu" in tag) else "clipboard-paste"
+    for prefix, kind in (("--drag drop", "drag-drop"), ("--screenshot", "screenshot"), ("--download", "download")):
+        if p.startswith(prefix):
+            return kind
+    return ""
+
+
 def check_prompt(
     host: str,
     url: str,
@@ -4861,6 +4950,21 @@ def check_prompt(
     """Extension prompt check + Guard 'Block -> full mask & send' conversion."""
     _bk = ((host or "").lower().replace("www.", "", 1), " ".join((original_prompt or prompt or "").split()))
     now = time.time()
+    _gk = _governance_event_kind(prompt)
+    if _gk and is_blocked:
+        # content.js (isolated world) and page_hook.js (page world) both report the same
+        # clipboard / drag-drop / screenshot / download block: one user action = one row.
+        _gkey = (_bk[0], _gk)
+        with _GOV_EVENT_RECENT_LOCK:
+            seen = _GOV_EVENT_RECENT.get(_gkey, 0.0)
+            _GOV_EVENT_RECENT[_gkey] = now
+            if len(_GOV_EVENT_RECENT) > 500:
+                _GOV_EVENT_RECENT.clear()
+        if seen and now - seen < _GOV_EVENT_DEDUPE_SEC:
+            return {
+                "blocked": True, "action": "Blocked", "rule": rule or "", "message": "",
+                "redacted_prompt": "", "deduped": True,
+            }
     if is_blocked and not files and not upload_images:
         # The page echoes a Prompt Log post for a Block we already evaluated + logged
         # (agent check -> masked send). One Send = one Blocked row.
@@ -5916,6 +6020,11 @@ def authorize_ai_session(payload: dict) -> dict:
             continue
         seen_urls.add(backend)
         url = f"{backend}/api/browser-ai/session/authorize"
+        try:
+            from agent_identity import append_agent_governance_query
+            url = append_agent_governance_query(url)
+        except Exception:
+            pass
         status, resp = _http_json("POST", url, payload, timeout=4)
         if status == 200 and isinstance(resp, dict) and "decision" in resp:
             return resp

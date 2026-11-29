@@ -70,6 +70,8 @@ guard_platform.data_dir = lambda: test_data_dir
 test_targets = {
     "hosts": ["chatgpt.com", "claude.ai", "blocked-ai.com"],
     "blocked_hosts": ["blocked-ai.com"],
+    # Desktop _check runs only for Targets with Apps Monitor ON (3rd Target toggle).
+    "apps_monitor_hosts": ["chatgpt.com", "claude.ai", "blocked-ai.com"],
     "platform_map": {
         "chatgpt.com": "ChatGPT",
         "claude.ai": "Claude",

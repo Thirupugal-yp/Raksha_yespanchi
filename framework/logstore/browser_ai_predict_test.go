@@ -51,7 +51,7 @@ func TestInterceptPromptPrediction(t *testing.T) {
 	}{
 		{"no rule matches", "hello, summarise this article", nil, "Allowed", "LOW", "SAFE", ""},
 		{"block rule", "my card is 4111 1111 1111 1111", nil, "Blocked", "CRITICAL", "SECURITY_POLICY_VIOLATION", "Card Number"},
-		{"redact rule is case-insensitive", "mail ME at John.Doe@Example.COM", nil, "Redacted", "HIGH", "SUSPICIOUS_CONTENT", "Email"},
+		{"redact rule is case-insensitive", "mail ME at John.Doe@Example.COM", nil, "Redacted", "HIGH", "CONFIDENTIAL_DATA_REDACTED", "Email"},
 		{"warn rule", "This is CONFIDENTIAL info", nil, "Warned", "LOW", "SUSPICIOUS_CONTENT", "Confidential"},
 		{"block beats warn", "confidential card 4111-1111-1111-1111", nil, "Blocked", "CRITICAL", "SECURITY_POLICY_VIOLATION", "Card Number"},
 		{"proxy block without reason stays critical", "anything", map[string]any{"is_blocked": true}, "Blocked", "CRITICAL", "SECURITY_POLICY_VIOLATION", ""},
@@ -60,7 +60,7 @@ func TestInterceptPromptPrediction(t *testing.T) {
 		{"clipboard paste block", "--copy paste [CLIPBOARD PASTE BLOCKED] test text", map[string]any{"is_blocked": true, "blocked_reason": "Clipboard Policy"}, "Blocked", "CRITICAL", "CLIPBOARD_GOVERNANCE", "Clipboard Policy"},
 		{"screenshot block", "--screenshot [SCREEN CAPTURE RESTRICTED] Capture Shortcut Detected", map[string]any{"is_blocked": true, "blocked_reason": "Screen Capture Policy"}, "Blocked", "CRITICAL", "SCREENSHOT_RESTRICTION", "Screen Capture Policy"},
 		{"download block", "--download [DOWNLOAD BLOCKED] confidential.xlsx", map[string]any{"is_blocked": true, "blocked_reason": "Download Policy"}, "Blocked", "CRITICAL", "DOWNLOAD_GOVERNANCE", "Download Policy"},
-		{"long unmatched prompt bumps to medium", strings.Repeat("word ", 400), nil, "Allowed", "MEDIUM", "SAFE", ""},
+		{"long unmatched prompt bumps to medium", strings.Repeat("word ", 800), nil, "Allowed", "MEDIUM", "SAFE", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -386,6 +386,18 @@
     } catch (e) {}
   }
 
+  // Direct backend fallback when the EXE is unreachable. The background worker sends it:
+  // it holds the guard key and its host permission is not blocked by the page's CORS.
+  function directInterceptFallback(payload) {
+    try {
+      if (isExtensionValid() && chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage({ type: "direct_intercept", payload: payload }, function () {
+          void chrome.runtime.lastError;
+        });
+      }
+    } catch (_) {}
+  }
+
   function recordIsolatedGovernanceLog(promptText, ruleName) {
     if (!isExtensionValid()) return;
     var now = Date.now();
@@ -414,19 +426,11 @@
           body: JSON.stringify(checkPayload)
         }).catch(function () {
           if (serverHost) {
-            fetch("https://" + serverHost + "/api/browser-ai/intercept", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(checkPayload)
-            }).catch(function () {});
+            directInterceptFallback(checkPayload);
           }
         });
       } else if (serverHost) {
-        fetch("https://" + serverHost + "/api/browser-ai/intercept", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(checkPayload)
-        }).catch(function () {});
+        directInterceptFallback(checkPayload);
       }
     });
   }
@@ -534,14 +538,23 @@
 
   function handleBeforeInputEvent(ev) {
     if (!isExtensionValid()) return;
-    if (!clipboardPolicyApplies()) return;
     if (document.getElementById("yp-blur-curtain") || document.getElementById("yp-screenshot-shield")) return;
     var inputType = (ev.inputType || "").toLowerCase();
+    if (inputType === "insertfromdrop") {
+      // Text dropped into an editor is a drag & drop action, governed by the Drag & Drop policy.
+      if (!dragDropPolicyApplies()) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      showDragDropBlockedNotice();
+      recordIsolatedGovernanceLog("--drag drop [DRAG & DROP BLOCKED] (text drop)", "Drag & Drop Policy");
+      return;
+    }
+    if (!clipboardPolicyApplies()) return;
     var isPasteInput =
       inputType === "insertfrompaste" ||
       inputType === "insertfrompasteasquotation" ||
       inputType === "insertreplacementtext" ||
-      inputType === "insertfromdrop" ||
       inputType === "insertfromyank" ||
       inputType.indexOf("paste") >= 0;
 
@@ -604,6 +617,13 @@
   function handleContextMenuEvent(ev) {
     if (!isExtensionValid()) return;
     if (!clipboardPolicyApplies()) return;
+    // Only the copy / paste menu is a clipboard action: selected text, or an editable target.
+    var ctxTarget = ev && ev.target;
+    var ctxEditable = !!(ctxTarget && ((ctxTarget.tagName === "INPUT" || ctxTarget.tagName === "TEXTAREA") || ctxTarget.isContentEditable ||
+      (ctxTarget.closest && ctxTarget.closest("input, textarea, [contenteditable='true'], [role='textbox']"))));
+    var ctxSel = "";
+    try { ctxSel = String(window.getSelection() || "").trim(); } catch (_) {}
+    if (!ctxSel && !ctxEditable) return;
     try {
       if (ev && ev.preventDefault) ev.preventDefault();
       if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -731,7 +751,9 @@
     if (Array.isArray(state.cached_sites)) monitoredSitesForPolicy = state.cached_sites;
     clipboardPolicy = {
       enabled: typeof state.block_clipboard === "boolean" ? state.block_clipboard : clipboardPolicy.enabled,
-      targetSites: typeof state.clipboard_target_websites === "string" ? state.clipboard_target_websites : clipboardPolicy.targetSites,
+      targetSites: typeof state.clipboard_target_websites === "string"
+        ? (state.clipboard_target_websites.trim() || (typeof state.governance_target_websites === "string" ? state.governance_target_websites : ""))
+        : clipboardPolicy.targetSites,
       message: typeof state.clipboard_block_message === "string"
         ? state.clipboard_block_message
         : (typeof state.governance_block_message === "string" ? state.governance_block_message : clipboardPolicy.message),
@@ -876,7 +898,8 @@
         } catch (_) {}
       }
     }
-    if (!hasFiles && !hasItems && !droppedSummary && ev.type !== "drop") return;
+    // Same rule as page_hook.js handleDropBlock: nothing being dragged = nothing to block.
+    if (!hasFiles && !hasItems && !droppedSummary) return;
     if (dt) {
       dt.dropEffect = "none";
       try { dt.clearData(); } catch (_) {}
@@ -1178,7 +1201,10 @@
     "block_screenshot", "screenshot_target_websites", "screenshot_block_message",
     "block_drag_drop", "drag_drop_target_websites", "drag_drop_block_message",
     "enforce_corporate_domains", "corporate_email_domains", "allowed_workspace_ids", "corporate_target_websites", "corporate_block_message",
-    "governance_target_websites"
+    "governance_target_websites",
+    "block_upload", "upload_target_websites",
+    "block_file_extension", "file_extension_target_websites",
+    "block_download", "download_target_websites"
   ];
 
   var armedHere = false;
@@ -1216,6 +1242,15 @@
     } catch (_) {}
   }
 
+  // A site listed only under Upload / File type / Download must still arm the page hook.
+  function controlListApplies(on, rawSites, monitoredSites) {
+    if (!on || isServerHost(location.hostname)) return false;
+    var raw = String(rawSites || "").trim();
+    if (!raw || raw.toLowerCase() === "none") return false;
+    if (raw.toUpperCase() === "ALL" || raw === "*") return hostMatches(location.hostname, monitoredSites || []);
+    return hostInConfiguredSites(location.hostname, raw);
+  }
+
   function disarmPage() {
     if (!armedHere) return;
     armedHere = false;
@@ -1250,7 +1285,10 @@
       return;
     }
     var sites = Array.isArray(state.cached_sites) ? state.cached_sites : [];
-    var isTarget = hostMatches(location.hostname, sites) || clipboardPolicyApplies() || dragDropPolicyApplies() || screenshotPolicyApplies() || corporatePolicyApplies();
+    var isTarget = hostMatches(location.hostname, sites) || clipboardPolicyApplies() || dragDropPolicyApplies() || screenshotPolicyApplies() || corporatePolicyApplies() ||
+      controlListApplies(state.block_upload, state.upload_target_websites, sites) ||
+      controlListApplies(state.block_file_extension, state.file_extension_target_websites, sites) ||
+      controlListApplies(state.block_download, state.download_target_websites, sites);
     if (!isTarget) {
       // Not a Target Website or Governance Policy site: stay passive.
       disarmPage();
@@ -1665,11 +1703,7 @@
             })
             .catch(function () {
               if (serverHost) {
-                fetch("https://" + serverHost + "/api/browser-ai/intercept", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(checkPayload)
-                }).catch(function () {});
+                directInterceptFallback(checkPayload);
               }
               // Fail-closed when files are attached — never allow send without EXE extract+rules.
               var failDec = hasFiles
@@ -1685,11 +1719,7 @@
               window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failDec }, "*");
             });
         } else if (serverHost) {
-          fetch("https://" + serverHost + "/api/browser-ai/intercept", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(checkPayload)
-          }).catch(function () {});
+          directInterceptFallback(checkPayload);
           var hasFilesSrv = (checkPayload.files && checkPayload.files.length > 0) || (checkPayload.upload_images && checkPayload.upload_images.length > 0);
           var failDecSrv = hasFilesSrv
             ? {

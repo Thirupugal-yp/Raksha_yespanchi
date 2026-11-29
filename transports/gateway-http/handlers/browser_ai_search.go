@@ -190,7 +190,7 @@ func (h *BrowserAIHandler) getSearchLogs(ctx *fasthttp.RequestCtx) {
 		dbLogs, total, incognitoCount, queriesCount, clicksCount, err := h.manager.GetSearchLogs(
 			ctx, engineFilter, browserFilter, incognitoFilter, searchFilter, limit, offset,
 		)
-		if err == nil && (total > 0 || len(searchLogsList) == 0) {
+		if err == nil {
 			paged := make([]BrowserAISearchLogEntry, 0, len(dbLogs))
 			for _, l := range dbLogs {
 				paged = append(paged, fromLogstoreSearchLog(&l))
@@ -218,16 +218,6 @@ func (h *BrowserAIHandler) getSearchLogs(ctx *fasthttp.RequestCtx) {
 	clicksCount := 0
 
 	for _, entry := range searchLogsList {
-		if entry.IsIncognito {
-			incognitoCount++
-		}
-		if entry.Query != "" {
-			queriesCount++
-		}
-		if entry.ClickedURL != "" {
-			clicksCount++
-		}
-
 		// Filter Engine
 		if engineFilter != "" && !strings.Contains(strings.ToLower(entry.Engine), engineFilter) {
 			continue
@@ -254,6 +244,15 @@ func (h *BrowserAIHandler) getSearchLogs(ctx *fasthttp.RequestCtx) {
 		}
 
 		filtered = append(filtered, entry)
+		if entry.IsIncognito {
+			incognitoCount++
+		}
+		if entry.Query != "" {
+			queriesCount++
+		}
+		if entry.ClickedURL != "" {
+			clicksCount++
+		}
 	}
 
 	total := len(filtered)

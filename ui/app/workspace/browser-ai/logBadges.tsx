@@ -1,7 +1,7 @@
 import React from "react";
 import { Globe, AlertTriangle, Bot, AlertCircle, CheckCircle2, EyeOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { isSiteBlockLog } from "./browserAiLogHelpers";
+import { isSiteBlockLog, normalizeLogAction } from "./browserAiLogHelpers";
 import { platformBadgeLabel } from "./browserAiFormat";
 import type { LogActionBadgeFields } from "./browserAiTypes";
 
@@ -13,24 +13,25 @@ export function logActionBadge(log: LogActionBadgeFields) {
 			<span className="truncate">{label}</span>
 		</Badge>
 	);
+	const act = normalizeLogAction(log.action);
 	if (isSiteBlockLog(log)) {
 		return chip("bg-rose-950/80 text-rose-300 border-rose-700/60", <Globe className="h-3 w-3 shrink-0" />, "Site Block");
 	}
 	// Extract miss: send blocked for user; admin badge = Verification Failed (not Allowed/Blocked).
 	if (
-		log.action === "Verification Failed" ||
-		log.action === "Verification Required" ||
+		act === "Verification Failed" ||
+		act === "Verification Required" ||
 		(typeof log.rule_triggered === "string" && /file verification (failed|required)/i.test(log.rule_triggered))
 	) {
 		return chip("bg-slate-900/80 text-slate-200 border-slate-600/60", <AlertCircle className="h-3 w-3 shrink-0" />, "Verify Fail");
 	}
-	if (log.action === "Blocked") {
+	if (act === "Blocked") {
 		return chip("bg-red-950/80 text-red-400 border-red-700/60", <AlertTriangle className="h-3 w-3 shrink-0" />, "Blocked");
 	}
-	if (log.action === "Bot Answered") {
+	if (act === "Bot Answered") {
 		return chip("bg-sky-950/80 text-sky-300 border-sky-700/60", <Bot className="h-3 w-3 shrink-0" />, "Bot");
 	}
-	if (log.action === "Warned") {
+	if (act === "Warned") {
 		const st = `${log.status || ""} ${log.user_prompt_preview || ""}`.toLowerCase();
 		// Sibling file blocked the Send — this file was clean but not delivered.
 		if (st.includes("held") || st.includes("not sent")) {
@@ -39,7 +40,7 @@ export function logActionBadge(log: LogActionBadgeFields) {
 		return chip("bg-amber-950/80 text-amber-300 border-amber-700/60", <AlertTriangle className="h-3 w-3 shrink-0" />, "Warned");
 	}
 	const isRedacted =
-		log.action === "Redacted" ||
+		act === "Redacted" ||
 		(typeof log.user_prompt_preview === "string" && log.user_prompt_preview.toUpperCase().includes("[REDACTED]")) ||
 		(typeof log.user_prompt_full === "string" && log.user_prompt_full.toUpperCase().includes("[REDACTED]"));
 	if (isRedacted) {

@@ -42,9 +42,15 @@ def pack_all():
     ext_src = os.path.join(bg_dir, "extension")
     rel_dir = os.path.join(bg_dir, "release", "extension")
     staging_ext = os.path.join(bg_dir, "installer", "staging", "extension")
-    common_ext = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Gateway", "Guard", "guard_extension")
-    user_ext = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Gateway", "Guard", "guard_extension")
-    installed_ext = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "YP Raksha", "extension")
+    # Live-machine mirrors are Windows paths; on macOS/Linux the env vars are unset and
+    # the fallbacks would become relative folders inside the repo.
+    common_ext = user_ext = installed_ext = ""
+    if os.name == "nt":
+        common_ext = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Gateway", "Guard", "guard_extension")
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            user_ext = os.path.join(local_app, "Gateway", "Guard", "guard_extension")
+            installed_ext = os.path.join(local_app, "Programs", "YP Raksha", "extension")
 
     # Allow CRX signing with Mac Chrome for this build-time pack only.
     os.environ.setdefault("GATEWAY_GUARD_PACK_ALLOW_MAC_CHROME", "1")
@@ -59,7 +65,8 @@ def pack_all():
         shutil.rmtree(staging_ext)
     os.makedirs(staging_ext, exist_ok=True)
     try:
-        os.makedirs(common_ext, exist_ok=True)
+        if common_ext:
+            os.makedirs(common_ext, exist_ok=True)
     except Exception:
         pass
     try:
@@ -135,7 +142,8 @@ def pack_all():
                     zf.write(fpath, fname)
                     shutil.copy2(fpath, os.path.join(staging_ext, fname))
                 try:
-                    shutil.copy2(os.path.join(staging_ext, fname), os.path.join(common_ext, fname))
+                    if common_ext:
+                        shutil.copy2(os.path.join(staging_ext, fname), os.path.join(common_ext, fname))
                 except Exception:
                     pass
                 try:

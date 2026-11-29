@@ -272,7 +272,8 @@ export function OverviewDashboard({
 		const total = data?.total ?? 0;
 		const blocked = data?.blocked ?? 0;
 		const warned = data?.warned ?? 0;
-		const allowed = Math.max(0, total - blocked - warned);
+		const redacted = data?.redacted ?? 0;
+		const allowed = data?.allowed ?? Math.max(0, total - blocked - redacted - warned);
 		const peak = [...(data?.hourly || [])].sort((a, b) => b.count - a.count)[0];
 		const topPlatform = data?.platforms?.[0];
 		const topCategory = (data?.categories || []).find((c) => !/^safe$/i.test(c.name)) || data?.categories?.[0];
@@ -291,8 +292,9 @@ export function OverviewDashboard({
 		return {
 			blockRate: pct(blocked, total),
 			allowRate: pct(allowed, total),
-			redactRate: pct(warned, total),
-			enforcementRate: pct(blocked + warned, total),
+			redactRate: pct(redacted, total),
+			warnRate: pct(warned, total),
+			enforcementRate: pct(blocked + redacted + warned, total),
 			peakHour: peak && peak.count > 0 ? `${String(peak.hour).padStart(2, "0")}:00` : "—",
 			peakCount: peak?.count ?? 0,
 			topPlatform: topPlatform ? titleCase(topPlatform.name) : "—",
@@ -376,6 +378,7 @@ export function OverviewDashboard({
 	const total = data?.total ?? 0;
 	const blocked = data?.blocked ?? 0;
 	const warned = data?.warned ?? 0;
+	const redacted = data?.redacted ?? 0;
 	const highRisk = data?.high_risk ?? 0;
 	const avgRisk = data?.avg_risk ?? 0;
 	const tooltipStyle = {
@@ -502,8 +505,8 @@ export function OverviewDashboard({
 				<MiniCard
 					icon={<AlertCircle className="h-3 w-3 text-amber-400" />}
 					label="Redacted"
-					value={warned}
-					hint={insights.redactRate}
+					value={redacted}
+					hint={`${insights.redactRate} · ${warned} warned`}
 					valueClassName="text-amber-400"
 				/>
 				<MiniCard

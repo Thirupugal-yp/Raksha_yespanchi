@@ -195,6 +195,8 @@ func readRequirement(path string) *PathRequirement {
 		return &PathRequirement{Resource: "MCPLogs", Operation: "Read", AnyOfResources: []string{"MCPLogs", "Logs"}}
 	case strings.HasPrefix(path, "/api/logs"):
 		return &PathRequirement{Resource: "Logs", Operation: "Read"}
+	case strings.HasPrefix(path, "/api/browser-ai/logs/overview"):
+		return browserAIRequirement(path, "View")
 	case strings.HasPrefix(path, "/api/browser-ai/logs"), strings.HasPrefix(path, "/api/browser-ai/search-logs"):
 		return browserAIRequirement(path, "Read")
 	case strings.HasPrefix(path, "/api/browser-ai"):
@@ -375,6 +377,8 @@ func browserAIResourceForPath(path string) string {
 	switch {
 	case strings.HasPrefix(path, "/api/browser-ai/search-logs"):
 		return "BrowserAISearchLogs"
+	case strings.HasPrefix(path, "/api/browser-ai/logs/overview"):
+		return "BrowserAIOverview"
 	case strings.HasPrefix(path, "/api/browser-ai/logs"):
 		return "BrowserAILogs"
 	case strings.HasPrefix(path, "/api/browser-ai/rules"):

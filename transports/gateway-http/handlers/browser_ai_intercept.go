@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -331,9 +330,7 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 	metaDomain := strings.ToLower(strings.TrimSpace(getMetadataString(payload.Metadata, "domain")))
 	metaURL := strings.ToLower(strings.TrimSpace(getMetadataString(payload.Metadata, "url")))
 	if strings.EqualFold(payload.Platform, "localhost") ||
-		logstore.IsInternalHostOrDomain(payload.Platform) ||
-		logstore.IsInternalHostOrDomain(metaDomain) ||
-		logstore.IsInternalHostOrDomain(metaURL) ||
+		h.manager.ShouldSkipInternalTraffic(safeCtx(ctx), payload.Platform, metaDomain, metaURL) ||
 		strings.Contains(metaURL, "localhost:") || strings.Contains(metaURL, "127.0.0.1:") ||
 		strings.Contains(metaURL, "/workspace/") {
 		SendJSON(ctx, map[string]any{
@@ -377,16 +374,14 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 
 	evalOnly := metadataBool(payload.Metadata, "evaluation_only")
 	if evalOnly {
-		allowed, action, ruleTriggered, ruleWarning, evalError, securityVerdict := h.evaluateGuardOnly(ctx, payload.Prompt, payload.UploadImages)
+		allowed, action, ruleTriggered, ruleWarning, evalError, securityVerdict := h.evaluateGuardOnly(ctx, payload.AgentID, payload.Prompt, payload.UploadImages)
 		forwardPrompt := payload.Prompt
 		if action == "Redacted" {
-			var activeRules []logstore.BrowserGuardRule
-			_ = h.manager.GetDB().WithContext(ctx).Where("active = ?", true).Find(&activeRules).Error
 			redactedPrompt := payload.Prompt
-			for _, r := range activeRules {
-				if logstore.NormalizeGuardRuleAction(r.Action) == "REDACT" && r.Pattern != "" {
+			for _, r := range h.guardRulesForAgent(ctx, payload.AgentID) {
+				if logstore.NormalizeGuardRuleAction(r.Action) == "REDACT" {
 					if re, err := logstore.CompileGuardRegex(r.Pattern); err == nil {
-						redactedPrompt = re.ReplaceAllStringFunc(redactedPrompt, logstore.MaskSensitiveValue)
+						redactedPrompt = logstore.MaskGuardMatches(re, redactedPrompt, logstore.MaskSensitiveValue)
 					}
 				}
 			}
@@ -614,12 +609,10 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 	forwardPrompt := payload.Prompt
 	if logEntry.Action == "Redacted" {
 		redactedPrompt := payload.Prompt
-		var activeRules []logstore.BrowserGuardRule
-		_ = h.manager.GetDB().WithContext(ctx).Where("active = ?", true).Find(&activeRules).Error
-		for _, r := range activeRules {
-			if logstore.NormalizeGuardRuleAction(r.Action) == "REDACT" && r.Pattern != "" {
+		for _, r := range h.guardRulesForAgent(ctx, payload.AgentID) {
+			if logstore.NormalizeGuardRuleAction(r.Action) == "REDACT" {
 				if re, err := logstore.CompileGuardRegex(r.Pattern); err == nil {
-					redactedPrompt = re.ReplaceAllStringFunc(redactedPrompt, logstore.MaskSensitiveValue)
+					redactedPrompt = logstore.MaskGuardMatches(re, redactedPrompt, logstore.MaskSensitiveValue)
 				}
 			}
 		}
@@ -795,27 +788,37 @@ func rulePatternMatches(rule logstore.BrowserGuardRule, text string) bool {
 	return false
 }
 
+// guardRulesForAgent returns the active rules that apply to the calling agent's
+// scope, ordered BLOCK > REDACT > WARN (ALLOW dropped). Unknown caller: all scopes.
+func (h *BrowserAIHandler) guardRulesForAgent(ctx *fasthttp.RequestCtx, agentID string) []logstore.BrowserGuardRule {
+	all, _ := h.getRulesCached(ctx)
+	if strings.TrimSpace(agentID) == "" {
+		agentID = string(ctx.Request.Header.Peek("X-Gateway-Agent-Id"))
+	}
+	active := make([]logstore.BrowserGuardRule, 0, len(all))
+	for _, r := range all {
+		if r.Active && strings.TrimSpace(r.Pattern) != "" {
+			active = append(active, r)
+		}
+	}
+	if h.manager == nil {
+		logstore.SortGuardRulesByPriority(active)
+		return active
+	}
+	return h.manager.GuardRulesInScope(safeCtx(ctx), active, agentID)
+}
+
 // evaluateGuardOnly runs regex Guard Rules without persisting a log row (file-scan pre-check).
 // Returns evalError/securityVerdict so the proxy never stamps a false "security OK".
-func (h *BrowserAIHandler) evaluateGuardOnly(ctx *fasthttp.RequestCtx, prompt string, uploadImages []string) (allowed bool, action, ruleTriggered, ruleWarning, evalError, securityVerdict string) {
+func (h *BrowserAIHandler) evaluateGuardOnly(ctx *fasthttp.RequestCtx, agentID, prompt string, uploadImages []string) (allowed bool, action, ruleTriggered, ruleWarning, evalError, securityVerdict string) {
 	allowed = true
 	action = "Allowed"
 	securityVerdict = "not_evaluated"
 	prompt = strings.TrimSpace(prompt)
-	rules, _ := h.getRulesCached(ctx)
 
-	// BLOCK regex before REDACT so duplicate patterns take the stricter action.
-	sort.SliceStable(rules, func(i, j int) bool {
-		ai := logstore.NormalizeGuardRuleAction(rules[i].Action) == "BLOCK"
-		aj := logstore.NormalizeGuardRuleAction(rules[j].Action) == "BLOCK"
-		if ai != aj {
-			return ai
-		}
-		return false
-	})
-
-	for _, rule := range rules {
-		if !rule.Active || rule.Pattern == "" {
+	for _, rule := range h.guardRulesForAgent(ctx, agentID) {
+		// Sorted BLOCK > REDACT > WARN: a later (weaker) match never downgrades.
+		if action != "Allowed" && logstore.GuardRuleActionRank(rule.Action) <= logstore.GuardRuleActionRank(action) {
 			continue
 		}
 		re, err := logstore.CompileGuardRegex(rule.Pattern)
@@ -1161,9 +1164,7 @@ func (h *BrowserAIHandler) interceptFile(ctx *fasthttp.RequestCtx) {
 	fileMetaDomain := strings.ToLower(strings.TrimSpace(getMetadataString(metadata, "domain")))
 	fileMetaURL := strings.ToLower(strings.TrimSpace(getMetadataString(metadata, "url")))
 	if strings.EqualFold(platform, "localhost") ||
-		logstore.IsInternalHostOrDomain(platform) ||
-		logstore.IsInternalHostOrDomain(fileMetaDomain) ||
-		logstore.IsInternalHostOrDomain(fileMetaURL) ||
+		h.manager.ShouldSkipInternalTraffic(safeCtx(ctx), platform, fileMetaDomain, fileMetaURL) ||
 		strings.Contains(fileMetaURL, "localhost:") || strings.Contains(fileMetaURL, "127.0.0.1:") ||
 		strings.Contains(fileMetaURL, "/workspace/") {
 		SendJSON(ctx, map[string]any{
@@ -1236,11 +1237,7 @@ func (h *BrowserAIHandler) interceptFile(ctx *fasthttp.RequestCtx) {
 
 	// Evaluate Regex & Mathematical Checksum Guard Rules on extracted file content
 	if logEntry.Action != "Blocked" && extractedText != "" {
-		rules, _ := h.getRulesCached(ctx)
-		for _, rule := range rules {
-			if rule.Pattern == "" {
-				continue
-			}
+		for _, rule := range h.guardRulesForAgent(ctx, agentID) {
 			if rulePatternMatches(rule, evalContent) {
 				ruleAction := logstore.NormalizeGuardRuleAction(rule.Action)
 				logEntry.RuleTriggered = rule.Name

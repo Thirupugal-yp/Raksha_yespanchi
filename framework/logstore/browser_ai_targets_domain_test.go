@@ -65,7 +65,9 @@ func newTargetsDomainManager(t *testing.T) *BrowserAIManager {
 			_ = db.Migrator().DropTable(&BrowserTargetWebsite{})
 		}
 	} else {
-		db, err = gorm.Open(sqlite.Open("file::memory:?cache=shared&_targets_domain="+t.Name()), &gorm.Config{})
+		// Named memory DB per test: every "file::memory:?cache=shared" DSN is the same database.
+		name := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
+		db, err = gorm.Open(sqlite.Open("file:targets_domain_"+name+"?mode=memory&cache=shared"), &gorm.Config{})
 	}
 	if err != nil {
 		t.Skipf("database unavailable: %v", err)
@@ -237,7 +239,14 @@ func TestAuthorizeAISessionRequiresConfiguredWorkspaceID(t *testing.T) {
 		})
 	}
 
-	if _, err := m.UpdateControls(ctx, map[string]any{"corporate_email_domains": "https://company.com/path"}); err == nil {
+	updated, err := m.UpdateControls(ctx, map[string]any{"corporate_email_domains": "https://company.com/path"})
+	if err != nil {
+		t.Fatalf("a pasted URL must normalize to its domain: %v", err)
+	}
+	if updated.CorporateEmailDomains != "company.com" {
+		t.Fatalf("corporate_email_domains = %q, want company.com", updated.CorporateEmailDomains)
+	}
+	if _, err := m.UpdateControls(ctx, map[string]any{"corporate_email_domains": "bad_domain!"}); err == nil {
 		t.Fatal("invalid email domain input must be rejected")
 	}
 }

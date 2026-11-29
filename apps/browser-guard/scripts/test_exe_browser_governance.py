@@ -137,6 +137,11 @@ def press(host, vk, mods=()):
 
 
 GOV.update(block_clipboard=True, block_screenshot=True, block_download=True, block_drag_drop=True)
+check("toggle ON + no target list (UI 'None') → nothing blocked", not any([
+    press("chatgpt.com", d._VK_C, [d._VK_CONTROL]), press("chatgpt.com", d._VK_SNAPSHOT),
+    press("chatgpt.com", d._VK_S, [d._VK_CONTROL])]))
+GOV.update(clipboard_target_websites="ALL", screenshot_target_websites="ALL",
+           download_target_websites="ALL", drag_drop_target_websites="ALL")
 check("Ctrl+C on target tab swallowed", press("chatgpt.com", d._VK_C, [d._VK_CONTROL]) is True)
 check("…logged as Browser monitor", bool(logged) and logged[0][1] == "browser", str(logged))
 check("Ctrl+V on target tab swallowed", press("claude.ai", d._VK_V, [d._VK_CONTROL]) is True)

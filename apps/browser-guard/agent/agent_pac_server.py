@@ -820,6 +820,18 @@ code{{background:#1e293b;color:#93c5fd;padding:3px 8px;border-radius:5px;font-si
             payload["enable_ollama_inspection"] = bool(gov.get("enable_ollama_inspection"))
             payload["ollama_inspection_target_websites"] = str(gov.get("ollama_inspection_target_websites") or "")
             payload["ollama_block_message"] = str(gov.get("ollama_block_message") or "")
+            # Guard key lets the extension's direct backend fallback authenticate while the
+            # EXE is down. CORS here is "*", so only the extension's own Origin (which web
+            # pages cannot forge) may receive it.
+            req_origin = str(self.headers.get("Origin") or "").lower()
+            if req_origin.startswith(("chrome-extension://", "safari-web-extension://", "moz-extension://")):
+                try:
+                    from agent_config import GATEWAY_GUARD_SECRET
+                    gk = (GATEWAY_GUARD_SECRET or os.environ.get("GATEWAY_GUARD_SECRET") or "").strip()
+                except Exception:
+                    gk = (os.environ.get("GATEWAY_GUARD_SECRET") or "").strip()
+                if gk:
+                    payload["guard_key"] = gk
             self._json(200, payload)
             return
         if path == "/extension/update.xml":

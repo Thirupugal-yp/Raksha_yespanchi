@@ -133,6 +133,7 @@ import {
 	logScreenshotPromptText,
 	isDownloadLog,
 	logDownloadPromptText,
+	normalizeLogAction,
 } from "./browserAiLogHelpers";
 import {
 	guardRuleNoticeCopy,
@@ -1198,7 +1199,8 @@ export default function BrowserAiPage() {
 	const rebuildHistory = rebuildHistoryData?.history || [];
 	// Telemetry uses its own fleet-wide fetches — not Agents/Prompt-Logs pagination.
 	const TELEMETRY_AGENT_LIMIT = 2000;
-	const TELEMETRY_LOG_LIMIT = 5000;
+	// Backend caps /logs at 1000 rows; per-agent history is paged in the detail drawer.
+	const TELEMETRY_LOG_LIMIT = 1000;
 	const telemetryTabActive = activeTab === "telemetry";
 	const { data: telemetryAgentsRaw, isError: telemetryAgentsFailed, error: telemetryAgentsError } = useGetBrowserAiAgentsQuery(
 		{ limit: TELEMETRY_AGENT_LIMIT, offset: 0 },
@@ -1210,8 +1212,16 @@ export default function BrowserAiPage() {
 	);
 	const { data: insightStatsRaw, isError: insightStatsFailed, error: insightStatsError } = useGetBrowserAiInsightStatsQuery(undefined, {
 		pollingInterval: activePolling,
-		skip: !telemetryTabActive,
+		// Agents tab needs real per-agent counts for Send Warning Mail.
+		skip: !telemetryTabActive && activeTab !== "agents",
 	});
+
+	const [telemetryNowTick, setTelemetryNowTick] = useState(() => Date.now());
+	useEffect(() => {
+		if (!telemetryTabActive) return;
+		const id = window.setInterval(() => setTelemetryNowTick(Date.now()), 60_000);
+		return () => window.clearInterval(id);
+	}, [telemetryTabActive]);
 
 	// Guard Insights: DB totals (full history) + recent logs for the detail drawer.
 	const telemetryAgents = useMemo(() => {
@@ -1240,18 +1250,18 @@ export default function BrowserAiPage() {
 				warnCount = 0;
 				redactCount = 0;
 				for (const log of matchingLogs) {
-					const act = (log.action || "").toLowerCase();
-					if (act.includes("block")) blockedCount++;
+					const act = (log.action || "").toLowerCase().trim();
+					if (act.includes("block") || act === "verification failed") blockedCount++;
 					else if (act.includes("redact")) redactCount++;
 					else if (act.includes("warn")) warnCount++;
-					else allowedCount++;
+					else if (act === "allowed" || act === "allow" || act === "") allowedCount++;
 				}
 				totalHits = matchingLogs.length;
 			}
 
 			const lastSeen = agent.last_seen_at ? new Date(agent.last_seen_at).getTime() : 0;
 			// Match backend AgentHeartbeatLiveWindow (5 minutes).
-			const isOnline = Boolean(agent.last_seen_at) && (Date.now() - lastSeen < 5 * 60 * 1000) && (agent.status || "").toLowerCase() === "active";
+			const isOnline = Boolean(agent.last_seen_at) && (telemetryNowTick - lastSeen < 5 * 60 * 1000) && (agent.status || "").toLowerCase() === "active";
 
 			return {
 				agent,
@@ -1264,7 +1274,7 @@ export default function BrowserAiPage() {
 				isOnline,
 			};
 		});
-	}, [telemetryAgentsRaw?.agents, telemetryLogsRaw?.logs, insightStatsRaw?.stats]);
+	}, [telemetryAgentsRaw?.agents, telemetryLogsRaw?.logs, insightStatsRaw?.stats, telemetryNowTick]);
 
 	const filteredTelemetryAgents = useMemo(() => {
 		const searchLower = telemetrySearch.toLowerCase().trim();
@@ -1296,6 +1306,22 @@ export default function BrowserAiPage() {
 		[selectedTelemetryAgentId, telemetryAgents]
 	);
 	const selectedTelemetryAgent = selectedTelemetryItem?.agent ?? null;
+	const TELEMETRY_DRAWER_PAGE = 25;
+	const [telemetryDrawerPage, setTelemetryDrawerPage] = useState(0);
+	useEffect(() => {
+		setTelemetryDrawerPage(0);
+	}, [selectedTelemetryAgentId]);
+	const { data: telemetryDrawerLogs, isFetching: telemetryDrawerFetching } = useGetBrowserAiLogsQuery(
+		{
+			agent_id: selectedTelemetryAgent?.id,
+			agent_hostname: selectedTelemetryAgent?.hostname || undefined,
+			limit: TELEMETRY_DRAWER_PAGE,
+			offset: telemetryDrawerPage * TELEMETRY_DRAWER_PAGE,
+		},
+		{ skip: !selectedTelemetryAgent }
+	);
+	const telemetryDrawerTotal = telemetryDrawerLogs?.total ?? 0;
+	const telemetryDrawerPages = Math.max(1, Math.ceil(telemetryDrawerTotal / TELEMETRY_DRAWER_PAGE));
 
 	const telemetryTotals = useMemo(() => {
 		const t = insightStatsRaw?.totals;
@@ -1732,7 +1758,7 @@ export default function BrowserAiPage() {
 	useEffect(() => {
 		if (!logsData?.logs) return;
 		const newBlocked = logsData.logs.filter(
-			(l) => l.action === "Blocked" && l.id && !seenBlockedIds.current.has(l.id)
+			(l) => normalizeLogAction(l.action) === "Blocked" && l.id && !seenBlockedIds.current.has(l.id)
 		);
 		if (newBlocked.length === 0) return;
 		newBlocked.forEach((log) => {
@@ -2653,7 +2679,7 @@ export default function BrowserAiPage() {
 					toast({
 						variant: "destructive",
 						title: "Error",
-						description: err?.data?.message || err?.message || "Failed to remove agent",
+						description: err?.data?.error?.message || err?.data?.message || err?.message || "Failed to remove agent",
 					});
 				}
 			},
@@ -2978,7 +3004,7 @@ export default function BrowserAiPage() {
 			setNewRuleGeneratedPattern("");
 			setNewRuleGenerateError("");
 		} catch (e: any) {
-			setRuleError(e?.data?.message || "Failed to create rule");
+			setRuleError(e?.data?.error?.message || e?.data?.message || "Failed to create rule");
 		}
 	};
 
@@ -3117,7 +3143,7 @@ export default function BrowserAiPage() {
 			setEditRuleDialogOpen(false);
 			setEditRule(null);
 		} catch (e: any) {
-			setRuleError(e?.data?.message || "Failed to update rule");
+			setRuleError(e?.data?.error?.message || e?.data?.message || "Failed to update rule");
 		}
 	};
 
@@ -3620,7 +3646,7 @@ export default function BrowserAiPage() {
 			setCustomRelatedHosts([{ host: "", role: "" }]);
 			setTargetDialogOpen(false);
 		} catch (err: any) {
-			setTargetError(err?.data?.message || err?.message || "Failed to create target domain");
+			setTargetError(err?.data?.error?.message || err?.data?.message || err?.message || "Failed to create target domain");
 		}
 	};
 
@@ -3680,7 +3706,7 @@ export default function BrowserAiPage() {
 					// fall through
 				}
 			}
-			setTargetError(err?.data?.message || err?.message || "Failed to add related host");
+			setTargetError(err?.data?.error?.message || err?.data?.message || err?.message || "Failed to add related host");
 		}
 	};
 
@@ -4065,7 +4091,7 @@ export default function BrowserAiPage() {
 			if (log.predictive_risk && log.predictive_risk !== "LOW") parts.push(`Risk: ${log.predictive_risk}`);
 			if (log.attachment_name) parts.push(`File: ${log.attachment_name}`);
 			if (parts.length === 0) {
-				return log.action === "Blocked" ? "Blocked by security rule" : "Standard prompt";
+				return normalizeLogAction(log.action) === "Blocked" ? "Blocked by security rule" : "Standard prompt";
 			}
 			return parts.join(" · ");
 		};
@@ -4458,6 +4484,7 @@ export default function BrowserAiPage() {
 										<SelectItem value="Warned">Warned</SelectItem>
 										<SelectItem value="Blocked">Blocked (DLP / rules)</SelectItem>
 										<SelectItem value="SiteBlocked">Site Blocked (full website)</SelectItem>
+										<SelectItem value="Verification Failed">Verification Failed</SelectItem>
 										<SelectItem value="Bot Answered">Bot Answered</SelectItem>
 									</SelectContent>
 								</Select>
@@ -6404,7 +6431,7 @@ export default function BrowserAiPage() {
 				policyName="Clipboard"
 				value={controls.clipboard_target_websites || "none"}
 				targets={scopedTargets}
-				onChange={(val) => patchControlWithErrorToast({ clipboard_target_websites: val, governance_target_websites: val }, "Could not save target websites")}
+				onChange={(val) => patchControlWithErrorToast({ clipboard_target_websites: val }, "Could not save target websites")}
 			/>
 		</div>
 	)}
@@ -8081,7 +8108,7 @@ export default function BrowserAiPage() {
 																		toast({
 																			variant: "destructive",
 																			title: "Error",
-																			description: err?.data?.message || err?.message || "Failed to remove agent",
+																			description: err?.data?.error?.message || err?.data?.message || err?.message || "Failed to remove agent",
 																		});
 																	}
 																}}
@@ -8877,6 +8904,18 @@ export default function BrowserAiPage() {
 										<Button
 											size="sm"
 											variant="ghost"
+											onClick={() => setTelemetryFilter("allowed")}
+											className={`h-6 text-[11px] px-2 ${
+												telemetryFilter === "allowed"
+													? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/25 hover:text-emerald-300"
+													: "text-emerald-400/80 hover:text-emerald-300 hover:bg-emerald-500/10"
+											}`}
+										>
+											Allowed
+										</Button>
+										<Button
+											size="sm"
+											variant="ghost"
 											onClick={() => setTelemetryFilter("blocked")}
 											className={`h-6 text-[11px] px-2 ${
 												telemetryFilter === "blocked"
@@ -8885,6 +8924,18 @@ export default function BrowserAiPage() {
 											}`}
 										>
 											Blocked
+										</Button>
+										<Button
+											size="sm"
+											variant="ghost"
+											onClick={() => setTelemetryFilter("warn")}
+											className={`h-6 text-[11px] px-2 ${
+												telemetryFilter === "warn"
+													? "bg-amber-500/20 text-amber-300 hover:bg-amber-500/25 hover:text-amber-300"
+													: "text-amber-400/80 hover:text-amber-300 hover:bg-amber-500/10"
+											}`}
+										>
+											Warned
 										</Button>
 										<Button
 											size="sm"
@@ -9141,14 +9192,43 @@ export default function BrowserAiPage() {
 							</div>
 
 							<div className="rounded-md border border-border bg-background p-3 space-y-2">
-								<p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-									Recent telemetry logs ({Math.min(selectedTelemetryItem.matchingLogs.length, 25)} of {selectedTelemetryItem.matchingLogs.length})
-								</p>
-								{selectedTelemetryItem.matchingLogs.length === 0 ? (
-									<p className="text-muted-foreground py-4 text-center">No matching prompt logs for this agent in the recent window.</p>
+								<div className="flex items-center justify-between gap-2">
+									<p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+										Prompt logs ({telemetryDrawerTotal.toLocaleString()})
+									</p>
+									{telemetryDrawerTotal > TELEMETRY_DRAWER_PAGE ? (
+										<div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+											<Button
+												variant="outline"
+												size="sm"
+												className="h-6 px-2 text-[10px]"
+												disabled={telemetryDrawerPage === 0 || telemetryDrawerFetching}
+												onClick={() => setTelemetryDrawerPage((p) => Math.max(0, p - 1))}
+											>
+												Prev
+											</Button>
+											<span className="tabular-nums">
+												{telemetryDrawerPage + 1} / {telemetryDrawerPages}
+											</span>
+											<Button
+												variant="outline"
+												size="sm"
+												className="h-6 px-2 text-[10px]"
+												disabled={telemetryDrawerPage + 1 >= telemetryDrawerPages || telemetryDrawerFetching}
+												onClick={() => setTelemetryDrawerPage((p) => p + 1)}
+											>
+												Next
+											</Button>
+										</div>
+									) : null}
+								</div>
+								{(telemetryDrawerLogs?.logs || []).length === 0 ? (
+									<p className="text-muted-foreground py-4 text-center">
+										{telemetryDrawerFetching ? "Loading…" : "No prompt logs for this agent yet."}
+									</p>
 								) : (
 									<div className="space-y-2 max-h-[280px] overflow-y-auto no-scrollbar">
-										{selectedTelemetryItem.matchingLogs.slice(0, 25).map((log) => (
+										{(telemetryDrawerLogs?.logs || []).map((log) => (
 											<div key={log.id} className="rounded border border-border/70 bg-card/50 p-2.5 space-y-1">
 												<div className="flex flex-wrap items-center gap-2 justify-between">
 													<div className="flex items-center gap-2 min-w-0">
@@ -9356,7 +9436,7 @@ export default function BrowserAiPage() {
 																		? `Download Blocked${logDownloadPromptText(selectedLog) ? ` -- ${logDownloadPromptText(selectedLog)}` : ""}`
 																		: fullText}
 												</div>
-												{(selectedLog.action === "Redacted" || dRed) && (
+												{(normalizeLogAction(selectedLog.action) === "Redacted" || dRed) && (
 													<div className="rounded-lg border border-purple-800/60 bg-purple-950/20 p-3 space-y-1.5">
 														<p className="text-[11px] font-semibold text-purple-400 uppercase tracking-wide">
 															Redacted Content Sent to AI Provider
@@ -9478,8 +9558,8 @@ export default function BrowserAiPage() {
 
 								<div className="rounded-lg border border-border/80 bg-background/60 p-3.5 space-y-1">
 									<Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Violated Rule</Label>
-									<p className={`text-sm font-semibold ${selectedLog.rule_triggered && selectedLog.action !== "Allowed" ? "text-purple-300" : "text-muted-foreground"}`}>
-										{selectedLog.action === "Allowed" && (selectedLog.predicted_category || "").toUpperCase() === "AI_GUARD_BOT_CLEAR"
+									<p className={`text-sm font-semibold ${selectedLog.rule_triggered && normalizeLogAction(selectedLog.action) !== "Allowed" ? "text-purple-300" : "text-muted-foreground"}`}>
+										{normalizeLogAction(selectedLog.action) === "Allowed" && (selectedLog.predicted_category || "").toUpperCase() === "AI_GUARD_BOT_CLEAR"
 											? "None (checked —  no violation)"
 											: (selectedLog.rule_triggered || "None")}
 									</p>
@@ -10301,9 +10381,15 @@ export default function BrowserAiPage() {
 								onClick={() => {
 									const agent = selectedAgentDetails;
 									const tele = telemetryAgents.find((t) => t.agent.id === agent.id);
+									const dbStats = (insightStatsRaw?.stats || []).find((st) => st.agent_id === agent.id);
 									const stats = tele
 										? { allowed: tele.allowedCount, blocked: tele.blockedCount, warn: tele.warnCount, redact: tele.redactCount }
-										: { allowed: 0, blocked: 0, warn: 0, redact: 0 };
+										: {
+												allowed: dbStats?.allowed_count ?? 0,
+												blocked: dbStats?.blocked_count ?? 0,
+												warn: dbStats?.warn_count ?? 0,
+												redact: dbStats?.redact_count ?? 0,
+											};
 									setSelectedAgentDetails(null);
 									handleOpenWarningMail(agent, stats);
 								}}

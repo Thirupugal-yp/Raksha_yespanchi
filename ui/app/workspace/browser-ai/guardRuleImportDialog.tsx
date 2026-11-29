@@ -29,7 +29,7 @@ export interface ParsedImportRule {
 	rule_type: string;
 	pattern: string;
 	severity: "CRITICAL" | "HIGH" | "MEDIUM";
-	action: "BLOCK" | "REDACT" | "WARN";
+	action: "BLOCK" | "REDACT" | "WARN" | "ALLOW";
 	warning_message: string;
 	description: string;
 	active: boolean;
@@ -197,10 +197,11 @@ export function GuardRuleImportDialog({
 		if (fileInputRef.current) fileInputRef.current.value = "";
 	};
 
-	const normalizeAction = (val: any): "BLOCK" | "REDACT" | "WARN" => {
+	const normalizeAction = (val: any): "BLOCK" | "REDACT" | "WARN" | "ALLOW" => {
 		const s = String(val || "").trim().toUpperCase();
-		if (s === "REDACT") return "REDACT";
-		if (s === "WARN" || s === "ALERT") return "WARN";
+		if (s === "REDACT" || s === "REDACTED" || s === "MASK" || s === "MASKED") return "REDACT";
+		if (s === "WARN" || s === "WARNED" || s === "WARNING" || s === "ALERT") return "WARN";
+		if (s === "ALLOW" || s === "ALLOWED" || s === "PASS" || s === "PASSTHROUGH") return "ALLOW";
 		return "BLOCK";
 	};
 
@@ -293,6 +294,9 @@ export function GuardRuleImportDialog({
 				const errors: string[] = [];
 				if (!ruleName) {
 					errors.push("Missing rule name");
+				}
+				if (action === "ALLOW") {
+					errors.push("ALLOW has no effect on a Guard Rule — use BLOCK, REDACT or WARN");
 				}
 
 				if (ruleType === "ai_bot") {

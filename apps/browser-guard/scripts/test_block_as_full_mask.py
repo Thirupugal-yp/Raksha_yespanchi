@@ -54,8 +54,24 @@ test("REDACT value keeps previous partial mask", m == "call 98978XXXXX pin XXXXX
 m, still = ax.full_mask_block_text("hello world")
 test("clean text untouched", m == "hello world" and not still)
 
-print("\n== 2. Agent: /extension/check conversion")
+print("\n== 2a. Default policy: text BLOCK is a hard Block (never masked + sent)")
 blk = {"blocked": True, "action": "Blocked", "rule": "Pin", "message": "x", "redacted_prompt": ""}
+test("agent mask-send flag off by default", ax.BLOCK_TEXT_MASK_SEND is False)
+test("proxy mask-send flag off by default", ccr.BLOCK_TEXT_MASK_SEND is False)
+d = ax._ext_block_as_full_redact(dict(blk), "my pin 613002 ok", None, None, False)
+test("agent keeps hard Block", d["action"] == "Blocked" and d["blocked"] is True and not d.get("block_masked"), str(d))
+out = ccr._block_as_full_mask((False, "Pin", "Blocked", "x", "Blocked msg"), "my pin 613002 ok")
+test("proxy keeps hard Block", out[0] is False and out[2] == "Blocked", str(out))
+import agent_desktop_apps as ada
+d = ada._block_as_full_redact(dict(blk), "my pin 613002 ok", None)
+test("desktop agent keeps hard Block", d["action"] == "Blocked" and not d.get("block_masked"), str(d))
+test("macOS block-mask path refuses (caller hard-blocks)", ada._mac_block_mask_and_send("chatgpt.com", "my pin 613002", "Pin", "enter") is False)
+
+# Legacy mask-and-send behaviour (opt-in flag) keeps working when re-enabled.
+ax.BLOCK_TEXT_MASK_SEND = True
+ccr.BLOCK_TEXT_MASK_SEND = True
+
+print("\n== 2. Agent: /extension/check conversion (legacy flag on)")
 d = ax._ext_block_as_full_redact(dict(blk), "my pin 613002 ok", None, None, False)
 test(
     "text Block -> Redacted + block_masked",
@@ -73,6 +89,10 @@ print("\n== 3. Proxy: _block_as_full_mask (generic path for every Target domain)
 ccr.get_guard_rules = lambda force_network=False: [
     dict(r, regex=re.compile(r["pattern"])) for r in RULES
 ]
+ccr._cached_rule_catalog = {
+    r["name"]: {"name": r["name"], "rule_type": "regex", "action": r["action"].upper(), "pattern": r["pattern"]}
+    for r in RULES
+}
 dec = (False, "Pin", "Blocked", "x", "Blocked msg")
 out = ccr._block_as_full_mask(dec, "my pin 613002 ok")
 test("Blocked -> Redacted masked", out[0] is True and out[2] == "Redacted" and out[3] == "my pin XXXXXX ok", str(out))
@@ -125,6 +145,7 @@ test("gemini.google.com chat is NOT background", not hp.is_browser_background_re
 print("\n== 7. Extension JS wiring")
 src = open(os.path.join(BG_DIR, "extension", "page_hook.js"), encoding="utf-8").read()
 test("client text Block is deferred and masked", "textBlockRules.push(r)" in src and "_bmFullMaskValue" in src)
+test("client mask-send flag off by default (hard Block)", "var _BM_TEXT_MASK_SEND = false;" in src and "if (_BM_TEXT_MASK_SEND && matchedFiles.length === 0" in src)
 test("Prompt Log action Blocked for block_masked", src.count("_bmLogAction(") >= 8)
 test("masked Block shows red Block bubble, not Redact", src.count("_bmBubbleKind(") >= 6 and "Only the masked message was sent" not in src)
 test("masked Block uses the rule's own block message", "message: firstTextBlock.message ||" in src)

@@ -60,7 +60,7 @@ func (h *BrowserAIHandler) getRules(ctx *fasthttp.RequestCtx) {
 		ctrl, _ := h.manager.GetControlsForAgent(safeCtx(ctx), agentEmail, agentUser, agentUPN, org)
 		resp := map[string]any{"rules": out}
 		if ctrl != nil {
-			resp["enabled"] = true
+			resp["enabled"] = ctrl.Enabled
 			resp["block_upload"] = ctrl.BlockUpload
 			resp["upload_warning"] = ctrl.UploadWarning
 			resp["upload_target_websites"] = ctrl.UploadTargetWebsites

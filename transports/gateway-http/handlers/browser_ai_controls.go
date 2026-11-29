@@ -156,7 +156,20 @@ func (h *BrowserAIHandler) authorizeAISession(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	resp, err := h.manager.AuthorizeAISession(ctx, req)
+	agentID := string(ctx.QueryArgs().Peek("agent_id"))
+	if agentID == "" {
+		agentID = string(ctx.Request.Header.Peek("X-Gateway-Agent-Id"))
+	}
+	agentEmail := string(ctx.QueryArgs().Peek("email"))
+	agentUser := string(ctx.QueryArgs().Peek("username"))
+	agentUPN := string(ctx.QueryArgs().Peek("upn"))
+	var resp *logstore.AuthorizeAISessionResponse
+	var err error
+	if agentID != "" || agentEmail != "" || agentUser != "" || agentUPN != "" {
+		resp, err = h.manager.AuthorizeAISessionForAgent(safeCtx(ctx), req, agentID, agentEmail, agentUser, agentUPN)
+	} else {
+		resp, err = h.manager.AuthorizeAISession(ctx, req)
+	}
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return

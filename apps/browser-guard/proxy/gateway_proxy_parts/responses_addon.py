@@ -1356,7 +1356,7 @@ def _handle_gemini_webchannel(flow) -> None:
             if decision[0] and context:
                 hit_rule = _local_block_hit(context)
                 if hit_rule is not None:
-                    if _gm_mask_context(context) is None:
+                    if not BLOCK_TEXT_MASK_SEND or _gm_mask_context(context) is None:
                         decision = (
                             False, hit_rule.get("name", "rule"), "Blocked", prompt,
                             _security_reply_text(hit_rule.get("name", "rule"), hit_rule.get("warning_message", "")), "",

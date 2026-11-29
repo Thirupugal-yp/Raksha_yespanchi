@@ -1605,10 +1605,9 @@ def match_guard_rules_on_text(text: str) -> tuple[bool, str, str]:
 
     # Fast path: scan a bounded window (rules rarely need 100k+ of PDF noise)
     scan = text  # whole file text: an 80K window missed rule hits further down
-    rules = sorted(
-        _get_rules(),
-        key=lambda r: 0 if (r.get("action") or "BLOCK").upper() in ("BLOCK",) else 1,
-    )
+    # Strongest action first: BLOCK > REDACT > WARN.
+    _rank = {"BLOCK": 3, "REDACT": 2, "WARN": 1}
+    rules = sorted(_get_rules(), key=lambda r: -_rank.get(str(r.get("action") or "BLOCK").upper(), 0))
     for r in rules:
         try:
             if not _rule_matches(r, scan):
@@ -2682,22 +2681,9 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
         print(f"[Gateway Proxy] send_to_backend failed: {e}")
 
     # Fallback: apply admin guard rules locally if backend is down
-    rules = sorted(
-        get_guard_rules(),
-        key=lambda r: 0 if (r.get("action") or "BLOCK").upper() == "BLOCK" else 1,
-    )
-    for r in rules:
-        if not rule_matches_prompt(r, prompt):
-            continue
-        rule_action = (r.get("action") or "BLOCK").upper()
-        if rule_action == "ALERT":
-            rule_action = "WARN"
-        if rule_action == "BLOCK":
-            return False, r["name"], "Blocked", prompt, _security_reply_text(r["name"], r.get("warning_message", "")), ""
-        if rule_action == "REDACT":
-            return True, r["name"], "Redacted", _redacted_forward(prompt, r.get("warning_message", ""), r), "", ""
-        if rule_action == "WARN":
-            return True, r["name"], "Warned", _warning_forward(prompt, r.get("warning_message", "")), "", ""
+    l_allowed, l_rule, l_action, l_forward, l_reply = decide_prompt_locally(prompt)
+    if l_action != "Allowed":
+        return l_allowed, l_rule, l_action, l_forward, l_reply, ""
 
     # Backend / evaluator miss — regex already ran locally above.
     # When backend is down/unreachable, if prompt did not violate any local DLP rules,

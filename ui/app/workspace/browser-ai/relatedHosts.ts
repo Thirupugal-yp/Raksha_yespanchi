@@ -150,6 +150,14 @@ export function normalizeTargetDomain(raw: string): string {
 	if (!domain) return "";
 	// IPv4 / IPv6 short forms that already passed bracket strip
 	if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(domain)) return domain;
+	// Unicode (IDN) hosts must be stored as punycode: browsers, PAC and the proxy all see the ASCII form.
+	if (/[^\x00-\x7f]/.test(domain)) {
+		try {
+			domain = new URL(`http://${domain}`).hostname.toLowerCase();
+		} catch {
+			return "";
+		}
+	}
 	if (!PAC_HOST_SAFE.test(domain) || domain.includes("..")) return "";
 	return domain;
 }

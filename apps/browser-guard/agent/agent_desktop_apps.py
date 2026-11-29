@@ -3203,6 +3203,7 @@ def _check(
     is_blocked: bool = False,
     rule: str = "",
     action: str = "",
+    message: str = "",
     monitor: str = "app",
 ) -> dict:
     """Policy check + Guard rule: a TEXT Block travels the exact Redact path.
@@ -3215,13 +3216,24 @@ def _check(
     """
     dec = _check_raw(
         host, url, prompt, eval_only, files,
-        is_blocked=is_blocked, rule=rule, action=action, monitor=monitor,
+        is_blocked=is_blocked, rule=rule, action=action, message=message, monitor=monitor,
     )
     return _block_as_full_redact(dec, prompt, files)
 
 
+def _block_text_mask_send_enabled() -> bool:
+    try:
+        from agent_extension import BLOCK_TEXT_MASK_SEND
+
+        return bool(BLOCK_TEXT_MASK_SEND)
+    except Exception:
+        return False
+
+
 def _block_as_full_redact(dec: dict, prompt: str, files: list | None) -> dict:
     try:
+        if not _block_text_mask_send_enabled():
+            return dec
         if not isinstance(dec, dict) or not _is_block_decision(dec):
             return dec
         if files or (dec.get("violating_files") or []):
@@ -3259,6 +3271,7 @@ def _check_raw(
     is_blocked: bool = False,
     rule: str = "",
     action: str = "",
+    message: str = "",
     monitor: str = "app",
 ) -> dict:
     """Evaluate desktop app prompts and staged files directly in the native agent EXE.
@@ -3509,7 +3522,7 @@ def _check_raw(
                     is_blocked = True
 
     # 4. Resolve decision (Redact vs Binary Fallback to Block vs Warn vs Allowed)
-    block_msg = ""
+    block_msg = (message or "").strip() if is_blocked else ""
     if matched_act in ("REDACT", "REDACTED"):
         text_redactable = []
         binary_unredactable = []
@@ -3680,7 +3693,8 @@ def _check_raw(
             try:
                 be_res = _http_json("POST", f"{GATEWAY_BACKEND_URL.rstrip('/')}/api/browser-ai/intercept", payload, timeout=35)
                 if isinstance(be_res, dict):
-                    be_act = str(be_res.get("action") or "").capitalize()
+                    from agent_extension import canonical_log_action
+                    be_act = canonical_log_action(be_res.get("action") or "")
                     if be_act:
                         decision["blocked"] = bool(be_res.get("blocked"))
                         decision["action"] = be_act
@@ -3722,6 +3736,8 @@ def _check_raw(
                         f_dec = {"action": "Redacted", "is_blocked": True, "rule": pre_rule, "message": str(f.get("verdict_message") or "")}
                     elif pre_l.startswith("warn") or pre_l == "alert":
                         f_dec = {"action": "Warned", "is_blocked": False, "rule": pre_rule, "message": str(f.get("verdict_message") or "")}
+                    elif pre_l.startswith("verification"):
+                        f_dec = {"action": "Verification Failed", "is_blocked": True, "rule": pre_rule or "File Verification Failed", "message": str(f.get("verdict_message") or "")}
                 if f_dec:
                     f_meta["is_blocked"] = bool(f_dec.get("is_blocked", False))
                     f_meta["action"] = str(f_dec.get("action") or "Blocked")
@@ -3923,87 +3939,55 @@ def _desktop_gov() -> dict:
         return {}
 
 
-def _policy_applies(host: str, enabled: bool, target_key: str, *fallback_keys: str) -> bool:
-    """Browser Settings toggle + target websites — same gate as extension."""
+def _control_target_raw(gov: dict, target_key: str) -> str:
+    try:
+        from agent_extension import control_target_raw
+
+        return control_target_raw(gov, target_key)
+    except Exception:
+        return str((gov or {}).get(target_key) or "").strip()
+
+
+def _policy_applies(host: str, enabled: bool, target_key: str) -> bool:
+    """Browser Settings toggle + target websites — same gate as extension (empty / none = off)."""
     if not enabled or not _desktop_target_active(host):
         return False
-    gov = _desktop_gov()
-    raw = str(gov.get(target_key) or "")
-    for key in fallback_keys:
-        if raw.strip():
-            break
-        raw = str(gov.get(key) or "")
-    if not raw.strip():
-        # Match common admin default: enable toggle with ALL monitored Targets.
-        raw = "ALL"
-    return _gov_raw_applies(host, raw)
+    return _gov_raw_applies(host, _control_target_raw(_desktop_gov(), target_key))
 
 
 def _clipboard_policy_applies(host: str) -> bool:
     gov = _desktop_gov()
-    return _policy_applies(
-        host,
-        bool(gov.get("block_clipboard")),
-        "clipboard_target_websites",
-        "governance_target_websites",
-    )
+    return _policy_applies(host, bool(gov.get("block_clipboard")), "clipboard_target_websites")
 
 
 def _screenshot_policy_applies(host: str) -> bool:
     gov = _desktop_gov()
-    return _policy_applies(
-        host,
-        bool(gov.get("block_screenshot")),
-        "screenshot_target_websites",
-        "governance_target_websites",
-    )
+    return _policy_applies(host, bool(gov.get("block_screenshot")), "screenshot_target_websites")
 
 
 def _upload_policy_applies(host: str) -> bool:
     gov = _desktop_gov()
-    if _policy_applies(host, bool(gov.get("block_upload")), "upload_target_websites", "governance_target_websites"):
-        return True
-    return False
+    return _policy_applies(host, bool(gov.get("block_upload")), "upload_target_websites")
 
 
 def _drag_drop_policy_applies(host: str) -> bool:
     gov = _desktop_gov()
-    return _policy_applies(
-        host,
-        bool(gov.get("block_drag_drop")),
-        "drag_drop_target_websites",
-        "governance_target_websites",
-    )
+    return _policy_applies(host, bool(gov.get("block_drag_drop")), "drag_drop_target_websites")
 
 
 def _download_policy_applies(host: str) -> bool:
     gov = _desktop_gov()
-    return _policy_applies(
-        host,
-        bool(gov.get("block_download")),
-        "download_target_websites",
-        "governance_target_websites",
-    )
+    return _policy_applies(host, bool(gov.get("block_download")), "download_target_websites")
 
 
 def _file_type_policy_applies(host: str) -> bool:
     gov = _desktop_gov()
-    return _policy_applies(
-        host,
-        bool(gov.get("block_file_extension")),
-        "file_extension_target_websites",
-        "governance_target_websites",
-    )
+    return _policy_applies(host, bool(gov.get("block_file_extension")), "file_extension_target_websites")
 
 
 def _corporate_policy_applies(host: str) -> bool:
     gov = _desktop_gov()
-    return _policy_applies(
-        host,
-        bool(gov.get("enforce_corporate_domains")),
-        "corporate_target_websites",
-        "governance_target_websites",
-    )
+    return _policy_applies(host, bool(gov.get("enforce_corporate_domains")), "corporate_target_websites")
 
 
 def _file_extension_blocked(host: str, path: str) -> tuple[bool, str]:
@@ -4185,7 +4169,10 @@ def _log_desktop_governance(host: str, url: str, prompt: str, title: str, messag
         # Runs off the low-level hook thread: a slow backend must never stall input hooks.
         write_prompt_log("GOVERNANCE", url, prompt, action="Blocked")
         try:
-            _check(host, url, prompt, eval_only=False, monitor=monitor)
+            _check(
+                host, url, prompt, eval_only=False,
+                is_blocked=True, rule=title, action="BLOCK", message=message, monitor=monitor,
+            )
         except Exception as exc:
             print(f"[Gateway Guard] Desktop governance log failed: {exc}", flush=True)
         notice = _detailed_notice("governance", host, title, (message or "").strip())
@@ -4936,8 +4923,10 @@ def _browser_policy(kind: str, host: str) -> bool:
     gov = _desktop_gov()
     if not host or not bool(gov.get(flag)):
         return False
-    raw = str(gov.get(key) or "").strip() or str(gov.get("governance_target_websites") or "").strip()
-    if not raw or raw.upper() in ("ALL", "*"):
+    raw = _control_target_raw(gov, key)
+    if not raw or raw.lower() == "none":
+        return False
+    if raw.upper() in ("ALL", "*"):
         return _browser_site_in_targets(host)
     return _gov_raw_applies(host, raw, monitored_fallback=False)
 
@@ -5688,7 +5677,10 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 owner_hwnd=_app_notify_hwnd(host),
             )
             try:
-                _check(host, url, prompt, eval_only=False)
+                _check(
+                    host, url, prompt, eval_only=False,
+                    is_blocked=True, rule="Corporate AI Workspace Policy", action="BLOCK", message=corp_msg,
+                )
             except Exception:
                 pass
             clear_typed(host)
@@ -5746,7 +5738,10 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
 
         # Guard mode Block on a TEXT prompt → full mask (613002 → XXXXXX) + send now,
         # with the Block popup. Files / site / corporate blocks stay hard blocks.
-        if blocked and text and not staged and not (decision.get("violating_files") or []):
+        if (
+            _block_text_mask_send_enabled()
+            and blocked and text and not staged and not (decision.get("violating_files") or [])
+        ):
             _bm_rule = str(decision.get("rule") or "Policy Blocked")
             _bm_low = _bm_rule.lower()
             if "site" not in _bm_low and "corporate" not in _bm_low:
@@ -7012,7 +7007,7 @@ def _publish_file_predict_log(host: str, url: str, record: dict, act: str, rule:
         "file_count": 1,
         "upload_scan": True,
         "phase": "predict",
-        "is_blocked": act_s.lower().startswith("block") or act_s.lower().startswith("redact"),
+        "is_blocked": act_s.lower().startswith(("block", "redact", "verification")),
         "action": act_s,
         "rule": rule_s,
         "rule_triggered": rule_s,
@@ -9810,6 +9805,8 @@ def _mac_block_mask_and_send(host: str, prompt: str, rule_name: str, kind: str, 
     True  → masked text is in the composer; caller replays Enter/click (send).
     False → could not mask/verify → caller hard-blocks (fail-closed, never sends original).
     """
+    if not _block_text_mask_send_enabled():
+        return False
     if not prompt or "site" in (rule_name or "").lower() or "corporate" in (rule_name or "").lower():
         return False
     _bt0 = time.monotonic()

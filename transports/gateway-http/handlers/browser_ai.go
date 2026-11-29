@@ -237,7 +237,9 @@ func (h *BrowserAIHandler) getLogs(ctx *fasthttp.RequestCtx) {
 		offset = 0
 	}
 
-	logs, total, err := h.manager.GetLogs(ctx, platform, status, action, search, limit, offset)
+	agentID := string(ctx.QueryArgs().Peek("agent_id"))
+	agentHost := string(ctx.QueryArgs().Peek("agent_hostname"))
+	logs, total, err := h.manager.GetLogsForAgent(ctx, agentID, agentHost, platform, status, action, search, limit, offset)
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return
@@ -283,7 +285,8 @@ func (h *BrowserAIHandler) getOverviewDashboard(ctx *fasthttp.RequestCtx) {
 	}
 	window := string(ctx.QueryArgs().Peek("window"))
 	platform := string(ctx.QueryArgs().Peek("platform"))
-	stats, err := h.manager.GetOverviewDashboard(ctx, window, platform)
+	tzOffset, _ := strconv.Atoi(strings.TrimSpace(string(ctx.QueryArgs().Peek("tz_offset"))))
+	stats, err := h.manager.GetOverviewDashboard(ctx, window, platform, tzOffset)
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return

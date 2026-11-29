@@ -2,6 +2,26 @@ import { pickBestExtractedText } from "./attachmentPreview";
 import type { SecurityVerdict, SiteBlockLogFields } from "./browserAiTypes";
 import type { BrowserAILogEntry } from "@/lib/store/apis/browserAiApi";
 
+const CANONICAL_LOG_ACTIONS: Record<string, string> = {
+	block: "Blocked",
+	blocked: "Blocked",
+	redact: "Redacted",
+	redacted: "Redacted",
+	warn: "Warned",
+	warned: "Warned",
+	allow: "Allowed",
+	allowed: "Allowed",
+	"verification failed": "Verification Failed",
+	"verification required": "Verification Required",
+	"bot answered": "Bot Answered",
+};
+
+/** Agents / proxy / older rows send "blocked", "BLOCK", "Blocked" — compare on one label. */
+export function normalizeLogAction(action: string | null | undefined): string {
+	const raw = (action || "").trim();
+	return CANONICAL_LOG_ACTIONS[raw.toLowerCase()] ?? raw;
+}
+
 export function isSiteBlockLog(log: SiteBlockLogFields): boolean {
 	const preview = `${log.user_prompt_preview || ""} ${log.user_prompt_full || ""}`.toUpperCase();
 	if (preview.includes("[SITE BLOCKED]")) return true;
@@ -11,8 +31,9 @@ export function isSiteBlockLog(log: SiteBlockLogFields): boolean {
 
 export function predictReasonLabel(log: BrowserAILogEntry): string {
 	const status = (log.status || "").trim();
+	const act = normalizeLogAction(log.action);
 	const isRedacted =
-		log.action === "Redacted" ||
+		act === "Redacted" ||
 		(typeof log.user_prompt_preview === "string" && log.user_prompt_preview.toUpperCase().includes("[REDACTED]")) ||
 		(typeof log.user_prompt_full === "string" && log.user_prompt_full.toUpperCase().includes("[REDACTED]"));
 	if (isRedacted) {
@@ -20,12 +41,12 @@ export function predictReasonLabel(log: BrowserAILogEntry): string {
 		return log.rule_triggered ? `Redacted (${log.rule_triggered})` : "Redacted (Confidential Data Pre-Redacted)";
 	}
 	if (status) return status;
-	if (log.action === "Blocked" && log.rule_triggered) return `Blocked (${log.rule_triggered})`;
-	if (log.action === "Warned" && log.rule_triggered) {
+	if (act === "Blocked" && log.rule_triggered) return `Blocked (${log.rule_triggered})`;
+	if (act === "Warned" && log.rule_triggered) {
 		return `Warned (${log.rule_triggered})`;
 	}
-	if (log.action === "Allowed") return "Allowed (no guard rule matched)";
-	return log.action || "—";
+	if (act === "Allowed") return "Allowed (no guard rule matched)";
+	return act || "—";
 }
 
 export function parseBrowserAiLogMetadata(log: BrowserAILogEntry): Record<string, unknown> {

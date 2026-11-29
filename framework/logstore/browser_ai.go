@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -133,10 +134,10 @@ func IsNonPromptWireRequest(s string) bool {
 
 // IsInternalHostOrDomain reports whether a host, domain, or raw URL represents an internal loopback,
 // private network (RFC 1918), internal portal (SERVER_DOMAIN), or gateway infrastructure.
-func IsInternalHostOrDomain(rawHost string) bool {
+func normalizeInternalCheckHost(rawHost string) string {
 	h := strings.ToLower(strings.TrimSpace(rawHost))
 	if h == "" {
-		return false
+		return ""
 	}
 	if idx := strings.Index(h, "://"); idx != -1 {
 		h = h[idx+3:]
@@ -147,50 +148,92 @@ func IsInternalHostOrDomain(rawHost string) bool {
 	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
 		h = hostOnly
 	}
-	h = strings.Trim(h, "[]")
+	return strings.Trim(h, "[]")
+}
 
-	if h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "0.0.0.0" {
+func hostFromEnvURL(key string) string {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if v == "" {
+		return ""
+	}
+	return normalizeInternalCheckHost(v)
+}
+
+// IsRakshaOwnHost: loopback or the Raksha server itself. Never a Target, even when listed.
+func IsRakshaOwnHost(rawHost string) bool {
+	h := normalizeInternalCheckHost(rawHost)
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || h == "0.0.0.0" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return true
+	}
+	for _, key := range []string{"SERVER_DOMAIN", "GATEWAY_BACKEND_URL"} {
+		if own := hostFromEnvURL(key); own != "" && (h == own || strings.HasSuffix(h, "."+own)) {
+			return true
+		}
+	}
+	return false
+}
+
+func IsInternalHostOrDomain(rawHost string) bool {
+	h := normalizeInternalCheckHost(rawHost)
+	if h == "" {
+		return false
+	}
+	if IsRakshaOwnHost(h) {
 		return true
 	}
 	if strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".lan") || strings.HasSuffix(h, ".home") || strings.HasSuffix(h, ".corp") {
 		return true
 	}
 	if ip := net.ParseIP(h); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
-			return true
-		}
-	}
-	serverDom := strings.ToLower(strings.TrimSpace(os.Getenv("SERVER_DOMAIN")))
-	if serverDom != "" {
-		if idx := strings.Index(serverDom, "://"); idx != -1 {
-			serverDom = serverDom[idx+3:]
-		}
-		if idx := strings.Index(serverDom, "/"); idx != -1 {
-			serverDom = serverDom[:idx]
-		}
-		if sHost, _, err := net.SplitHostPort(serverDom); err == nil {
-			serverDom = sHost
-		}
-		if h == serverDom || strings.HasSuffix(h, "."+serverDom) {
-			return true
-		}
-	}
-	backendURL := strings.ToLower(strings.TrimSpace(os.Getenv("GATEWAY_BACKEND_URL")))
-	if backendURL != "" {
-		if idx := strings.Index(backendURL, "://"); idx != -1 {
-			backendURL = backendURL[idx+3:]
-		}
-		if idx := strings.Index(backendURL, "/"); idx != -1 {
-			backendURL = backendURL[:idx]
-		}
-		if bHost, _, err := net.SplitHostPort(backendURL); err == nil {
-			backendURL = bHost
-		}
-		if h == backendURL || strings.HasSuffix(h, "."+backendURL) {
+		if ip.IsPrivate() || ip.IsLinkLocalUnicast() {
 			return true
 		}
 	}
 	return false
+}
+
+// ShouldSkipInternalTraffic: internal portal / LAN traffic is not logged, unless the
+// admin explicitly added that internal host as a Target Website (intranet AI).
+// The Raksha server and loopback are always skipped.
+func (m *BrowserAIManager) ShouldSkipInternalTraffic(ctx context.Context, hosts ...string) bool {
+	internal := false
+	for _, h := range hosts {
+		if strings.TrimSpace(h) == "" {
+			continue
+		}
+		if IsRakshaOwnHost(h) {
+			return true
+		}
+		if IsInternalHostOrDomain(h) {
+			internal = true
+		}
+	}
+	if !internal {
+		return false
+	}
+	targets, err := m.GetTargets(ctx)
+	if err != nil {
+		return true
+	}
+	for _, h := range hosts {
+		nh := normalizeInternalCheckHost(h)
+		if nh == "" {
+			continue
+		}
+		for _, t := range targets {
+			td := NormalizeDomain(t.Domain)
+			if td != "" && (nh == td || strings.HasSuffix(nh, "."+td)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func defaultProxyAddrFromEnv() string {
@@ -327,10 +370,10 @@ func collectGuardMatchWords(re *regexp.Regexp, text string, limit int) []string 
 	if limit <= 0 {
 		limit = 12
 	}
-	raw := re.FindAllString(text, limit*4)
 	out := make([]string, 0, limit)
 	seen := map[string]struct{}{}
-	for _, s := range raw {
+	for _, sp := range GuardMatchSpans(re, text, limit*4) {
+		s := text[sp[0]:sp[1]]
 		s = strings.Join(strings.Fields(s), " ")
 		s = strings.TrimSpace(s)
 		if s == "" {
@@ -352,6 +395,104 @@ func collectGuardMatchWords(re *regexp.Regexp, text string, limit int) []string 
 	return out
 }
 
+// Word-edge emulation for RE2 (no lookarounds): one non-word char or the text edge.
+// The admin's token sits in the gwcore group so masking/match words skip the edge char.
+const (
+	guardEdgeL    = `(?:^|[^0-9A-Za-z_])`
+	guardEdgeR    = `(?:[^0-9A-Za-z_]|$)`
+	guardCoreName = "gwcore"
+)
+
+var errGuardLookaround = errors.New("lookahead/lookbehind ((?=, (?!, (?<=, (?<!) is not supported in Guard Rule regex")
+
+// guardAnchorPositions returns indexes of unescaped ^ / $ outside character classes.
+func guardAnchorPositions(body string) []int {
+	var pos []int
+	inClass := false
+	classOpenAt := -1
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if c == '\\' {
+			i++
+			continue
+		}
+		if inClass {
+			if c == ']' && i != classOpenAt {
+				inClass = false
+			}
+			continue
+		}
+		if c == '[' {
+			inClass = true
+			classOpenAt = i + 1
+			if i+1 < len(body) && body[i+1] == '^' {
+				classOpenAt = i + 2
+			}
+			continue
+		}
+		if c == '^' || c == '$' {
+			pos = append(pos, i)
+		}
+	}
+	return pos
+}
+
+// normalizeGuardAnchors mirrors the agent/proxy rule: ^X$ / ^X / X$ mean "X as its own
+// token" inside a whole prompt, not "the entire prompt".
+func normalizeGuardAnchors(body string) string {
+	if len(body) < 2 {
+		return body
+	}
+	pos := guardAnchorPositions(body)
+	last := len(body) - 1
+	starts, ends := false, false
+	for _, x := range pos {
+		if x == 0 {
+			starts = true
+		}
+		if x == last {
+			ends = true
+		}
+	}
+	if !starts && !ends {
+		return body
+	}
+	for _, x := range pos {
+		if !(starts && x == 0) && !(ends && x == last) {
+			return body // anchored alternation etc. — keep as written
+		}
+	}
+	lo, hi := 0, len(body)
+	if starts {
+		lo = 1
+	}
+	if ends {
+		hi = last
+	}
+	core := body[lo:hi]
+	if core == "" {
+		return body
+	}
+	out := ""
+	if starts {
+		out += guardEdgeL
+	}
+	out += "(?P<" + guardCoreName + ">" + core + ")"
+	if ends {
+		out += guardEdgeR
+	}
+	return out
+}
+
+func hasGuardLookaround(p string) bool {
+	for _, tok := range []string{"(?=", "(?!", "(?<=", "(?<!"} {
+		if strings.Contains(p, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 func CompileGuardRegex(pattern string) (*regexp.Regexp, error) {
 	p := strings.TrimSpace(pattern)
 	if len(p) >= 4 && strings.EqualFold(p[:4], "(?i)") {
@@ -359,54 +500,45 @@ func CompileGuardRegex(pattern string) (*regexp.Regexp, error) {
 	} else if len(p) >= 5 && strings.EqualFold(p[:5], "(?-i)") {
 		p = p[5:]
 	}
-	// In DLP prompt/file scanning, normalize full-string anchors ^...$ so patterns like ^[1-9][0-9]{5}$
-	// match sensitive tokens inside full sentences (e.g. "613002 this is new")
-	if strings.HasPrefix(p, "^") && strings.HasSuffix(p, "$") && len(p) > 2 {
-		inner := p[1 : len(p)-1]
-		if !strings.Contains(inner, "^") && !strings.Contains(inner, "$") {
-			p = `\b(?:` + inner + `)\b`
+	if hasGuardLookaround(p) {
+		return nil, errGuardLookaround
+	}
+	return regexp.Compile("(?i)" + normalizeGuardAnchors(p))
+}
+
+// GuardMatchSpans returns [start, end) of each match, narrowed to the admin's token
+// (gwcore) when the pattern was anchor-normalized.
+func GuardMatchSpans(re *regexp.Regexp, text string, n int) [][2]int {
+	if re == nil || text == "" {
+		return nil
+	}
+	core := re.SubexpIndex(guardCoreName)
+	var out [][2]int
+	for _, m := range re.FindAllStringSubmatchIndex(text, n) {
+		if core > 0 && 2*core+1 < len(m) && m[2*core] >= 0 {
+			out = append(out, [2]int{m[2*core], m[2*core+1]})
+		} else {
+			out = append(out, [2]int{m[0], m[1]})
 		}
 	}
-	re, err := regexp.Compile("(?i)" + p)
-	if err == nil {
-		return re, nil
+	return out
+}
+
+// MaskGuardMatches masks every match of a Guard Rule (token only, never the edge char).
+func MaskGuardMatches(re *regexp.Regexp, text string, mask func(string) string) string {
+	spans := GuardMatchSpans(re, text, -1)
+	if len(spans) == 0 {
+		return text
 	}
-	// Fallback: strip PCRE-only lookarounds like (?<!...) or (?!...) that RE2 rejects
-	clean := p
-	for {
-		start := strings.Index(clean, "(?<")
-		if start == -1 {
-			break
-		}
-		end := strings.Index(clean[start:], ")")
-		if end == -1 {
-			break
-		}
-		clean = clean[:start] + clean[start+end+1:]
+	var b strings.Builder
+	prev := 0
+	for _, sp := range spans {
+		b.WriteString(text[prev:sp[0]])
+		b.WriteString(mask(text[sp[0]:sp[1]]))
+		prev = sp[1]
 	}
-	for {
-		start := strings.Index(clean, "(?!")
-		if start == -1 {
-			break
-		}
-		end := strings.Index(clean[start:], ")")
-		if end == -1 {
-			break
-		}
-		clean = clean[:start] + clean[start+end+1:]
-	}
-	for {
-		start := strings.Index(clean, "(?=")
-		if start == -1 {
-			break
-		}
-		end := strings.Index(clean[start:], ")")
-		if end == -1 {
-			break
-		}
-		clean = clean[:start] + clean[start+end+1:]
-	}
-	return regexp.Compile("(?i)" + clean)
+	b.WriteString(text[prev:])
+	return b.String()
 }
 
 type BrowserAILog struct {
@@ -787,6 +919,7 @@ type BrowserAIAgentInsightStats struct {
 	BlockedCount int64  `json:"blocked_count"`
 	WarnCount    int64  `json:"warn_count"`
 	RedactCount  int64  `json:"redact_count"`
+	OtherCount   int64  `json:"other_count"`
 	TotalCount   int64  `json:"total_count"`
 }
 
@@ -1456,6 +1589,12 @@ func (m *BrowserAIManager) AutoMigrate(ctx context.Context) error {
 }
 
 func (m *BrowserAIManager) GetLogs(ctx context.Context, platform, status, action, search string, limit, offset int) ([]BrowserAILog, int64, error) {
+	return m.GetLogsForAgent(ctx, "", "", platform, status, action, search, limit, offset)
+}
+
+// GetLogsForAgent is GetLogs scoped to one Guard (agent_id, or hostname for rows without an id).
+// Empty agentID and hostname means all agents.
+func (m *BrowserAIManager) GetLogsForAgent(ctx context.Context, agentID, hostname, platform, status, action, search string, limit, offset int) ([]BrowserAILog, int64, error) {
 	var logs []BrowserAILog
 	var total int64
 
@@ -1465,6 +1604,16 @@ func (m *BrowserAIManager) GetLogs(ctx context.Context, platform, status, action
 	}
 
 	query := db.WithContext(ctx).Model(&BrowserAILog{})
+	agentID = strings.TrimSpace(agentID)
+	hostname = strings.ToLower(strings.TrimSpace(hostname))
+	switch {
+	case agentID != "" && hostname != "":
+		query = query.Where("agent_id = ? OR ((agent_id IS NULL OR agent_id = '') AND LOWER(agent_hostname) = ?)", agentID, hostname)
+	case agentID != "":
+		query = query.Where("agent_id = ?", agentID)
+	case hostname != "":
+		query = query.Where("LOWER(agent_hostname) = ?", hostname)
+	}
 
 	if platform != "" && strings.ToLower(platform) != "all" {
 		pLower := strings.ToLower(platform)
@@ -1614,7 +1763,9 @@ type BrowserAIOverviewDashboard struct {
 
 	Total       int64   `json:"total"`
 	Blocked     int64   `json:"blocked"`
+	Redacted    int64   `json:"redacted"`
 	Warned      int64   `json:"warned"`
+	Allowed     int64   `json:"allowed"`
 	HighRisk    int64   `json:"high_risk"`
 	AvgRisk     int     `json:"avg_risk"`
 	TotalTokens int64   `json:"total_tokens"`
@@ -1727,10 +1878,24 @@ func browserAILeakCaseExpr() string {
 }
 
 func browserAIRedactCaseExpr() string {
-	return `CASE WHEN LOWER(action) IN ('redacted', 'warned')
+	return `CASE WHEN LOWER(action) IN ('redacted', 'redact')
 		OR (LOWER(action) = 'allowed' AND (UPPER(user_prompt_full) LIKE '%[REDACTED]%' OR UPPER(user_prompt_preview) LIKE '%[REDACTED]%'))
 		THEN 1 ELSE 0 END`
 }
+
+// browserAIAllowedCaseExpr: Allowed rows that were not client-masked (those count as Redacted).
+func browserAIAllowedCaseExpr() string {
+	return `CASE WHEN LOWER(action) = 'allowed'
+		AND NOT (UPPER(COALESCE(user_prompt_full, '')) LIKE '%[REDACTED]%' OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '%[REDACTED]%')
+		THEN 1 ELSE 0 END`
+}
+
+func browserAIWarnedCaseExpr() string {
+	return `CASE WHEN LOWER(action) IN ('warned', 'warn') THEN 1 ELSE 0 END`
+}
+
+// ExtensionConnectedWindow: an extension counts as connected only if it reported recently.
+const ExtensionConnectedWindow = 5 * time.Minute
 
 func browserAIJSONTextExpr(dialect, column, key string) string {
 	switch strings.ToLower(strings.TrimSpace(dialect)) {
@@ -1794,6 +1959,14 @@ func browserAIChannelLabelExpr() string {
 		WHEN LOWER(COALESCE(predicted_category, '')) = 'site_block'
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '%[SITE BLOCKED]%'
 		THEN 'Site block'
+		WHEN LOWER(COALESCE(predicted_category, '')) LIKE '%download%'
+			OR LOWER(COALESCE(user_prompt_preview, '')) LIKE '%--download%'
+			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '%[DOWNLOAD%'
+		THEN 'Download'
+		WHEN LOWER(COALESCE(predicted_category, '')) LIKE '%corporate%'
+			OR LOWER(COALESCE(user_prompt_preview, '')) LIKE '%--corporate account%'
+			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '%[UNAUTHORIZED DOMAIN]%'
+		THEN 'Corporate'
 		ELSE 'Prompt'
 	END`
 }
@@ -1954,7 +2127,8 @@ func lowerTrimmed(vals []string) []string {
 
 // GetOverviewDashboard returns report-style aggregates for the Browser AI Overview tab.
 // window: 24h | 7d | 30d | all (default all). platform: optional filter (empty = all).
-func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, platform string) (BrowserAIOverviewDashboard, error) {
+// tzOffsetMin is the viewer's offset east of UTC in minutes (JS: -getTimezoneOffset()); Hourly uses it.
+func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, platform string, tzOffsetMin int) (BrowserAIOverviewDashboard, error) {
 	out := BrowserAIOverviewDashboard{
 		Window:     "all",
 		Platforms:  []BrowserAINamedCount{},
@@ -2026,11 +2200,15 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 	userLabelExpr := browserAIOverviewUserLabelExpr()
 	leakExpr := browserAILeakCaseExpr()
 	redactExpr := browserAIRedactCaseExpr()
+	allowedExpr := browserAIAllowedCaseExpr()
+	warnedExpr := browserAIWarnedCaseExpr()
 	highRiskExpr := browserAIHighRiskCaseExpr()
 	var kpi struct {
 		Total          int64
 		Blocked        int64
+		Redacted       int64
 		Warned         int64
+		Allowed        int64
 		HighRisk       int64
 		AvgRisk        *float64
 		TotalTokens    int64
@@ -2046,7 +2224,9 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 	if err := base().Select(fmt.Sprintf(`
 		COUNT(*) AS total,
 		COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
+		COALESCE(SUM(%s), 0) AS redacted,
 		COALESCE(SUM(%s), 0) AS warned,
+		COALESCE(SUM(%s), 0) AS allowed,
 		COALESCE(SUM(%s), 0) AS high_risk,
 		AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk,
 		COALESCE(SUM(CASE
@@ -2071,12 +2251,14 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '[FILE UPLOAD]%%'
 			OR UPPER(COALESCE(user_prompt_full, '')) LIKE '[FILE UPLOAD]%%')
 			AND LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS file_blocked,
-		MAX(timestamp) AS last_activity_at`, redactExpr, highRiskExpr, userKeyExpr, leakExpr, highRiskExpr)).Scan(&kpi).Error; err != nil {
+		MAX(timestamp) AS last_activity_at`, redactExpr, warnedExpr, allowedExpr, highRiskExpr, userKeyExpr, leakExpr, highRiskExpr)).Scan(&kpi).Error; err != nil {
 		return out, err
 	}
 	out.Total = kpi.Total
 	out.Blocked = kpi.Blocked
+	out.Redacted = kpi.Redacted
 	out.Warned = kpi.Warned
+	out.Allowed = kpi.Allowed
 	out.HighRisk = kpi.HighRisk
 	out.TotalTokens = kpi.TotalTokens
 	out.TotalCost = kpi.TotalCost
@@ -2136,7 +2318,8 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 		Where("uninstall_requested = ? OR LOWER(status) IN (?, ?)", true, AgentStatusUninstalled, "uninstall_pending").
 		Count(&out.UninstallAttempts).Error
 	_ = db.WithContext(ctx).Model(&BrowserAIAgent{}).
-		Where("LOWER(extension_status) = ? AND LOWER(status) = ?", "connected", AgentStatusActive).
+		Where("LOWER(extension_status) = ? AND LOWER(status) = ? AND extension_last_seen_at >= ?",
+			"connected", AgentStatusActive, now.Add(-ExtensionConnectedWindow)).
 		Count(&out.ExtensionsConnected).Error
 
 	// Executive posture score 0–100 (what CISOs glance first).
@@ -2386,7 +2569,7 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 		COUNT(*) AS total,
 		COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
 		COALESCE(SUM(%s), 0) AS redacted,
-		COALESCE(SUM(CASE WHEN LOWER(action) = 'allowed' THEN 1 ELSE 0 END), 0) AS allowed`, bucketExpr, redactExpr)).
+		COALESCE(SUM(%s), 0) AS allowed`, bucketExpr, redactExpr, allowedExpr)).
 		Group("bucket").
 		Order("bucket ASC").
 		Scan(&volRows).Error
@@ -2400,30 +2583,24 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 		})
 	}
 
-	// Hour-of-day activity (local wall-clock approximation via EXTRACT / strftime).
-	hourExpr := "CAST(EXTRACT(HOUR FROM timestamp) AS INTEGER)"
-	switch dialect {
-	case "sqlite":
-		hourExpr = "CAST(strftime('%H', timestamp) AS INTEGER)"
-	case "mysql":
-		hourExpr = "HOUR(timestamp)"
-	case "sqlserver":
-		hourExpr = "DATEPART(HOUR, timestamp)"
-	case "oracle":
-		hourExpr = "EXTRACT(HOUR FROM CAST(timestamp AS TIMESTAMP))"
+	// Hour-of-day in the viewer's timezone: 15-minute UTC epoch buckets shifted by the
+	// offset (handles +5:30 / +5:45 zones; DB session timezone never matters).
+	if tzOffsetMin < -14*60 || tzOffsetMin > 14*60 {
+		tzOffsetMin = 0
 	}
-	type hourRow struct {
-		Hour  int
-		Count int64
+	quarterExpr := histogramBucketTimestampExpr(dialect, 900)
+	type quarterRow struct {
+		Bucket int64
+		Count  int64
 	}
-	var hourRows []hourRow
-	_ = base().Select(fmt.Sprintf("%s AS hour, COUNT(*) AS count", hourExpr)).
-		Group("hour").
-		Scan(&hourRows).Error
-	for _, r := range hourRows {
-		if r.Hour >= 0 && r.Hour < 24 {
-			out.Hourly[r.Hour].Count = r.Count
-		}
+	var quarterRows []quarterRow
+	_ = base().Select(fmt.Sprintf("%s AS bucket, COUNT(*) AS count", quarterExpr)).
+		Group("bucket").
+		Scan(&quarterRows).Error
+	for _, r := range quarterRows {
+		local := r.Bucket + int64(tzOffsetMin)*60
+		hour := int(((local % 86400) + 86400) % 86400 / 3600)
+		out.Hourly[hour].Count += r.Count
 	}
 
 	return out, nil
@@ -2554,11 +2731,6 @@ func (m *BrowserAIManager) GetSearchLogs(ctx context.Context, engine, browser, i
 		return nil, 0, 0, 0, 0, fmt.Errorf("browser AI database is not connected")
 	}
 
-	// Overall KPI metrics (unfiltered totals)
-	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where("is_incognito = ?", true).Count(&incognitoCount).Error
-	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where(dbdialect.NonEmptyColumn(dialName(db), "query")).Count(&queriesCount).Error
-	_ = db.WithContext(ctx).Model(&BrowserAISearchLog{}).Where(dbdialect.NonEmptyColumn(dialName(db), "clicked_url")).Count(&clicksCount).Error
-
 	query := db.WithContext(ctx).Model(&BrowserAISearchLog{})
 
 	if engine != "" && strings.ToLower(engine) != "all" {
@@ -2580,9 +2752,13 @@ func (m *BrowserAIManager) GetSearchLogs(ctx context.Context, engine, browser, i
 		)
 	}
 
-	if err := query.Count(&total).Error; err != nil {
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, 0, 0, 0, err
 	}
+	// KPI cards follow the active filters (same WHERE as the table).
+	_ = query.Session(&gorm.Session{}).Where("is_incognito = ?", true).Count(&incognitoCount).Error
+	_ = query.Session(&gorm.Session{}).Where(dbdialect.NonEmptyColumn(dialName(db), "query")).Count(&queriesCount).Error
+	_ = query.Session(&gorm.Session{}).Where(dbdialect.NonEmptyColumn(dialName(db), "clicked_url")).Count(&clicksCount).Error
 
 	if limit <= 0 {
 		limit = 50
@@ -2591,7 +2767,7 @@ func (m *BrowserAIManager) GetSearchLogs(ctx context.Context, engine, browser, i
 		offset = 0
 	}
 
-	err := query.Order("timestamp DESC").Limit(limit).Offset(offset).Find(&logs).Error
+	err := query.Session(&gorm.Session{}).Order("timestamp DESC").Limit(limit).Offset(offset).Find(&logs).Error
 	if err != nil {
 		return nil, 0, 0, 0, 0, err
 	}
@@ -3146,15 +3322,7 @@ func (m *BrowserAIManager) GetControlsForScope(ctx context.Context, scopeType, s
 	if ctrl.PolicyVersion <= 0 {
 		ctrl.PolicyVersion = 1
 	}
-	if ctrl.ClipboardBlockMessage == "" {
-		ctrl.ClipboardBlockMessage = "Clipboard copy-paste into AI tools is restricted by corporate security policy."
-	}
-	if ctrl.DragDropBlockMessage == "" {
-		ctrl.DragDropBlockMessage = "File drag and drop is restricted by corporate security policy."
-	}
-	if ctrl.DownloadBlockMessage == "" {
-		ctrl.DownloadBlockMessage = "Downloading files, artifacts, and exports from this AI tool is restricted by corporate security policy."
-	}
+	fillControlMessageDefaults(&ctrl)
 	if ctrl.ScopeType == "" {
 		ctrl.ScopeType = st
 		ctrl.ScopeID = sid
@@ -3532,6 +3700,22 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 	if err != nil {
 		return nil, err
 	}
+	return authorizeAISessionWithControls(ctrl, req), nil
+}
+
+// AuthorizeAISessionForAgent evaluates the session against the controls that apply
+// to this agent's scope (Customer / BU / Team / User overrides on top of Common).
+func (m *BrowserAIManager) AuthorizeAISessionForAgent(ctx context.Context, req AuthorizeAISessionRequest, agentID, email, username, upn string) (*AuthorizeAISessionResponse, error) {
+	email, username, upn = m.ResolveAgentScopeIdentity(ctx, agentID, email, username, upn)
+	org := m.ResolveAgentOrgContext(ctx, email, username, upn)
+	ctrl, err := m.GetControlsForAgent(ctx, email, username, upn, org)
+	if err != nil || ctrl == nil {
+		return m.AuthorizeAISession(ctx, req)
+	}
+	return authorizeAISessionWithControls(ctrl, req), nil
+}
+
+func authorizeAISessionWithControls(ctrl *BrowserControlSettings, req AuthorizeAISessionRequest) *AuthorizeAISessionResponse {
 	policyVer := 1
 	if ctrl.PolicyVersion > 0 {
 		policyVer = ctrl.PolicyVersion
@@ -3544,7 +3728,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 			ReasonCode:    "POLICY_NOT_ENFORCED",
 			Message:       "Corporate domain enforcement is currently inactive.",
 			PolicyVersion: policyVer,
-		}, nil
+		}
 	}
 
 	// 1b. Check if this target website is subject to corporate domain enforcement.
@@ -3556,7 +3740,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 			ReasonCode:    "TARGET_NOT_RESTRICTED",
 			Message:       "Corporate domain enforcement has no target websites selected.",
 			PolicyVersion: policyVer,
-		}, nil
+		}
 	}
 	if targetFilter != "all" && targetFilter != "*" {
 		if !corporateTargetFilterMatches(targetFilter, req.Provider, req.PageURL) {
@@ -3565,7 +3749,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 				ReasonCode:    "TARGET_NOT_RESTRICTED",
 				Message:       "Corporate domain enforcement is not required on this target website.",
 				PolicyVersion: policyVer,
-			}, nil
+			}
 		}
 	}
 
@@ -3590,7 +3774,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 			ReasonCode:    "NO_DOMAINS_CONFIGURED",
 			Message:       "No corporate email domains have been configured yet.",
 			PolicyVersion: policyVer,
-		}, nil
+		}
 	}
 
 	// 3. Extract and normalize the incoming user's email domain
@@ -3608,7 +3792,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 			ReasonCode:    "INVALID_EMAIL_DOMAIN",
 			Message:       "The detected account email domain is invalid and cannot be authorized.",
 			PolicyVersion: policyVer,
-		}, nil
+		}
 	}
 
 	// 4. Parse configured allowed workspace IDs
@@ -3637,7 +3821,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 					ReasonCode:    "UNAUTHORIZED_WORKSPACE",
 					Message:       fmt.Sprintf("Workspace '%s' is not authorized for corporate use.", req.WorkspaceID),
 					PolicyVersion: policyVer,
-				}, nil
+				}
 			}
 		}
 		return &AuthorizeAISessionResponse{
@@ -3645,7 +3829,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 			ReasonCode:    "PENDING_AUTHENTICATION",
 			Message:       "Awaiting user authentication to verify domain.",
 			PolicyVersion: policyVer,
-		}, nil
+		}
 	}
 
 	// 5. Check if domain is authorized
@@ -3673,7 +3857,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 			ReasonCode:    "UNAUTHORIZED_DOMAIN",
 			Message:       blockMsg,
 			PolicyVersion: policyVer,
-		}, nil
+		}
 	}
 
 	// 6. Check workspace restriction if configured
@@ -3688,7 +3872,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 				ReasonCode:    "UNAUTHORIZED_WORKSPACE",
 				Message:       fmt.Sprintf("Workspace '%s' is not on the corporate approved list.", workspaceLabel),
 				PolicyVersion: policyVer,
-			}, nil
+			}
 		}
 	}
 
@@ -3704,7 +3888,7 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 		ReasonCode:    "APPROVED_WORKSPACE",
 		Message:       fmt.Sprintf("Corporate %s workspace verified.", provTitle),
 		PolicyVersion: policyVer,
-	}, nil
+	}
 }
 
 func (m *BrowserAIManager) GetTargets(ctx context.Context) ([]BrowserTargetWebsite, error) {
@@ -3770,6 +3954,39 @@ func localBypassPAC() string {
 `
 }
 
+// internalTargetsPAC routes admin Targets on internal hosts (intranet AI) through the
+// proxy before the LAN bypass sends them DIRECT. Loopback / Raksha server excluded.
+func internalTargetsPAC(hosts []string, proxyAddr string) string {
+	var picked []string
+	for _, h := range hosts {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h == "" || IsRakshaOwnHost(h) {
+			continue
+		}
+		if !strings.Contains(h, ".") && !strings.Contains(h, ":") || IsInternalHostOrDomain(h) {
+			picked = append(picked, h)
+		}
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	route := `"PROXY ` + proxyAddr + `; DIRECT"`
+	var b strings.Builder
+	b.WriteString("    // Admin Targets on internal hosts — explicit Target wins over the LAN bypass.\n")
+	b.WriteString("    var internalTargets = {\n")
+	for _, h := range picked {
+		b.WriteString("        \"" + h + "\": 1,\n")
+	}
+	b.WriteString("    };\n")
+	b.WriteString("    if (internalTargets[host]) return " + route + ";\n")
+	b.WriteString("    var idot = host.indexOf(\".\");\n")
+	b.WriteString("    while (idot !== -1) {\n")
+	b.WriteString("        if (internalTargets[host.substring(idot + 1)]) return " + route + ";\n")
+	b.WriteString("        idot = host.indexOf(\".\", idot + 1);\n")
+	b.WriteString("    }\n\n")
+	return b.String()
+}
+
 func emptyPAC(proxyAddr string) string {
 	mode := pacRouteModeFromEnv()
 	if mode == "all" {
@@ -3831,6 +4048,7 @@ func buildDomainPAC(hosts []string, proxyAddr string) string {
 	b.WriteString("// Monitor/Block/Warn/Redact apply ONLY to Target Websites inside the EXE proxy.\n")
 	b.WriteString("function FindProxyForURL(url, host) {\n")
 	b.WriteString("    host = host.toLowerCase();\n\n")
+	b.WriteString(internalTargetsPAC(hosts, proxyAddr))
 	b.WriteString(localBypassPAC())
 	if mode == "all" {
 		b.WriteString("    return \"PROXY ")
@@ -4431,7 +4649,7 @@ func preferFullPrompt(a, b string) string {
 
 func actionSeverityRank(action string) int {
 	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "blocked":
+	case "blocked", "verification failed":
 		return 4
 	case "redacted", "redact":
 		return 3
@@ -4488,9 +4706,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		}
 	}
 	if strings.EqualFold(platform, "localhost") ||
-		IsInternalHostOrDomain(platform) ||
-		IsInternalHostOrDomain(metaDom) ||
-		IsInternalHostOrDomain(metaURL) ||
+		m.ShouldSkipInternalTraffic(ctx, platform, metaDom, metaURL) ||
 		strings.Contains(metaURL, "localhost:") || strings.Contains(metaURL, "127.0.0.1:") ||
 		strings.Contains(metaURL, "/workspace/") {
 		return &BrowserAILog{
@@ -4633,6 +4849,8 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 				predictedCategory = "DOWNLOAD_GOVERNANCE"
 			} else if strings.Contains(strings.ToLower(blockedReason), "screenshot") || strings.Contains(strings.ToLower(blockedReason), "screen capture") || strings.Contains(strings.ToLower(promptFull), "--screenshot") || strings.Contains(strings.ToLower(promptFull), "[screenshot") || strings.Contains(strings.ToLower(promptFull), "[screen capture") {
 				predictedCategory = "SCREENSHOT_RESTRICTION"
+			} else if strings.Contains(strings.ToLower(blockedReason), "corporate") || strings.Contains(strings.ToLower(blockedReason), "domain validation") || strings.Contains(strings.ToLower(promptFull), "--corporate account") || strings.Contains(strings.ToLower(promptFull), "[unauthorized domain]") {
+				predictedCategory = "CORPORATE_POLICY"
 			}
 		} else if statusStr, ok := metadata["status"].(string); ok && statusStr != "" {
 			status = statusStr
@@ -4682,6 +4900,13 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 			riskScore = 60
 			predictiveRisk = "MEDIUM"
 			predictedCategory = "CONFIDENTIAL_DATA_REDACTED"
+		} else if a, ok := metadata["action"].(string); ok && strings.EqualFold(strings.TrimSpace(a), "Verification Failed") {
+			action = "Verification Failed"
+			status = "Verification Failed"
+			if br, ok := metadata["blocked_reason"].(string); ok && strings.TrimSpace(br) != "" {
+				status = fmt.Sprintf("Verification Failed (%s)", strings.TrimSpace(br))
+			}
+			predictedCategory = "FILE_VERIFICATION_FAILED"
 		}
 	}
 
@@ -4689,26 +4914,12 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		riskScore += 15
 	}
 
-	sort.SliceStable(rules, func(i, j int) bool {
-		// BLOCK before REDACT before WARN — admin rules only.
-		rank := func(action string) int {
-			switch NormalizeGuardRuleAction(action) {
-			case "BLOCK":
-				return 0
-			case "REDACT":
-				return 1
-			case "WARN":
-				return 2
-			default:
-				return 3
-			}
-		}
-		return rank(rules[i].Action) < rank(rules[j].Action)
-	})
+	agentIDForScope, _ := metadata["agent_id"].(string)
+	rules = m.GuardRulesInScope(ctx, rules, agentIDForScope)
 
 	// Proxy already decided Blocked (upload / site lock) — do not let a REDACT rule downgrade it.
 	// Held (sibling full-stop) verdict is also final — do not re-scan extract into Blocked.
-	alreadyBlocked := action == "Blocked"
+	alreadyBlocked := action == "Blocked" || action == "Verification Failed"
 	alreadyHeld := heldNotSent && action == "Warned"
 	uploadScan := false
 	if v, ok := metadata["upload_scan"].(bool); ok && v {
@@ -4874,7 +5085,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		isClientRedacted = true
 	}
 
-	if !alreadyBlocked && action != "Blocked" && isClientRedacted {
+	if !alreadyBlocked && action != "Blocked" && action != "Verification Failed" && isClientRedacted {
 		action = "Redacted"
 		ruleName := ""
 		if r, ok := metadata["rule"].(string); ok && strings.TrimSpace(r) != "" {
@@ -4905,7 +5116,9 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 
 	if action == "Allowed" && ruleTriggered == "" && (status == "Allowed" || status == "") {
 		status = "Allowed (no guard rule matched)"
-		predictedCategory = "SAFE"
+		if !strings.HasSuffix(predictedCategory, "_GOVERNANCE") && predictedCategory != "SCREENSHOT_RESTRICTION" {
+			predictedCategory = "SAFE"
+		}
 	}
 
 	// Long unmatched prompts bump to MEDIUM; proxy blocks keep their CRITICAL label.
@@ -4998,7 +5211,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		for _, r := range rules {
 			if NormalizeGuardRuleAction(r.Action) == "REDACT" && r.Pattern != "" {
 				if re, err := CompileGuardRegex(r.Pattern); err == nil {
-					redactedText = re.ReplaceAllStringFunc(redactedText, MaskSensitiveValue)
+					redactedText = MaskGuardMatches(re, redactedText, MaskSensitiveValue)
 				}
 			}
 		}
@@ -5616,19 +5829,61 @@ func (m *BrowserAIManager) UpdateLogActionStatus(ctx context.Context, logID, act
 func NormalizeGuardRuleAction(action string) string {
 	a := strings.ToUpper(strings.TrimSpace(action))
 	switch a {
-	case "REDACT":
+	case "REDACT", "REDACTED", "MASK", "MASKED":
 		return "REDACT"
-	case "WARN", "ALERT":
+	case "WARN", "WARNED", "WARNING", "ALERT":
 		return "WARN"
-	case "ALLOW", "ALLOWED", "PASSTHROUGH", "PASS":
+	case "ALLOW", "ALLOWED", "PASSTHROUGH", "PASS", "LOG", "LOG_ONLY":
 		return "ALLOW"
-	case "BLOCK":
-		return "BLOCK"
-	case "":
-		return "BLOCK"
 	default:
 		return "BLOCK"
 	}
+}
+
+// GuardRulesInScope drops ALLOW rules and rules scoped away from this agent (unknown
+// agent keeps every scope), then orders BLOCK > REDACT > WARN.
+func (m *BrowserAIManager) GuardRulesInScope(ctx context.Context, rules []BrowserGuardRule, agentID string) []BrowserGuardRule {
+	agentID = strings.TrimSpace(agentID)
+	var email, user, upn string
+	var org *AgentOrgContext
+	if agentID != "" {
+		email, user, upn = m.ResolveAgentScopeIdentity(ctx, agentID, "", "", "")
+		org = m.ResolveAgentOrgContext(ctx, email, user, upn)
+	}
+	known := email != "" || user != "" || upn != ""
+	out := make([]BrowserGuardRule, 0, len(rules))
+	for _, r := range rules {
+		if NormalizeGuardRuleAction(r.Action) == "ALLOW" {
+			continue
+		}
+		if known && !ScopeAppliesToAgent(r.ScopeType, r.ScopeID, r.ScopeLabel, email, user, upn, org) {
+			continue
+		}
+		out = append(out, r)
+	}
+	SortGuardRulesByPriority(out)
+	return out
+}
+
+// GuardRuleActionRank orders decisions: BLOCK > REDACT > WARN > ALLOW.
+func GuardRuleActionRank(action string) int {
+	switch NormalizeGuardRuleAction(action) {
+	case "BLOCK":
+		return 3
+	case "REDACT":
+		return 2
+	case "WARN":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// SortGuardRulesByPriority puts BLOCK rules first, then REDACT, then WARN (stable).
+func SortGuardRulesByPriority(rules []BrowserGuardRule) {
+	sort.SliceStable(rules, func(i, j int) bool {
+		return GuardRuleActionRank(rules[i].Action) > GuardRuleActionRank(rules[j].Action)
+	})
 }
 
 // NormalizeGuardRuleSeverity canonicalizes rule severity. Supported: CRITICAL, HIGH, MEDIUM.
@@ -7099,6 +7354,7 @@ func (m *BrowserAIManager) GetAgentInsightStats(ctx context.Context) ([]BrowserA
 		"blocked": 0,
 		"warn":    0,
 		"redact":  0,
+		"other":   0,
 		"total":   0,
 	}
 	db := m.GetDB()
@@ -7107,25 +7363,58 @@ func (m *BrowserAIManager) GetAgentInsightStats(ctx context.Context) ([]BrowserA
 	}
 
 	type row struct {
-		AgentID string
-		Action  string
-		Count   int64
+		AgentID       string
+		AgentHostname string
+		ClientIP      string
+		Action        string
+		Count         int64
 	}
 	var rows []row
+	// Rows without agent_id (proxy / older agents) are attributed by hostname, then client IP.
 	err := db.WithContext(ctx).Model(&BrowserAILog{}).
-		Select("agent_id as agent_id, LOWER(action) as action, COUNT(*) as count").
-		Where("agent_id IS NOT NULL AND agent_id <> ''").
-		Group("agent_id, LOWER(action)").
+		Select("COALESCE(agent_id, '') as agent_id, COALESCE(agent_hostname, '') as agent_hostname, COALESCE(client_ip, '') as client_ip, LOWER(action) as action, COUNT(*) as count").
+		Group("COALESCE(agent_id, ''), COALESCE(agent_hostname, ''), COALESCE(client_ip, ''), LOWER(action)").
 		Scan(&rows).Error
 	if err != nil {
 		return out, totals, err
+	}
+
+	type agentKey struct {
+		ID        string
+		Hostname  string
+		IPAddress string
+	}
+	var agents []agentKey
+	_ = db.WithContext(ctx).Model(&BrowserAIAgent{}).Select("id", "hostname", "ip_address").Find(&agents).Error
+	idByHost := map[string]string{}
+	idByIP := map[string]string{}
+	for _, a := range agents {
+		if h := strings.ToLower(strings.TrimSpace(a.Hostname)); h != "" {
+			idByHost[h] = a.ID
+		}
+		if ip := strings.TrimSpace(a.IPAddress); ip != "" && ip != "127.0.0.1" && ip != "::1" {
+			idByIP[ip] = a.ID
+		}
 	}
 
 	byAgent := map[string]*BrowserAIAgentInsightStats{}
 	for _, r := range rows {
 		id := strings.TrimSpace(r.AgentID)
 		if id == "" {
-			continue
+			host := strings.ToLower(strings.TrimSpace(r.AgentHostname))
+			ip := strings.TrimSpace(r.ClientIP)
+			switch {
+			case host != "" && idByHost[host] != "":
+				id = idByHost[host]
+			case ip != "" && idByIP[ip] != "":
+				id = idByIP[ip]
+			case host != "":
+				id = "host:" + host
+			case ip != "":
+				id = "ip:" + ip
+			default:
+				continue
+			}
 		}
 		st, ok := byAgent[id]
 		if !ok {
@@ -7134,7 +7423,7 @@ func (m *BrowserAIManager) GetAgentInsightStats(ctx context.Context) ([]BrowserA
 		}
 		act := strings.ToLower(strings.TrimSpace(r.Action))
 		switch {
-		case strings.Contains(act, "block"):
+		case strings.Contains(act, "block") || act == "verification failed":
 			st.BlockedCount += r.Count
 			totals["blocked"] += r.Count
 		case strings.Contains(act, "redact"):
@@ -7143,9 +7432,13 @@ func (m *BrowserAIManager) GetAgentInsightStats(ctx context.Context) ([]BrowserA
 		case strings.Contains(act, "warn"):
 			st.WarnCount += r.Count
 			totals["warn"] += r.Count
-		default:
+		case act == "allowed" || act == "allow" || act == "":
 			st.AllowedCount += r.Count
 			totals["allowed"] += r.Count
+		default:
+			// Bot Answered and other non-verdict outcomes: counted in totals only.
+			st.OtherCount += r.Count
+			totals["other"] += r.Count
 		}
 		st.TotalCount += r.Count
 		totals["total"] += r.Count

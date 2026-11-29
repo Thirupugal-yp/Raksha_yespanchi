@@ -178,37 +178,39 @@ function str(v) {
 
 // Full governance policy as stored for content scripts / page hook.
 function policyFromRules(data) {
+  // Master switch off (enabled === false) turns every Browser Settings control off.
+  var on = data.enabled !== false;
   var policy = {
     cached_rules: Array.isArray(data.rules) ? data.rules : [],
-    block_upload: Boolean(data.block_upload),
+    block_upload: on && Boolean(data.block_upload),
     upload_warning: str(data.upload_warning),
     upload_target_websites: str(data.upload_target_websites),
-    block_file_extension: Boolean(data.block_file_extension),
+    block_file_extension: on && Boolean(data.block_file_extension),
     file_extension_mode: data.file_extension_mode || "block_listed",
     file_extension_block_message: str(data.file_extension_block_message),
     restricted_file_extensions: str(data.restricted_file_extensions),
     allowed_file_extensions: str(data.allowed_file_extensions),
     file_extension_target_websites: str(data.file_extension_target_websites),
-    block_clipboard: Boolean(data.block_clipboard),
+    block_clipboard: on && Boolean(data.block_clipboard),
     clipboard_target_websites: str(data.clipboard_target_websites),
     clipboard_block_message: str(data.clipboard_block_message),
-    block_drag_drop: Boolean(data.block_drag_drop),
+    block_drag_drop: on && Boolean(data.block_drag_drop),
     drag_drop_target_websites: str(data.drag_drop_target_websites),
     drag_drop_block_message: str(data.drag_drop_block_message),
-    block_download: Boolean(data.block_download),
+    block_download: on && Boolean(data.block_download),
     download_target_websites: str(data.download_target_websites),
     download_block_message: str(data.download_block_message),
-    block_screenshot: Boolean(data.block_screenshot),
+    block_screenshot: on && Boolean(data.block_screenshot),
     screenshot_target_websites: str(data.screenshot_target_websites),
     screenshot_block_message: str(data.screenshot_block_message),
     governance_target_websites: str(data.governance_target_websites),
     governance_block_message: str(data.governance_block_message),
-    enforce_corporate_domains: Boolean(data.enforce_corporate_domains),
+    enforce_corporate_domains: on && Boolean(data.enforce_corporate_domains),
     corporate_email_domains: str(data.corporate_email_domains),
     allowed_workspace_ids: str(data.allowed_workspace_ids),
     corporate_target_websites: str(data.corporate_target_websites),
     corporate_block_message: str(data.corporate_block_message),
-    enable_ollama_inspection: Boolean(data.enable_ollama_inspection),
+    enable_ollama_inspection: on && Boolean(data.enable_ollama_inspection),
     ollama_inspection_target_websites: str(data.ollama_inspection_target_websites),
     ollama_block_message: str(data.ollama_block_message),
     cached_tampered: Boolean(data.tampered)
@@ -434,6 +436,7 @@ function syncBackgroundRules(done) {
           if (data.username) idPatch.username = String(data.username);
           if (data.ad_upn) idPatch.ad_upn = String(data.ad_upn);
           if (data.domain_user) idPatch.domain_user = String(data.domain_user);
+          if (data.guard_key) idPatch.guard_key = String(data.guard_key);
           if (Object.keys(idPatch).length) storeIfChanged(idPatch);
           return withGovernanceFallback(data, serverHost);
         })
@@ -460,6 +463,9 @@ function syncBackgroundRules(done) {
 function normalizeDomainHost(value) {
   var host = String(value || "").toLowerCase().trim();
   if (!host) return "";
+  // blob:https://site/uuid belongs to https://site; data: / about: URLs carry no host.
+  if (host.indexOf("blob:") === 0) host = host.slice(5);
+  if (host.indexOf("data:") === 0 || host.indexOf("about:") === 0 || host.indexOf("javascript:") === 0) return "";
   if (host.indexOf("://") >= 0) {
     try {
       host = new URL(host).hostname;
@@ -526,10 +532,59 @@ function matchesDomainList(host, raw, monitoredSites) {
   return value.split(/[;,\s]+/).some(function (site) { return matchesDomain(host, site); });
 }
 
-function recordDownloadBlockedLog(sourceHost, item) {
-  chrome.storage.local.get(["server_host"], function (stored) {
-    var sHost = gatewayHost(stored && stored.server_host) ||
+function detectBrowserName() {
+  var labels = { brave: "Brave", edge: "Edge", opera: "Opera", vivaldi: "Vivaldi", firefox: "Firefox", chrome: "Chrome", safari: "Safari" };
+  return labels[guardBrowserKey()] || "Chrome";
+}
+
+// Gateway /intercept shape (same as the EXE): prompt top level, flags under metadata,
+// otherwise the backend drops is_blocked / domain and logs an Allowed row.
+function toInterceptPayload(p) {
+  p = p || {};
+  var host = String(p.host || "");
+  var meta = {
+    domain: host,
+    url: String(p.url || (host ? "https://" + host + "/" : "")),
+    method: "POST",
+    source: "extension",
+    monitor: p.monitor || "browser",
+    browser: p.browser || detectBrowserName(),
+    file_count: Array.isArray(p.files) ? p.files.length : 0,
+    image_count: Array.isArray(p.upload_images) ? p.upload_images.length : 0
+  };
+  var eid = String(p.eval_id || p.id || "");
+  if (eid) { meta.eval_id = eid; meta.id = eid; }
+  if (p.is_blocked) { meta.is_blocked = true; meta.action = "Blocked"; }
+  if (p.rule) { meta.rule = p.rule; meta.rule_triggered = p.rule; }
+  if (p.blocked_reason) meta.blocked_reason = p.blocked_reason;
+  if (p.status) meta.status = p.status;
+  return {
+    platform: host,
+    prompt: String(p.prompt || ""),
+    upload_images: Array.isArray(p.upload_images) ? p.upload_images.slice(0, 5) : [],
+    metadata: meta
+  };
+}
+
+// Direct backend log when the EXE is unreachable; guard_key comes from the EXE's
+// /extension/rules (extension Origin only) so the Guard-key route does not 401.
+function postDirectIntercept(p) {
+  chrome.storage.local.get(["server_host", "guard_key"], function (st) {
+    var sHost = gatewayHost(st && st.server_host) ||
       gatewayHost(typeof GATEWAY_SERVER_HOST === "string" ? GATEWAY_SERVER_HOST : "");
+    if (!sHost) return;
+    var headers = { "Content-Type": "application/json" };
+    if (st && st.guard_key) headers["X-Gateway-Guard-Key"] = String(st.guard_key);
+    fetch("https://" + sHost + "/api/browser-ai/intercept", {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify(toInterceptPayload(p))
+    }).catch(function () {});
+  });
+}
+
+function recordDownloadBlockedLog(sourceHost, item) {
+  (function () {
     var siteHost = sourceHost || "website";
     var fileName = (item && (item.filename || (item.url ? item.url.split("/").pop().split("?")[0] : ""))) || "";
     var promptText = "--download [DOWNLOAD BLOCKED] -- " + siteHost + (fileName ? (" (" + fileName + ")") : "");
@@ -545,7 +600,7 @@ function recordDownloadBlockedLog(sourceHost, item) {
       rule: "Download Policy",
       blocked_reason: "Download Policy",
       status: "Blocked (Download Policy)",
-      browser: "Chrome",
+      browser: detectBrowserName(),
       monitor: "browser",
       source: "extension"
     };
@@ -556,23 +611,13 @@ function recordDownloadBlockedLog(sourceHost, item) {
           headers: { "Content-Type": "application/json", "X-Browser-Guard-Extension": "1" },
           body: JSON.stringify(payload)
         }).catch(function () {
-          if (sHost) {
-            fetch("https://" + sHost + "/api/browser-ai/intercept", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload)
-            }).catch(function () {});
-          }
+          postDirectIntercept(payload);
         });
-      } else if (sHost) {
-        fetch("https://" + sHost + "/api/browser-ai/intercept", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        }).catch(function () {});
+      } else {
+        postDirectIntercept(payload);
       }
     });
-  });
+  })();
 }
 
 function cancelDownloadIfGoverned(item, sourceUrl) {
@@ -580,8 +625,8 @@ function cancelDownloadIfGoverned(item, sourceUrl) {
   if (!sourceHost || !item || typeof item.id !== "number") return;
   chrome.storage.local.get(["block_download", "download_target_websites", "cached_sites", "download_block_message", "governance_block_message"], function (state) {
     if (!state || !state.block_download) return;
-    var monitored = Array.isArray(state.cached_sites) && state.cached_sites.some(function (site) { return matchesDomain(sourceHost, site); });
-    if (!monitored || !matchesDomainList(sourceHost, state.download_target_websites, state.cached_sites)) return;
+    // Same gate as page_hook.js: ALL = monitored Targets, otherwise the explicit Download list.
+    if (!matchesDomainList(sourceHost, state.download_target_websites, state.cached_sites)) return;
     try {
       chrome.downloads.cancel(item.id, function () {
         if (chrome.runtime && chrome.runtime.lastError) return;
@@ -605,16 +650,23 @@ function cancelDownloadIfGoverned(item, sourceUrl) {
 if (chrome.downloads && chrome.downloads.onCreated) {
   chrome.downloads.onCreated.addListener(function (item) {
     if (!item) return;
-    function checkFrom(url) {
-      cancelDownloadIfGoverned(item, url || item.referrer || item.url);
+    // First candidate that resolves to a real host (blob: maps to its page; data: has none).
+    function checkFrom(tabUrl) {
+      var cands = [tabUrl, item.referrer, item.url, item.finalUrl];
+      for (var ci = 0; ci < cands.length; ci++) {
+        if (domainFromUrl(cands[ci])) {
+          cancelDownloadIfGoverned(item, cands[ci]);
+          return;
+        }
+      }
     }
     if (item.tabId >= 0 && chrome.tabs && chrome.tabs.get) {
       chrome.tabs.get(item.tabId, function (tab) {
         if (chrome.runtime && chrome.runtime.lastError) tab = null;
-        checkFrom((tab && tab.url) || item.referrer || item.url);
+        checkFrom(tab && tab.url);
       });
     } else {
-      checkFrom(item.referrer || item.url);
+      checkFrom("");
     }
   });
 }
@@ -673,6 +725,12 @@ if (chrome.runtime && chrome.runtime.onMessage) {
         }
       } catch (_) {}
       try { sendResponse({ ok: false }); } catch (_) {}
+      return false;
+    }
+    if (msg.type === "direct_intercept") {
+      if (sender && sender.tab && msg.payload && typeof msg.payload === "object") {
+        postDirectIntercept(msg.payload);
+      }
       return false;
     }
     if (msg.type === "serp_click") {
@@ -773,6 +831,7 @@ function clearPolicyOnUninstall() {
   empty.agent_link_at = Date.now();
   _lastLinkStatus = "removed";
   storeIfChanged(empty);
+  try { chrome.storage.local.remove("guard_key"); } catch (_) {}
 }
 
 function clearPolicyOnAgentOff() {

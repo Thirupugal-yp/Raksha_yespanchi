@@ -304,38 +304,26 @@ func MergeAgentTargets(rows []BrowserTargetWebsite) []BrowserTargetWebsite {
 	return out
 }
 
-// MergeAgentRules keeps one row per rule name, preferring the most specific scope.
+// MergeAgentRules drops duplicate rows of the same rule (same ID, or same scope +
+// pattern + action when the ID is missing). Different rules that share a name all
+// stay — dropping one by name silently disabled a pattern.
 func MergeAgentRules(rows []BrowserGuardRule) []BrowserGuardRule {
 	if len(rows) <= 1 {
 		return rows
 	}
-	best := make(map[string]BrowserGuardRule, len(rows))
-	rank := make(map[string]int, len(rows))
-	order := make([]string, 0, len(rows))
+	seen := make(map[string]struct{}, len(rows))
+	out := make([]BrowserGuardRule, 0, len(rows))
 	for _, r := range rows {
-		key := strings.ToLower(strings.TrimSpace(r.Name))
+		key := strings.TrimSpace(r.ID)
 		if key == "" {
-			key = strings.TrimSpace(r.ID)
+			st, sid := NormalizeGovernanceScope(r.ScopeType, r.ScopeID)
+			key = st + "|" + sid + "|" + strings.TrimSpace(r.Pattern) + "|" + NormalizeGuardRuleAction(r.Action)
 		}
-		if key == "" {
+		if _, dup := seen[key]; dup {
 			continue
 		}
-		rk := AgentTargetScopeRank(r.ScopeType, r.ScopeID)
-		prev, seen := rank[key]
-		if !seen {
-			order = append(order, key)
-			best[key] = r
-			rank[key] = rk
-			continue
-		}
-		if rk >= prev {
-			best[key] = r
-			rank[key] = rk
-		}
-	}
-	out := make([]BrowserGuardRule, 0, len(order))
-	for _, key := range order {
-		out = append(out, best[key])
+		seen[key] = struct{}{}
+		out = append(out, r)
 	}
 	return out
 }

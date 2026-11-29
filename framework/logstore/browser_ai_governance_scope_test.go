@@ -143,23 +143,22 @@ func TestMergeAgentTargetsPrefersTeamOverCustomer(t *testing.T) {
 	}
 }
 
-func TestMergeAgentRulesPrefersTeamOverCommon(t *testing.T) {
+func TestMergeAgentRulesKeepsSameNameRulesAndDropsDuplicateIDs(t *testing.T) {
 	rows := []BrowserGuardRule{
 		{ID: "1", Name: "SSN", Pattern: "old", ScopeType: ScopeCommon},
 		{ID: "2", Name: "SSN", Pattern: "new", ScopeType: ScopeTeam, ScopeID: "t1"},
 		{ID: "3", Name: "PAN", Pattern: "pan", ScopeType: ScopeCommon},
+		{ID: "3", Name: "PAN", Pattern: "pan", ScopeType: ScopeCommon},
 	}
 	merged := MergeAgentRules(rows)
-	if len(merged) != 2 {
-		t.Fatalf("expected 2 rules, got %d", len(merged))
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 rules (both SSN patterns + one PAN), got %d: %+v", len(merged), merged)
 	}
-	var ssn *BrowserGuardRule
-	for i := range merged {
-		if merged[i].Name == "SSN" {
-			ssn = &merged[i]
-		}
+	patterns := map[string]bool{}
+	for _, r := range merged {
+		patterns[r.Pattern] = true
 	}
-	if ssn == nil || ssn.ScopeType != ScopeTeam || ssn.Pattern != "new" {
-		t.Fatalf("team SSN should win: %+v", ssn)
+	if !patterns["old"] || !patterns["new"] || !patterns["pan"] {
+		t.Fatalf("every distinct rule must stay active: %+v", merged)
 	}
 }

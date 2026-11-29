@@ -54,7 +54,9 @@ def _normalize_domain(raw: str) -> str:
         host, port = domain.rsplit(":", 1)
         if port.isdigit():
             domain = host
-    domain = re.sub(r"^[*@.]+", "", domain).replace("www.", "")
+    domain = re.sub(r"^[*@.]+", "", domain)
+    if domain.startswith("www."):
+        domain = domain[4:]
     domain = re.sub(r"^[*@.]+", "", domain).rstrip(".")
     return domain
 
@@ -153,6 +155,53 @@ def _soft_companion_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
         "        if (softMap[sparent]) return guardSoftRoute;",
         '        sdot = host.indexOf(".", sdot + 1);',
         "    }",
+    ]
+    return lines
+
+
+def _is_internal_host(host: str) -> bool:
+    """Host the LAN bypass below would send DIRECT (plain name, .local/.lan, private IP)."""
+    h = (host or "").strip().lower().strip(".")
+    if not h:
+        return False
+    if "." not in h and ":" not in h:
+        return True
+    if h.endswith(".local") or h.endswith(".lan"):
+        return True
+    try:
+        import ipaddress
+
+        return ipaddress.ip_address(h).is_private
+    except ValueError:
+        return False
+
+
+def _internal_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
+    """Explicit admin Targets on internal hosts (intranet AI) win over the LAN bypass.
+    Loopback and the Raksha server itself are never routed through Guard."""
+    server = _normalize_domain(GATEWAY_BACKEND_URL or "")
+    picked = [
+        h for h in hosts
+        if _is_internal_host(h) and h not in ("localhost", "127.0.0.1", "::1") and h != server
+        and not h.startswith("127.")
+    ]
+    if not picked:
+        return []
+    lines = [
+        "    // Admin Targets on internal hosts — explicit Target wins over the LAN bypass.",
+        "    var internalTargets = {",
+    ]
+    for d in picked:
+        lines.append(f'        "{d}": 1,')
+    lines += [
+        "    };",
+        f'    if (internalTargets[host]) return "PROXY {proxy_addr}; DIRECT";',
+        '    var idot = host.indexOf(".");',
+        "    while (idot !== -1) {",
+        "        if (internalTargets[host.substring(idot + 1)]) return " + f'"PROXY {proxy_addr}; DIRECT";',
+        '        idot = host.indexOf(".", idot + 1);',
+        "    }",
+        "",
     ]
     return lines
 
@@ -447,6 +496,7 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         "    host = host.toLowerCase();",
         '    if (host.charAt(0) === "[" && host.charAt(host.length - 1) === "]") host = host.slice(1, -1);',
         "",
+        *_internal_target_pac_lines(primary_hosts, proxy_addr),
         *_local_bypass_pac_lines(),
     ]
     if mode == "all":

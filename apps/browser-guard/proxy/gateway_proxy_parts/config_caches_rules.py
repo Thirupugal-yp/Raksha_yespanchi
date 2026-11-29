@@ -659,7 +659,7 @@ def _normalize_domain(raw: str) -> str:
     domain = domain.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
     if domain.startswith("[") and "]" in domain:
         domain = domain[1:domain.index("]")]
-    elif ":" in domain:
+    elif domain.count(":") == 1 and domain.rsplit(":", 1)[1].isdigit():
         domain = domain.rsplit(":", 1)[0]
     # Strip wildcards (*.example.com -> example.com) and leading/trailing dots
     domain = domain.lstrip("*.").strip(".")
@@ -1439,6 +1439,18 @@ def make_extension_required_response(flow: http.HTTPFlow, domain: str, platform:
     return
 
 
+def _normalize_rule_action(action) -> str:
+    """Canonical rule action: BLOCK / REDACT / WARN / ALLOW (unknown fails safe to BLOCK)."""
+    a = str(action or "").strip().upper()
+    if a in ("REDACT", "REDACTED", "MASK", "MASKED"):
+        return "REDACT"
+    if a in ("WARN", "WARNED", "WARNING", "ALERT"):
+        return "WARN"
+    if a in ("ALLOW", "ALLOWED", "PASS", "PASSTHROUGH", "LOG", "LOG_ONLY"):
+        return "ALLOW"
+    return "BLOCK"
+
+
 def get_guard_rules(force_network: bool = False) -> list:
     """
     Fetch active DLP guard rules from Gateway backend.
@@ -1468,9 +1480,7 @@ def get_guard_rules(force_network: bool = False) -> list:
                 continue
             name = (r.get("name") or "").strip()
             rule_type = str(r.get("rule_type") or "regex").strip().lower()
-            action = (r.get("action") or "BLOCK").upper()
-            if action == "ALERT":
-                action = "WARN"
+            action = _normalize_rule_action(r.get("action"))
             if name:
                 catalog[name] = {
                     "name": name,
@@ -1482,7 +1492,7 @@ def get_guard_rules(force_network: bool = False) -> list:
             if rule_type == "ai_bot":
                 has_ai_bot = True
             pattern = (r.get("pattern") or "").strip()
-            if not pattern:
+            if not pattern or action == "ALLOW":
                 continue
             try:
                 compiled.append({
@@ -1493,7 +1503,8 @@ def get_guard_rules(force_network: bool = False) -> list:
                     "severity": r.get("severity", "HIGH"),
                     "warning_message": (r.get("warning_message") or "").strip(),
                 })
-            except re.error as e:
+            except Exception as e:
+                # One bad pattern must not stop the whole rule refresh.
                 print(f"[Gateway Proxy] WARNING: invalid regex skipped | {name!r} | {e}")
         with _cache_lock:
             _cached_rules = compiled
@@ -1518,11 +1529,13 @@ def get_guard_rules(force_network: bool = False) -> list:
                         compiled = []
                         catalog = {}
                         for r in r_list:
+                            if not isinstance(r, dict) or r.get("active") is False:
+                                continue
                             name = (r.get("name") or "").strip()
                             pattern = (r.get("pattern") or "").strip()
-                            action = (r.get("action") or "BLOCK").upper()
-                            if action == "ALERT": action = "WARN"
-                            if not pattern: continue
+                            action = _normalize_rule_action(r.get("action"))
+                            if not pattern or action == "ALLOW":
+                                continue
                             try:
                                 compiled.append({
                                     "name": name or "Unknown Rule",
@@ -1883,6 +1896,8 @@ def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blo
 
 # reply_text marker: this "Redacted" decision is really a Block that was masked and sent.
 BLOCK_MASK_NOTICE = "Sensitive data was blocked and hidden. Only the masked message was sent."
+# False = a text BLOCK hard-blocks the prompt (never sent). True = legacy mask-and-send.
+BLOCK_TEXT_MASK_SEND = False
 
 
 def is_block_masked_reply(reply_text: str) -> bool:
@@ -1932,6 +1947,8 @@ def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
     That rewrite is fail-closed (miss -> request blocked), so the original never leaves.
     Site / corporate / file / upload blocks and anything we cannot fully mask stay hard Blocks.
     """
+    if not BLOCK_TEXT_MASK_SEND:
+        return decision
     try:
         allowed, rule, action, _fwd, msg = decision
     except Exception:
@@ -1940,8 +1957,10 @@ def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
         return decision
     if str(action or "").lower() in ("bot answered", "replied"):
         return decision
-    rl = str(rule or "").lower()
-    if not prompt or not rule or any(k in rl for k in ("site", "corporate", "file", "upload", "verification", "account")):
+    # Only an admin regex BLOCK rule can be masked; site / corporate / file / upload
+    # policy blocks are not in the rule catalog and stay hard Blocks.
+    cat = (_cached_rule_catalog or {}).get(str(rule or "").strip()) or {}
+    if not prompt or not rule or cat.get("action") != "BLOCK" or cat.get("rule_type", "regex") != "regex" or not cat.get("pattern"):
         return decision
     try:
         masked, still = full_mask_prompt(prompt)
@@ -2360,10 +2379,15 @@ def _host_in_site_list(host: str, raw: str) -> bool:
 
 
 def _control_site_applies(host: str, target_key: str) -> bool:
-    """Per-control target list (ALL / * / empty → admin Target Websites)."""
+    """Per-control target list (ALL / * → admin Target Websites; empty / none → off).
+
+    Same rule as the extension and dashboard: each control uses only its own list.
+    """
     c = get_control_settings()
-    raw = (c.get(target_key) or "").strip() or (c.get("governance_target_websites") or "").strip()
-    if not raw or raw.upper() in ("ALL", "*"):
+    raw = (c.get(target_key) or "").strip()
+    if not raw or raw.lower() == "none":
+        return False
+    if raw.upper() in ("ALL", "*"):
         try:
             return bool(detect_target(host)[0])
         except Exception:
@@ -2676,7 +2700,8 @@ def _compile_guard_regex(pattern: str):
     if re.search(r'\([^\)]*[\+\*][^\)]*\)[\+\*]', p):
         print(f"[Gateway Proxy] High-risk ReDoS backtracking pattern detected in rule regex: {p[:60]}")
 
-    flags = re.IGNORECASE
+    # ASCII classes: \b \w \d behave like Go RE2 and JS (no u flag).
+    flags = re.IGNORECASE | re.ASCII
     if "m" in extra:
         flags |= re.MULTILINE
     if "s" in extra:
@@ -2915,42 +2940,29 @@ def _security_reply_text(rule_triggered: str, warning_message: str = "") -> str:
 
 
 def decide_prompt_locally(prompt: str) -> tuple[bool, str, str, str, str]:
-    """Apply admin-added regex rules only; strictest action wins (BLOCK > REDACT > WARN)."""
-    rules = list(get_guard_rules())
+    """Apply admin-added regex rules only; strictest action wins (BLOCK > REDACT > WARN).
+    Every matching REDACT rule is masked, not only the first."""
+    rules = [r for r in get_guard_rules() if _normalize_rule_action(r.get("action")) != "ALLOW"]
+    rules.sort(key=lambda r: -_action_rank(_normalize_rule_action(r.get("action"))))
 
-    def _prio(r: dict) -> tuple:
-        action = (r.get("action") or "BLOCK").upper()
-        if action == "ALERT":
-            action = "WARN"
-        # BLOCK before REDACT before WARN.
-        if action == "BLOCK":
-            return (0,)
-        if action == "REDACT":
-            return (1,)
-        if action == "WARN":
-            return (2,)
-        return (3,)
-
-    rules.sort(key=_prio)
-
-    best_redact = None
+    redact_hits: list[dict] = []
     best_warn = None
     for r in rules:
         if not rule_matches_prompt(r, prompt):
             continue
-        rule_action = (r.get("action") or "BLOCK").upper()
-        if rule_action == "ALERT":
-            rule_action = "WARN"
+        rule_action = _normalize_rule_action(r.get("action"))
         if rule_action == "BLOCK":
             return False, r["name"], "Blocked", prompt, _security_reply_text(r["name"], r.get("warning_message", ""))
-        if rule_action == "REDACT" and best_redact is None:
-            best_redact = r
-        if rule_action == "WARN" and best_warn is None:
+        if rule_action == "REDACT":
+            redact_hits.append(r)
+        elif rule_action == "WARN" and best_warn is None:
             best_warn = r
 
-    if best_redact is not None:
-        r = best_redact
-        return True, r["name"], "Redacted", _redacted_forward(prompt, r.get("warning_message", ""), r), ""
+    if redact_hits:
+        forward = prompt
+        for r in redact_hits:
+            forward = _redacted_forward(forward, r.get("warning_message", ""), r)
+        return True, redact_hits[0]["name"], "Redacted", forward, ""
 
     if best_warn is not None:
         r = best_warn

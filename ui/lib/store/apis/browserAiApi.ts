@@ -49,7 +49,9 @@ export interface BrowserAIOverviewDashboard {
 	platform?: string;
 	total: number;
 	blocked: number;
+	redacted?: number;
 	warned: number;
+	allowed?: number;
 	high_risk: number;
 	avg_risk: number;
 	total_tokens: number;
@@ -252,6 +254,7 @@ export interface BrowserAIAgentInsightStats {
 	blocked_count: number;
 	warn_count: number;
 	redact_count: number;
+	other_count?: number;
 	total_count: number;
 }
 
@@ -448,7 +451,16 @@ export const browserAiApi = baseApi.injectEndpoints({
 	endpoints: (builder) => ({
 		getBrowserAiLogs: builder.query<
 			{ logs: BrowserAILogEntry[]; total: number; limit: number; offset: number },
-			{ platform?: string; status?: string; action?: string; search?: string; limit?: number; offset?: number } | void
+			{
+				platform?: string;
+				status?: string;
+				action?: string;
+				search?: string;
+				limit?: number;
+				offset?: number;
+				agent_id?: string;
+				agent_hostname?: string;
+			} | void
 		>({
 			query: (params) => ({
 				url: "/browser-ai/logs",
@@ -471,7 +483,7 @@ export const browserAiApi = baseApi.injectEndpoints({
 		>({
 			query: (params) => ({
 				url: "/browser-ai/logs/overview",
-				params: params || {},
+				params: { ...(params || {}), tz_offset: -new Date().getTimezoneOffset() },
 			}),
 			providesTags: ["BrowserAiLogs" as any, "BrowserAiAgents" as any],
 		}),

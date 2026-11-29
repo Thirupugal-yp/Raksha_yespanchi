@@ -1615,8 +1615,62 @@
           out.push(dsExtra[d]);
         }
       }
+      if (!out.length) {
+        var iconSend = findIconOnlySendButton();
+        if (iconSend) out.push(iconSend);
+      }
     } catch (_) {}
     return out;
+  }
+
+  // Unlabelled / icon-only Send (generic AI sites): only consulted when no labelled Send exists.
+  function findIconOnlySendButton() {
+    try {
+      var labelled = querySelectorAllDeep("button[aria-label*='submit' i], button[title*='submit' i], [role='button'][aria-label*='submit' i]");
+      for (var i = labelled.length - 1; i >= 0; i--) {
+        var lb = labelled[i];
+        if (!lb || (lb.closest && lb.closest("[id^='yp-raksha']"))) continue;
+        var lt = ((lb.getAttribute("aria-label") || "") + " " + (lb.title || "")).toLowerCase();
+        if (lt.indexOf("feedback") >= 0 || lt.indexOf("stop") >= 0 || lt.indexOf("cancel") >= 0) continue;
+        if (lb.offsetParent !== null) return lb;
+      }
+      var comp = document.activeElement;
+      var isComp = comp && (comp.tagName === "TEXTAREA" || comp.isContentEditable);
+      if (!isComp) {
+        var vis = querySelectorAllDeep("textarea, [contenteditable='true'], [role='textbox']");
+        comp = null;
+        for (var v = 0; v < vis.length; v++) {
+          if (vis[v] && vis[v].offsetParent !== null) { comp = vis[v]; break; }
+        }
+      }
+      if (!comp) return null;
+      var form = comp.closest ? comp.closest("form") : null;
+      if (form) {
+        var subs = form.querySelectorAll("button[type='submit'], input[type='submit']");
+        for (var f = subs.length - 1; f >= 0; f--) {
+          if (subs[f] && subs[f].offsetParent !== null) return subs[f];
+        }
+      }
+      var cRect = comp.getBoundingClientRect();
+      var nodes = querySelectorAllDeep("button, [role='button']");
+      var best = null;
+      var bestLeft = -Infinity;
+      for (var j = 0; j < nodes.length; j++) {
+        var n = nodes[j];
+        if (!n || (n.closest && n.closest("[id^='yp-raksha']"))) continue;
+        var lab = ((n.getAttribute("aria-label") || "") + " " + (n.title || "") + " " + (n.getAttribute("data-testid") || "")).toLowerCase();
+        if (/stop|cancel|attach|upload|mic|voice|new chat|menu|settings|model|plus|add|tool|emoji/.test(lab)) continue;
+        if (!n.querySelector("svg")) continue;
+        var r = n.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8 || r.width > 96 || r.height > 96) continue;
+        if (Math.abs((r.top + r.bottom) / 2 - (cRect.top + cRect.bottom) / 2) > 72 && (r.top > cRect.bottom + 72 || r.bottom < cRect.top)) continue;
+        if (r.left < cRect.left + cRect.width / 2) continue;
+        if (r.left > bestLeft) { best = n; bestLeft = r.left; }
+      }
+      return best;
+    } catch (_) {
+      return null;
+    }
   }
 
   function findDeepSeekSendCandidates() {
@@ -2046,6 +2100,32 @@
       effectiveFiles = _gfs.files || [];
       // Keep names for Prompt Log even when guard filters sendable set empty (hard stop already returned).
       if (!effectiveFiles.length && filesNow.length) effectiveFiles = filesNow;
+    }
+
+    // Same Browser Settings file gates as the generic Send path (upload block + file types).
+    if (effectiveFiles && effectiveFiles.length > 0) {
+      var hgFileCheck = checkMultipleFilesAllowed(effectiveFiles);
+      if (!hgFileCheck.allowed) {
+        showBubble(hgFileCheck.message, hgFileCheck.rule, "block");
+        var hgViol = hgFileCheck.violating_files || [];
+        for (var hv = 0; hv < hgViol.length; hv++) {
+          var hvName = String(hgViol[hv]).toLowerCase().trim();
+          for (var hs = 0; hs < stagedFiles.length; hs++) {
+            if (stagedFiles[hs] && String(stagedFiles[hs].name).toLowerCase().trim() === hvName) {
+              setFileVerdict(stagedFiles[hs], "blocked", hgFileCheck.rule || "", hgFileCheck.message || "");
+            }
+          }
+        }
+        markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: hgFileCheck.rule || "File Upload Policy" });
+        logGeminiPromptDecision(text, effectiveFiles, "Blocked", hgFileCheck.rule || "File Upload Policy");
+        return true;
+      }
+    } else if (govBlockUpload && isControlActiveForSite(govUploadTargetWebsites) && stagedImages && stagedImages.length > 0) {
+      showBubble(govUploadWarning || "File uploads and attachments to this AI platform are blocked by corporate policy.", "File Upload Policy", "block");
+      clearAllStagedFiles();
+      markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: "File Upload Policy" });
+      logGeminiPromptDecision(text, [], "Blocked", "File Upload Policy");
+      return true;
     }
 
     // Snapshot for logging — ask() may clear caches; Prompt Log must still show file name(s).
@@ -2941,7 +3021,11 @@
 
       var r = rules[i];
 
-      if (!r || !r.pattern) continue;
+      if (!r || !r.pattern || r.active === false) continue;
+
+      var ruleAct = normalizeRuleAction(r.action);
+
+      if (ruleAct === "ALLOW") continue;
 
       var rx = compileRegex(r.pattern);
 
@@ -2955,7 +3039,7 @@
 
           name: r.name || "Custom Rule",
 
-          action: (r.action || "BLOCK").toUpperCase(),
+          action: ruleAct,
 
           msg: reason || ("Blocked by security policy: " + (r.name || "Restricted pattern")),
 
@@ -3001,6 +3085,8 @@
 
       armed = true;
 
+      try { applyScreenshotProtection(); } catch (_) {}
+
       try { purgeOnAiPageOpen(); } catch (_) {}
       try { maybePurgeRestoredComposer(); } catch (_) {}
 
@@ -3013,6 +3099,8 @@
       dynamicRules = [];
 
       lastDecisionCache = { text: "", time: 0, decision: null };
+
+      try { applyScreenshotProtection(); } catch (_) {}
 
     }
 
@@ -4091,6 +4179,53 @@
 
 
 
+  // Named File objects carried by a raw request body (FormData parts or a bare File).
+  function _uploadFilesInBody(body) {
+
+    var out = [];
+
+    try {
+
+      if (typeof FormData !== "undefined" && body instanceof FormData) {
+
+        body.forEach(function (v) {
+
+          if (typeof File !== "undefined" && v instanceof File && v.name) out.push(v);
+
+        });
+
+      } else if (typeof File !== "undefined" && body instanceof File && body.name) {
+
+        out.push(body);
+
+      }
+
+    } catch (_) {}
+
+    return out;
+
+  }
+
+
+
+  // Network-layer check only judges files whose type is known (extension or MIME);
+  // synthetic names ("upload_attachment") were already checked when staged.
+  function _filesWithKnownType(files) {
+
+    return (files || []).filter(function (f) {
+
+      if (!f) return false;
+
+      var n = String(f.name || "");
+
+      return (n.lastIndexOf(".") > 0 && n.lastIndexOf(".") < n.length - 1) || !!MIME_TO_EXT_MAP[String(f.type || "").toLowerCase().trim()];
+
+    });
+
+  }
+
+
+
   function checkMultipleFilesAllowed(files) {
 
     if (!files || !files.length) return { allowed: true };
@@ -4328,6 +4463,8 @@
 
   var _lastScreenshotAlertLoggedAt = 0;
 
+  var _lastScreenshotAlertDetail = "";
+
   function triggerScreenshotAlert(detail) {
 
     if (!armed || !govBlockScreenshot || !isControlActiveForSite(govScreenshotTargetWebsites)) return;
@@ -4340,11 +4477,13 @@
 
     var nowSs = Date.now();
 
-    // Every screenshot attempt logs (no 2.5s skip).
+    // Every screenshot attempt logs; one key press (keydown + keyup) is one attempt.
+    var samePress = nowSs - _lastScreenshotAlertLoggedAt < 600 && _lastScreenshotAlertDetail === (detail || "");
     _lastScreenshotAlertLoggedAt = nowSs;
+    _lastScreenshotAlertDetail = detail || "";
     var siteHost = location.hostname || location.host || "website";
     var promptLogText = "--screenshot [SCREEN CAPTURE RESTRICTED] -- " + siteHost + (detail ? (" (" + detail + ")") : "");
-    window.postMessage({
+    if (!samePress) window.postMessage({
       source: "gateway-guard-page",
       nonce: guardNonce,
       id: "screenshot_block_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
@@ -4542,7 +4681,7 @@
 
     var existingPrintStyle = _ypInjectedSheets[printStyleId] || document.getElementById(printStyleId);
 
-    if (govBlockScreenshot && isControlActiveForSite(govScreenshotTargetWebsites)) {
+    if (armed && govBlockScreenshot && isControlActiveForSite(govScreenshotTargetWebsites)) {
 
       if (!existingPrintStyle) {
 
@@ -4554,7 +4693,15 @@
 
       safeRemoveStyle(printStyleId);
 
-      safeRemoveStyle(_blurShieldStyleId);
+      removeScreenshotBlur();
+
+      if (_screenshotShieldEl) {
+
+        _screenshotShieldEl.style.opacity = "0";
+
+        _screenshotShieldEl.style.pointerEvents = "none";
+
+      }
 
     }
 
@@ -4571,98 +4718,6 @@
   var _blurShieldStyleId = "yp-blur-shield-style";
 
   var _blurCurtainId = "yp-blur-curtain";
-
-
-
-  function applyScreenshotBlur() {
-
-    if (!armed || !govBlockScreenshot || !isControlActiveForSite(govScreenshotTargetWebsites)) return;
-
-    dismissAllClipboardNotices();
-
-    if (!_ypInjectedSheets[_blurShieldStyleId] && !document.getElementById(_blurShieldStyleId)) {
-
-      safeInjectStyle(_blurShieldStyleId, "body, html { filter: blur(35px) !important; -webkit-filter: blur(35px) !important; user-select: none !important; }");
-
-    }
-
-    if (!document.getElementById(_blurCurtainId)) {
-
-      var curtain = document.createElement("div");
-
-      curtain.id = _blurCurtainId;
-
-      curtain.style.position = "fixed";
-
-      curtain.style.inset = "0";
-
-      curtain.style.width = "100vw";
-
-      curtain.style.height = "100vh";
-
-      curtain.style.background = "#0a0f1d";
-
-      curtain.style.opacity = "0.98";
-
-      curtain.style.backdropFilter = "blur(30px)";
-
-      curtain.style.webkitBackdropFilter = "blur(30px)";
-
-      curtain.style.zIndex = "2147483646";
-
-      curtain.style.pointerEvents = "none";
-
-      curtain.style.display = "flex";
-
-      curtain.style.alignItems = "center";
-
-      curtain.style.justifyContent = "center";
-
-      curtain.style.color = "#f87171";
-
-      curtain.style.fontFamily = "-apple-system,BlinkMacSystemFont,sans-serif";
-
-      curtain.style.fontSize = "20px";
-
-      curtain.style.fontWeight = "700";
-
-
-
-      var innerBox = document.createElement("div");
-
-      innerBox.style.display = "flex";
-
-      innerBox.style.alignItems = "center";
-
-      innerBox.style.gap = "10px";
-
-
-
-      var iconSpan = document.createElement("span");
-
-      iconSpan.style.fontSize = "28px";
-
-      iconSpan.textContent = "🛡️";
-
-
-
-      var textSpan = document.createElement("span");
-
-      textSpan.textContent = "SCREEN CAPTURE RESTRICTED";
-
-
-
-      innerBox.appendChild(iconSpan);
-
-      innerBox.appendChild(textSpan);
-
-      curtain.appendChild(innerBox);
-
-      (document.body || document.documentElement).appendChild(curtain);
-
-    }
-
-  }
 
 
 
@@ -4712,6 +4767,32 @@
 
 
 
+  try {
+
+    if (typeof window.print === "function") {
+
+      var _origWindowPrint = window.print;
+
+      window.print = function () {
+
+        if (armed && govBlockScreenshot && isControlActiveForSite(govScreenshotTargetWebsites)) {
+
+          triggerScreenshotAlert("Print API (window.print)");
+
+          return;
+
+        }
+
+        return _origWindowPrint.apply(this, arguments);
+
+      };
+
+    }
+
+  } catch (_) {}
+
+
+
   // Intercept PrintScreen key, Snipping tool shortcuts (Win+Shift+S), Mac Cmd+Shift+3/4
 
   function handleCaptureKey(e) {
@@ -4720,7 +4801,7 @@
 
     var isPrtScn = e.key === "PrintScreen" || e.keyCode === 44 || e.code === "PrintScreen";
 
-    var isWinShiftS = (e.key === "s" || e.key === "S" || e.code === "KeyS") && e.shiftKey && (e.metaKey || e.altKey);
+    var isWinShiftS = (e.key === "s" || e.key === "S" || e.code === "KeyS") && e.shiftKey && (e.metaKey || e.altKey || e.ctrlKey);
 
     var isMacCapture = e.metaKey && e.shiftKey && (e.key === "3" || e.key === "4" || e.key === "5" || e.code === "Digit3" || e.code === "Digit4" || e.code === "Digit5");
 
@@ -4742,7 +4823,7 @@
 
       } catch (_) {}
 
-      var shortcutDesc = isPrtScn ? "PrintScreen Shortcut" : (isWinShiftS ? "Win+Shift+S Snipping Shortcut" : (isMacCapture ? "Mac Screen Capture Shortcut" : "Print Shortcut"));
+      var shortcutDesc = isPrtScn ? "PrintScreen Shortcut" : (isWinShiftS ? (e.ctrlKey ? "Ctrl+Shift+S Web Capture Shortcut" : "Win+Shift+S Snipping Shortcut") : (isMacCapture ? "Mac Screen Capture Shortcut" : "Print Shortcut"));
 
       triggerScreenshotAlert(shortcutDesc);
 
@@ -4927,6 +5008,13 @@
     _corpLogoutInitiated = true;
 
     _corpBannerActive = false;
+
+    // SPA sign-outs that do not reload must not leave the flag stuck — a later
+    // personal sign-in in the same tab has to be re-validated.
+    setTimeout(function () {
+      _corpLogoutInitiated = false;
+      lastCheckedKey = "";
+    }, 15000);
 
 
 
@@ -6762,7 +6850,6 @@
   function _bmLogAction(dec) { return (dec && dec.block_masked) ? "Blocked" : "Redacted"; }
   // A masked Block is still a BLOCK for the user: red Block bubble with the rule's own block message.
   function _bmBubbleKind(dec) { return (dec && dec.block_masked) ? "block" : "redact"; }
-  var _BM_HARD_RULE_RE = /site|corporate|verification|account|upload|file/i;
   // false = a plain-text BLOCK rule hard-blocks the prompt (not sent, same warning as before).
   // true  = legacy "Block as full-mask Redact" behaviour (masked prompt is sent).
   var _BM_TEXT_MASK_SEND = false;
@@ -6770,6 +6857,15 @@
     if (/[A-Za-z]{4,}/.test(m)) return m.replace(/[A-Za-z0-9]/g, "X");
     if (/[0-9]/.test(m)) return m.replace(/[0-9]/g, "X");
     return m.replace(/[A-Za-z0-9]/g, "X");
+  }
+
+  // Same canonical actions as agent / proxy / backend; unknown fails safe to BLOCK.
+  function normalizeRuleAction(action) {
+    var a = String(action || "").trim().toUpperCase();
+    if (a === "REDACT" || a === "REDACTED" || a === "MASK" || a === "MASKED") return "REDACT";
+    if (a === "WARN" || a === "WARNED" || a === "WARNING" || a === "ALERT") return "WARN";
+    if (a === "ALLOW" || a === "ALLOWED" || a === "PASS" || a === "PASSTHROUGH" || a === "LOG" || a === "LOG_ONLY") return "ALLOW";
+    return "BLOCK";
   }
 
   function evaluateClientRules(text, files) {
@@ -6957,7 +7053,7 @@
 
         if (pMatch || matchedFiles.length > 0) {
 
-          var act = String(r.action || "BLOCK").toUpperCase();
+          var act = normalizeRuleAction(r.action);
 
           var rName = r.name || "Restricted Content";
 
@@ -7008,7 +7104,7 @@
           if (act === "BLOCK" || act === "BLOCKED") {
 
             // Guard policy: plain-text BLOCK is masked and sent like Redact (decided after the loop).
-            if (_BM_TEXT_MASK_SEND && matchedFiles.length === 0 && fileItems.length === 0 && pMatch && !_BM_HARD_RULE_RE.test(rName)) {
+            if (_BM_TEXT_MASK_SEND && matchedFiles.length === 0 && fileItems.length === 0 && pMatch) {
               textBlockRules.push(r);
               if (!firstTextBlock) {
                 firstTextBlock = {
@@ -10302,8 +10398,21 @@
     if (typeof window.showOpenFilePicker === "function" && !window.showOpenFilePicker.__gwWrapped) {
       var _gwOrigPicker = window.showOpenFilePicker;
       var _gwPicker = function () {
+        if (armed && govBlockUpload && isControlActiveForSite(govUploadTargetWebsites)) {
+          showBubble(govUploadWarning || "File uploads and attachments to this AI platform are blocked by corporate policy.", "File Upload Policy", "block");
+          return Promise.reject(new DOMException("File uploads are blocked by corporate policy.", "AbortError"));
+        }
         return _gwOrigPicker.apply(this, arguments).then(function (handles) {
           if (armed && handles && handles.length) {
+            var pickedFiles = [];
+            for (var pi = 0; pi < handles.length; pi++) {
+              pickedFiles.push({ name: (handles[pi] && handles[pi].name) || "" });
+            }
+            var pickCheck = checkMultipleFilesAllowed(pickedFiles);
+            if (!pickCheck.allowed) {
+              showBubble(pickCheck.message, pickCheck.rule || "File Extension Policy", "block");
+              throw new DOMException(pickCheck.message || "This file type is blocked by corporate policy.", "AbortError");
+            }
             for (var hi = 0; hi < handles.length; hi++) {
               try {
                 handles[hi].getFile().then(function (f) { inspectAndStageFile(f); }).catch(function () { });
@@ -10948,9 +11057,53 @@
 
   function handleBeforeInputClipboardHook(ev) {
 
-    if (!clipboardPolicyActive()) return;
-
     var inputType = (ev.inputType || "").toLowerCase();
+
+    if (inputType === "insertfromdrop") {
+
+      // Text dropped into an editor is a drag & drop action, governed by the Drag & Drop policy.
+
+      if (!armed || !govBlockDragDrop || !isControlActiveForSite(govDragDropTargetWebsites)) return;
+
+      ev.preventDefault();
+
+      ev.stopPropagation();
+
+      ev.stopImmediatePropagation();
+
+      showBubble(govDragDropBlockMessage || "File drag and drop is restricted by corporate security policy.", "Drag & Drop Restricted", "block");
+
+      var dropHost = location.hostname || location.host || "website";
+
+      window.postMessage({
+
+        source: "gateway-guard-page",
+
+        nonce: guardNonce,
+
+        id: "drag_block_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
+
+        prompt: "--drag drop [DRAG & DROP BLOCKED] -- " + dropHost + " (text drop)",
+
+        host: dropHost,
+
+        url: location.href,
+
+        is_blocked: true,
+
+        rule: "Drag & Drop Policy",
+
+        blocked_reason: "Drag & Drop Restricted",
+
+        status: "Blocked (Drag & Drop Restricted)"
+
+      }, "*");
+
+      return;
+
+    }
+
+    if (!clipboardPolicyActive()) return;
 
     var isPasteInput =
 
@@ -10959,8 +11112,6 @@
       inputType === "insertfrompasteasquotation" ||
 
       inputType === "insertreplacementtext" ||
-
-      inputType === "insertfromdrop" ||
 
       inputType === "insertfromyank" ||
 
@@ -11888,6 +12039,16 @@
 
   // Hook 4: File Downloads & Exports Restriction
 
+  var _DL_FILE_RE = /\.(pdf|csv|xlsx?|docx?|pptx?|txt|md|rtf|zip|tar|gz|tgz|7z|rar|json|xml|py|js|ts|ipynb|sql|ya?ml|html?)(\?.*|#.*)?$/i;
+
+  function _isDownloadHref(href) {
+
+    href = String(href || "").toLowerCase();
+
+    return href.indexOf("blob:") === 0 || href.indexOf("data:") === 0 || _DL_FILE_RE.test(href);
+
+  }
+
   document.addEventListener("click", function (ev) {
 
     if (!armed || !govBlockDownload || !isControlActiveForSite(govDownloadTargetWebsites)) return;
@@ -11912,7 +12073,7 @@
 
     var isDownload = (downloadAttr !== null) ||
 
-      Boolean(href && href.match(/\.(pdf|csv|xlsx|docx|txt|zip|tar|gz|json|py|js|html)(\?.*)?$/i)) ||
+      Boolean(href && _isDownloadHref(href)) ||
 
       Boolean(label && (label.includes("download") || label.includes("export") || label.includes("save as"))) ||
 
@@ -11980,7 +12141,7 @@
 
         var hasDl = this.hasAttribute("download");
 
-        if (hasDl || href.startsWith("blob:") || href.startsWith("data:") || href.match(/\.(pdf|csv|xlsx|docx|zip|txt|json)/i)) {
+        if (hasDl || _isDownloadHref(href)) {
 
           showBubble(govDownloadBlockMessage || govBlockMessage || "File download was blocked by corporate data governance policy.", "Download Policy", "block");
 
@@ -13558,6 +13719,72 @@
 
 
 
+    var formClientAction = String((clientDecision && clientDecision.action) || "").toLowerCase();
+
+    if (formClientAction === "redacted" || formClientAction === "redact") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      var formRedacted = clientDecision.redacted_prompt || text;
+      window.postMessage({
+        source: "gateway-guard-page",
+        nonce: guardNonce,
+        id: "redact_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
+        prompt: text,
+        original_prompt: text,
+        redacted_prompt: formRedacted,
+        files: effectiveFiles || [],
+        upload_images: stagedImages || [],
+        host: location.hostname,
+        url: location.href,
+        is_blocked: _bmBlockedFlag(clientDecision),
+        action: _bmLogAction(clientDecision),
+        block_masked: !!(clientDecision && clientDecision.block_masked),
+        rule: clientDecision.rule || ""
+      }, "*");
+      var formSendBtn = findComposerSendButton();
+      if (formSendBtn) {
+        finishRedactAndResend({
+          original: text,
+          redactedText: formRedacted,
+          btn: formSendBtn,
+          decision: clientDecision,
+          message: clientDecision.message || "Sensitive text was redacted before sending.",
+          rule: clientDecision.rule || "Data Redaction"
+        });
+        return;
+      }
+      _lastRedactedOriginal = text;
+      _lastRedactedReplacement = formRedacted;
+      _lastRedactedTime = Date.now();
+      _lastRedactedPromptText = formRedacted;
+      _lastHandledPromptText = formRedacted;
+      _lastHandledPromptTime = Date.now();
+      _lastAskDecision = clientDecision;
+      setComposerText(formRedacted);
+      showBubble(clientDecision.message || "Sensitive text was redacted before sending.", clientDecision.rule || "Data Redaction", _bmBubbleKind(clientDecision));
+      passClick = true;
+      passKey = true;
+      _passUntil = Date.now() + _PASS_RESEND_MS;
+      try {
+        if (typeof form.requestSubmit === "function") form.requestSubmit();
+        else form.submit();
+      } catch (_) {
+      } finally {
+        passClick = false;
+        passKey = false;
+      }
+      return;
+    }
+
+    if (formClientAction === "warned" || formClientAction === "warn") {
+      var nowFw = Date.now();
+      if (nowFw - lastWarnedTime > _WARN_DEDUPE_MS || lastWarnedRule !== clientDecision.rule) {
+        lastWarnedTime = nowFw;
+        lastWarnedRule = clientDecision.rule || "";
+        showBubble(clientDecision.message, clientDecision.rule, "warn");
+      }
+    }
+
     if (effectiveFiles.length > 0 || stagedImages.length > 0) {
 
       e.preventDefault();
@@ -13641,7 +13868,9 @@
 
       is_blocked: false,
 
-      rule: ""
+      action: (formClientAction === "warned" || formClientAction === "warn") ? "Warned" : "Allowed",
+
+      rule: (formClientAction === "warned" || formClientAction === "warn") ? (clientDecision.rule || "") : ""
 
     }, "*");
 
@@ -13657,9 +13886,44 @@
 
   // Helper: Return clean platform-native SSE or structured JSON block response
 
-  function createBlockedFetchResponse(decision, reqUrl) {
+  function _fetchWantsJson(input, init) {
+    try {
+      var h = (init && init.headers) || (input && typeof input === "object" && input.headers) || null;
+      var accept = "";
+      if (h) {
+        if (typeof h.get === "function") accept = h.get("accept") || "";
+        else if (Array.isArray(h)) {
+          for (var i = 0; i < h.length; i++) {
+            if (h[i] && String(h[i][0]).toLowerCase() === "accept") accept = String(h[i][1] || "");
+          }
+        } else {
+          for (var k in h) {
+            if (Object.prototype.hasOwnProperty.call(h, k) && k.toLowerCase() === "accept") accept = String(h[k] || "");
+          }
+        }
+      }
+      accept = accept.toLowerCase();
+      return accept.indexOf("application/json") >= 0 && accept.indexOf("text/event-stream") < 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function createBlockedFetchResponse(decision, reqUrl, wantsJson) {
 
     var blockMsg = (decision && decision.message) || "Blocked by security policy.";
+
+    if (wantsJson) {
+      return new Response(JSON.stringify({
+        error: { message: blockMsg, type: "policy_blocked", code: "blocked_by_policy" },
+        blocked: true,
+        message: blockMsg,
+        rule: (decision && decision.rule) || ""
+      }), {
+        status: 403,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-cache" }
+      });
+    }
 
     var u = String(reqUrl || (typeof location !== "undefined" ? location.href : "") || "").toLowerCase();
 
@@ -13845,32 +14109,9 @@
     }
   }
 
-  // Site CSP connect-src noise (page ads/pixels) — not Guard failures. Keep Errors quiet.
-  try {
-    if (typeof console !== "undefined" && typeof console.error === "function" && !console.__ypRakshaCspQuiet) {
-      var _origConsoleError = console.error.bind(console);
-      console.error = function () {
-        try {
-          var msg = "";
-          for (var ci = 0; ci < arguments.length; ci++) {
-            var a = arguments[ci];
-            msg += (typeof a === "string" ? a : (a && a.message) ? String(a.message) : "") + " ";
-          }
-          if (/Content Security Policy|violates the following Content Security Policy/i.test(msg)) {
-            if (/stackadapt|onelink\.me|doubleclick|googleadservices|googlesyndication|facebook\.net|connect\.facebook|analytics\.tiktok|mixpanel|hcaptcha|stripe\.com|plaid\.com|bat\.bing|scorecardresearch|quantserve|adservice|adnxs|taboola|outbrain|hotjar|fullstory|sentry\.io\/api/i.test(msg)) {
-              return;
-            }
-            // Generic connect-src block attributed through our fetch wrapper — page tracker, not DLP.
-            if (/page_hook\.js|Refused to connect|Fetch API cannot load/i.test(msg) && /connect-src/i.test(msg)) {
-              return;
-            }
-          }
-        } catch (_) {}
-        return _origConsoleError.apply(console, arguments);
-      };
-      console.__ypRakshaCspQuiet = true;
-    }
-  } catch (_) {}
+  // NOTE: console.error is intentionally NOT wrapped here. A wrapper puts page_hook.js
+  // at the top of every stack trace, so Chrome files unrelated page-site logs
+  // (e.g. Google sign-in FedCM AbortError) under the Raksha extension Errors list.
 
   if (typeof origFetch === "function") {
 
@@ -13887,6 +14128,8 @@
       method = String(method).toUpperCase();
 
       var url = typeof input === "string" ? input : (input && input.url) || "";
+
+      var fetchWantsJson = _fetchWantsJson(input, init);
 
 
 
@@ -13968,10 +14211,24 @@
       // Gemini sometimes passes fetch(Request) with no init.body — read it async and re-enter.
       if (!body && typeof Request !== "undefined" && input instanceof Request) {
         try {
-          return input.clone().text().then(function (txt) {
+          var reqCt = "";
+          try { reqCt = String((input.headers && input.headers.get && input.headers.get("content-type")) || "").toLowerCase(); } catch (_) {}
+          var reqIsMultipart = reqCt.indexOf("multipart/form-data") >= 0;
+          if (reqCt && !reqIsMultipart && !/json|text|x-www-form-urlencoded|javascript|xml|protobuf/.test(reqCt)) {
+            return origFetch.apply(fetchSelf, fetchArgs);
+          }
+          var reqHeaders = (init && init.headers) || input.headers;
+          if (reqIsMultipart) {
+            try {
+              reqHeaders = new Headers(reqHeaders);
+              reqHeaders.delete("content-type");
+            } catch (_) {}
+          }
+          var reqBodyRead = reqIsMultipart ? input.clone().formData() : input.clone().text();
+          return reqBodyRead.then(function (txt) {
             var nextInit = {
               method: method,
-              headers: (init && init.headers) || input.headers,
+              headers: reqHeaders,
               body: txt,
               mode: input.mode,
               credentials: input.credentials,
@@ -14496,6 +14753,22 @@
 
       }
 
+      var netTypedFiles = _filesWithKnownType(netFiles);
+
+      if (netTypedFiles.length > 0) {
+
+        var netExtCheck = checkMultipleFilesAllowed(netTypedFiles);
+
+        if (!netExtCheck.allowed) {
+
+          showBubble(netExtCheck.message, netExtCheck.rule || "File Extension Policy", "block");
+
+          return Promise.reject(new TypeError(netExtCheck.message || "This file type is blocked by corporate policy."));
+
+        }
+
+      }
+
 
 
       // Pure file uploads without a typed prompt MUST pass through immediately with zero delay and unmodified headers!
@@ -14653,7 +14926,7 @@
 
         }
 
-        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: corpBlockMsg, rule: "Corporate AI Workspace Policy" }, url);
+        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: corpBlockMsg, rule: "Corporate AI Workspace Policy" }, url, fetchWantsJson);
 
       }
 
@@ -14663,7 +14936,7 @@
         var hRule = hardBlockedStaged.verdict_rule || hardBlockedStaged.blocked_reason || "File Security Policy";
         var hMsg = "Request blocked: file '" + hardBlockedStaged.name + "' violates security policy. Please remove the file before sending.";
         showBubble(hMsg, hRule, "block");
-        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: hMsg, rule: hRule }, url);
+        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: hMsg, rule: hRule }, url, fetchWantsJson);
       }
 
       // 0b. Same-send race only: re-evaluate THIS request's prompt. Never sticky-block
@@ -14674,7 +14947,7 @@
           if (raceDec && raceDec.blocked) {
             markUiSendBlocked(promptText, raceDec);
             showBubble(raceDec.message, raceDec.rule, "block");
-            return createBlockedFetchResponse(raceDec, url);
+            return createBlockedFetchResponse(raceDec, url, fetchWantsJson);
           }
           // New/clean/redactable text on this send — drop race gate and continue.
           clearUiSendBlockGate();
@@ -14691,7 +14964,7 @@
           if (gemPre && gemPre.blocked) {
             markUiSendBlocked(promptText, gemPre);
             showBubble(gemPre.message, gemPre.rule, "block");
-            return createBlockedFetchResponse(gemPre, url);
+            return createBlockedFetchResponse(gemPre, url, fetchWantsJson);
           }
           clearUiSendBlockGate();
         }
@@ -14714,7 +14987,7 @@
 
         showBubble(fetchDecision.message, fetchDecision.rule, "block");
 
-        return createBlockedFetchResponse(fetchDecision, url);
+        return createBlockedFetchResponse(fetchDecision, url, fetchWantsJson);
 
       }
 
@@ -14895,7 +15168,7 @@
 
           showBubble(bDec.message, bDec.rule, "block");
 
-          return createBlockedFetchResponse(bDec, url);
+          return createBlockedFetchResponse(bDec, url, fetchWantsJson);
 
         }
 
@@ -15135,7 +15408,7 @@
 
         });
 
-        if (!sent) return createBlockedFetchResponse(decision, targetUrl);
+        if (!sent) return createBlockedFetchResponse(decision, targetUrl, fetchWantsJson);
 
         return result;
 
@@ -15393,6 +15666,24 @@
           this.abort();
 
         } catch (e) {}
+
+        return;
+
+      }
+
+    }
+
+    var xhrFiles = _filesWithKnownType(_uploadFilesInBody(body));
+
+    if (xhrFiles.length > 0) {
+
+      var xhrExtCheck = checkMultipleFilesAllowed(xhrFiles);
+
+      if (!xhrExtCheck.allowed) {
+
+        showBubble(xhrExtCheck.message, xhrExtCheck.rule || "File Extension Policy", "block");
+
+        try { this.abort(); } catch (e) {}
 
         return;
 

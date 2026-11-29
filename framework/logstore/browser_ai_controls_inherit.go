@@ -128,6 +128,13 @@ func fillControlDefaults(ctrl *BrowserControlSettings) {
 		return
 	}
 	normalizeAgentControlSettings(ctrl)
+	fillControlMessageDefaults(ctrl)
+}
+
+// fillControlMessageDefaults sets the block text for controls whose message is
+// generic. File type and corporate messages stay empty so clients build the
+// specific text (file names, allowed types, approved domains).
+func fillControlMessageDefaults(ctrl *BrowserControlSettings) {
 	if ctrl.ClipboardBlockMessage == "" {
 		ctrl.ClipboardBlockMessage = "Clipboard copy-paste into AI tools is restricted by corporate security policy."
 	}
@@ -136,6 +143,12 @@ func fillControlDefaults(ctrl *BrowserControlSettings) {
 	}
 	if ctrl.DownloadBlockMessage == "" {
 		ctrl.DownloadBlockMessage = "Downloading files, artifacts, and exports from this AI tool is restricted by corporate security policy."
+	}
+	if ctrl.ScreenshotBlockMessage == "" {
+		ctrl.ScreenshotBlockMessage = "Screenshots and screen capture of this AI tool are restricted by corporate security policy."
+	}
+	if ctrl.UploadWarning == "" {
+		ctrl.UploadWarning = "File uploads and attachments to this AI platform are blocked by corporate policy."
 	}
 }
 
