@@ -2049,10 +2049,11 @@
         var act = String((dec && dec.action) || "").toLowerCase();
         if (act === "redacted" || act === "redact") {
           var red = (dec && dec.redacted_prompt) || text;
-          logGeminiPromptDecision(text, logFiles, "Redacted", (dec && dec.rule) || "", {
+          logGeminiPromptDecision(text, logFiles, _bmLogAction(dec), (dec && dec.rule) || "", {
             original_prompt: text,
             redacted_prompt: red,
-            is_blocked: false
+            is_blocked: _bmBlockedFlag(dec),
+            block_masked: !!(dec && dec.block_masked)
           });
           // Use Copilot-tuned resend (Enter + Stop guard + busy latch), not delay-0 click.
           finishRedactAndResend({
@@ -2390,8 +2391,9 @@
           upload_images: stagedImages || [],
           host: location.hostname,
           url: location.href,
-          is_blocked: false,
-          action: "Redacted",
+          is_blocked: _bmBlockedFlag(clientDecision),
+          action: _bmLogAction(clientDecision),
+          block_masked: !!(clientDecision && clientDecision.block_masked),
           rule: (clientDecision && clientDecision.rule) || ""
         }, "*");
       } catch (_) {}
@@ -6743,6 +6745,17 @@
 
   // Client-Side Fast Evaluation against live DB rules
 
+  // Guard policy: a BLOCK rule hit on plain text is masked and sent (Redact flow); the Prompt Log
+  // row must still say Blocked with the original text.
+  function _bmBlockedFlag(dec) { return !!(dec && dec.block_masked); }
+  function _bmLogAction(dec) { return (dec && dec.block_masked) ? "Blocked" : "Redacted"; }
+  var _BM_HARD_RULE_RE = /site|corporate|verification|account|upload|file/i;
+  function _bmFullMaskValue(m) {
+    if (/[A-Za-z]{4,}/.test(m)) return m.replace(/[A-Za-z0-9]/g, "X");
+    if (/[0-9]/.test(m)) return m.replace(/[0-9]/g, "X");
+    return m.replace(/[A-Za-z0-9]/g, "X");
+  }
+
   function evaluateClientRules(text, files) {
 
     var promptText = (text || "").trim();
@@ -6850,6 +6863,10 @@
 
 
     var redactRules = [];
+
+    var textBlockRules = [];
+
+    var firstTextBlock = null;
 
     var warnDecision = null;
 
@@ -6973,6 +6990,24 @@
 
 
           if (act === "BLOCK" || act === "BLOCKED") {
+
+            // Guard policy: plain-text BLOCK is masked and sent like Redact (decided after the loop).
+            if (matchedFiles.length === 0 && fileItems.length === 0 && pMatch && !_BM_HARD_RULE_RE.test(rName)) {
+              textBlockRules.push(r);
+              if (!firstTextBlock) {
+                firstTextBlock = {
+                  blocked: true,
+                  action: "Blocked",
+                  message: blockMsg,
+                  rule: ruleLabel,
+                  rule_name: rName,
+                  rule_reason: rReason,
+                  violating_files: [],
+                  matchedRule: r
+                };
+              }
+              continue;
+            }
 
             for (var mIdx = 0; mIdx < matchedFiles.length; mIdx++) {
 
@@ -7175,6 +7210,50 @@
         }
       }
       return outText;
+    }
+
+    if (textBlockRules.length > 0) {
+      var bmOrig = text || "";
+      var bmOut = bmOrig;
+      var bmBlockG = [];
+      var bmBlockT = [];
+      var bmRedactG = [];
+      try {
+        for (var bi = 0; bi < textBlockRules.length; bi++) {
+          var bf = textBlockRules[bi].re.flags || "";
+          bmBlockG.push(new RegExp(textBlockRules[bi].re.source, bf.indexOf("g") === -1 ? bf + "g" : bf));
+          bmBlockT.push(new RegExp(textBlockRules[bi].re.source, bf.replace(/g/g, "")));
+        }
+        for (var bj = 0; bj < redactRules.length; bj++) {
+          var rf = redactRules[bj].re.flags || "";
+          bmRedactG.push(new RegExp(redactRules[bj].re.source, rf.indexOf("g") === -1 ? rf + "g" : rf));
+        }
+        for (var bp = 0; bp < 6; bp++) {
+          var bmPrev = bmOut;
+          for (var b1 = 0; b1 < bmBlockG.length; b1++) bmOut = bmOut.replace(bmBlockG[b1], _bmFullMaskValue);
+          for (var b2 = 0; b2 < bmRedactG.length; b2++) bmOut = bmOut.replace(bmRedactG[b2], function (m) { return maskSensitiveValue(m); });
+          if (bmOut === bmPrev) break;
+        }
+        var bmStill = false;
+        for (var b3 = 0; b3 < bmBlockT.length; b3++) {
+          if (bmBlockT[b3].test(bmOut)) { bmStill = true; break; }
+        }
+        if (!bmStill && bmOut && bmOut !== bmOrig) {
+          return {
+            blocked: false,
+            action: "Redacted",
+            block_masked: true,
+            message: "Sensitive data was blocked and hidden. Only the masked message was sent.",
+            rule: firstTextBlock.rule,
+            rule_name: firstTextBlock.rule_name,
+            rule_reason: firstTextBlock.rule_reason,
+            redacted_prompt: bmOut,
+            matchedRules: textBlockRules.concat(redactRules)
+          };
+        }
+      } catch (bmErr) {}
+      // Could not fully mask (fail-closed): hard Block as before.
+      return firstTextBlock;
     }
 
     if (redactRules.length > 0) {
@@ -7463,8 +7542,9 @@
               upload_images: images || [],
               host: location.hostname,
               url: location.href,
-              is_blocked: false,
-              action: "Redacted",
+              is_blocked: _bmBlockedFlag(clientDecision),
+              action: _bmLogAction(clientDecision),
+              block_masked: !!(clientDecision && clientDecision.block_masked),
               rule: clientDecision.rule || ""
             };
           });
@@ -7481,8 +7561,9 @@
             upload_images: images || [],
             host: location.hostname,
             url: location.href,
-            is_blocked: false,
-            action: "Redacted",
+            is_blocked: _bmBlockedFlag(clientDecision),
+            action: _bmLogAction(clientDecision),
+            block_masked: !!(clientDecision && clientDecision.block_masked),
             rule: clientDecision.rule || ""
           }, "*");
         }
@@ -12493,8 +12574,9 @@
         upload_images: stagedImages || [],
         host: location.hostname,
         url: location.href,
-        is_blocked: false,
-        action: "Redacted",
+        is_blocked: _bmBlockedFlag(clientDecision),
+        action: _bmLogAction(clientDecision),
+        block_masked: !!(clientDecision && clientDecision.block_masked),
         rule: clientDecision.rule || ""
       }, "*");
       finishRedactAndResend({
@@ -13059,8 +13141,9 @@
         upload_images: stagedImages || [],
         host: location.hostname,
         url: location.href,
-        is_blocked: false,
-        action: "Redacted",
+        is_blocked: _bmBlockedFlag(clientDecision),
+        action: _bmLogAction(clientDecision),
+        block_masked: !!(clientDecision && clientDecision.block_masked),
         rule: clientDecision.rule || ""
       }, "*");
 
@@ -14555,8 +14638,9 @@
             upload_images: stagedImages || [],
             host: location.hostname,
             url: location.href,
-            is_blocked: false,
-            action: "Redacted",
+            is_blocked: _bmBlockedFlag(fetchDecision),
+            action: _bmLogAction(fetchDecision),
+            block_masked: !!(fetchDecision && fetchDecision.block_masked),
             rule: fetchDecision.rule || ""
           };
         };
@@ -15789,8 +15873,9 @@
                   original_prompt: wsOrigToSend,
                   host: location.hostname,
                   url: location.href,
-                  is_blocked: false,
-                  action: "Redacted",
+                  is_blocked: _bmBlockedFlag(wsDecision),
+                  action: _bmLogAction(wsDecision),
+                  block_masked: !!(wsDecision && wsDecision.block_masked),
                   rule: wsDecision.rule || ""
                 };
               });

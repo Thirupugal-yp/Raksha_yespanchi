@@ -1597,6 +1597,7 @@
       files: msg.files || [],
       upload_images: msg.upload_images || [],
       is_blocked: Boolean(msg.is_blocked),
+      block_masked: Boolean(msg.block_masked),
       rule: msg.rule || "",
       blocked_reason: msg.blocked_reason || msg.rule || "",
       eval_only: Boolean(msg.eval_only),

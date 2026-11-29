@@ -238,6 +238,45 @@ def _wait_or_client_closed(handler: object, sync: object, since: int, timeout: f
             return version, uninstalling, agent_off, True
 
 
+
+_BLOCK_MASK_NOTIFIED: dict = {}
+
+
+def _notify_block_masked_async(host: str, result: dict) -> None:
+    """A BLOCK rule hit was masked and sent (Guard policy): show the 'Blocked' warning, never delay Send."""
+    rule = str(result.get("rule") or "Security Policy")
+    _k = f"{host}|{rule}"
+    import time as _t
+
+    _now = _t.monotonic()
+    if _now - _BLOCK_MASK_NOTIFIED.get(_k, 0.0) < 3.0:
+        return  # one popup per Send (ask + Prompt Log post echo)
+    _BLOCK_MASK_NOTIFIED[_k] = _now
+    if len(_BLOCK_MASK_NOTIFIED) > 64:
+        _BLOCK_MASK_NOTIFIED.clear()
+
+    def _run() -> None:
+        try:
+            from agent_desktop_apps import _notify
+
+            _notify(
+                f"YP-Raksha - Blocked: {rule}",
+                "This message contained blocked data. It was hidden (masked) and only the masked text was sent.",
+                modal=False,
+                timeout_ms=5000,
+                send_dialog=True,
+            )
+        except Exception as exc:
+            print(f"[Gateway Guard WARNING] Blocked notice failed: {exc}", flush=True)
+
+    try:
+        import threading as _thr
+
+        _thr.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
+
 class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
     def _check_and_record_extension_activity(self, path: str) -> None:
         _check_and_record_extension_activity(self, path)
@@ -444,6 +483,10 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             monitor=str(data.get("monitor") or data.get("source") or "browser"),
             send_log=bool(data.get("send_log")),
         )
+        if (
+            (isinstance(result, dict) and result.get("block_masked")) or data.get("block_masked")
+        ) and (not data.get("eval_only") or data.get("send_log")):
+            _notify_block_masked_async(str(data.get("host") or ""), result if isinstance(result, dict) else {})
         self._json(200, result)
 
     def do_GET(self) -> None:

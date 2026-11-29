@@ -1212,7 +1212,13 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "")
         act = str(action or "").lower()
         rule = rule or "Security Policy"
         if act.startswith("redact"):
-            return  # Redact is silent on browser sites — the masked text simply goes out.
+            if not is_block_masked_reply(reply_text):
+                return  # Redact is silent on browser sites — the masked text simply goes out.
+            # A Block that was masked and sent: show the Blocked warning, message still goes out.
+            title, msg = f"YP-Raksha · Blocked ({rule})", "This message contains blocked data. It was hidden and only the masked text was sent."
+            if notify_if_no_inpage_ui(host, title, msg):
+                _show_guard_dialog(title, msg, "YP-Raksha found blocked data in your message.", icon="caution", tail="Only the masked message was sent.")
+            return
         if act.startswith("warn") or act == "alert":
             title, msg = f"YP-Raksha · Warning ({rule})", ((reply_text or "").strip() or "This message contains restricted content.")
         else:
@@ -1243,6 +1249,8 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
         rule = rule or "Security Policy"
         if not allowed or act.startswith("block"):
             title, msg = f"YP-Raksha · Blocked ({rule})", (reply or "This message is blocked by company security policy.")
+        elif act.startswith("redact") and is_block_masked_reply(reply):
+            title, msg = f"YP-Raksha · Blocked ({rule})", "This message contains blocked data. It was hidden and only the masked text was sent to Gemini."
         elif act.startswith("redact"):
             if not ask_panel:
                 return  # Gemini web (browser): Redact is silent, popup only for Block.
@@ -1304,6 +1312,14 @@ def _handle_gemini_webchannel(flow) -> None:
             return
         finally:
             _client_ua_tls.force_monitor = prev
+        # Guard policy: a text Block is sent fully masked (same in-flight rewrite as Redact).
+        try:
+            _a, _r, _ac, _rp, _rep, _er = decision
+            _conv = _block_as_full_mask((_a, _r, _ac, _rp, _rep), prompt)
+            if _conv[2] == "Redacted" and _conv[4] == BLOCK_MASK_NOTICE:
+                decision = (True, _conv[1], "Redacted", _conv[3], _conv[4], _er)
+        except Exception as e:
+            print(f"[Gateway Proxy] Gemini block->mask skipped: {e}")
         _gm_recent[prompt] = (now, decision)
         if len(_gm_recent) > 200:
             _gm_recent.clear()
@@ -1323,7 +1339,10 @@ def _handle_gemini_webchannel(flow) -> None:
             else:
                 # Could not rewrite safely → never leak the raw sensitive text.
                 _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
-                _gm_block_response(flow, reply or "Sensitive details could not be hidden — message blocked.")
+                _gm_block_response(
+                    flow,
+                    ("" if is_block_masked_reply(reply) else (reply or "")) or "Sensitive details could not be hidden — message blocked.",
+                )
         return  # Allowed / Warned pass through (Warned is logged by the backend)
     _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
     _gm_block_response(flow, reply or f"Blocked by YP-Raksha security policy ({rule or 'rule'}).")
@@ -1672,7 +1691,7 @@ class BrowserAIInterceptor:
                 flow,
                 rule_triggered or "Redaction failed",
                 host,
-                reply_text=(reply_text or "").strip()
+                reply_text=("" if is_block_masked_reply(reply_text) else (reply_text or "").strip())
                 or "Sensitive content could not be redacted safely. Request blocked by YP-Raksha.",
             )
             return
@@ -1752,7 +1771,7 @@ class BrowserAIInterceptor:
             inject_websocket_reply(
                 flow,
                 host,
-                (reply_text or "").strip()
+                ("" if is_block_masked_reply(reply_text) else (reply_text or "").strip())
                 or "Sensitive content could not be redacted safely. Request blocked by YP-Raksha.",
             )
             return

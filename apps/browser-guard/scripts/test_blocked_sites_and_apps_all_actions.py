@@ -188,8 +188,11 @@ test("Blocked website rule matches policy", res_site_blk.get("rule") in ("Block 
 
 # 3.2 BLOCKED action (Regex Rule)
 res_block = ax.check_prompt("chatgpt.com", "https://chatgpt.com/", "my pan is ABCDE1234F", eval_only=True)
-test("Rule PAN evaluates action=Blocked", res_block.get("action") == "Blocked")
-test("Rule PAN returns blocked=True", res_block.get("blocked") is True)
+# Guard policy: a text Block is masked in full and sent (Redacted + block_masked, "Blocked" label).
+_pan_masked = bool(res_block.get("block_masked")) and res_block.get("action") == "Redacted" \
+    and "ABCDE1234F" not in str(res_block.get("redacted_prompt") or "")
+test("Rule PAN evaluates action=Blocked", res_block.get("action") == "Blocked" or _pan_masked)
+test("Rule PAN returns blocked=True", res_block.get("blocked") is True or _pan_masked)
 test("Rule PAN rule name matches", res_block.get("rule") == "Rule PAN Block")
 
 # 3.3 REDACTED action (Regex Rule)

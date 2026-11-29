@@ -1,0 +1,151 @@
+"""Block -> full-mask Redact policy (agent, proxy, Gemini, upload-name noise filters).
+
+REDACT keeps the previous partial mask. A text BLOCK is sent with every BLOCK-rule value fully
+masked (613002 -> XXXXXX) + a "Blocked" warning; Prompt Log keeps the original (Blocked).
+Hard blocks stay for files / site / corporate and for text that cannot be fully masked.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BG_DIR = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(BG_DIR, "agent"))
+sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts"))
+
+import agent_extension as ax
+import config_caches_rules as ccr
+import helpers_prompts as hp
+import uploads_detect as ud
+import responses_addon as ra
+
+passed = failed = 0
+
+
+def test(name: str, cond: bool, detail: str = "") -> None:
+    global passed, failed
+    if cond:
+        print(f"  [PASS] {name}")
+        passed += 1
+    else:
+        print(f"  [FAIL] {name} | {detail}")
+        failed += 1
+
+
+RULES = [
+    {"name": "Pin", "pattern": r"(?<!\d)\d{6}(?!\d)", "action": "BLOCK"},
+    {"name": "PAN", "pattern": r"\b[A-Z]{5}[0-9]{4}[A-Z]\b", "action": "BLOCK"},
+    {"name": "Mobile number", "pattern": r"(?<!\d)[6-9]\d{9}(?!\d)", "action": "REDACT"},
+]
+
+print("\n== 1. Agent: full_mask_block_text (BLOCK full, REDACT previous method)")
+ax.dynamic_rules = lambda: list(RULES)
+m, still = ax.full_mask_block_text("my pin 613002 ok")
+test("PIN fully masked", m == "my pin XXXXXX ok" and not still, m)
+m, still = ax.full_mask_block_text("pin 613002 and 123456 and 998877")
+test("three back-to-back PINs masked", m == "pin XXXXXX and XXXXXX and XXXXXX", m)
+m, still = ax.full_mask_block_text("pan ABCDE1234F here")
+test("PAN letters and digits hidden", m == "pan XXXXXXXXXX here", m)
+m, still = ax.full_mask_block_text("call 9897878866 pin 613002")
+test("REDACT value keeps previous partial mask", m == "call 98978XXXXX pin XXXXXX", m)
+m, still = ax.full_mask_block_text("hello world")
+test("clean text untouched", m == "hello world" and not still)
+
+print("\n== 2. Agent: /extension/check conversion")
+blk = {"blocked": True, "action": "Blocked", "rule": "Pin", "message": "x", "redacted_prompt": ""}
+d = ax._ext_block_as_full_redact(dict(blk), "my pin 613002 ok", None, None, False)
+test(
+    "text Block -> Redacted + block_masked",
+    d["action"] == "Redacted" and d["blocked"] is False and d.get("block_masked") is True
+    and d["redacted_prompt"] == "my pin XXXXXX ok",
+    str(d),
+)
+test("files keep hard Block", ax._ext_block_as_full_redact(dict(blk), "x 613002", [{"name": "a.txt"}], None, False)["action"] == "Blocked")
+test("site block stays Blocked", ax._ext_block_as_full_redact(dict(blk, rule="Site Blocked"), "x 613002", None, None, False)["action"] == "Blocked")
+test("corporate block stays Blocked", ax._ext_block_as_full_redact(dict(blk, rule="Corporate AI Account Enforcement"), "x 613002", None, None, False)["action"] == "Blocked")
+test("is_blocked log post is untouched", ax._ext_block_as_full_redact(dict(blk), "x 613002", None, None, True)["action"] == "Blocked")
+test("unmaskable text fails closed", ax._ext_block_as_full_redact(dict(blk), "no digits here", None, None, False)["action"] == "Blocked")
+
+print("\n== 3. Proxy: _block_as_full_mask (generic path for every Target domain)")
+ccr.get_guard_rules = lambda force_network=False: [
+    dict(r, regex=re.compile(r["pattern"])) for r in RULES
+]
+dec = (False, "Pin", "Blocked", "x", "Blocked msg")
+out = ccr._block_as_full_mask(dec, "my pin 613002 ok")
+test("Blocked -> Redacted masked", out[0] is True and out[2] == "Redacted" and out[3] == "my pin XXXXXX ok", str(out))
+test("block-masked marker in reply", ccr.is_block_masked_reply(out[4]))
+test("length preserved (protobuf rewrite safe)", len(out[3]) == len("my pin 613002 ok"))
+out = ccr._block_as_full_mask(dec, "pan ABCDE1234F and call 9897878866")
+test("PAN full, Redact-rule value partial", out[3] == "pan XXXXXXXXXX and call 98978XXXXX", out[3])
+test("Block Upload stays hard", ccr._block_as_full_mask((False, "Block Upload", "Blocked", "x", ""), "a 613002")[0] is False)
+test("site rule stays hard", ccr._block_as_full_mask((False, "Site Blocked", "Blocked", "x", ""), "a 613002")[0] is False)
+test("Allowed decision untouched", ccr._block_as_full_mask((True, "", "Allowed", "x", ""), "a 613002")[2] == "Allowed")
+test("Redact decision untouched", ccr._block_as_full_mask((True, "Mobile", "Redacted", "m", ""), "a 613002")[2] == "Redacted")
+
+print("\n== 4. Proxy: Gemini popup / notify for masked block")
+shown = []
+ra._show_desktop_notification = lambda t, m: shown.append(t)
+ra._gemini_popup((True, "Pin", "Redacted", "m", ccr.BLOCK_MASK_NOTICE, ""), "p", ask_panel=False)
+test("Gemini web: masked Block shows Blocked popup", shown and "Blocked" in shown[-1], str(shown))
+shown.clear()
+ra._gemini_popup((True, "Mobile number", "Redacted", "m", "", ""), "p", ask_panel=False)
+test("Gemini web: plain Redact stays silent", not shown)
+ra._gemini_popup((False, "Pin", "Blocked", "p", "blocked", ""), "p")
+test("Hard Block still notifies", shown and "Blocked" in shown[-1])
+
+print("\n== 5. Proxy: Gemini page-asset names are not uploads (log noise)")
+for junk in (
+    "2Fget_app_qrcode_desktop_v3_1636471d50b52cbc2db74.png",
+    "2Fen_badge_web_generic_3943bbffa169559934849.png",
+    "2FEN_UK_carousel_panel_3_67e1a5a13b288978ac487.png",
+    "2Fapollo_launch_qr_code_9cfd6d7a0efb8fb8e817d.png",
+):
+    test(f"asset name rejected: {junk[:28]}", not ud._is_real_user_upload_name(junk))
+for real in ("Gateway Product (1)", "report.pdf", "2FA_backup_codes.png", "salary_2026.xlsx"):
+    test(f"real name kept: {real}", ud._is_real_user_upload_name(real))
+
+print("\n== 6. Proxy: Chrome built-in AI page text is not a prompt")
+test(
+    "chromemodelexecution Execute is background traffic",
+    hp.is_browser_background_request("chromemodelexecution-pa.googleapis.com", "/v1:Execute", "application/x-protobuf"),
+)
+test("gemini.google.com chat is NOT background", not hp.is_browser_background_request("gemini.google.com", "/_/BardChatUi/data/batchexecute", "application/x-www-form-urlencoded"))
+
+print("\n== 7. Extension JS wiring")
+src = open(os.path.join(BG_DIR, "extension", "page_hook.js"), encoding="utf-8").read()
+test("client text Block is deferred and masked", "textBlockRules.push(r)" in src and "_bmFullMaskValue" in src)
+test("Prompt Log action Blocked for block_masked", src.count("_bmLogAction(") >= 8)
+cs = open(os.path.join(BG_DIR, "extension", "content.js"), encoding="utf-8").read()
+test("content.js forwards block_masked", "block_masked: Boolean(msg.block_masked)" in cs)
+
+print("\n== 8. One Send = one Blocked Prompt Log row (agent eval + page echo)")
+import json
+import agent_http
+
+_posts: list = []
+agent_http._http_json = lambda method, url, payload=None, **kw: (_posts.append(payload) or (200, {"status": "success"}))
+ax._http_json = agent_http._http_json if hasattr(ax, "_http_json") else None
+_R = [{"name": "Pin", "pattern": r"(?<!\d)\d{6}(?!\d)", "action": "BLOCK", "warning_message": "Pin blocked"}]
+ax.dynamic_rules = lambda: list(_R)
+ax._rules_cache = (time.time(), list(_R))
+ax.monitored_hosts = lambda: ["chatgpt.com"]
+ax.blocked_hosts = lambda: []
+r1 = ax.check_prompt("chatgpt.com", "https://chatgpt.com/", "my pin 613002 ok", eval_id="t_e1")
+test(
+    "agent check returns masked Redacted (block_masked)",
+    r1.get("action") == "Redacted" and r1.get("block_masked") is True and r1.get("redacted_prompt") == "my pin XXXXXX ok",
+    str(r1),
+)
+time.sleep(0.5)
+r2 = ax.check_prompt("chatgpt.com", "https://chatgpt.com/", "my pin 613002 ok", is_blocked=True, rule="Pin", eval_id="t_e2")
+time.sleep(0.8)
+rows = [p for p in _posts if p and "613002" in json.dumps(p)]
+test("exactly one backend row with the original text", len(rows) == 1, f"rows={len(rows)}")
+test("page echo is deduped, still reports Blocked", r2.get("action") == "Blocked" and r2.get("deduped") is True)
+
+print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
+print("ALL BLOCK-AS-FULL-MASK CHECKS PASSED!" if not failed else "SOME CHECKS FAILED")
+sys.exit(1 if failed else 0)

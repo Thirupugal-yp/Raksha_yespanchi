@@ -3615,6 +3615,12 @@ _TELEMETRY_HOSTS = (
     "content-autofill.googleapis.com",  # form votes (fake Gemini prompt "Chrome/…")
     "firebaselogging-pa.googleapis.com",
     "browser-intake-datadoghq.com",
+    # Chrome built-in AI features send the WHOLE open tab text (e.g. the Raksha dashboard:
+    # "⌘K Observability Browser AI Overview ...") here. Not what the user typed — logged as a
+    # 2418-token Gemini prompt and Pin-masked page text. Typed Ask-Gemini text goes via gemini.google.com.
+    "chromemodelexecution-pa.googleapis.com",
+    "chromeskills-pa.googleapis.com",
+    "chromeskills.pa.googleapis.com",
 )
 
 

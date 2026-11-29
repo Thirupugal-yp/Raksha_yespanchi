@@ -1879,39 +1879,56 @@ def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blo
         pass
 
 
+# reply_text marker: this "Redacted" decision is really a Block that was masked and sent.
+BLOCK_MASK_NOTICE = "Sensitive data was blocked and hidden. Only the masked message was sent."
+
+
+def is_block_masked_reply(reply_text: str) -> bool:
+    return (reply_text or "").strip() == BLOCK_MASK_NOTICE
+
+
 def _full_mask_value(m) -> str:
+    """Hide every sensitive char of one BLOCK-rule match (613002 -> XXXXXX, PAN -> XXXXXXXXXX)."""
     v = m.group(0)
+    # Identifier-like values (PAN ABCDE1234F ...) carry a run of 4+ letters that are secret too.
+    if re.search(r"[A-Za-z]{4,}", v):
+        return "".join("X" if ch.isalnum() else ch for ch in v)
     if any(ch.isdigit() for ch in v):
         return "".join("X" if ch.isdigit() else ch for ch in v)
     return "".join("X" if ch.isalnum() else ch for ch in v)
 
 
 def full_mask_prompt(prompt: str) -> tuple[str, bool]:
-    """Mask every BLOCK/REDACT rule value fully (613002 → XXXXXX). (masked, still_violating)."""
+    """BLOCK-rule values -> fully masked (613002 -> XXXXXX); REDACT-rule values -> the previous
+    partial method (mask_sensitive_value). Returns (masked, still_violating_a_block_rule)."""
     out = prompt or ""
-    rules = [
-        r for r in list(get_guard_rules())
-        if (r.get("action") or "BLOCK").upper() in ("BLOCK", "REDACT") and r.get("regex") is not None
-    ]
+    rules = list(get_guard_rules())
+    block_rules = [r for r in rules if (r.get("action") or "BLOCK").upper() == "BLOCK" and r.get("regex") is not None]
+    redact_rules = [r for r in rules if (r.get("action") or "").upper() == "REDACT" and r.get("regex") is not None]
     for _ in range(6):
         prev = out
-        for r in rules:
+        for r in block_rules:
             try:
                 out = r["regex"].sub(_full_mask_value, out)
             except Exception:
                 continue
+        for r in redact_rules:
+            try:
+                out = r["regex"].sub(lambda m: mask_sensitive_value(m.group(0)), out)
+            except Exception:
+                continue
         if out == prev:
             break
-    still = any(rule_matches_prompt(r, out) for r in rules)
+    still = any(rule_matches_prompt(r, out) for r in block_rules)
     return out, still
 
 
 def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
     """Guard policy: a TEXT Block is sent fully masked instead of dropped.
 
-    Blocked → ("Redacted", masked) so the normal wire rewrite runs — and that rewrite is
-    fail-closed (miss → request blocked), so the original never leaves. Site / corporate
-    blocks and anything we cannot fully mask stay hard Blocks.
+    Blocked -> ("Redacted", masked, reply=BLOCK_MASK_NOTICE) so the normal wire rewrite runs.
+    That rewrite is fail-closed (miss -> request blocked), so the original never leaves.
+    Site / corporate / file / upload blocks and anything we cannot fully mask stay hard Blocks.
     """
     try:
         allowed, rule, action, _fwd, msg = decision
@@ -1919,8 +1936,10 @@ def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
         return decision
     if allowed and str(action or "").lower() != "blocked":
         return decision
+    if str(action or "").lower() in ("bot answered", "replied"):
+        return decision
     rl = str(rule or "").lower()
-    if not prompt or not rule or "site" in rl or "corporate" in rl or "file" in rl:
+    if not prompt or not rule or any(k in rl for k in ("site", "corporate", "file", "upload", "verification", "account")):
         return decision
     try:
         masked, still = full_mask_prompt(prompt)
@@ -1928,8 +1947,8 @@ def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
         return decision
     if still or not masked or masked == prompt:
         return decision
-    print(f"[Gateway Proxy] BLOCK→MASK forward | rule={rule} | chars={len(masked)}")
-    return True, rule, "Redacted", masked, ""
+    print(f"[Gateway Proxy] BLOCK->MASK forward | rule={rule} | chars={len(masked)}")
+    return True, rule, "Redacted", masked, BLOCK_MASK_NOTICE
 
 
 def evaluate_prompt_coalesced(

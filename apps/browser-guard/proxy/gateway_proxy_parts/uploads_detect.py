@@ -387,6 +387,10 @@ def _is_real_user_upload_name(name: str) -> bool:
     # ChatGPT wire keys (composer_rendered) are not user-picked file names.
     if _is_snake_case_wire_filename(n):
         return False
+    # CDN page assets cut out of a URL ("...%2Fen_badge_web_generic_3943bbffa169559934849.png"
+    # leaves "2Fen_badge_..."): leading URL-escape remnant + long hash suffix. Never a user file.
+    if re.match(r"^(?:2[Ff]|3[Aa]|5[Ff])[A-Za-z]", n) and re.search(r"[_-][0-9a-fA-F]{16,}(?:\.[A-Za-z0-9]{2,5})?$", n):
+        return False
     # Reject opaque ids mistaken for names
     if re.fullmatch(r"(?:file-)?[A-Za-z0-9_-]{20,}", n):
         return False

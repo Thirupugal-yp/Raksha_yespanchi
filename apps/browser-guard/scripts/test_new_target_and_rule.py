@@ -177,7 +177,13 @@ def main() -> int:
         action = str(res.get("action") or "").lower()
         blocked_flag = bool(res.get("blocked"))
         if want == "block":
-            ok = blocked_flag or action.startswith("block")
+            # Guard policy: a text Block is sent fully masked (block_masked) instead of dropped.
+            masked_out = str(res.get("redacted_prompt") or "")
+            ok = (
+                blocked_flag
+                or action.startswith("block")
+                or (bool(res.get("block_masked")) and "falcon" not in masked_out.lower() and "XXXX" in masked_out)
+            )
         elif want == "warn":
             ok = action.startswith("warn") and not blocked_flag
         elif want == "redact":

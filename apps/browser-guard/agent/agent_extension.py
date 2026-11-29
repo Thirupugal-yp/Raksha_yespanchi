@@ -1321,33 +1321,41 @@ def _full_mask_match(m) -> str:
 
 
 def full_mask_block_text(text: str) -> tuple[str, bool]:
-    """Guard mode: a BLOCK-rule prompt is sent fully masked (613002 → XXXXXX).
+    """Guard mode: a BLOCK-rule prompt is sent masked (613002 -> XXXXXX).
 
-    Returns (masked_text, still_violating). Masks every active BLOCK and REDACT rule,
-    repeating until stable (regex boundaries consume a char, so back-to-back values
-    need a 2nd pass). still_violating=True → caller must hard-block (fail-closed).
+    BLOCK-rule values are masked fully; REDACT-rule values keep the previous partial method
+    (mask_sensitive_value). Repeats until stable (regex boundaries consume a char, so
+    back-to-back values need a 2nd pass). Returns (masked_text, still_violating):
+    still_violating=True (a BLOCK rule still matches) -> caller must hard-block (fail-closed).
     """
     out = text or ""
-    rxs = []
+    block_rxs = []
+    redact_rxs = []
     for rule in dynamic_rules():
         action = str(rule.get("action") or "").upper()
         if action not in ("BLOCK", "BLOCKED", "REDACT", "REDACTED"):
             continue
         try:
-            rxs.append(_compile_rule_pattern(str(rule.get("pattern") or "")))
+            rx = _compile_rule_pattern(str(rule.get("pattern") or ""))
         except Exception:
             continue
+        (block_rxs if action.startswith("BLOCK") else redact_rxs).append(rx)
     for _ in range(6):
         prev = out
-        for rx in rxs:
+        for rx in block_rxs:
             try:
                 out = rx.sub(_full_mask_match, out)
+            except Exception:
+                continue
+        for rx in redact_rxs:
+            try:
+                out = rx.sub(lambda m: mask_sensitive_value(m.group(0)), out)
             except Exception:
                 continue
         if out == prev:
             break
     still = False
-    for rx in rxs:
+    for rx in block_rxs:
         try:
             if rx.search(out):
                 still = True
@@ -3006,7 +3014,7 @@ def _split_file_redaction(files_list: list, violating: list, file_text_map: dict
 GW_RULE_TEXT_MAX = 20_000_000
 
 
-def check_prompt(
+def _check_prompt_raw(
     host: str,
     url: str,
     prompt: str,
@@ -4782,6 +4790,92 @@ def check_prompt(
             _RECENT_FILE_POSTS["eval_dec|" + eval_id] = allow_dec
             _RECENT_FILE_POSTS["eval_ts|" + eval_id] = time.time()
     return allow_dec
+
+
+_BLOCK_MASK_RECENT: dict = {}
+_BLOCK_MASK_RECENT_LOCK = threading.Lock()
+_BLOCK_MASK_HARD_KEYS = ("site", "corporate", "verification", "account", "upload", "file")
+BLOCK_MASK_MESSAGE = "Sensitive data was blocked and hidden. Only the masked message was sent."
+
+
+def _ext_block_as_full_redact(dec: dict, text: str, files, images, is_blocked: bool) -> dict:
+    """Guard policy: a TEXT Block travels the Redact path with its values fully masked.
+
+    _check_prompt_raw already logged the attempt as Blocked (original text). The returned decision
+    is Redacted + the masked text (block_masked=True keeps the "Blocked" warning label), so every
+    site's Redact flow (Enter, UI Send, Gemini/Copilot hard guard) sends the masked message.
+    Files / site / corporate blocks and text that cannot be fully masked stay hard Blocks.
+    """
+    try:
+        if not isinstance(dec, dict) or is_blocked:
+            return dec
+        if not dec.get("blocked") or str(dec.get("action") or "") != "Blocked":
+            return dec
+        if files or images or (dec.get("violating_files") or []):
+            return dec
+        rule_name = str(dec.get("rule") or "")
+        low = rule_name.lower()
+        if not rule_name or any(k in low for k in _BLOCK_MASK_HARD_KEYS):
+            return dec
+        clean = re.sub(r"[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]", "", text or "").replace("\u00A0", " ").strip()
+        if not clean:
+            return dec
+        masked, still = full_mask_block_text(clean)
+        masked = (masked or "").strip()
+        if still or not masked or masked == clean:
+            return dec
+        out = dict(dec)
+        out.update(
+            blocked=False,
+            action="Redacted",
+            redacted_prompt=masked,
+            block_masked=True,
+            message=BLOCK_MASK_MESSAGE,
+        )
+        return out
+    except Exception:
+        return dec
+
+
+def check_prompt(
+    host: str,
+    url: str,
+    prompt: str,
+    files: list | None = None,
+    upload_images: list | None = None,
+    is_blocked: bool = False,
+    rule: str = "",
+    eval_id: str = "",
+    action: str = "",
+    original_prompt: str = "",
+    eval_only: bool = False,
+    monitor: str = "browser",
+    send_log: bool = False,
+) -> dict:
+    """Extension prompt check + Guard 'Block -> full mask & send' conversion."""
+    _bk = ((host or "").lower().replace("www.", "", 1), " ".join((original_prompt or prompt or "").split()))
+    now = time.time()
+    if is_blocked and not files and not upload_images:
+        # The page echoes a Prompt Log post for a Block we already evaluated + logged
+        # (agent check -> masked send). One Send = one Blocked row.
+        with _BLOCK_MASK_RECENT_LOCK:
+            seen = _BLOCK_MASK_RECENT.get(_bk, 0.0)
+        if seen and now - seen < 30.0:
+            return {
+                "blocked": True, "action": "Blocked", "rule": rule or "", "message": "",
+                "redacted_prompt": "", "deduped": True,
+            }
+    dec = _check_prompt_raw(
+        host, url, prompt, files, upload_images, is_blocked, rule, eval_id, action,
+        original_prompt, eval_only, monitor, send_log,
+    )
+    out = _ext_block_as_full_redact(dec, original_prompt or prompt, files, upload_images, is_blocked)
+    if out is not dec and isinstance(out, dict) and out.get("block_masked") and not eval_only:
+        with _BLOCK_MASK_RECENT_LOCK:
+            _BLOCK_MASK_RECENT[_bk] = now
+            if len(_BLOCK_MASK_RECENT) > 200:
+                _BLOCK_MASK_RECENT.clear()
+    return out
 
 
 def _flush_pending_audit_logs() -> None:
