@@ -14,7 +14,7 @@ fi
 VERSION="$(tr -d '[:space:]\ufeff' < release/VERSION.txt 2>/dev/null || true)"
 VERSION="${VERSION//$'\xef\xbb\xbf'/}"
 if [[ -z "${VERSION}" ]]; then
-  VERSION="1.5.7"
+  VERSION="1.5"
 fi
 
 APP_REL="release/mac/YP_Raksha.app"
