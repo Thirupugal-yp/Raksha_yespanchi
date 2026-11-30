@@ -1529,7 +1529,8 @@ def _mac_show_send_overlay(rects: list[tuple[int, int, int, int]]) -> None:
             )
             win.setLevel_(NSFloatingWindowLevel)
             win.setOpaque_(False)
-            win.setBackgroundColor_(NSColor.colorWithCalibratedWhite_alpha_(0.15, 0.40))
+            # Fully transparent on Mac: Send is invisible while locked, clicks still absorbed.
+            win.setBackgroundColor_(NSColor.colorWithCalibratedWhite_alpha_(0.15, 0.0))
             win.setIgnoresMouseEvents_(False)  # absorb clicks while locked
             win.setCollectionBehavior_(1 << 0)  # can join all spaces lightly
             _mac_send_overlay = win
@@ -3221,13 +3222,14 @@ def _check(
     return _block_as_full_redact(dec, prompt, files)
 
 
-def _block_text_mask_send_enabled() -> bool:
-    try:
-        from agent_extension import BLOCK_TEXT_MASK_SEND
+# Guard desktop only: BLOCK prompt on UI Enter / Send button is fully masked and sent.
+# Keypad Enter is always a hard block (see _mac_block_mask_and_send). The browser
+# extension keeps its own BLOCK_TEXT_MASK_SEND (False = hard block).
+GUARD_DESKTOP_BLOCK_MASK_SEND = True
 
-        return bool(BLOCK_TEXT_MASK_SEND)
-    except Exception:
-        return False
+
+def _block_text_mask_send_enabled() -> bool:
+    return bool(GUARD_DESKTOP_BLOCK_MASK_SEND)
 
 
 def _block_as_full_redact(dec: dict, prompt: str, files: list | None) -> dict:
@@ -9807,6 +9809,9 @@ def _mac_block_mask_and_send(host: str, prompt: str, rule_name: str, kind: str, 
     """
     if not _block_text_mask_send_enabled():
         return False
+    # Keypad Enter (keycode 76) on a BLOCK prompt: hard block, never masked-send.
+    if kind == "enter-keypad":
+        return False
     if not prompt or "site" in (rule_name or "").lower() or "corporate" in (rule_name or "").lower():
         return False
     _bt0 = time.monotonic()
@@ -10919,7 +10924,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                             _file_dlp_active(host)
                             and (_host_has_pending_files(host) or _has_staged_app_files_nowait(host))
                         ):
-                            _mac_queue_send("enter", host, url, "")
+                            _mac_queue_send(("enter-keypad" if keycode == 76 else "enter"), host, url, "")
                             return None  # swallow — worker may re-inject Return
                     return event
                 try:
@@ -10931,7 +10936,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 # Shift+Enter = newline — allow (already buffered as \n)
                 if flags & Quartz.kCGEventFlagMaskShift:
                     return event
-                _mac_queue_send("enter", host, url, "")
+                _mac_queue_send(("enter-keypad" if keycode == 76 else "enter"), host, url, "")
                 return None
 
             if type_ == kCGEventLeftMouseDown:

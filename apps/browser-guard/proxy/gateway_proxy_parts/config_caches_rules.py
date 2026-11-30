@@ -1896,8 +1896,10 @@ def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blo
 
 # reply_text marker: this "Redacted" decision is really a Block that was masked and sent.
 BLOCK_MASK_NOTICE = "Sensitive data was blocked and hidden. Only the masked message was sent."
-# False = a text BLOCK hard-blocks the prompt (never sent). True = legacy mask-and-send.
-BLOCK_TEXT_MASK_SEND = False
+# False = a text BLOCK hard-blocks the prompt (never sent). True = mask-and-send.
+# Guard proxy: ON so a UI Enter / Send click on a BLOCK prompt is sent fully masked
+# (XXXXXX) and the answer comes back. Keypad Enter is hard-blocked in the desktop agent.
+BLOCK_TEXT_MASK_SEND = True
 
 
 def is_block_masked_reply(reply_text: str) -> bool:
