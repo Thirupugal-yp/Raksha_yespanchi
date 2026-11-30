@@ -301,6 +301,35 @@ ada._store_typed("claude.ai", "typed on claude", False)
 ada._mac_browser_note_url("t|b", "https://claude.ai/new", "claude.ai")
 test("switching site clears both hosts", ada.typed_prompt("claude.ai") == "" and ada.typed_prompt("chatgpt.com") == "")
 test("page-change shortcuts cover new tab / reload / new chat", {17, 15, 45} <= set(ada._MAC_PAGE_CHANGE_KEYS))
+print("\n== 6d. Browser Allowed: proxy logs it (Guard adds no 2nd row); Block/Redact still logged by Guard")
+_rec_calls: list = []
+_orig_rec = ax._record_extension_eval
+ax._record_extension_eval = lambda **kw: _rec_calls.append(kw)
+try:
+    _rec_calls.clear()
+    d = ada._check("chatgpt.com", "https://chatgpt.com/", "hello there", eval_only=True, monitor="browser", allowed_log=False)
+    test("browser Allowed: Guard records nothing (proxy logs it)", d.get("action") == "Allowed" and not _rec_calls, str(d.get("action")))
+    _rec_calls.clear()
+    d = ada._check("chatgpt.com", "https://chatgpt.com/", "hello there", eval_only=True, monitor="browser")
+    test("Allowed with allowed_log default still records (desktop app path)", d.get("action") == "Allowed" and len(_rec_calls) == 1)
+    _rec_calls.clear()
+    d = ada._check("chatgpt.com", "https://chatgpt.com/", "my pin 613002", eval_only=True, monitor="browser", allowed_log=False)
+    test("browser Block/Redact still recorded by Guard", d.get("action") != "Allowed" and len(_rec_calls) == 1, str(d.get("action")))
+finally:
+    ax._record_extension_eval = _orig_rec
+test("proxy listen probe returns a bool and never raises", isinstance(ada._proxy_listening(), bool))
+
+print("\n== 6e. Desktop typing predict: Allowed partials are NOT logged (Send writes the full row)")
+_ada_src = open(os.path.join(BG_DIR, "agent", "agent_desktop_apps.py"), encoding="utf-8").read()
+test(
+    "no unconditional PROMPT PREDICT write before evaluation (mac + windows)",
+    _ada_src.count('write_prompt_log("PROMPT PREDICT", url, text)\n') == 0,
+)
+test(
+    "PROMPT PREDICT row written only for non-Allowed actions",
+    _ada_src.count('if action.lower() != "allowed":\n') >= 2,
+)
+
 print("\n== 6c. Windows EXE: same rules (page change clears buffer, re-typed prompt is predicted)")
 _orig_kd = ada._key_down
 _orig_cp = ada._clipboard_policy_applies

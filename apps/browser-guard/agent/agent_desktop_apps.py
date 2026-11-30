@@ -3244,6 +3244,7 @@ def _check(
     action: str = "",
     message: str = "",
     monitor: str = "app",
+    allowed_log: bool = True,
 ) -> dict:
     """Policy check + Guard rule: a TEXT Block travels the exact Redact path.
 
@@ -3256,6 +3257,7 @@ def _check(
     dec = _check_raw(
         host, url, prompt, eval_only, files,
         is_blocked=is_blocked, rule=rule, action=action, message=message, monitor=monitor,
+        allowed_log=allowed_log,
     )
     return _block_as_full_redact(dec, prompt, files)
 
@@ -3320,6 +3322,7 @@ def _check_raw(
     action: str = "",
     message: str = "",
     monitor: str = "app",
+    allowed_log: bool = True,
 ) -> dict:
     """Evaluate desktop app prompts and staged files directly in the native agent EXE.
     Desktop applications are protected strictly via native OS hooks and UI automation,
@@ -3660,6 +3663,12 @@ def _check_raw(
     _mw = list(matched_words_all)[:20]
     decision["matched_words"] = _mw
     decision["rule_matched_words"] = ", ".join(_mw)
+
+    # Browser text the proxy will carry on the wire: the proxy logs the Allowed row itself with
+    # the text it really sent. Guard stays silent for Allowed (no 2nd row, no partial text row);
+    # Block / Redact / Warn are still logged here because those never reach the proxy as Allowed.
+    if not allowed_log and decision.get("action") == "Allowed":
+        return decision
 
     # Tell MitM proxy this prompt was already handled by desktop Guard → no duplicate Prompt Log.
     try:
@@ -4911,6 +4920,32 @@ _WIRE_MASK_HOSTS = (
     "chat.qwen.ai",
 )
 _wire_proxy_up: dict = {"at": 0.0, "ok": False}
+_proxy_listen_cache: dict = {"at": 0.0, "ok": False}
+
+
+def _proxy_listening() -> bool:
+    """True when the Guard MitM proxy accepts connections (3 s cache, never raises)."""
+    now = time.monotonic()
+    if now - float(_proxy_listen_cache.get("at") or 0) < 3.0:
+        return bool(_proxy_listen_cache.get("ok"))
+    ok = False
+    try:
+        import socket
+
+        port = 18103
+        try:
+            from agent_config import PROXY_PORT  # type: ignore
+
+            port = int(PROXY_PORT or port)
+        except Exception:
+            pass
+        with socket.create_connection(("127.0.0.1", port), timeout=0.15):
+            ok = True
+    except Exception:
+        ok = False
+    _proxy_listen_cache["at"] = now
+    _proxy_listen_cache["ok"] = ok
+    return ok
 
 
 def _wire_mask_ok(host: str, monitor: str = "app") -> bool:
@@ -6174,15 +6209,16 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
             elif text.startswith(cur) and len(text) - len(cur) <= 120:
                 # UIA caught characters the key hook missed — extend buffer for accurate redact.
                 _store_typed(host, text, False)
-    # Predict → local Guard log, then notify immediately (Admin publish after — never delay UX).
-    write_prompt_log("PROMPT PREDICT", url, text)
+    # Predict → notify immediately. Allowed partials while typing are not logged (the Send
+    # writes the full-text row); Blocked/Redacted/Warned predicts are logged.
     try:
         decision = _check(host, url, text, eval_only=True, monitor=predict_monitor) or {}
     except Exception as exc:
         print(f"[Gateway Guard] Desktop predict failed ({host}): {exc}", flush=True)
         return
     action = str(decision.get("action") or "Allowed")
-    write_prompt_log("PROMPT PREDICT", url, text, action=action)
+    if action.lower() != "allowed":
+        write_prompt_log("PROMPT PREDICT", url, text, action=action)
     _remember_pending_decision(host, text, decision)
     # Surface Block/Warn/Redact early so apps feel the same as browser (before Enter/Send).
     if _is_block_decision(decision):
@@ -10141,18 +10177,23 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
     # raw prompt. Decide that from AX keyboard focus alone: the top-window fallback in
     # _mac_frontmost_app_state() returned Chrome (window on another display/Space)
     # while ChatGPT held the keyboard → "redacted (wire)" → PIN sent unmasked.
+    # Browser focus → "browser"; desktop app focus → "app" and only THAT app's host is marked.
+    # The browser host is never marked desktop (it made every later browser row read "App").
     try:
-        an, bi, pid = _mac_frontmost_app_state()
-        if _mac_app_for_name(an, bi, pid):
-            from guard_platform import mark_desktop_monitor_active
+        fan, fbi, fpid = _mac_focused_app_via_ax()
+        if (fan or fbi) and _mac_browser_kind(fbi, fan):
+            monitor = "browser"
+        elif fan or fbi:
+            pair_f = _mac_app_for_name(fan, fbi, fpid)
+            if pair_f:
+                from guard_platform import mark_desktop_monitor_active
 
-            mark_desktop_monitor_active(host)
+                mark_desktop_monitor_active(pair_f[0])
+            monitor = "app"
         else:
-            fan, fbi, _fpid = _mac_focused_app_via_ax()
-            if (fan or fbi) and _mac_browser_kind(fbi, fan):
-                monitor = "browser"
+            monitor = "browser" if _browser_site_in_targets(host) else "app"
     except Exception:
-        pass
+        monitor = "browser" if _browser_site_in_targets(host) else "app"
 
     if not prompt and not files_meta:
         return True
@@ -10160,6 +10201,9 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
     _mac_send_t["files"] = time.monotonic()
     if prompt:
         write_prompt_log("PROMPT SEND", url, prompt)
+    # Browser text with no files: the proxy is on the path and logs the Allowed row with the
+    # full text it really sent. Guard must not add a second (partial-buffer) row for it.
+    allowed_log = not (monitor == "browser" and not files_meta and _proxy_listening())
     try:
         if _is_block_decision(sticky) and not files_meta and not (sticky.get("violating_files") or []):
             decision = _check(
@@ -10176,7 +10220,8 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
                 decision = sticky
         else:
             decision = _check(
-                host, url, prompt or "(file attachment)", eval_only=False, files=files_meta, monitor=monitor
+                host, url, prompt or "(file attachment)", eval_only=False, files=files_meta,
+                monitor=monitor, allowed_log=allowed_log,
             ) or {}
     except Exception as exc:
         print(f"[Gateway Guard] macOS send check failed: {exc}", flush=True)
@@ -11581,16 +11626,15 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 except Exception:
                     pass
                 try:
-                    write_prompt_log("PROMPT PREDICT", url, text)
-                except Exception:
-                    pass
-                try:
                     decision = _check(host, url, text, eval_only=True) or {}
                     action = str(decision.get("action") or "Allowed")
-                    try:
-                        write_prompt_log("PROMPT PREDICT", url, text, action=action)
-                    except Exception:
-                        pass
+                    # Allowed partials (typing pauses) are NOT logged: the Send itself writes
+                    # the one full-text row. Only Blocked/Redacted/Warned early rows are kept.
+                    if action.lower() != "allowed":
+                        try:
+                            write_prompt_log("PROMPT PREDICT", url, text, action=action)
+                        except Exception:
+                            pass
                     if _is_block_decision(decision):
                         msg = str(
                             decision.get("message")
