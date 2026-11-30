@@ -26,6 +26,13 @@ from __future__ import annotations
 import json
 import os
 import sys
+
+if sys.platform != "win32":
+    # Registry / ACL checks below are Windows-only (ExtensionInstallForcelist, HKLM ACLs).
+    # On macOS the equivalent checks live in the Mac installer tests.
+    print("SKIP: test_extension_tamper_and_on_off.py is Windows-only (winreg); run on Windows.")
+    sys.exit(0)
+
 import winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))

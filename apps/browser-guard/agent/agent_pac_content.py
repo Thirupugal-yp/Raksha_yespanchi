@@ -86,15 +86,12 @@ def _targets_fail_closed() -> bool:
     """
     raw = (os.environ.get("GATEWAY_PAC_TARGETS_FAIL_CLOSED") or "").strip().lower()
     if raw in ("0", "false", "no", "off"):
+        # Explicit opt-out (availability over DLP coverage). Logged so it is never silent.
+        print("[Gateway Guard WARNING] GATEWAY_PAC_TARGETS_FAIL_CLOSED=off: target hosts may fall back DIRECT.")
         return False
-    if raw in ("1", "true", "yes", "on"):
-        return True
-    try:
-        from guard_platform import IS_MAC
-
-        return bool(IS_MAC)
-    except Exception:
-        return False
+    # Default ON on every OS: a Target host must never fall back DIRECT.
+    # Windows also has the per-EXE direct-443 firewall; macOS relies on the PAC alone.
+    return True
 
 
 def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
@@ -204,6 +201,22 @@ def _internal_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
         "",
     ]
     return lines
+
+
+# Hosts that are ALWAYS DIRECT, even when an admin adds them as a Target. Each one fails TLS
+# (Electron / Node leaf-signature) if Guard MITMs it, so they are an explicit, reviewed list.
+# Prompts from these apps are still covered by Desktop Apps Monitor (process-level).
+PAC_DIRECT_ALLOWLIST: dict[str, str] = {
+    "cursor.com": "Cursor IDE product API (Electron leaf-signature)",
+    "cursor.sh": "Cursor IDE product API (Electron leaf-signature)",
+    "cursorapi.com": "Cursor IDE product API (Electron leaf-signature)",
+    "anysphere.co": "Cursor IDE product API (Electron leaf-signature)",
+    "anysphere.com": "Cursor IDE product API (Electron leaf-signature)",
+    "anthropic.com": "Claude Code / Node (except api.anthropic.com, which is soft PROXY)",
+    "claude.com": "Claude product site (Desktop Apps Monitor covers prompts)",
+    "cloudcode-pa.googleapis.com": "Antigravity IDE Code Assist (leaf-signature)",
+    "daily-cloudcode-pa.googleapis.com": "Antigravity IDE Code Assist (leaf-signature)",
+}
 
 
 def _local_bypass_pac_lines() -> list[str]:
@@ -549,12 +562,12 @@ def ensure_pac_strict_proxy(pac: str, *, strip_legacy_search: bool = True) -> st
 
 def fetch_proxy_pac() -> str | None:
     advertise = (agent_config.PAC_ADVERTISE_ADDR or PROXY_ADDR or "").strip()
-    # Prefer local env-based PAC so GATEWAY_PAC_ROUTE_MODE=all is never overridden by
-    # an older server build that still shipped hardcoded search-engine rules.
-    if _pac_route_mode() == "all" or _targets_fail_closed():
-        built = build_pac_from_targets(advertise or PROXY_ADDR)
-        if built:
-            return built
+    # Always prefer the locally built PAC (current admin targets + strict target routes).
+    # An older server PAC can still carry `; DIRECT` on target hosts or hardcoded search rules,
+    # so it is only a fallback when the local build fails.
+    built = build_pac_from_targets(advertise or PROXY_ADDR)
+    if built:
+        return built
     urls = [
         f"{PAC_URL}?proxy={advertise}",
         f"{GATEWAY_BACKEND_URL}/api/browser-ai/pac?proxy={advertise}",

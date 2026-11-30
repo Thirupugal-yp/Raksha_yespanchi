@@ -174,6 +174,11 @@ def _run_mitmdump_inline(addon_script: str, listen_host: str, port: int) -> None
         # responses caused upstream stalls that surface as HTTP 502 in the app.
         "--set", "stream_large_bodies=1m",
     ]
+    # Quiet by default: per-connection "client connect/disconnect" + one line per flow
+    # produced ~100 KB/min of log (macOS disk-write diagnostic on Nov 29). Warnings and
+    # errors still print. GATEWAY_LOG_VERBOSE=1 restores full mitmproxy output.
+    if os.environ.get("GATEWAY_LOG_VERBOSE") != "1":
+        args += ["--set", "termlog_verbosity=warn", "--set", "flow_detail=0"]
     # mitmdump registers signal handlers; worker may be a child process (ok on main thread).
     _orig_signal = signal.signal
 

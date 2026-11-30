@@ -77,7 +77,9 @@ def run(f):
     return f.response
 
 
-set_controls(block_download=True)
+# Per-control list semantics (config_caches_rules._control_site_applies): empty/none = off,
+# ALL/* = admin Target Websites. The old test relied on an empty list meaning "targets".
+set_controls(block_download=True, download_target_websites="ALL")
 r = run(dl_flow("chatgpt.com", "/backend-api/files/x/download",
                 {"content-type": "application/pdf", "content-disposition": 'attachment; filename="report.pdf"'}))
 check("attachment on target site blocked (403)", r.status_code == 403 and r.headers.get("X-YP-Raksha") == "download-blocked")

@@ -224,6 +224,14 @@ def sync_pac_loop(stop_event: threading.Event) -> None:
             last = pac
             n = pac.count('",') if "aiHosts" in pac else 0
             print(f"[Gateway Guard] PAC refreshed (~{n} domain entries).")
+            # Domain-add must take effect now: re-apply desktop 443 blocks for the new Apps Monitor
+            # hosts instead of waiting for the watcher's 60 s tick.
+            try:
+                from agent_desktop_apps import enforce_desktop_proxy_path
+
+                enforce_desktop_proxy_path()
+            except Exception as exc:
+                print(f"[Gateway Guard WARNING] desktop 443 re-apply after PAC change failed: {exc}")
         # A server "policy" event wakes this early so Target Website edits apply in ~1s.
         agent_policy_sync.pac_nudge.wait(agent_config.PAC_SYNC_SECONDS)
         agent_policy_sync.pac_nudge.clear()

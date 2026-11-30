@@ -1,0 +1,118 @@
+Domain,Platform Name,Host Role,Monitored,Block Entire Website
+chatgpt.com,ChatGPT,,TRUE,FALSE
+chat.openai.com,ChatGPT (legacy),,TRUE,FALSE
+platform.openai.com,OpenAI Platform,,TRUE,FALSE
+sora.com,Sora,,TRUE,FALSE
+claude.ai,Claude,,TRUE,FALSE
+gemini.google.com,Gemini,,TRUE,FALSE
+aistudio.google.com,Google AI Studio,,TRUE,FALSE
+notebooklm.google.com,NotebookLM,,TRUE,FALSE
+labs.google,Google Labs,,TRUE,FALSE
+copilot.microsoft.com,Microsoft Copilot,,TRUE,FALSE
+copilot.cloud.microsoft,Microsoft Copilot,,TRUE,FALSE
+perplexity.ai,Perplexity,,TRUE,FALSE
+grok.com,Grok,,TRUE,FALSE
+meta.ai,Meta AI,,TRUE,FALSE
+chat.deepseek.com,DeepSeek,,TRUE,FALSE
+chat.mistral.ai,Mistral Le Chat,,TRUE,FALSE
+chat.qwen.ai,Qwen,,TRUE,FALSE
+chat.z.ai,Z.ai GLM,,TRUE,FALSE
+kimi.com,Kimi,,TRUE,FALSE
+doubao.com,Doubao,,TRUE,FALSE
+yiyan.baidu.com,ERNIE Bot,,TRUE,FALSE
+chatglm.cn,ChatGLM,,TRUE,FALSE
+hunyuan.tencent.com,Tencent Hunyuan,,TRUE,FALSE
+yuanbao.tencent.com,Tencent Yuanbao,,TRUE,FALSE
+tongyi.aliyun.com,Tongyi Qianwen,,TRUE,FALSE
+poe.com,Poe,,TRUE,FALSE
+character.ai,Character.AI,,TRUE,FALSE
+you.com,You.com,,TRUE,FALSE
+phind.com,Phind,,TRUE,FALSE
+pi.ai,Pi,,TRUE,FALSE
+groq.com,Groq,,TRUE,FALSE
+coral.cohere.com,Cohere Coral,,TRUE,FALSE
+lmarena.ai,LMArena,,TRUE,FALSE
+openrouter.ai,OpenRouter,,TRUE,FALSE
+venice.ai,Venice AI,,TRUE,FALSE
+duck.ai,Duck.ai,,TRUE,FALSE
+felo.ai,Felo,,TRUE,FALSE
+genspark.ai,Genspark,,TRUE,FALSE
+manus.im,Manus,,TRUE,FALSE
+monica.im,Monica,,TRUE,FALSE
+getmerlin.in,Merlin,,TRUE,FALSE
+chatboxai.app,Chatbox,,TRUE,FALSE
+jan.ai,Jan,,TRUE,FALSE
+cursor.com,Cursor,,TRUE,FALSE
+antigravity.google,Google Antigravity,,TRUE,FALSE
+githubcopilot.com,GitHub Copilot,,TRUE,FALSE
+replit.com,Replit,,TRUE,FALSE
+bolt.new,Bolt,,TRUE,FALSE
+lovable.dev,Lovable,,TRUE,FALSE
+v0.dev,v0,,TRUE,FALSE
+v0.app,v0,,TRUE,FALSE
+windsurf.com,Windsurf,,TRUE,FALSE
+codeium.com,Codeium,,TRUE,FALSE
+tabnine.com,Tabnine,,TRUE,FALSE
+blackbox.ai,Blackbox AI,,TRUE,FALSE
+devin.ai,Devin,,TRUE,FALSE
+kiro.dev,Kiro,,TRUE,FALSE
+trae.ai,Trae,,TRUE,FALSE
+bito.ai,Bito,,TRUE,FALSE
+qodo.ai,Qodo,,TRUE,FALSE
+jasper.ai,Jasper,,TRUE,FALSE
+copy.ai,Copy.ai,,TRUE,FALSE
+writesonic.com,Writesonic,,TRUE,FALSE
+rytr.me,Rytr,,TRUE,FALSE
+quillbot.com,QuillBot,,TRUE,FALSE
+grammarly.com,Grammarly,,TRUE,FALSE
+wordtune.com,Wordtune,,TRUE,FALSE
+sudowrite.com,Sudowrite,,TRUE,FALSE
+novelai.net,NovelAI,,TRUE,FALSE
+otter.ai,Otter,,TRUE,FALSE
+fireflies.ai,Fireflies,,TRUE,FALSE
+gamma.app,Gamma,,TRUE,FALSE
+beautiful.ai,Beautiful.ai,,TRUE,FALSE
+textcortex.com,TextCortex,,TRUE,FALSE
+hyperwriteai.com,HyperWrite,,TRUE,FALSE
+lex.page,Lex,,TRUE,FALSE
+midjourney.com,Midjourney,,TRUE,FALSE
+leonardo.ai,Leonardo,,TRUE,FALSE
+ideogram.ai,Ideogram,,TRUE,FALSE
+firefly.adobe.com,Adobe Firefly,,TRUE,FALSE
+runwayml.com,Runway,,TRUE,FALSE
+pika.art,Pika,,TRUE,FALSE
+lumalabs.ai,Luma,,TRUE,FALSE
+klingai.com,Kling,,TRUE,FALSE
+heygen.com,HeyGen,,TRUE,FALSE
+synthesia.io,Synthesia,,TRUE,FALSE
+elevenlabs.io,ElevenLabs,,TRUE,FALSE
+suno.com,Suno,,TRUE,FALSE
+udio.com,Udio,,TRUE,FALSE
+krea.ai,Krea,,TRUE,FALSE
+civitai.com,Civitai,,TRUE,FALSE
+dreamstudio.ai,DreamStudio,,TRUE,FALSE
+clipdrop.co,Clipdrop,,TRUE,FALSE
+invideo.io,InVideo,,TRUE,FALSE
+descript.com,Descript,,TRUE,FALSE
+minimax.io,MiniMax,,TRUE,FALSE
+hailuoai.video,Hailuo,,TRUE,FALSE
+recraft.ai,Recraft,,TRUE,FALSE
+openart.ai,OpenArt,,TRUE,FALSE
+nightcafe.studio,NightCafe,,TRUE,FALSE
+lexica.art,Lexica,,TRUE,FALSE
+tensor.art,Tensor.Art,,TRUE,FALSE
+pixverse.ai,PixVerse,,TRUE,FALSE
+hedra.com,Hedra,,TRUE,FALSE
+d-id.com,D-ID,,TRUE,FALSE
+murf.ai,Murf,,TRUE,FALSE
+play.ht,PlayHT,,TRUE,FALSE
+chatpdf.com,ChatPDF,,TRUE,FALSE
+humata.ai,Humata,,TRUE,FALSE
+askyourpdf.com,AskYourPDF,,TRUE,FALSE
+scispace.com,SciSpace,,TRUE,FALSE
+consensus.app,Consensus,,TRUE,FALSE
+elicit.com,Elicit,,TRUE,FALSE
+scite.ai,Scite,,TRUE,FALSE
+janitorai.com,JanitorAI,,TRUE,FALSE
+replika.com,Replika,,TRUE,FALSE
+candy.ai,Candy.ai,,TRUE,FALSE

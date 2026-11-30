@@ -3842,19 +3842,21 @@ class BrowserAIInterceptor:
             return
 
         msg = flow.websocket.messages[-1]
-        try:
-            _dbg_ws = websocket_frame_text(msg) or ""
-            _dbg_raw_ws = msg.content if isinstance(msg.content, (bytes, bytearray)) else str(msg.content).encode("utf-8", "ignore")
-            _dbg_hit_ws = any(p in _dbg_raw_ws for p in (b"613002", b"867676")) or ("613002" in _dbg_ws or "867676" in _dbg_ws)
-            if _dbg_hit_ws or "chatgpt" in (flow.request.pretty_host or "").lower():
-                print(
-                    f"[DBG WS] from_client={msg.from_client} type={getattr(msg, 'type', '?')} "
-                    f"host={flow.request.pretty_host} path={(flow.request.path or '')[:90]} "
-                    f"len={len(_dbg_raw_ws)} pin_in_frame={_dbg_hit_ws}",
-                    flush=True,
-                )
-        except Exception:
-            pass
+        # Debug-only (GATEWAY_DEBUG_WS=1). Previously logged every chatgpt WS frame.
+        if __import__("os").environ.get("GATEWAY_DEBUG_WS") == "1":
+            try:
+                _dbg_ws = websocket_frame_text(msg) or ""
+                _dbg_raw_ws = msg.content if isinstance(msg.content, (bytes, bytearray)) else str(msg.content).encode("utf-8", "ignore")
+                _dbg_hit_ws = any(p in _dbg_raw_ws for p in (b"613002", b"867676")) or ("613002" in _dbg_ws or "867676" in _dbg_ws)
+                if _dbg_hit_ws or "chatgpt" in (flow.request.pretty_host or "").lower():
+                    print(
+                        f"[DBG WS] from_client={msg.from_client} type={getattr(msg, 'type', '?')} "
+                        f"host={flow.request.pretty_host} path={(flow.request.path or '')[:90]} "
+                        f"len={len(_dbg_raw_ws)} pin_in_frame={_dbg_hit_ws}",
+                        flush=True,
+                    )
+            except Exception:
+                pass
         if not msg.from_client:
             return
         try:

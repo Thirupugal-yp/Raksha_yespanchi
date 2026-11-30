@@ -20,6 +20,8 @@ else:
     ctypes = None  # type: ignore
     winreg = None  # type: ignore
 
+_FIREFOX_MISSING_LOGGED = False
+
 # Chromium-family policy keys (PAC + QuicAllowed). Safari is macOS-only — not on Windows Guard.
 _CHROMIUM_POLICY_PATHS = (
     r"Software\Policies\Google\Chrome",
@@ -318,7 +320,10 @@ def set_firefox_proxy_policy(enable: bool, pac_url: str | None = None) -> None:
         if ok:
             print(f"[Gateway Guard] Firefox PAC applied to {ok} profile(s). Fully quit & reopen Firefox.")
         else:
-            print("[Gateway Guard] Firefox not found yet — open Firefox once, then restart Guard to apply PAC.")
+            global _FIREFOX_MISSING_LOGGED
+            if not _FIREFOX_MISSING_LOGGED:  # PAC refresh runs every few seconds; log once
+                _FIREFOX_MISSING_LOGGED = True
+                print("[Gateway Guard] Firefox not found yet — open Firefox once, then restart Guard to apply PAC.")
     else:
         print("[Gateway Guard] Firefox Guard prefs cleared (restart Firefox).")
 

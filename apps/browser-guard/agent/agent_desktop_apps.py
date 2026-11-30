@@ -118,6 +118,7 @@ _stop_event: threading.Event | None = None
 _hook_thread_id = 0
 _hooks_installed = False
 _firewall_denied = False
+_coverage_gap_logged: tuple = ()
 _active_rule_names: set[str] = set()
 _state_lock = threading.Lock()
 _send_rects: list[tuple[int, int, int, int]] = []
@@ -3917,10 +3918,28 @@ def _host_app(host: str) -> tuple[str, str] | None:
 
 
 def _normalize_dom(raw: str) -> str:
-    d = (raw or "").strip().lower().lstrip("*.")
+    """Same canonical host the PAC builder and the proxy use (agent_pac_content._normalize_domain).
+
+    Strips scheme, path/query/fragment, port, IPv6 brackets, leading '*', '@', '.', 'www.' and a
+    trailing dot. A weaker version here would let a URL-shaped target match nowhere on desktop
+    while the PAC and proxy still treated it as the same host (silent miss).
+    """
+    d = (raw or "").strip().lower()
+    if not d:
+        return ""
+    if "://" in d:
+        d = d.split("://", 1)[1]
+    d = d.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if d.startswith("[") and "]" in d:
+        d = d[1:d.index("]")]
+    elif d.count(":") == 1:
+        host_part, port = d.rsplit(":", 1)
+        if port.isdigit():
+            d = host_part
+    d = re.sub(r"^[*@.]+", "", d)
     if d.startswith("www."):
         d = d[4:]
-    return d
+    return re.sub(r"^[*@.]+", "", d).rstrip(".")
 
 
 def _desktop_target_active(host: str) -> bool:
@@ -6512,7 +6531,7 @@ def enforce_desktop_proxy_path() -> None:
     IDE shells (Antigravity / Cursor / Claude Code) are NEVER 443-blocked — their
     OAuth + product APIs must stay DIRECT; prompts still use Desktop Apps Monitor.
     """
-    global _firewall_denied
+    global _firewall_denied, _coverage_gap_logged
     if _firewall_denied:
         return
     if IS_MAC:
@@ -6551,6 +6570,30 @@ def enforce_desktop_proxy_path() -> None:
             _applied_paths.pop(basename, None)
             continue
         paths[basename] = path
+    # Coverage check: every Apps Monitor ON host that has a known desktop app must have an
+    # installed EXE with a 443 block. Gaps mean that host can only be protected by system proxy.
+    try:
+        mapped: dict[str, set[str]] = {}
+        for bn, pair in (DESKTOP_AI_WIN_EXES or {}).items():
+            bl2 = str(bn).lower()
+            host2 = (pair[0] if pair else "") or ""
+            if host2 and bl2 in allowed and bl2 not in DESKTOP_AI_IDE_EXES:
+                mapped.setdefault(host2, set()).add(bl2)
+        covered_hosts = {
+            ((DESKTOP_AI_WIN_EXES.get(bn) or DESKTOP_AI_WIN_EXES.get(bn.lower()) or ("",))[0] or "")
+            for bn in paths
+        }
+        gaps = tuple(sorted(h for h in a_hosts if h in mapped and h not in covered_hosts))
+        if gaps != _coverage_gap_logged:
+            _coverage_gap_logged = gaps
+            if gaps:
+                print(
+                    "[Gateway Guard WARNING] Apps Monitor ON but no installed desktop app to block "
+                    "(443 not applied, system proxy only): " + ", ".join(gaps)
+                )
+    except Exception as exc:
+        print(f"[Gateway Guard WARNING] Desktop 443 coverage check failed: {exc}")
+
     if not paths:
         return
     changed = False
@@ -6583,6 +6626,17 @@ def enforce_desktop_proxy_path() -> None:
                     "[Gateway Guard] Desktop app direct-443 block needs an elevated Guard. "
                     "System proxy still applies; restart ChatGPT and Claude so they use it."
                 )
+                # Latched (_firewall_denied): this alert fires once, not every tick.
+                try:
+                    _notify(
+                        "YP-Raksha - Desktop Protection Limited",
+                        "Desktop AI apps can bypass Guard without administrator rights. "
+                        "Run Guard as administrator, then restart ChatGPT / Claude.",
+                        modal=False,
+                        timeout_ms=10000,
+                    )
+                except Exception:
+                    pass
                 return
             _active_rule_names.add(name)
         _applied_paths[basename] = path
@@ -6596,6 +6650,60 @@ def enforce_desktop_proxy_path() -> None:
 
 
 _mac_ca_env_armed_at = 0.0
+_mac_health_state: tuple = ()
+_mac_ca_trust_cache: dict = {"at": 0.0, "ok": False}
+
+
+def _mac_ca_trusted_cached() -> bool:
+    """CA trust check cached for 60 s (it shells out to the keychain)."""
+    now = time.monotonic()
+    if now - float(_mac_ca_trust_cache.get("at") or 0) < 60.0:
+        return bool(_mac_ca_trust_cache.get("ok"))
+    ok = False
+    try:
+        from agent_certs import ca_trusted
+
+        ok = bool(ca_trusted())
+    except Exception:
+        ok = False
+    _mac_ca_trust_cache["at"] = now
+    _mac_ca_trust_cache["ok"] = ok
+    return ok
+
+
+def _mac_protection_health() -> None:
+    """macOS health: proxy listening, local PAC present, Guard CA trusted.
+
+    Only alerts when the failing set changes (no repeat spam). Target hosts stay fail-closed
+    in the PAC itself (no DIRECT), so a failure here means target traffic is refused, not
+    sent unchecked. Never raises.
+    """
+    global _mac_health_state
+    try:
+        from agent_pac_content import local_pac_path
+
+        checks = {
+            "proxy not listening": not _proxy_listening(),
+            "local PAC missing": not os.path.isfile(local_pac_path()),
+            "Guard CA not trusted": not _mac_ca_trusted_cached(),
+        }
+        failing = tuple(name for name, bad in checks.items() if bad)
+        if failing == _mac_health_state:
+            return
+        _mac_health_state = failing
+        if failing:
+            detail = "; ".join(failing)
+            print(f"[Gateway Guard WARNING] macOS protection degraded: {detail}")
+            _notify(
+                "YP-Raksha - Protection Degraded",
+                "Target AI sites cannot be checked until Guard is healthy (" + detail + ").",
+                modal=False,
+                timeout_ms=10000,
+            )
+        else:
+            print("[Gateway Guard] macOS protection healthy again.")
+    except Exception as exc:
+        print(f"[Gateway Guard WARNING] macOS health check failed: {exc}")
 
 
 def _enforce_mac_desktop_proxy_path() -> None:
@@ -6606,6 +6714,7 @@ def _enforce_mac_desktop_proxy_path() -> None:
     ChatGPT/Claude/Gemini Electron stay on Guard MitM after relaunch.
     """
     global _firewall_denied, _mac_ca_env_armed_at
+    _mac_protection_health()
     apps = _installed_mac_desktop_apps()
     if not apps:
         return
