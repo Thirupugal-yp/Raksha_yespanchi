@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import threading
+import time
 
 import agent_state
 from agent_config import AGENT_VERSION, PAC_HTTP_HOST, PAC_HTTP_PORT, GATEWAY_BACKEND_URL
@@ -946,6 +947,28 @@ class _QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def _prewarm_stt_model() -> None:
+    """Load the offline speech-to-text model in the background so the first audio/video
+    Send does not pay the cold-start (import + model load) cost. Never raises."""
+
+    def _run() -> None:
+        try:
+            time.sleep(8)
+            import browser_ai_proxy
+
+            fn = getattr(browser_ai_proxy, "_get_faster_whisper_model", None)
+            if callable(fn):
+                fn()
+                print("[Gateway Guard] Speech-to-text model preloaded")
+        except Exception:
+            pass
+
+    try:
+        threading.Thread(target=_run, name="stt-prewarm", daemon=True).start()
+    except Exception:
+        pass
+
+
 def start_local_pac_http_server() -> str:
     """Chrome ignores file:// PAC. Serve it over HTTP on localhost instead."""
     last_err = None
@@ -958,6 +981,7 @@ def start_local_pac_http_server() -> str:
             # The MitM worker inherits this and long-polls /extension/wait for instant policy.
             os.environ["GATEWAY_GUARD_LOCAL_BASE"] = f"http://{PAC_HTTP_HOST}:{port}"
             print(f"[Gateway Guard] Local PAC HTTP server: {agent_state._PAC_HTTP_URL}")
+            _prewarm_stt_model()
             return agent_state._PAC_HTTP_URL
         except Exception as e:
             last_err = e

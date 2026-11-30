@@ -230,7 +230,7 @@ func consumeForgotPasswordQuota(store configstore.ConfigStore, ctx *fasthttp.Req
 
 	if ipRow != nil {
 		if ipRow.LockedUntil == nil || !now.Before(*ipRow.LockedUntil) {
-			until := now.Add(time.Hour)
+			until := now.Add(20 * time.Minute)
 			ipRow.LockedUntil = &until
 			ipRow.FailedCount = 0
 		}
@@ -240,7 +240,7 @@ func consumeForgotPasswordQuota(store configstore.ConfigStore, ctx *fasthttp.Req
 	}
 	if tgtRow != nil {
 		if tgtRow.LockedUntil == nil {
-			until := now.Add(time.Hour)
+			until := now.Add(20 * time.Minute)
 			tgtRow.LockedUntil = &until
 		}
 		tgtRow.FailedCount++
@@ -270,7 +270,7 @@ func consumeRegistrationQuota(store configstore.ConfigStore, ctx *fasthttp.Reque
 		row = &tables.TableLoginLockout{UsernameKey: key}
 	}
 	if row.LockedUntil == nil || !now.Before(*row.LockedUntil) {
-		until := now.Add(time.Hour)
+		until := now.Add(20 * time.Minute)
 		row.LockedUntil = &until
 		row.FailedCount = 0
 	}
@@ -300,7 +300,7 @@ func consumeDemoQuota(store configstore.ConfigStore, ctx *fasthttp.RequestCtx, e
 		row = &tables.TableLoginLockout{UsernameKey: key}
 	}
 	if row.LockedUntil == nil || !now.Before(*row.LockedUntil) {
-		until := now.Add(time.Hour)
+		until := now.Add(20 * time.Minute)
 		row.LockedUntil = &until
 		row.FailedCount = 0
 	}

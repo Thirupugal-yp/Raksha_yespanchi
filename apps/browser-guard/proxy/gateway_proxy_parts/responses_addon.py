@@ -954,6 +954,19 @@ def _note_gemini_surface(flow) -> None:
             return
         q = _gm_url.parse_qs(_gm_url.urlparse(flow.request.url).query)
         sp = (q.get("source-path") or [""])[0].lower()
+        if not sp and (flow.request.method or "").upper() == "GET":
+            # Opening the page is itself the surface signal. Without this, a Gemini TAB
+            # opened right after using the Ask-Gemini panel kept the stale "glic is newer"
+            # state until its first batchexecute, so an immediate message was tagged App.
+            dest = (flow.request.headers.get("Sec-Fetch-Dest", "") or "").lower()
+            if dest in ("", "document", "iframe", "frame"):
+                npath = (flow.request.path or "").split("?", 1)[0].lower()
+                if npath.startswith("/glic"):
+                    sp = "/glic"
+                elif npath in ("/", "/app") or npath.startswith(
+                    ("/app/", "/gem/", "/gems", "/u/", "/chat", "/share", "/prompts")
+                ):
+                    sp = "/app"
         if sp.startswith("/glic"):
             _gm_surface["glic"] = _search_time.time()
         elif sp.startswith("/app"):
@@ -3432,7 +3445,9 @@ class BrowserAIInterceptor:
                 )
                 if not typed and fields:
                     typed = fields.get("prompt") or fields.get("message") or fields.get("text") or fields.get("q")
-                if typed and not _looks_like_document_body_dump(typed) and looks_like_user_prompt(typed):
+                # Admin Guard Rules run on every typed prompt — a CV/long-document-shaped
+                # paste is still user text. (File bodies are scanned by file_policy, not here.)
+                if typed and looks_like_user_prompt(typed):
                     blocked, n_processed, _ = self._file_send_maybe_block(
                         flow, domain, platform, client_ip, fields_json or raw_text, "application/json", path,
                         user_prompt_hint=typed, raw_bytes=raw_bytes,

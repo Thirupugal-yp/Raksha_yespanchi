@@ -2579,11 +2579,6 @@ def make_download_blocked_response(flow: http.HTTPFlow, site: str, fname: str) -
 # Helper Functions
 # ─────────────────────────────────────────────
 
-try:
-    import re2 as _google_re2
-    _HAS_RE2 = True
-except ImportError:
-    _HAS_RE2 = False
 
 
 # Flag-only groups such as (?i), (?s), (?-i), (?im-s) — never scoped (?i:...) groups.
@@ -2605,183 +2600,30 @@ def _hoist_inline_flags(p: str) -> str:
     return (f"(?{''.join(sorted(extra))})" if extra else "") + body
 
 
-# --- Guard Rule regex: one translation for agent, MitM proxy and extension ----------
-# Rules are saved on the server as Go RE2. Python `re` and browser JS read some RE2
-# syntax differently (mid-pattern (?i), (?s), (?P<n>), \z, \Q..\E) — a new rule used to
-# block in one place and be silently skipped or throw in another. All three engines
-# now run the same translation (keep identical to page_hook.js compileRegex).
-_GUARD_FLAG_GROUP_RE = re.compile(r"\(\?([imsU]*)(?:-([imsU]*))?(\)|:)")
-_GUARD_NAMED_GROUP_RE = re.compile(r"\(\?P?<([A-Za-z_][A-Za-z0-9_]*)>")
-_GUARD_WORD_EDGE_L = r"(?<![0-9A-Za-z_])"
-_GUARD_WORD_EDGE_R = r"(?![0-9A-Za-z_])"
-
-
-def _guard_regex_portable(raw: str) -> tuple[str, set[str]]:
-    """RE2 pattern → (Python pattern, flags subset of {'m','s'}). IGNORECASE is always on."""
-    p = (raw or "").strip()
-    flags: set[str] = set()
-    out: list[str] = []
-    i, n = 0, len(p)
-    in_class = False
-    class_open_at = -1
-    while i < n:
-        c = p[i]
-        if c == "\\" and i + 1 < n:
-            nx = p[i + 1]
-            if not in_class and nx == "Q":
-                j = p.find("\\E", i + 2)
-                lit = p[i + 2:] if j < 0 else p[i + 2:j]
-                out.append(re.escape(lit))
-                i = n if j < 0 else j + 2
-                continue
-            if not in_class and nx == "z":
-                out.append(r"\Z")
-                i += 2
-                continue
-            out.append(p[i:i + 2])
-            i += 2
-            continue
-        if in_class:
-            # ']' right after '[' or '[^' is a literal member, not the end.
-            if c == "]" and i != class_open_at:
-                in_class = False
-            out.append(c)
-            i += 1
-            continue
-        if c == "[":
-            in_class = True
-            class_open_at = i + 1
-            if i + 1 < n and p[i + 1] == "^":
-                class_open_at = i + 2
-            out.append(c)
-            i += 1
-            continue
-        if c == "(" and p.startswith("(?", i):
-            m = _GUARD_FLAG_GROUP_RE.match(p, i)
-            if m:
-                flags.update(ch for ch in (m.group(1) or "") if ch in "ms")
-                if m.group(3) == ":":
-                    out.append("(?:")
-                i = m.end()
-                continue
-            m = _GUARD_NAMED_GROUP_RE.match(p, i)
-            if m:
-                out.append(f"(?P<{m.group(1)}>")
-                i = m.end()
-                continue
-        out.append(c)
-        i += 1
-    body = "".join(out)
-    return _guard_normalize_anchors(body), flags
-
-
-def _guard_anchor_positions(body: str) -> list[int]:
-    """Indexes of unescaped ^ / $ outside character classes."""
-    pos: list[int] = []
-    i, n = 0, len(body)
-    in_class = False
-    class_open_at = -1
-    while i < n:
-        c = body[i]
-        if c == "\\":
-            i += 2
-            continue
-        if in_class:
-            if c == "]" and i != class_open_at:
-                in_class = False
-        elif c == "[":
-            in_class = True
-            class_open_at = i + 2 if i + 1 < n and body[i + 1] == "^" else i + 1
-        elif c in "^$":
-            pos.append(i)
-        i += 1
-    return pos
-
-
-def _guard_normalize_anchors(body: str) -> str:
-    """DLP scans whole prompts/files: ^X$ / ^X / X$ mean "X as its own token", not
-    "the entire prompt". Word-edge lookarounds (not \\b) so ^\\+91… still matches."""
-    if len(body) < 2:
-        return body
-    pos = _guard_anchor_positions(body)
-    starts = 0 in pos
-    ends = (len(body) - 1) in pos
-    if not (starts or ends):
-        return body
-    inner = [x for x in pos if not (starts and x == 0) and not (ends and x == len(body) - 1)]
-    if inner:
-        return body  # complex anchoring (alternation of anchored parts) — keep as written
-    core = body[1 if starts else 0: len(body) - 1 if ends else len(body)]
-    if not core:
-        return body
-    return (
-        (_GUARD_WORD_EDGE_L if starts else "")
-        + "(?:" + core + ")"
-        + (_GUARD_WORD_EDGE_R if ends else "")
-    )
-
-
-def _compile_guard_regex(pattern: str):
-    """Compile admin regex once with IGNORECASE (same as backend "(?i)"+pattern). Safe against ReDoS."""
-    p, extra = _guard_regex_portable(pattern)
-    inline = "".join(sorted(extra))
-
-    if _HAS_RE2:
-        try:
-            opts = _google_re2.IGNORECASE
-            return _google_re2.compile((f"(?{inline})" if inline else "") + p, opts)
-        except Exception:
-            pass  # lookaround word-edges etc. → Python re below
-
-    # Warn on known exponential catastrophic backtracking nested quantifiers: (a+)+, (.*)*, etc.
-    if re.search(r'\([^\)]*[\+\*][^\)]*\)[\+\*]', p):
-        print(f"[Gateway Proxy] High-risk ReDoS backtracking pattern detected in rule regex: {p[:60]}")
-
-    # ASCII classes: \b \w \d behave like Go RE2 and JS (no u flag).
-    flags = re.IGNORECASE | re.ASCII
-    if "m" in extra:
-        flags |= re.MULTILINE
-    if "s" in extra:
-        flags |= re.DOTALL
-    return re.compile(p, flags)
+from guard_regex import (  # noqa: E402  shared Guard Rule regex engine
+    _HAS_RE2, _google_re2, _guard_regex_portable, _guard_anchor_positions,
+    _guard_normalize_anchors, compile_guard_regex, rule_hit,
+    _GUARD_RISKY_RE, _GUARD_MATCH_BUDGET_S, _GuardTimeout, _GuardedRegex,
+)
+_compile_guard_regex = compile_guard_regex
 
 
 def rule_matches_prompt(rule: dict, prompt: str) -> bool:
-    """True only when the admin-configured regex matches. Safe bounded prompt evaluation."""
+    """True only when the admin-configured regex has a real (non-empty, non-exempt) match.
+    Same semantics as agent/guard_regex.rule_hit, also on the " -- caption" split part."""
     regex = rule.get("regex")
     if regex is None or not prompt:
         return False
-    try:
-        # Cap matching prompt length to 300,000 chars to avoid CPU denial of service
-        eval_text = prompt if len(prompt) <= 300000 else prompt[:300000]
-        # Inspect matches to prevent CSS hex colors (#111827) / hex literals (0x...) from falsely matching numeric DLP rules
-        for m in regex.finditer(eval_text):
-            tok = m.group(0)
-            if tok.isdigit():
-                start = m.start()
-                if start > 0 and eval_text[start - 1] in ("#", "&"):
-                    continue
-                if start >= 2 and eval_text[start - 2:start].lower() == "0x":
-                    continue
-            return True
-        # If prompt has "<filename> -- <caption/prompt>", also check caption part individually
-        if " -- " in eval_text:
-            parts = eval_text.split(" -- ", 1)
-            if len(parts) > 1 and parts[1].strip():
-                sub_text = parts[1].strip()
-                for m in regex.finditer(sub_text):
-                    tok = m.group(0)
-                    if tok.isdigit():
-                        start = m.start()
-                        if start > 0 and sub_text[start - 1] in ("#", "&"):
-                            continue
-                        if start >= 2 and sub_text[start - 2:start].lower() == "0x":
-                            continue
-                    return True
-        return False
-    except Exception as e:
-        print(f"[Gateway Proxy] Evaluation failed: {e}")
-        return False
+    # Cap matching prompt length to 300,000 chars to avoid CPU denial of service
+    eval_text = prompt if len(prompt) <= 300000 else prompt[:300000]
+    if rule_hit(regex, eval_text):
+        return True
+    # If prompt has "<filename> -- <caption/prompt>", also check caption part individually
+    if " -- " in eval_text:
+        parts = eval_text.split(" -- ", 1)
+        if len(parts) > 1 and parts[1].strip():
+            return rule_hit(regex, parts[1].strip())
+    return False
 
 
 def mask_sensitive_value(val: str) -> str:

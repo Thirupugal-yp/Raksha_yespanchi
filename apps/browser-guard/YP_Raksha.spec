@@ -34,7 +34,25 @@ datas = [
     (str(CONFIG), "."),
 ]
 binaries = []
+
+# Offline speech-to-text model for audio/video files (faster-whisper tiny). Best effort fetch.
+import sys as _sys
+_sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    from fetch_stt_model import ensure_model
+
+    _stt_dir = ensure_model(ROOT)
+except Exception:
+    _stt_dir = None
+if _stt_dir:
+    for _f in Path(_stt_dir).iterdir():
+        if _f.is_file():
+            datas.append((str(_f), "models/faster-whisper-tiny"))
+else:
+    print("WARNING: STT model not bundled; audio/video speech falls back to System.Speech / labels.")
+
 hiddenimports = [
+    "faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers", "huggingface_hub", "olefile", "xlrd",
     "pypdf",
     "PIL",
     "PIL.Image",
@@ -54,8 +72,13 @@ hiddenimports = [
     "xml.sax", "xml.sax.saxutils", "pymupdf", "fitz",
 ]
 
-for pkg in ("pypdf", "PIL", "winrt", "mitmproxy", "mitmproxy_windows", "pymupdf"):
-    tmp_ret = collect_all(pkg)
+for pkg in ("pypdf", "PIL", "winrt", "mitmproxy", "mitmproxy_windows", "pymupdf", "re2", "faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers"):
+    try:
+        tmp_ret = collect_all(pkg)
+    except Exception:
+        if pkg == "re2":  # optional: rule engine falls back to Python re (time-boxed)
+            continue
+        raise
     datas += [item for item in tmp_ret[0] if not str(item[0]).lower().endswith((".py", ".pyi"))]
     binaries += tmp_ret[1]
     hiddenimports += tmp_ret[2]

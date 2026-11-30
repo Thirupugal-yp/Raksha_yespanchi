@@ -9658,10 +9658,59 @@ def _mac_focused_files() -> list[str]:
         return []
 
 
+# AX roles that positively mean "keyboard focus is NOT in a text input". Cmd+A there
+# selects the whole page (and Cmd+V/Delete act on the page), which the user sees as the
+# page being "copied/selected" for no reason. Unknown focus keeps the legacy behaviour so
+# Electron composers that do not expose AXFocusedUIElement reliably still work.
+_NON_TEXT_AX_ROLES = frozenset({
+    "AXWebArea", "AXButton", "AXLink", "AXStaticText", "AXImage", "AXScrollArea",
+    "AXToolbar", "AXMenuItem", "AXMenuBarItem", "AXRadioButton", "AXCheckBox",
+    "AXPopUpButton", "AXTabGroup", "AXList", "AXTable", "AXOutline", "AXRow",
+    "AXCell", "AXSplitGroup", "AXWindow", "AXApplication",
+})
+
+
+def _mac_focus_is_non_text(pid: int = 0) -> bool:
+    """True only when AX says the focused element is clearly not a text input."""
+    try:
+        from ApplicationServices import (  # type: ignore
+            AXUIElementCopyAttributeValue,
+            AXUIElementCreateApplication,
+            AXUIElementCreateSystemWide,
+            kAXFocusedUIElementAttribute,
+            kAXRoleAttribute,
+        )
+
+        focused = None
+        if pid:
+            err, focused = AXUIElementCopyAttributeValue(
+                AXUIElementCreateApplication(int(pid)), kAXFocusedUIElementAttribute, None
+            )
+            if err != 0:
+                focused = None
+        if focused is None:
+            err, focused = AXUIElementCopyAttributeValue(
+                AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute, None
+            )
+            if err != 0 or focused is None:
+                return False  # unknown focus → legacy behaviour
+        err, role = AXUIElementCopyAttributeValue(focused, kAXRoleAttribute, None)
+        if err != 0 or not role or str(role) not in _NON_TEXT_AX_ROLES:
+            return False
+        # An editable element can report a generic role; a caret range proves it is text.
+        err2, rng = AXUIElementCopyAttributeValue(focused, "AXSelectedTextRange", None)
+        return not (err2 == 0 and rng is not None)
+    except Exception:
+        return False
+
+
 def _mac_clear_composer() -> None:
     """Select-all + delete in the focused field so a Blocked prompt cannot be sent."""
     if not _mac_target_still_focused("composer clear"):
         return  # would wipe another app's text; the blocked prompt was never sent anyway
+    if _mac_focus_is_non_text(int(_mac_send_target_pid or 0)):
+        print("[Gateway Guard] macOS composer clear skipped — focus is not a text field", flush=True)
+        return  # Cmd+A here would select the whole page
     try:
         subprocess.run(
             [
@@ -9707,6 +9756,9 @@ def _mac_fast_replace_composer_text(text: str, timeout_s: float = 0.6) -> bool:
         fg_pid = 0
     if not _mac_target_still_focused("composer paste"):
         return False
+    if _mac_focus_is_non_text(int(fg_pid or 0)):
+        print("[Gateway Guard] macOS composer paste skipped — focus is not a text field", flush=True)
+        return False  # no Cmd+A/Cmd+V into the page; caller fails closed (Block)
     try:
         pb.clearContents()
         pb.setString_forType_(text, NSPasteboardTypeString)
@@ -9805,6 +9857,9 @@ def _mac_replace_composer_text_slow(text: str) -> bool:
     global _mac_injecting
     for _attempt in range(4):
         if not _mac_target_still_focused("composer paste (slow)"):
+            return False
+        if _mac_focus_is_non_text(int(_mac_send_target_pid or 0)):
+            print("[Gateway Guard] macOS composer paste (slow) skipped — focus is not a text field", flush=True)
             return False
         try:
             prev = _mac_injecting

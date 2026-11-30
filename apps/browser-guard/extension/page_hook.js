@@ -162,27 +162,21 @@
     } catch (_) {}
   }
 
-  function finishAskRepredict(item) {
+  function finishAskRepredict(item, _retried) {
     if (!item) return;
+    // No previous-verdict cache: a prior Allowed is NEVER restored when the new check fails.
+    // One automatic retry covers a transient Guard hiccup; a second failure stays fail-closed.
+    function failOrRetry() {
+      if (!_retried) { finishAskRepredict(item, true); return; }
+      setFileVerdict(item, "blocked", "File Verification Failed", "Security checking failed for this file. Not allowed.");
+      item.scan_pending = false;
+    }
     askSilently("", [item]).then(function (dec) {
-      // Guard empty/timeout VF must not clobber a prior good Allowed extract of the same bytes.
       var act = String((dec && dec.action) || "").toLowerCase();
       var vf = act === "verification failed" || (dec && dec.rule === "File Verification Failed");
-      if (vf && item._prev_verdict === "allowed" && item._prev_extract_ok === true && (item.base64 || (item.text && String(item.text).length > 20))) {
-        setFileVerdict(item, "allowed", item._prev_verdict_rule || "", item._prev_verdict_message || "");
-        item.scan_pending = false;
-        item.extract_ok = true;
-        return;
-      }
+      if (vf && !_retried) { finishAskRepredict(item, true); return; }
       applyFileImportDecision(item, dec);
-    }).catch(function () {
-      if (item._prev_verdict === "allowed" && item._prev_extract_ok === true) {
-        setFileVerdict(item, "allowed", item._prev_verdict_rule || "", item._prev_verdict_message || "");
-        item.scan_pending = false;
-        return;
-      }
-      setFileVerdict(item, "blocked", "File Verification Failed", "Security checking failed for this file. Not allowed.");
-    });
+    }).catch(failOrRetry);
   }
 
   function pushStagedFile(item) {
@@ -3005,6 +2999,58 @@
 
 
 
+
+  // Non-empty, non-exempt match only — same rule as agent/guard_regex.rule_hit.
+  // A zero-width rule (^, \b, (foo)?) must never block every prompt.
+  function ruleHitRe(reG, text) {
+    if (!reG || !text) return false;
+    reG.lastIndex = 0;
+    var m;
+    while ((m = reG.exec(text)) !== null) {
+      var tok = m[0];
+      if (tok.length === 0) {
+        reG.lastIndex++;
+        if (reG.lastIndex > text.length) break;
+        continue;
+      }
+      if (/^[0-9]+$/.test(tok)) {
+        var st = m.index;
+        if (st > 0 && (text.charAt(st - 1) === "#" || text.charAt(st - 1) === "&")) continue;
+        if (st >= 2 && text.slice(st - 2, st).toLowerCase() === "0x") continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function ruleHit(rule, text) {
+    return !!(rule && rule.reG && ruleHitRe(rule.reG, text));
+  }
+
+  // Quantified group whose body can backtrack exponentially — (a+)+, (x+x+)+, (a|aa)+, (\w+\s?)*.
+  // Python agent/proxy run these on linear-time RE2 (or a time budget); a browser page has no
+  // way to stop a regex, so such rules are NOT evaluated in-page (agent/proxy still enforce them).
+  function ruleRisky(p) {
+    var stack = [], i = 0, n = p.length, inClass = false;
+    while (i < n) {
+      var c = p.charAt(i);
+      if (c === "\\") { i += 2; continue; }
+      if (inClass) { if (c === "]") inClass = false; i++; continue; }
+      if (c === "[") { inClass = true; i++; if (p.charAt(i) === "^") i++; if (p.charAt(i) === "]") i++; continue; }
+      if (c === "(") { stack.push(i); i++; continue; }
+      if (c === ")") {
+        var open = stack.length ? stack.pop() : -1;
+        var q = p.slice(i + 1).match(/^(?:[+*]|\{\d+,\d*\})/);
+        if (open >= 0 && q) {
+          var body = p.slice(open + 1, i).replace(/\\./g, "").replace(/^\?(?:P?<[A-Za-z_][A-Za-z0-9_]*>|[imsU]*(?:-[imsU]*)?:)/, "");
+          if (/[+*|?]/.test(body) || /\{\d+,\d*\}/.test(body)) return true;
+        }
+      }
+      i++;
+    }
+    return false;
+  }
+
   function setDynamicRules(rules) {
 
     if (!Array.isArray(rules) || rules.length === 0) {
@@ -3026,6 +3072,11 @@
       var ruleAct = normalizeRuleAction(r.action);
 
       if (ruleAct === "ALLOW") continue;
+
+      if (ruleRisky(r.pattern) || /\\[pP]\{/.test(r.pattern)) {
+        console.warn("[Gateway Guard] rule not evaluated in page (backtracking risk or Unicode class) — agent/proxy enforce it:", r.name);
+        continue;
+      }
 
       var rx = compileRegex(r.pattern);
 
@@ -3050,6 +3101,8 @@
           reason: reason,
 
           re: rx,
+
+          reG: new RegExp(rx.source, rx.flags.replace("g", "") + "g"),
 
           pattern: r.pattern
 
@@ -6958,19 +7011,9 @@
 
 
 
-    // Ensure each file has text extracted if base64 is present
-
-    for (var fi = 0; fi < fileItems.length; fi++) {
-
-      var fObj = fileItems[fi];
-
-      if (fObj && !fObj.text && fObj.base64) {
-
-        fObj.text = extractStringsFromBase64(fObj.base64);
-
-      }
-
-    }
+    // Binary/Office/PDF/media content is extracted ONLY by Guard (header-based). The extension
+    // never builds its own "strings" text for a decision — that disagreed with Guard and caused
+    // false matches. Client rules here see only real plain text and filename/type.
 
 
 
@@ -6996,7 +7039,7 @@
 
           r.re.lastIndex = 0;
 
-          if (r.re.test(promptText)) {
+          if (ruleHit(r, promptText)) {
             pMatch = true;
           }
 
@@ -7022,7 +7065,7 @@
 
             r.re.lastIndex = 0;
 
-            if (r.re.test(fContent)) hit = true;
+            if (ruleHit(r, fContent)) hit = true;
 
           }
 
@@ -7035,7 +7078,7 @@
 
               r.re.lastIndex = 0;
 
-              if (r.re.test(fnRule)) hit = true;
+              if (ruleHit(r, fnRule)) hit = true;
 
             }
 
@@ -7348,7 +7391,7 @@
         }
         var bmStill = false;
         for (var b3 = 0; b3 < bmBlockT.length; b3++) {
-          if (bmBlockT[b3].test(bmOut)) { bmStill = true; break; }
+          if (ruleHitRe(bmBlockG[b3], bmOut)) { bmStill = true; break; }
         }
         if (!bmStill && bmOut && bmOut !== bmOrig) {
           return {
@@ -7531,6 +7574,45 @@
       });
 
     }
+
+    // Every Send re-verifies the files themselves (bytes -> Guard re-extract -> rules). Never judge a file
+    // by its name alone: a file with no bytes/text is enriched from the staged copy, else fail-closed.
+    try {
+      if (files && files.length) {
+        var _imgCnt = (images || []).length;
+        var _noBytes = [];
+        for (var _fb = 0; _fb < files.length; _fb++) {
+          var _f0 = files[_fb];
+          if (!_f0 || typeof _f0 !== "object" || !_f0.name) continue;
+          var _n0 = String(_f0.name);
+          if (/^upload_attachment$/i.test(_n0) || /^file[-_][a-zA-Z0-9]+$/.test(_n0) || /^(blob|input_file)/i.test(_n0)) continue;
+          if (_f0.base64 || _f0.text || _f0.extracted_text) continue;
+          if (_f0.size !== undefined && _f0.size !== null && Number(_f0.size) === 0) continue; // genuinely empty file
+          var _st0 = null;
+          try { _st0 = _stagedByName(_n0, _f0.size || 0); } catch (_) { _st0 = null; }
+          if (_st0 && (_st0.base64 || _st0.text)) {
+            if (!_f0.base64 && _st0.base64) _f0.base64 = _st0.base64;
+            if (!_f0.text && _st0.text) _f0.text = _st0.text;
+            if (!_f0.type && _st0.type) _f0.type = _st0.type;
+            if (!_f0.size && _st0.size) _f0.size = _st0.size;
+            continue;
+          }
+          // Images may travel in upload_images instead of the file entry.
+          if (_imgCnt > 0 && /\.(png|jpe?g|webp|gif|bmp|tiff?|svg|heic|heif|avif)$/i.test(_n0)) continue;
+          _noBytes.push(_n0);
+        }
+        if (_noBytes.length) {
+          return Promise.resolve({
+            blocked: true,
+            action: "Verification Failed",
+            message: "Could not read the attached file(s) for security checking. Not allowed.",
+            rule: "File Verification Failed",
+            violating_files: _noBytes,
+            passthrough: false
+          });
+        }
+      }
+    } catch (_) {}
 
     var trimmed = (prompt || "").trim();
 
@@ -9788,6 +9870,11 @@
         if (meta.chars != null) stagedItem.extract_chars = Number(meta.chars) || 0;
         if (meta.pct != null) stagedItem.extract_pct = Math.max(0, Math.min(100, Number(meta.pct) || 0));
         else if (meta.ok != null) stagedItem.extract_pct = meta.ok ? 100 : 0;
+        // Delivery proof: Guard echoes how many bytes it received. We sent bytes but Guard got none
+        // -> the file was NOT verified (never allow on name only).
+        stagedItem._not_delivered = !!(stagedItem.base64 && meta.received_bytes != null && Number(meta.received_bytes) === 0);
+        // Header-detected real type from Guard is authoritative (rename-proof).
+        if (meta.detected_type) stagedItem.sniffedType = String(meta.detected_type).replace(/^application\//, "").replace(/^text\//, "");
       }
       if (stagedItem.extract_ms == null && stagedItem._extract_t0) {
         stagedItem.extract_ms = Math.max(0, Date.now() - Number(stagedItem._extract_t0));
@@ -9814,6 +9901,11 @@
     // Never overwrite a local read-failure Blocked with a later Allowed.
     if (stagedItem && stagedItem._read_failed) {
       setFileVerdict(stagedItem, "blocked", "File Verification Failed", "Could not read this file. Not allowed.");
+      try { pushStagedFile(stagedItem); } catch (_) {}
+      return;
+    }
+    if (stagedItem && stagedItem._not_delivered) {
+      setFileVerdict(stagedItem, "blocked", "File Verification Failed", "Guard did not receive this file's content. Not allowed.");
       try { pushStagedFile(stagedItem); } catch (_) {}
       return;
     }
@@ -10080,9 +10172,10 @@
           if (!_stagedByName(name, size) && !_stagedByName(name)) return;
           if (e.target && typeof e.target.result === "string") {
             var b64 = e.target.result.split(",")[1] || "";
-            var extractedStr = extractStringsFromBase64(b64);
+            // Guard is the ONLY extractor for binary/Office/PDF/media: no crude client-side "strings" text.
+            var extractedStr = "";
             stagedItem.base64 = b64;
-            stagedItem.text = extractedStr;
+            stagedItem.text = "";
             stagedItem.timestamp = Date.now();
             var magicDoc = refineMagicWithFileName(magic || sniffMagicFileType(b64, extractedStr), name);
             if (magicDoc) {
@@ -10116,9 +10209,10 @@
         if (!_stagedByName(name, size) && !_stagedByName(name)) return;
         if (e.target && typeof e.target.result === "string") {
           var b64Any = e.target.result.split(",")[1] || "";
-          var extractedStrAny = extractStringsFromBase64(b64Any);
+          // Guard is the ONLY extractor: no crude client-side "strings" text for unknown binaries.
+          var extractedStrAny = "";
           stagedItem.base64 = b64Any;
-          stagedItem.text = extractedStrAny;
+          stagedItem.text = "";
           stagedItem.timestamp = Date.now();
           var magicAny = refineMagicWithFileName(magic || sniffMagicFileType(b64Any, extractedStrAny), name);
           if (magicAny) {

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import struct
 import sys
 import threading
 import time
@@ -1682,11 +1683,12 @@ def enforce_file_send_policy(
             this_scan_guard["scan_guard_action"] = "Allowed"
             this_scan_guard["scan_rule_triggered"] = ""
 
-        # File row = filename only. Typed caption is a SEPARATE Prompt Log row below.
+        # One Prompt Log row per file of ONE Send: "name(i/n) -- typed prompt".
+        # The typed prompt rides on every file row, so no separate caption row is written.
         prompt_log = _user_prompt_log_text(
             voice=voice,
             file_label=row["file_label"],
-            caption="",
+            caption=caption_bit or "",
             index=idx + 1,
             total=n_files,
         )
@@ -1753,8 +1755,9 @@ def enforce_file_send_policy(
             post=_post_row,
         )
 
-    # Separate Prompt Log row for the typed note beside the file(s).
-    if caption_bit and looks_like_user_prompt(caption_bit):
+    # Typed note with NO file rows (caption-only Send): its own row. With file rows the note is
+    # already on each "name(i/n) -- prompt" row, so a second row would duplicate the Send.
+    if caption_bit and looks_like_user_prompt(caption_bit) and not file_rows:
         # Caption rides the same Send: full-stop → caption was not delivered either.
         cap_blocked = bool(should_block or caption_blocked)
         cap_action = (
@@ -3078,8 +3081,165 @@ def _extract_binary_string_runs(data: bytes, *, min_chars: int = 4) -> str:
     return "\n".join(cleaned)[:20_000_000]
 
 
+def _clean_office_control_chars(s: str) -> str:
+    s = s.replace("\r\n", "\n").replace("\r", "\n").replace("\x07", "\t").replace("\x0b", "\n").replace("\x0c", "\n")
+    s = re.sub(r"[\x00-\x08\x0e-\x1f\x7f\ufffe\uffff]", "", s)
+    return s
+
+
+def _ole_doc_text(ole) -> str:
+    """Word 97-2003 .doc: read the real text through the piece table (CLX)."""
+    wd = ole.openstream("WordDocument").read()
+    if len(wd) < 0x01AA or struct.unpack_from("<H", wd, 0)[0] != 0xA5EC:
+        return ""
+    flags = struct.unpack_from("<H", wd, 0x0A)[0]
+    tbl_name = "1Table" if (flags & 0x0200) else "0Table"
+    if not ole.exists(tbl_name):
+        tbl_name = "0Table" if tbl_name == "1Table" else "1Table"
+    tbl = ole.openstream(tbl_name).read()
+    # FibRgLw97: character counts of each document part (main, footnotes, headers, comments, ...).
+    total_cp = 0
+    for off in (0x4C, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68):
+        total_cp += struct.unpack_from("<i", wd, off)[0] if off + 4 <= len(wd) else 0
+    fc_clx, lcb_clx = struct.unpack_from("<II", wd, 0x01A2)
+    clx = tbl[fc_clx : fc_clx + lcb_clx]
+    i = 0
+    while i < len(clx) and clx[i] == 0x01:  # skip Prc (property modifiers)
+        i += 3 + struct.unpack_from("<H", clx, i + 1)[0]
+    if i >= len(clx) or clx[i] != 0x02:
+        return ""
+    lcb = struct.unpack_from("<I", clx, i + 1)[0]
+    plc = clx[i + 5 : i + 5 + lcb]
+    n = (len(plc) - 4) // 12
+    if n <= 0:
+        return ""
+    cps = struct.unpack_from("<%dI" % (n + 1), plc, 0)
+    out: list[str] = []
+    for k in range(n):
+        fc_raw = struct.unpack_from("<I", plc, (n + 1) * 4 + k * 8 + 2)[0]
+        cp_len = max(0, min(cps[k + 1], total_cp if total_cp > 0 else cps[k + 1]) - cps[k])
+        if cp_len <= 0:
+            continue
+        if fc_raw & 0x40000000:
+            start = (fc_raw & 0x3FFFFFFF) // 2
+            out.append(wd[start : start + cp_len].decode("cp1252", errors="replace"))
+        else:
+            start = fc_raw
+            out.append(wd[start : start + cp_len * 2].decode("utf-16-le", errors="replace"))
+    return _clean_office_control_chars("".join(out))
+
+
+def _ole_xls_text(data: bytes) -> str:
+    """Excel 97-2003 .xls via xlrd (pure Python): every sheet, every non-empty cell."""
+    import xlrd  # type: ignore
+
+    book = xlrd.open_workbook(file_contents=data, on_demand=True)
+
+    def _fmt(v) -> str:
+        # Numbers must keep full digits (Aadhaar/card/phone stored as numeric cells): no "4.5e+15", no "2.0".
+        if isinstance(v, float):
+            return str(int(v)) if v.is_integer() and abs(v) < 1e18 else format(v, ".15g")
+        return str(v).strip()
+
+    lines: list[str] = []
+    cells = 0
+    for sh in book.sheets():
+        lines.append(f"[Sheet: {sh.name}]")
+        for r in range(sh.nrows):
+            row = [_fmt(v) for v in sh.row_values(r) if _fmt(v) != ""]
+            if row:
+                lines.append("\t".join(row))
+                cells += len(row)
+            if cells > 2_000_000:
+                break
+        book.unload_sheet(sh.name)
+    return "\n".join(lines)
+
+
+def _ole_ppt_text(ole) -> str:
+    """PowerPoint 97-2003 .ppt: walk records and collect TextChars / TextBytes / CString atoms."""
+    ps = ole.openstream("PowerPoint Document").read()
+    out: list[str] = []
+    i = 0
+    n = len(ps)
+    guard = 0
+    while i + 8 <= n and guard < 2_000_000:
+        guard += 1
+        ver_inst, rtype, rlen = struct.unpack_from("<HHI", ps, i)
+        ver = ver_inst & 0x0F
+        i += 8
+        if ver == 0x0F:  # container: descend into children
+            continue
+        body = ps[i : i + rlen]
+        if rtype == 0x0FA0:
+            out.append(body.decode("utf-16-le", errors="replace"))
+        elif rtype == 0x0FA8:
+            out.append(body.decode("cp1252", errors="replace"))
+        elif rtype == 0x0FBA:
+            out.append(body.decode("utf-16-le", errors="replace"))
+        i += rlen
+    return _clean_office_control_chars("\n".join(t for t in out if t.strip()))
+
+
+def _ole_msg_text(ole) -> str:
+    """Outlook .msg: subject / sender / recipients / body from MAPI substreams."""
+    wanted = {"0037": "Subject", "0C1A": "From", "0E04": "To", "0E03": "Cc", "1000": "Body", "1013": "HTML"}
+    out: list[str] = []
+    for ent in ole.listdir():
+        if len(ent) != 1 or not ent[0].startswith("__substg1.0_"):
+            continue
+        tag = ent[0][12:]
+        prop, typ = tag[:4].upper(), tag[4:].upper()
+        if prop not in wanted or typ not in ("001F", "001E"):
+            continue
+        raw = ole.openstream(ent[0]).read()
+        txt = raw.decode("utf-16-le", errors="replace") if typ == "001F" else raw.decode("cp1252", errors="replace")
+        if txt.strip():
+            out.append(f"{wanted[prop]}: {txt.strip()}")
+    return _clean_office_control_chars("\n".join(out))
+
+
+def _ole_structured_text(data: bytes) -> str:
+    """Real parsers for legacy OLE Office. Returns '' when the type is not recognised/parsable."""
+    try:
+        import olefile  # type: ignore
+    except Exception:
+        return ""
+    if not olefile.isOleFile(data):
+        return ""
+    ole = olefile.OleFileIO(io.BytesIO(data))
+    try:
+        parts: list[str] = []
+        try:
+            if ole.exists("WordDocument"):
+                parts.append(_ole_doc_text(ole))
+        except Exception as e:
+            print(f"[Gateway Proxy] .doc structured extract failed: {e}")
+        try:
+            if ole.exists("Workbook") or ole.exists("Book"):
+                parts.append(_ole_xls_text(data))
+        except Exception as e:
+            print(f"[Gateway Proxy] .xls structured extract failed: {e}")
+        try:
+            if ole.exists("PowerPoint Document"):
+                parts.append(_ole_ppt_text(ole))
+        except Exception as e:
+            print(f"[Gateway Proxy] .ppt structured extract failed: {e}")
+        try:
+            if any(e and e[0].startswith("__substg1.0_") for e in ole.listdir()):
+                parts.append(_ole_msg_text(ole))
+        except Exception as e:
+            print(f"[Gateway Proxy] .msg structured extract failed: {e}")
+        return "\n".join(p for p in parts if p and p.strip())[:20_000_000]
+    finally:
+        try:
+            ole.close()
+        except Exception:
+            pass
+
+
 def _extract_ole_office_text(data: bytes, content_type: str = "", file_name: str = "") -> str:
-    """Best-effort text from legacy .doc / .xls / .ppt (OLE CFB) without third-party libs."""
+    """Text from legacy .doc / .xls / .ppt / .msg (OLE CFB): real parsers first, string harvest as fallback."""
     if not data:
         return ""
     if _is_encrypted_office_document(data):
@@ -3089,6 +3249,13 @@ def _extract_ole_office_text(data: bytes, content_type: str = "", file_name: str
             fn = (file_name or "").lower()
             if not fn.endswith((".doc", ".xls", ".ppt")):
                 return ""
+        try:
+            structured = _ole_structured_text(data)
+        except Exception as e:
+            print(f"[Gateway Proxy] OLE structured extract failed, using string harvest: {e}")
+            structured = ""
+        if structured.strip():
+            return structured
         return _extract_binary_string_runs(data, min_chars=4)
     except Exception as e:
         print(f"[Gateway Proxy] OLE office extract failed (allowed): {e}")

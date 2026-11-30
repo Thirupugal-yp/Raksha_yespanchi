@@ -569,6 +569,8 @@ function toInterceptPayload(p) {
 // Direct backend log when the EXE is unreachable; guard_key comes from the EXE's
 // /extension/rules (extension Origin only) so the Guard-key route does not 401.
 function postDirectIntercept(p) {
+  // Predict / attach evaluations never become Prompt Log rows (the EXE / backend evaluation-only path owns them).
+  if (!p || p.eval_only) return;
   chrome.storage.local.get(["server_host", "guard_key"], function (st) {
     var sHost = gatewayHost(st && st.server_host) ||
       gatewayHost(typeof GATEWAY_SERVER_HOST === "string" ? GATEWAY_SERVER_HOST : "");

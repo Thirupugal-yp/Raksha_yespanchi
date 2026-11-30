@@ -72,7 +72,7 @@ const (
 	forgotPasswordCooldown         = 2 * time.Minute
 	maxForgotPasswordPerHourTarget = 5
 	maxForgotPasswordPerHourIP     = 10
-	maxRegistrationsPerHour        = 10
+	maxRegistrationsPerHour        = 25
 	maxDemoRequestsPerHour         = 10
 	maxDemoNameLen                 = 120
 	maxDemoCompanyLen              = 160

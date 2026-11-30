@@ -389,6 +389,8 @@
   // Direct backend fallback when the EXE is unreachable. The background worker sends it:
   // it holds the guard key and its host permission is not blocked by the page's CORS.
   function directInterceptFallback(payload) {
+    // Predict / attach checks (eval_only) are never a Send: they must not write a Prompt Log row.
+    if (!payload || payload.eval_only) return;
     try {
       if (isExtensionValid() && chrome.runtime && chrome.runtime.sendMessage) {
         chrome.runtime.sendMessage({ type: "direct_intercept", payload: payload }, function () {
@@ -1701,8 +1703,10 @@
               }
               window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: dec }, "*");
             })
-            .catch(function () {
-              if (serverHost) {
+            .catch(function (err) {
+              // A timeout (AbortError) means the EXE is alive and already logs this check —
+              // a direct backend row here would be a duplicate. Only a real "unreachable" writes the fallback row.
+              if (serverHost && !(err && err.name === "AbortError")) {
                 directInterceptFallback(checkPayload);
               }
               // Fail-closed when files are attached — never allow send without EXE extract+rules.

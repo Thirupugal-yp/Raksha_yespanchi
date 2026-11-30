@@ -285,7 +285,14 @@ export default function UsersView() {
 	const [setVirtualKeyUser] = useSetVirtualKeyUserMutation();
 	const [deleteVirtualKeyUser] = useDeleteVirtualKeyUserMutation();
 	const [updateGuardContactEmail] = useUpdateBrowserAiAgentContactEmailMutation();
-	const allPrompts = promptsData?.prompts || [];
+	const activeUserIds = useMemo(() => new Set(users.map((u) => u.id)), [users]);
+	const allPrompts = useMemo(
+		() =>
+			(promptsData?.prompts || []).filter(
+				(p) => !p.owner_user_id || activeUserIds.has(p.owner_user_id),
+			),
+		[promptsData, activeUserIds],
+	);
 
 	// Dialog states
 	const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -1144,7 +1151,7 @@ export default function UsersView() {
 	};
 
 	const approvedUsers = users.filter((u) => (u.status || "approved") === "approved");
-	const unapprovedUsers = users.filter((u) => ["pending", "email_unverified"].includes(u.status || ""));
+	const unapprovedUsers = users.filter((u) => u.status === "pending");
 	const rejectedUsers = users.filter((u) => u.status === "rejected");
 	const blockedUsers = users.filter((u) => u.status === "disabled");
 

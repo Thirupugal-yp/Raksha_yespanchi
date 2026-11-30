@@ -640,7 +640,7 @@ export default function SignupPage() {
 																key={team.id}
 																type="button"
 																onClick={() => {
-																	setTeamID(team.id);
+																	setTeamID((prev) => (prev === team.id ? "" : team.id));
 																	setTeamsOpen(false);
 																}}
 																className={`flex h-10 w-full items-center px-3.5 text-left text-sm cursor-pointer ${

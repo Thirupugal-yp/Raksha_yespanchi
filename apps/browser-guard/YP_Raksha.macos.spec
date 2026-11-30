@@ -34,7 +34,24 @@ datas = [
     (str(CONFIG), "."),
 ]
 binaries = []
+
+# Offline speech-to-text model for audio/video files (faster-whisper tiny). Best effort fetch.
+sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    from fetch_stt_model import ensure_model
+
+    _stt_dir = ensure_model(ROOT)
+except Exception:
+    _stt_dir = None
+if _stt_dir:
+    for _f in Path(_stt_dir).iterdir():
+        if _f.is_file():
+            datas.append((str(_f), "models/faster-whisper-tiny"))
+else:
+    print("WARNING: STT model not bundled; audio/video speech will fall back to metadata labels.")
+
 hiddenimports = [
+    "faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers", "huggingface_hub", "olefile", "xlrd",
     "pypdf",
     "PIL",
     "PIL.Image",
@@ -42,6 +59,12 @@ hiddenimports = [
     "shlex", "runpy", "csv", "difflib", "glob", "fnmatch", "queue", "secrets", "hmac",
     "gzip", "tarfile", "plistlib", "sqlite3", "xml.etree.ElementTree", "http.server",
     "concurrent.futures", "fcntl",
+    # PDF native text + scanned-PDF OCR render + true redaction (same as Windows spec).
+    "pymupdf", "fitz",
+    # Redact-and-send: Office masking.
+    "xml.sax", "xml.sax.saxutils",
+    # Apple Vision OCR (images / scanned PDFs) — macOS equivalent of Windows.Media.Ocr.
+    "Vision", "Foundation",
 ]
 
 for pkg in (
@@ -49,6 +72,14 @@ for pkg in (
     "PIL",
     "mitmproxy",
     "mitmproxy_macos",
+    "re2",  # google-re2: linear-time Guard rule regex (no catastrophic backtracking)
+    "pymupdf",
+    "faster_whisper",
+    "ctranslate2",
+    "av",
+    "onnxruntime",
+    "tokenizers",
+    "Vision",
     "Quartz",
     "Cocoa",
     "CoreFoundation",

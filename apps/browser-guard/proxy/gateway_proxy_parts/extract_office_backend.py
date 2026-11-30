@@ -172,8 +172,77 @@ async def _windows_ocr_pil(img) -> str:
     return text
 
 
+def _vision_ocr_png_bytes(png: bytes) -> str:
+    """Apple Vision (VNRecognizeTextRequest) on PNG bytes — built into macOS 10.15+, nothing to install."""
+    import Foundation  # type: ignore
+    import Vision  # type: ignore
+
+    ns_data = Foundation.NSData.dataWithBytes_length_(png, len(png))
+    handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, Foundation.NSDictionary.dictionary())
+    request = Vision.VNRecognizeTextRequest.alloc().init()
+    request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    request.setUsesLanguageCorrection_(True)
+    # Mixed-language scans (macOS 13+): let Vision pick the language; older macOS keeps defaults.
+    try:
+        if hasattr(request, "setAutomaticallyDetectsLanguage_"):
+            request.setAutomaticallyDetectsLanguage_(True)
+    except Exception:
+        pass
+    ok, err = handler.performRequests_error_([request], None)
+    if not ok:
+        raise RuntimeError(f"Vision OCR failed: {err}")
+    lines: list[str] = []
+    for obs in (request.results() or []):
+        try:
+            cands = obs.topCandidates_(1)
+            if cands and len(cands):
+                s = str(cands[0].string() or "").strip()
+                if s:
+                    lines.append(s)
+        except Exception:
+            continue
+    return "\n".join(lines)
+
+
+def _extract_image_vision_ocr(data: bytes) -> str:
+    """macOS OCR via Apple Vision — same role as Windows.Media.Ocr. Any image format PIL can read."""
+    if sys.platform != "darwin" or not data or len(data) < 32:
+        return ""
+    if len(data) > 15 * 1024 * 1024:
+        data = data[: 15 * 1024 * 1024]
+    try:
+        from PIL import Image
+    except Exception:
+        return ""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        if getattr(img, "n_frames", 1) > 1:
+            img.seek(0)
+        img = img.convert("RGB")
+        max_side = 3000
+        w, h = img.size
+        if w < 8 or h < 8:
+            return ""
+        if max(w, h) > max_side:
+            scale = max_side / float(max(w, h))
+            img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        png = buf.getvalue()
+    except Exception:
+        return ""
+    try:
+        return _vision_ocr_png_bytes(png).strip()[:20_000_000]
+    except Exception as e:
+        print(f"[Gateway Proxy] Apple Vision OCR unavailable: {e}")
+        return ""
+
+
 def _extract_image_windows_ocr(data: bytes) -> str:
-    """OCR via Windows.Media.Ocr (built into Windows 10+)."""
+    """Native OS OCR: Windows.Media.Ocr on Windows (built into Windows 10+), Apple Vision on macOS."""
+    if sys.platform == "darwin":
+        return _extract_image_vision_ocr(data)
     if not data or len(data) < 32:
         return ""
     if len(data) > 15 * 1024 * 1024:
@@ -449,22 +518,76 @@ try {{
     return ""
 
 
+_FW_MODEL = None
+_FW_MODEL_LOCK = threading.Lock()
+
+
+def _faster_whisper_model_dir() -> str:
+    """Locate the bundled faster-whisper model (offline). Empty string -> let the library download 'tiny'."""
+    import os
+
+    cands: list[str] = []
+    env = (os.environ.get("GATEWAY_STT_MODEL_DIR") or "").strip()
+    if env:
+        cands.append(env)
+    meipass = getattr(sys, "_MEIPASS", "") or ""
+    if meipass:
+        cands.append(os.path.join(meipass, "models", "faster-whisper-tiny"))
+    try:
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        cands.append(os.path.join(exe_dir, "models", "faster-whisper-tiny"))
+        cands.append(os.path.join(exe_dir, "..", "Resources", "models", "faster-whisper-tiny"))
+    except Exception:
+        pass
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        cands.append(os.path.join(here, "..", "..", "models", "faster-whisper-tiny"))
+    except NameError:
+        pass
+    for c in cands:
+        try:
+            if os.path.isfile(os.path.join(c, "model.bin")):
+                return os.path.abspath(c)
+        except Exception:
+            continue
+    return ""
+
+
+def _get_faster_whisper_model():
+    global _FW_MODEL
+    if _FW_MODEL is not None:
+        return _FW_MODEL
+    with _FW_MODEL_LOCK:
+        if _FW_MODEL is not None:
+            return _FW_MODEL
+        from faster_whisper import WhisperModel  # type: ignore
+
+        src = _faster_whisper_model_dir() or "tiny"
+        _FW_MODEL = WhisperModel(src, device="cpu", compute_type="int8", cpu_threads=4)
+        return _FW_MODEL
+
+
 def _whisper_stt(path: str) -> str:
-    """Optional local Whisper (openai-whisper or faster-whisper) if installed on the machine."""
+    """Local speech-to-text: bundled faster-whisper (offline, any audio/video container via PyAV),
+    then optional openai-whisper / speech_recognition if installed."""
     if not path:
         return ""
     # faster-whisper
     try:
-        from faster_whisper import WhisperModel  # type: ignore
-
-        model = WhisperModel("tiny", device="cpu", compute_type="int8")
-        segments, _info = model.transcribe(path, beam_size=1)
-        parts = [s.text.strip() for s in segments if getattr(s, "text", None)]
+        model = _get_faster_whisper_model()
+        try:
+            segments, _info = model.transcribe(
+                path, beam_size=1, vad_filter=True, condition_on_previous_text=False
+            )
+            parts = [s.text.strip() for s in segments if getattr(s, "text", None)]
+        except Exception:
+            segments, _info = model.transcribe(path, beam_size=1, condition_on_previous_text=False)
+            parts = [s.text.strip() for s in segments if getattr(s, "text", None)]
         text = " ".join(parts).strip()
         if text:
             return text[:20_000_000]
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[Gateway Proxy] faster-whisper STT unavailable: {e}")
     # openai-whisper
     try:
         import whisper  # type: ignore
@@ -1243,8 +1366,14 @@ def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars:
             fp.write(data)
         out_dir = os.path.join(temp_dir, "extracted")
         os.makedirs(out_dir, exist_ok=True)
+        # Windows ships bsdtar as tar.exe; macOS ships bsdtar as `bsdtar` (and `tar`, also bsdtar).
+        # bsdtar (libarchive) auto-detects 7z / cab / iso / rar / zip / tar.* from the CONTENT.
+        if sys.platform == "win32":
+            _tar_bin = "tar.exe"
+        else:
+            _tar_bin = shutil.which("bsdtar") or shutil.which("tar") or "tar"
         proc = _run_hidden(
-            ["tar.exe", "-xf", archive_path, "-C", out_dir],
+            [_tar_bin, "-xf", archive_path, "-C", out_dir],
             timeout=20,
         )
         chunks: list[str] = []
@@ -2224,6 +2353,12 @@ def bind_client_conn(flow) -> None:
     except Exception:
         _client_ua_tls.peer_ip = ""
         _client_ua_tls.port = 0
+    # Connection identity: ephemeral client ports are reused by the OS, so a port alone can
+    # point at a DIFFERENT process (an old ChatGPT-app socket vs a new Chrome tab).
+    try:
+        _client_ua_tls.conn_id = str(getattr(flow.client_conn, "id", "") or "")
+    except Exception:
+        _client_ua_tls.conn_id = ""
 
 
 def _norm_proc_name(name: str) -> str:
@@ -2371,11 +2506,17 @@ def _process_name_for_local_port(port: int) -> str:
     if not port:
         return ""
     now = time.time()
+    cid = str(getattr(_client_ua_tls, "conn_id", "") or "")
+    cache_key = (port, cid)
     with _proc_cache_lock:
-        hit = _proc_cache.get(port)
-        # 45s cache — classify App vs Browser without hitting TCP table every request.
-        if hit and now - hit[1] < 45:
-            return hit[0]
+        hit = _proc_cache.get(cache_key)
+        # Same connection → same process for its whole life (45s). No connection id →
+        # only trust the port briefly. A failed lookup ("") is retried after 2s, not 45s:
+        # one slow lsof must not pin a Chrome tab to the UA/sticky fallback (→ App).
+        if hit:
+            ttl = (45.0 if cid else 3.0) if hit[0] else 2.0
+            if now - hit[1] < ttl:
+                return hit[0]
     name = ""
     if sys.platform == "darwin":
         name = _process_name_for_local_port_mac(port)
@@ -2415,7 +2556,7 @@ def _process_name_for_local_port(port: int) -> str:
             name = ""
     name = _norm_proc_name(name)
     with _proc_cache_lock:
-        _proc_cache[port] = (name, now)
+        _proc_cache[cache_key] = (name, now)
         if len(_proc_cache) > 2048:
             _proc_cache.clear()
     return name
@@ -2702,9 +2843,11 @@ def wrap_client_ctx(fn):
         getattr(_client_ua_tls, "peer_ip", ""),
         getattr(_client_ua_tls, "port", 0),
     )
+    snap_cid = getattr(_client_ua_tls, "conn_id", "")
 
     def _run(*a, **k):
         _client_ua_tls.ua, _client_ua_tls.peer_ip, _client_ua_tls.port = snap
+        _client_ua_tls.conn_id = snap_cid
         return fn(*a, **k)
 
     return _run

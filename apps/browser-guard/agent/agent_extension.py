@@ -28,6 +28,7 @@ from agent_config import AGENT_VERSION, GATEWAY_BACKEND_URL, PAC_HTTP_PORT
 from agent_http import _http_json
 from agent_identity import append_agent_governance_query
 from guard_platform import IS_MAC, IS_WIN, data_dir
+from guard_regex import compile_guard_regex, rule_hit
 
 _COMPROMISED_EXTENSION_ID = "mipfhcmlcjfhmgldkokdckhndkebkllj"
 
@@ -1221,14 +1222,8 @@ def _guard_normalize_anchors(body: str) -> str:
 
 
 def _compile_rule_pattern(raw: str):
-    pattern, extra = _guard_regex_portable(raw)
-    # ASCII classes: \b \w \d behave like Go RE2 and JS (no u flag).
-    flags = re.IGNORECASE | re.ASCII
-    if "m" in extra:
-        flags |= re.MULTILINE
-    if "s" in extra:
-        flags |= re.DOTALL
-    return re.compile(pattern, flags)
+    """Same Guard Rule engine as the MitM proxy + extension (agent/guard_regex.py)."""
+    return compile_guard_regex(raw)
 
 
 def _collect_rule_match_words(rx, text: str, limit: int = 12) -> list[str]:
@@ -1400,7 +1395,7 @@ def full_mask_block_text(text: str) -> tuple[str, bool]:
     still = False
     for rx in block_rxs:
         try:
-            if rx.search(out):
+            if rule_hit(rx, out):
                 still = True
                 break
         except Exception:
@@ -2207,6 +2202,41 @@ def _winrt_ocr_image(img) -> str:
 _OCR_IMAGE_MAX_DIM = 1600  # downscale huge scans before OCR (speed + stability)
 
 
+def _vision_ocr_image(img) -> str:
+    """Apple Vision OCR (macOS) for a PIL image. Returns recognized text lines joined by newlines."""
+    import io as _io
+    import Foundation  # type: ignore
+    import Vision  # type: ignore
+
+    buf = _io.BytesIO()
+    img.save(buf, format="PNG")
+    png = buf.getvalue()
+    ns_data = Foundation.NSData.dataWithBytes_length_(png, len(png))
+    handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, Foundation.NSDictionary.dictionary())
+    request = Vision.VNRecognizeTextRequest.alloc().init()
+    request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    request.setUsesLanguageCorrection_(True)
+    try:
+        if hasattr(request, "setAutomaticallyDetectsLanguage_"):
+            request.setAutomaticallyDetectsLanguage_(True)
+    except Exception:
+        pass
+    ok, err = handler.performRequests_error_([request], None)
+    if not ok:
+        raise RuntimeError(f"Vision request failed: {err}")
+    lines = []
+    for obs in (request.results() or []):
+        try:
+            cands = obs.topCandidates_(1)
+            if cands and len(cands):
+                s = str(cands[0].string() or "").strip()
+                if s:
+                    lines.append(s)
+        except Exception:
+            continue
+    return "\n".join(lines)
+
+
 def extract_text_from_image(raw_bytes: bytes) -> str:
     """Fast local OCR using native Windows Media OCR (winocr, else winrt directly)."""
     if not raw_bytes or len(raw_bytes) < 16:
@@ -2223,6 +2253,13 @@ def extract_text_from_image(raw_bytes: bytes) -> str:
         if max(w, h) > _OCR_IMAGE_MAX_DIM:
             s = _OCR_IMAGE_MAX_DIM / float(max(w, h))
             img = img.resize((max(8, int(w * s)), max(8, int(h * s))), Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS)
+        if sys.platform == "darwin":
+            # macOS: Apple Vision (built in) — Windows.Media.Ocr does not exist here.
+            try:
+                return _vision_ocr_image(img.convert("RGB"))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Gateway Guard] Apple Vision OCR failed: {exc}", flush=True)
+                return ""
         try:
             import winocr, asyncio
         except Exception:
@@ -2507,6 +2544,10 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
         # Only override when magic/MIME produced a concrete type (not empty).
         if _real_ext:
             fext = _real_ext
+            # Header wins over the NAME everywhere downstream: a docx saved as notes.txt (or a PNG
+            # saved as report.pdf) must be extracted as docx / png, not by its fake extension.
+            if os.path.splitext(fname)[1].lower() != _real_ext:
+                fname = (os.path.splitext(fname)[0] or "file") + _real_ext
         if _real_ct:
             ct = _real_ct
 
@@ -2912,7 +2953,7 @@ def _rules_still_match(text: str) -> bool:
         if not pat:
             continue
         try:
-            if _compile_rule_pattern(pat).search(text):
+            if rule_hit(_compile_rule_pattern(pat), text):
                 return True
         except Exception:
             continue
@@ -3342,6 +3383,13 @@ def _check_prompt_raw(
         f["_raw_b_cache"] = raw_b
         f["_ctype_cache"] = ctype
         f["_fb64_cache"] = fb64
+        # Delivery proof for the extension: how many bytes Guard actually received, and the
+        # header-detected real type (never trust the file name or the browser MIME alone).
+        f["received_bytes"] = len(raw_b or b"")
+        try:
+            f["detected_real_type"] = detect_real_file_type(raw_b or b"", ftext, fname, ctype) if (raw_b or ftext) else ""
+        except Exception:
+            f["detected_real_type"] = ""
         # Always re-extract when bytes are present — never trust a prior extracted_text
         # (same name/type can carry different content). Skip only when we have no bytes
         # and client already sent a non-empty extract.
@@ -3406,7 +3454,9 @@ def _check_prompt_raw(
             if fname and fname not in file_text_map:
                 file_text_map[fname] = f_content
 
-            if ftext and len(ftext.strip()) > 0:
+            # When the file bytes arrived (base64), Guard's own fresh extract is the only content
+            # used for rules — never a client-sent / earlier-extracted text of the same file.
+            if ftext and len(ftext.strip()) > 0 and not fb64:
                 eval_text += f"\n{ftext[:GW_RULE_TEXT_MAX]}"
             if extracted and len(extracted.strip()) > 3:
                 eval_text += f"\n{extracted[:GW_RULE_TEXT_MAX]}"
@@ -3613,7 +3663,7 @@ def _check_prompt_raw(
                 continue
             try:
                 rx = _compile_rule_pattern(pat)
-                p_match = bool(raw_prompt_text and rx.search(raw_prompt_text))
+                p_match = rule_hit(rx, raw_prompt_text)
                 p_words = _collect_rule_match_words(rx, raw_prompt_text) if p_match else []
                 f_matches = []
                 f_words_map: dict[str, list[str]] = {}
@@ -3623,11 +3673,11 @@ def _check_prompt_raw(
                         if fn not in f_matches:
                             f_matches.append(fn)
                         f_words_map[fn] = words
-                    elif rx.search(filename_for_rules(fn) or "") or rx.search(fn or ""):
+                    elif rule_hit(rx, filename_for_rules(fn) or "") or rule_hit(rx, fn or ""):
                         if fn not in f_matches:
                             f_matches.append(fn)
                         f_words_map[fn] = [filename_for_rules(fn) or fn]
-                if not p_match and not f_matches and eval_text and rx.search(eval_text):
+                if not p_match and not f_matches and eval_text and rule_hit(rx, eval_text):
                     p_match = True
                     p_words = _collect_rule_match_words(rx, eval_text)
 
@@ -3899,6 +3949,8 @@ def _check_prompt_raw(
                 "ok": _ok,
                 "pct": _pct,
                 "chars": int(_f.get("extract_chars") or len(_body)),
+                "received_bytes": int(_f.get("received_bytes") or 0),
+                "detected_type": str(_f.get("detected_real_type") or ""),
             }
         _mw = list(matched_words_all)[:20]
         _rule_out = rule or (matched_rule_dict.get("name") if matched_rule_dict else "")
@@ -4021,16 +4073,16 @@ def _check_prompt_raw(
             if pat:
                 try:
                     rx = _compile_rule_pattern(pat)
-                    p_match = bool(raw_prompt_text and rx.search(raw_prompt_text))
+                    p_match = rule_hit(rx, raw_prompt_text)
                     f_matches = []
                     for fn, fcontent in file_text_map.items():
-                        if fcontent and rx.search(fcontent):
+                        if fcontent and rule_hit(rx, fcontent):
                             if fn not in f_matches:
                                 f_matches.append(fn)
-                        elif rx.search(filename_for_rules(fn) or ""):
+                        elif rule_hit(rx, filename_for_rules(fn) or ""):
                             if fn not in f_matches:
                                 f_matches.append(fn)
-                    if not p_match and not f_matches and rx.search(text):
+                    if not p_match and not f_matches and rule_hit(rx, text):
                         p_match = True
 
                     if p_match or f_matches:
@@ -4623,7 +4675,7 @@ def _check_prompt_raw(
             continue
         try:
             rx = _compile_rule_pattern(pat)
-            if not rx.search(text):
+            if not rule_hit(rx, text):
                 continue
             act = normalize_rule_action(r.get("action"))
             r_name = str(r.get("name") or "Security Policy")
