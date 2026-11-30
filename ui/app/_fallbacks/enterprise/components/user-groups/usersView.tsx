@@ -293,6 +293,14 @@ export default function UsersView() {
 			),
 		[promptsData, activeUserIds],
 	);
+	const [promptRepoSearch, setPromptRepoSearch] = useState("");
+	const filteredPromptRepos = useMemo(() => {
+		const query = promptRepoSearch.trim().toLowerCase();
+		if (!query) return allPrompts;
+		return allPrompts.filter((prompt) =>
+			[prompt.name, prompt.folder?.name].some((value) => value?.toLowerCase().includes(query)),
+		);
+	}, [allPrompts, promptRepoSearch]);
 
 	// Dialog states
 	const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -748,7 +756,31 @@ export default function UsersView() {
 					</p>
 				) : (
 					<div className="border-border/50 bg-muted/10 max-h-40 space-y-2 overflow-y-auto rounded-lg border p-3">
-						{allPrompts.map((p) => {
+						<div className="sticky top-0 z-10 -mx-1 -mt-1 bg-background/95 px-1 pb-2 pt-1 backdrop-blur">
+							<div className="relative">
+								<Search className="text-muted-foreground absolute left-2.5 top-2.5 size-3.5" />
+								<Input
+									type="text"
+									aria-label="Search prompt repositories"
+									data-testid="user-prompt-repository-search"
+									placeholder="Search prompt repositories..."
+									value={promptRepoSearch}
+									onChange={(e) => setPromptRepoSearch(e.target.value)}
+									className="h-8 border-border/50 bg-muted/20 pr-8 pl-8 text-xs"
+								/>
+								{promptRepoSearch ? (
+									<button
+										type="button"
+										aria-label="Clear prompt repository search"
+										onClick={() => setPromptRepoSearch("")}
+										className="text-muted-foreground hover:text-foreground absolute top-2 right-2 flex size-4 cursor-pointer items-center justify-center"
+									>
+										<X className="size-3.5" />
+									</button>
+								) : null}
+							</div>
+						</div>
+						{filteredPromptRepos.map((p) => {
 							const isChecked = allowedPromptRepos
 								.split(",")
 								.map((id) => id.trim())
@@ -776,7 +808,13 @@ export default function UsersView() {
 								</label>
 							);
 						})}
-						{allPrompts.length === 0 && <p className="text-muted-foreground text-xs">No prompt repositories found</p>}
+						{filteredPromptRepos.length === 0 ? (
+							<p className="text-muted-foreground text-xs">
+								{allPrompts.length === 0
+									? "No prompt repositories found"
+									: `No prompt repositories match "${promptRepoSearch.trim()}"`}
+							</p>
+						) : null}
 					</div>
 				)}
 			</div>
@@ -1072,6 +1110,7 @@ export default function UsersView() {
 		setExpandedSections(new Set());
 		setSelectedUser(null);
 		setWorkspaceSearch("");
+		setPromptRepoSearch("");
 		setGuardAgentId("");
 	};
 
@@ -1100,6 +1139,7 @@ export default function UsersView() {
 			),
 		);
 		setWorkspaceSearch("");
+		setPromptRepoSearch("");
 		setGuardAgentId("");
 		setIsEditOpen(true);
 	};

@@ -233,7 +233,7 @@ def _extract_image_vision_ocr(data: bytes) -> str:
     except Exception:
         return ""
     try:
-        return _vision_ocr_png_bytes(png).strip()[:20_000_000]
+        return _vision_ocr_png_bytes(png).strip()
     except Exception as e:
         print(f"[Gateway Proxy] Apple Vision OCR unavailable: {e}")
         return ""
@@ -261,7 +261,7 @@ def _extract_image_windows_ocr(data: bytes) -> str:
         return ""
     try:
         text = _run_async(_windows_ocr_pil(img)) or ""
-        return str(text).strip()[:20_000_000]
+        return str(text).strip()
     except Exception as e:
         print(f"[Gateway Proxy] Windows OCR unavailable: {e}")
         return ""
@@ -283,7 +283,7 @@ def _extract_image_tesseract(data: bytes) -> str:
             img.seek(0)
         img = img.convert("RGB")
         text = (pytesseract.image_to_string(img) or "").strip()
-        return text[:20_000_000]
+        return text
     except Exception:
         return ""
 
@@ -373,7 +373,7 @@ def _extract_transcript_fields_from_json(raw_text: str) -> str:
                 val = (val or "").strip()
                 if val and looks_like_user_prompt(val):
                     parts.append(val)
-        return "\n".join(parts)[:20_000_000]
+        return "\n".join(parts)
 
     found: list[str] = []
 
@@ -401,11 +401,11 @@ def _extract_transcript_fields_from_json(raw_text: str) -> str:
                 else:
                     walk(v, depth + 1)
         elif isinstance(obj, list):
-            for item in obj[:40]:
+            for item in obj:
                 walk(item, depth + 1)
 
     walk(data)
-    return "\n".join(found)[:20_000_000]
+    return "\n".join(found)
 
 
 def _audio_to_wav_path(data: bytes, content_type: str = "", file_name: str = "") -> str | None:
@@ -415,8 +415,8 @@ def _audio_to_wav_path(data: bytes, content_type: str = "", file_name: str = "")
 
     if not data or len(data) < 64:
         return None
-    if len(data) > 25 * 1024 * 1024:
-        data = data[: 25 * 1024 * 1024]
+    if len(data) > (1 << 40):
+        data = data[: (1 << 40)]
 
     fn = (file_name or "").lower()
     ct = (content_type or "").lower()
@@ -512,7 +512,7 @@ try {{
         )
         text = (proc.stdout or "").strip()
         if text and looks_like_user_prompt(text):
-            return text[:20_000_000]
+            return text
     except Exception as e:
         print(f"[Gateway Proxy] Windows System.Speech STT failed: {e}")
     return ""
@@ -585,7 +585,7 @@ def _whisper_stt(path: str) -> str:
             parts = [s.text.strip() for s in segments if getattr(s, "text", None)]
         text = " ".join(parts).strip()
         if text:
-            return text[:20_000_000]
+            return text
     except Exception as e:
         print(f"[Gateway Proxy] faster-whisper STT unavailable: {e}")
     # openai-whisper
@@ -596,7 +596,7 @@ def _whisper_stt(path: str) -> str:
         result = model.transcribe(path)
         text = (result.get("text") or "").strip()
         if text:
-            return text[:20_000_000]
+            return text
     except Exception:
         pass
     # speech_recognition + whisper backend
@@ -609,7 +609,7 @@ def _whisper_stt(path: str) -> str:
         if hasattr(r, "recognize_whisper"):
             text = (r.recognize_whisper(audio, model="tiny") or "").strip()
             if text:
-                return text[:20_000_000]
+                return text
     except Exception:
         pass
     return ""
@@ -761,7 +761,7 @@ def _extract_plain_text_bytes(data: bytes) -> str:
         return ""
     if len(sample_chk) < 8 and (printable / total_len) < 0.8:
         return ""
-    return text[:20_000_000]
+    return text
 
 
 def _extract_binary_strings(data: bytes, min_len: int = 4, max_chars: int = 200_000) -> str:
@@ -1065,6 +1065,10 @@ def _classify_upload_kind(data: bytes, content_type: str = "", file_name: str = 
     if ext in (".html", ".htm", ".xhtml") or _looks_like_html(data, content_type, file_name):
         return "html"
 
+    # Apple iWork packages are ZIPs too (.pages/.numbers/.key with Index/*.iwa) — never OOXML.
+    if _looks_like_iwork(data, file_name):
+        return "iwork"
+
     # OLE Compound File BEFORE OOXML — .doc/.xls/.ppt magic is D0 CF 11 E0
     if _looks_like_ole(data, content_type, file_name) or (
         ext in _ole_exts and data[:2] != b"PK"
@@ -1111,7 +1115,7 @@ def _try_file_extract_chain(
                         f"[Gateway Proxy] file extract fallback OK ({label}) | "
                         f"{file_name or kind} | {len(t)} chars"
                     )
-                return t[:20_000_000]
+                return t
         except Exception as e:
             print(f"[Gateway Proxy] file extract try failed ({label}): {e}")
     return ""
@@ -1138,8 +1142,8 @@ def _extract_zip_archive_members_text(
     *,
     depth: int = 0,
     max_depth: int = 2,
-    max_files: int = 2000,
-    max_chars: int = 20_000_000,
+    max_files: int = 1 << 31,
+    max_chars: int = 1 << 40,
 ) -> str:
     """Unpack a real .zip and extract text from each inner file (PDF/Office/image/plain/nested zip).
 
@@ -1153,6 +1157,8 @@ def _extract_zip_archive_members_text(
     if not zdata or zdata[:2] != b"PK":
         return ""
     chunks: list[str] = []
+    jobs: list = []
+    queued_bytes = 0
     total = 0
     n_files = 0
     try:
@@ -1169,15 +1175,17 @@ def _extract_zip_archive_members_text(
                     continue
                 if "__macosx" in low or low.endswith("/.ds_store") or low.endswith(".ds_store"):
                     continue
-                if info.file_size <= 0 or info.file_size > 25 * 1024 * 1024:
+                if info.file_size <= 0 or info.file_size > (1 << 40):
                     continue
                 try:
                     inner = zf.read(info)
                 except Exception as read_err:
                     if "encrypted" in str(read_err).lower() or "password" in str(read_err).lower():
                         piece = f"[PASSWORD_PROTECTED_FILE:{base}] (Encrypted archive member)"
-                        chunks.append(piece)
-                        total += len(piece)
+                    else:
+                        piece = f"[UNSCANNED:{base}] archive member could not be read: {str(read_err)[:120]}"
+                    chunks.append(piece)
+                    total += len(piece)
                     continue
                 if not inner or len(inner) < 8:
                     continue
@@ -1187,30 +1195,49 @@ def _extract_zip_archive_members_text(
                 except Exception:
                     inner_kind = "unknown"
                 # Nested real archives only — OOXML (docx/xlsx/pptx) also starts with PK.
+                queued_bytes += len(inner)
+                if queued_bytes > (1 << 40):
+                    break
                 if inner_kind == "zip" or low.endswith(".zip"):
                     if depth >= max_depth:
                         continue
-                    nested = _extract_zip_archive_members_text(
-                        inner, depth=depth + 1, max_depth=max_depth,
-                        max_files=max(8, max_files - n_files),
-                        max_chars=max_chars - total,
-                    )
-                    if nested:
-                        piece = f"[ZIP:{base}]\n{nested}"
+
+                    def _nested_job(inner=inner, base=base, nfiles=n_files, tot=total):
+                        nested = _extract_zip_archive_members_text(
+                            inner, depth=depth + 1, max_depth=max_depth,
+                            max_files=max(8, max_files - nfiles),
+                            max_chars=max_chars - tot,
+                        )
+                        return f"[ZIP:{base}]\n{nested}" if nested else ""
+
+                    jobs.append(_nested_job)
+                    continue
+
+                def _member_job(inner=inner, base=base, kind=inner_kind):
+                    try:
+                        t = _extract_text_from_file_bytes(inner, "", base)
+                    except Exception as exc:
+                        t = ""
+                        return f"[UNSCANNED:{base}] extract error: {str(exc)[:120]}"
+                    if kind in ("unknown", "binary", "plain") and not _is_plain_text_payload(inner):
+                        return f"[UNSCANNED:{base}] unsupported file type inside archive"
+                    if t and t.strip():
+                        return f"[FILE:{base}]\n{t.strip()}"
+                    return ""
+
+                jobs.append(_member_job)
+        # Members are independent: extract them in parallel (OCR / PDF / Office members overlap).
+        if jobs:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
+                for piece in pool.map(lambda j: j(), jobs):
+                    if piece and total < max_chars:
                         chunks.append(piece)
                         total += len(piece)
-                    continue
-                try:
-                    t = _extract_text_from_file_bytes(inner, "", base)
-                except Exception:
-                    t = ""
-                if t and t.strip():
-                    piece = f"[FILE:{base}]\n{t.strip()}"
-                    chunks.append(piece)
-                    total += len(piece)
     except Exception as e:
-        print(f"[Gateway Guard] zip member extract failed (allowed): {e}")
-        return ""
+        print(f"[Gateway Guard] zip member extract failed: {e}")
+        return f"[UNSCANNED:archive] zip could not be read: {str(e)[:160]}"
     if not chunks:
         return "[ZIP:archive] Unzipped — no extractable text."
     out = "\n\n".join(chunks)
@@ -1225,8 +1252,8 @@ def _extract_tar_archive_members_text(
     *,
     depth: int = 0,
     max_depth: int = 2,
-    max_files: int = 2000,
-    max_chars: int = 20_000_000,
+    max_files: int = 1 << 31,
+    max_chars: int = 1 << 40,
 ) -> str:
     """Unpack a .tar, .tar.gz, .tgz, .tar.bz2, .tar.xz or standalone .gz/.xz and extract text from each member."""
     if not data or depth > max_depth:
@@ -1249,13 +1276,13 @@ def _extract_tar_archive_members_text(
                     continue
                 if "__macosx" in low or "ds_store" in low:
                     continue
-                if member.size <= 0 or member.size > 25 * 1024 * 1024:
+                if member.size <= 0 or member.size > (1 << 40):
                     continue
                 try:
                     f = tf.extractfile(member)
                     if not f:
                         continue
-                    inner = f.read(25 * 1024 * 1024)
+                    inner = f.read((1 << 40))
                 except Exception:
                     continue
                 if not inner or len(inner) < 2:
@@ -1350,7 +1377,7 @@ def _extract_tar_archive_members_text(
     return out[:max_chars]
 
 
-def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars: int = 20_000_000) -> str:
+def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars: int = 1 << 40) -> str:
     """Extract .7z, .cab, .iso, and nested archives using Windows built-in tar.exe (bsdtar)."""
     import os
     import shutil
@@ -1374,31 +1401,30 @@ def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars:
             _tar_bin = shutil.which("bsdtar") or shutil.which("tar") or "tar"
         proc = _run_hidden(
             [_tar_bin, "-xf", archive_path, "-C", out_dir],
-            timeout=20,
+            timeout=120,
         )
-        chunks: list[str] = []
-        total = 0
+        items: list[tuple[str, bytes]] = []
+        queued = 0
         for root, _dirs, files in os.walk(out_dir):
             for fname in files:
-                if total >= max_chars or len(chunks) >= 40:
+                if len(items) >= (1 << 31) or queued > (1 << 40):
                     break
+                if fname.startswith(".") or fname.lower() == ".ds_store":
+                    continue
                 fpath = os.path.join(root, fname)
                 try:
                     fsize = os.path.getsize(fpath)
-                    if fsize <= 0 or fsize > 25 * 1024 * 1024:
+                    if fsize <= 0 or fsize > (1 << 40):
                         continue
                     with open(fpath, "rb") as ifp:
-                        inner_data = ifp.read(25 * 1024 * 1024)
-                    inner_text = _extract_text_from_file_bytes(inner_data, "", fname)
-                    if inner_text and inner_text.strip():
-                        piece = f"[FILE:{fname}]\n{inner_text.strip()}"
-                        chunks.append(piece)
-                        total += len(piece)
+                        items.append((fname, ifp.read((1 << 40))))
+                    queued += fsize
                 except Exception:
                     continue
-        if chunks:
-            print(f"[Gateway Proxy] System tar archive extract | files={len(chunks)} | {total} chars")
-            return "\n\n".join(chunks)[:max_chars]
+        joined = _extract_members_parallel(items, max_chars)
+        if joined.strip():
+            print(f"[Gateway Proxy] System tar archive extract | files={len(items)} | {len(joined)} chars")
+            return joined
     except Exception as e:
         print(f"[Gateway Proxy] System tar extract skipped: {e}")
     finally:
@@ -1406,7 +1432,7 @@ def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars:
     return ""
 
 
-def _extract_rar_archive_text(data: bytes, file_name: str = "", max_chars: int = 20_000_000) -> str:
+def _extract_rar_archive_text(data: bytes, file_name: str = "", max_chars: int = 1 << 40) -> str:
     """Best-effort extract for RAR archives using system tar or RAR member header scan + binary strings."""
     if not data or len(data) < 16:
         return ""
@@ -1438,6 +1464,259 @@ def _extract_rar_archive_text(data: bytes, file_name: str = "", max_chars: int =
     return "\n\n".join(out_parts)[:max_chars]
 
 
+# ---------------------------------------------------------------- HEIC/HEIF/AVIF decode for every PIL-based OCR path
+try:
+    from pillow_heif import register_heif_opener as _register_heif_opener  # type: ignore
+
+    _register_heif_opener()
+except Exception:
+    pass
+
+
+def _is_plain_text_payload(raw: bytes) -> bool:
+    """UTF-8/UTF-16 text with only printable characters (any language)."""
+    if not raw:
+        return True
+    try:
+        if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            s = raw.decode("utf-16", errors="strict")
+        else:
+            s = raw.decode("utf-8", errors="strict")
+    except Exception:
+        return False
+    if not s:
+        return True
+    good = sum(1 for ch in s if ch.isprintable() or ch in "\r\n\t")
+    return good / len(s) >= 0.97
+
+
+def _extract_members_parallel(items: list[tuple[str, bytes]], max_chars: int = 1 << 40) -> str:
+    """Extract text from archive members concurrently (order preserved)."""
+    if not items:
+        return ""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _one(it):
+        name, raw = it
+        try:
+            t = _extract_text_from_file_bytes(raw, "", name)
+        except Exception as exc:
+            return f"[UNSCANNED:{name}] extract error: {str(exc)[:120]}"
+        try:
+            kind = _classify_upload_kind(raw, "", name)
+        except Exception:
+            kind = "unknown"
+        if kind in ("unknown", "binary", "plain") and not _is_plain_text_payload(raw):
+            return f"[UNSCANNED:{name}] unsupported file type inside archive"
+        if t and t.strip():
+            return f"[FILE:{name}]\n{t.strip()}"
+        return ""
+
+    chunks: list[str] = []
+    total = 0
+    with ThreadPoolExecutor(max_workers=min(6, len(items))) as pool:
+        for piece in pool.map(_one, items):
+            if piece and total < max_chars:
+                chunks.append(piece)
+                total += len(piece)
+    return "\n\n".join(chunks)[:max_chars]
+
+
+def _extract_7z_members_text(data: bytes, max_chars: int = 1 << 40) -> str:
+    """.7z via py7zr (pure Python, identical on Mac + Windows; no dependency on tar/7-Zip binaries)."""
+    if not data or data[:6] != b"7z\xbc\xaf\x27\x1c":
+        return ""
+    try:
+        import py7zr  # type: ignore
+    except Exception:
+        return ""
+    try:
+        szf = py7zr.SevenZipFile(io.BytesIO(data))
+    except Exception as e:
+        if "password" in str(e).lower() or "encrypt" in str(e).lower():
+            return "[ENCRYPTED_FILE: Password-Protected 7z Archive]"
+        return ""
+    try:
+        if szf.needs_password():
+            return "[ENCRYPTED_FILE: Password-Protected 7z Archive]"
+        infos = [i for i in szf.list() if not i.is_directory and 0 < (i.uncompressed or 0) <= (1 << 40)]
+        if sum(i.uncompressed or 0 for i in infos) > (1 << 40) or len(infos) > (1 << 31):
+            infos = infos
+        wanted = [i.filename for i in infos]
+        if not wanted:
+            return ""
+        members = szf.read(wanted) or {}
+        items = []
+        for name, bio in members.items():
+            base = name.replace("\\", "/").rsplit("/", 1)[-1]
+            if not base or base.startswith(".") or "__macosx" in name.lower():
+                continue
+            items.append((base, bio.read()))
+        return _extract_members_parallel(items, max_chars)
+    except Exception as e:
+        print(f"[Gateway Proxy] py7zr extract failed: {e}")
+        return ""
+    finally:
+        try:
+            szf.close()
+        except Exception:
+            pass
+
+
+def _zip_has_encrypted_members(data: bytes) -> bool:
+    try:
+        zdata = data if data[:2] == b"PK" else (_office_zip_bytes(data) or b"")
+        if not zdata:
+            return False
+        with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
+            return any(i.flag_bits & 0x1 for i in zf.infolist())
+    except Exception:
+        return False
+
+
+def _zip_encrypted_label(data: bytes) -> str:
+    return "[ENCRYPTED_FILE: Password-Protected ZIP Archive]" if _zip_has_encrypted_members(data) else ""
+
+
+def _extract_psd_text(data: bytes) -> str:
+    """Photoshop .psd: text of EVERY layer (incl. hidden ones the flattened image never shows) + OCR of the composite."""
+    if not data or data[:4] != b"8BPS":
+        return ""
+    parts: list[str] = []
+    try:
+        from psd_tools import PSDImage  # type: ignore
+
+        psd = PSDImage.open(io.BytesIO(data))
+
+        def walk(layer):
+            try:
+                if layer.kind == "type":
+                    t = (getattr(layer, "text", "") or "").strip()
+                    if t:
+                        parts.append(t)
+            except Exception:
+                pass
+            try:
+                if layer.is_group():
+                    for ch in layer:
+                        walk(ch)
+            except Exception:
+                pass
+
+        for lyr in psd:
+            walk(lyr)
+        try:
+            img = psd.composite()
+            if img is not None:
+                buf = io.BytesIO()
+                img.convert("RGB").save(buf, "PNG")
+                ocr = _ocr_image_bytes(buf.getvalue())
+                if ocr:
+                    parts.append(ocr)
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"[Gateway Proxy] psd extract failed: {e}")
+        return ""
+    return "\n".join(parts)
+
+
+def _looks_like_iwork(data: bytes, file_name: str = "") -> bool:
+    """Apple Pages / Numbers / Keynote package (ZIP with Index/*.iwa, or the '09 XML flavour)."""
+    if not data or data[:2] != b"PK":
+        return False
+    fn = (file_name or "").lower()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+    except Exception:
+        return False
+    if any(n.lower().endswith(".iwa") for n in names):
+        return True
+    return fn.endswith((".pages", ".numbers", ".key")) and any(n.lower() in ("index.xml", "preview.pdf") for n in names)
+
+
+def _iwa_decompress(raw: bytes) -> bytes:
+    """IWA = repeated [0x00, len(3 bytes LE), snappy-raw block] (no framing CRC)."""
+    import cramjam  # type: ignore
+
+    out = bytearray()
+    i, n = 0, len(raw)
+    while i + 4 <= n:
+        if raw[i] != 0:
+            break
+        ln = int.from_bytes(raw[i + 1 : i + 4], "little")
+        i += 4
+        chunk = raw[i : i + ln]
+        i += ln
+        try:
+            out += bytes(cramjam.snappy.decompress_raw(chunk))
+        except Exception:
+            continue
+    return bytes(out)
+
+
+def _iwa_strings(buf: bytes) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for m in re.finditer(rb"(?:[\x20-\x7e\t\n\r]|[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}){4,}", buf):
+        try:
+            s = m.group(0).decode("utf-8", errors="ignore").strip()
+        except Exception:
+            continue
+        if len(s) < 4 or not re.search(r"[A-Za-z\u00c0-\uffff0-9]", s):
+            continue
+        if re.fullmatch(r"(?:TS|TN|TSP|TSK|TSD|TSS|TST|TSCE|TSWP|KN|TSA)[A-Za-z]*\.[A-Za-z.]+", s):
+            continue  # protobuf class names (noise)
+        if s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def _extract_iwork_text(data: bytes, file_name: str = "") -> str:
+    """Pages / Numbers / Keynote: decode every IWA protobuf blob (snappy) + preview images/PDF + legacy index.xml."""
+    if not _looks_like_iwork(data, file_name):
+        return ""
+    parts: list[str] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            for n in sorted((x for x in names if x.lower().endswith(".iwa")), key=_natural_sort_key):
+                try:
+                    strs = _iwa_strings(_iwa_decompress(zf.read(n)))
+                except Exception:
+                    continue
+                if strs:
+                    parts.append("\n".join(strs))
+            for n in names:
+                low = n.lower()
+                try:
+                    if low == "index.xml":  # iWork '09
+                        xml = zf.read(n).decode("utf-8", errors="ignore")
+                        txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", xml)).strip()
+                        if txt:
+                            parts.append(txt)
+                    elif low.endswith(("preview.pdf",)):
+                        t = _extract_pdf_text_smart(zf.read(n))
+                        if t.strip():
+                            parts.append(t)
+                    elif low.endswith(("preview.jpg", "preview.png", "thumbnail.jpg")) and not parts:
+                        t = _ocr_image_bytes(zf.read(n))
+                        if t:
+                            parts.append(t)
+                except Exception:
+                    continue
+            try:
+                parts.append(_ooxml_media_ocr_text(zf))
+            except Exception:
+                pass
+    except Exception as e:
+        print(f"[Gateway Proxy] iWork extract failed: {e}")
+        return ""
+    return "\n".join(p for p in parts if p and p.strip())
+
+
 def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name: str = "") -> str:
     """Extract scannable text — primary method per file type, then fallbacks until one succeeds."""
     if not data:
@@ -1447,6 +1726,7 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
     fn = file_name
     # Shared fallbacks used by several kinds + unknown
     common_fallbacks = [
+        ("7z-py7zr", lambda: _extract_7z_members_text(data)),
         ("system-tar", lambda: _extract_archive_via_system_tar(data, fn)),
         ("rar-archive", lambda: _extract_rar_archive_text(data, fn)),
         ("rtf", lambda: _extract_rtf_text(data)),
@@ -1519,6 +1799,7 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
 
         elif kind == "image":
             found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("psd-layers", lambda: _extract_psd_text(data)),
                 ("image-windows-ocr", lambda: _extract_image_windows_ocr(data)),
                 ("image-tesseract", lambda: _extract_image_tesseract(data)),
                 ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
@@ -1555,15 +1836,23 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
                 ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
             ])
 
+        elif kind == "iwork":
+            found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("iwork", lambda: _extract_iwork_text(data, fn)),
+                ("zip-members", lambda: _extract_zip_archive_members_text(data)),
+            ])
+
         elif kind in ("zip", "tar"):
             # Real archives (resumes.zip, code.tar.gz, backup.7z, files.rar): unpack members → PDF/Office/image/plain → rules.
             found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("7z-py7zr", lambda: _extract_7z_members_text(data)),
                 ("zip-members", lambda: _extract_zip_archive_members_text(data)),
                 ("tar-members", lambda: _extract_tar_archive_members_text(data)),
                 ("system-tar-members", lambda: _extract_archive_via_system_tar(data, fn)),
                 ("rar-members", lambda: _extract_rar_archive_text(data, fn)),
                 ("odf", lambda: _extract_opendocument_text(data)),
             ] + _office_extract_steps(data, "docx") + [
+                ("zip-encrypted-flag", lambda: _zip_encrypted_label(data)),
                 ("plain-decode", lambda: _extract_plain_text_bytes(data)),
             ])
 
@@ -1598,7 +1887,7 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
                 continue
             if t:
                 print(f"[Gateway Proxy] file extract emergency OK ({label}) | {fn or kind}")
-                return t[:20_000_000]
+                return t
     except Exception as e:
         print(f"[Gateway Proxy] file extract ({kind}) failed — allowed: {e}")
         # Last-resort safe extract so regex still has a chance
@@ -1608,7 +1897,7 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
                     t = (fn_step() or "").strip()
                     if t:
                         print(f"[Gateway Proxy] file extract emergency OK ({label}) | {fn or kind}")
-                        return t[:20_000_000]
+                        return t
                 except Exception:
                     continue
         except Exception:
@@ -1701,7 +1990,7 @@ def extract_upload_text_for_rules(
                 and raw_text.count("\x00") == 0
             ):
                 if len(raw_text) > 20 or tiny_name or (1 <= len(data) < 64):
-                    parts.append(raw_text[:20_000_000])
+                    parts.append(raw_text)
 
         # Deduplicate while preserving order
         seen = set()
@@ -1712,7 +2001,7 @@ def extract_upload_text_for_rules(
                 continue
             seen.add(key)
             out.append(p)
-        return "\n\n".join(out)[:20_000_000]
+        return "\n\n".join(out)
     except Exception as e:
         print(f"[Gateway Proxy] extract_upload_text_for_rules failed (allowed): {e}")
         return ""

@@ -487,13 +487,15 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 		if idx := strings.Index(imgB64, ","); idx != -1 {
 			imgB64 = imgB64[idx+1:]
 		}
-		if rawBytes, bErr := base64.StdEncoding.DecodeString(imgB64); bErr == nil && len(rawBytes) >= 32 {
+		// Store only bytes that really are an image. A fixed "image/png" label on non-image
+		// bytes made the Prompt Log preview show a broken picture.
+		if rawBytes, bErr := base64.StdEncoding.DecodeString(imgB64); bErr == nil && len(rawBytes) >= 32 && looksLikeImageBytes(rawBytes) {
 			imgName := getMetadataString(payload.Metadata, "file_name")
 			if imgName == "" {
 				imgName = "image.png"
 			}
 			safeName := sanitizeAttachmentFileName(imgName)
-			stored, ctype, storeErr := storeBrowserAIAttachment(logEntry.ID, safeName, rawBytes, "image/png")
+			stored, ctype, storeErr := storeBrowserAIAttachment(logEntry.ID, safeName, rawBytes, "")
 			if storeErr == nil && stored != "" {
 				_ = h.manager.UpdateLogAttachment(ctx, logEntry.ID, safeName, stored, ctype)
 				logEntry.AttachmentName = safeName
@@ -948,7 +950,6 @@ func guardActionRank(action string) int {
 	}
 }
 
-
 func markUnscannedFilePrediction(logEntry *logstore.BrowserAILog) {
 	if logEntry == nil || logEntry.Action == "Blocked" {
 		return
@@ -959,7 +960,6 @@ func markUnscannedFilePrediction(logEntry *logstore.BrowserAILog) {
 	logEntry.PredictedCategory = "UNSCANNED_FILE"
 	logEntry.RuleTriggered = ""
 }
-
 
 func applyScanGuardPrediction(logEntry *logstore.BrowserAILog, action, ruleName string) bool {
 	if logEntry == nil {
@@ -1043,7 +1043,6 @@ func (h *BrowserAIHandler) applyScanGuardFromMetadata(ctx *fasthttp.RequestCtx, 
 	_ = h.manager.UpdateLogRuleViolation(ctx, logEntry.ID, logEntry.Action, logEntry.Status, logEntry.RuleTriggered, logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory)
 	return true
 }
-
 
 // interceptFile accepts multipart metadata + optional file bytes from Guard/proxy.
 // Filename + extracted text are permanent in Prompt Logs.
@@ -1532,4 +1531,32 @@ func extractFileTextFallback(data []byte, filename string) string {
 		return res
 	}
 	return ""
+}
+
+// looksLikeImageBytes reports whether data starts with a known image container signature.
+func looksLikeImageBytes(data []byte) bool {
+	if len(data) < 12 {
+		return false
+	}
+	switch {
+	case data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		return true // JPEG
+	case len(data) >= 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n":
+		return true // PNG
+	case string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a":
+		return true // GIF
+	case string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return true // WebP
+	case data[0] == 'B' && data[1] == 'M':
+		return len(data) >= 26 // BMP
+	case string(data[:4]) == "II*\x00" || string(data[:4]) == "MM\x00*":
+		return true // TIFF
+	case len(data) >= 12 && string(data[4:8]) == "ftyp":
+		brand := string(data[8:12])
+		switch brand {
+		case "heic", "heix", "mif1", "msf1", "avif", "avis", "heim", "heis":
+			return true // HEIC / AVIF
+		}
+	}
+	return false
 }

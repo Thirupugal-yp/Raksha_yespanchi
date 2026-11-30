@@ -363,6 +363,8 @@ export async function buildAttachmentPreview(
 	let i = 0;
 	while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
 	const first = i < bytes.length ? bytes[i] : 0;
+	const ascii = (from: number, to: number) =>
+		bytes.length >= to ? String.fromCharCode(...bytes.slice(from, to)) : "";
 	const sniffedType =
 		bytes.length >= 5 && head.startsWith("%PDF-")
 			? "application/pdf"
@@ -370,7 +372,25 @@ export async function buildAttachmentPreview(
 				? "image/jpeg"
 				: bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
 					? "image/png"
-					: "";
+					: ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a"
+						? "image/gif"
+						: ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP"
+							? "image/webp"
+							: ascii(0, 2) === "BM" && bytes.length >= 26
+								? "image/bmp"
+								: "";
+
+	// Name says image (.png/.jpg...) but the bytes are not an image: never render a broken <img>.
+	const nameSaysImage = classifyAttachmentPreview(name, contentType || blob.type) === "image";
+	if (!sniffedType && nameSaysImage) {
+		return {
+			kind: "text",
+			text:
+				`This file is stored as "${name ?? "attachment"}", but the bytes are not a readable image ` +
+				`(the original capture was not saved correctly).\n` +
+				`Use Download to get the stored file.`,
+		};
+	}
 
 	const kind = sniffedType.includes("pdf")
 		? "pdf"

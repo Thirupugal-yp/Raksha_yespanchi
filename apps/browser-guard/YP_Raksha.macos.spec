@@ -52,6 +52,7 @@ else:
 
 hiddenimports = [
     "faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers", "huggingface_hub", "olefile", "xlrd",
+    "pillow_heif", "psd_tools", "py7zr", "cramjam",
     "pypdf",
     "PIL",
     "PIL.Image",
@@ -74,6 +75,10 @@ for pkg in (
     "mitmproxy_macos",
     "re2",  # google-re2: linear-time Guard rule regex (no catastrophic backtracking)
     "pymupdf",
+    "pillow_heif",
+    "psd_tools",
+    "py7zr",
+    "cramjam",
     "faster_whisper",
     "ctranslate2",
     "av",

@@ -1989,7 +1989,7 @@ def _dedupe_cached_uploads_by_bytes(cached_list: list[dict]) -> list[dict]:
 # Do NOT use the full 15m cache TTL for "same Send" — that re-attached old files.
 _UPLOAD_BURST_WINDOW = 12.0          # 1-file / unknown: only the newest gesture
 _UPLOAD_MULTI_BURST_WINDOW = 180.0   # Send lists N>1 files: allow longer multi-attach
-_UPLOAD_SEND_MAX_FILES = 128   # one Send may attach 100+ files; do not drop the rest
+_UPLOAD_SEND_MAX_FILES = 1 << 20   # one Send may attach 100+ files; do not drop the rest
 
 
 def _has_known_file_magic(data: bytes) -> bool:

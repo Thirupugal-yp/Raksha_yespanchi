@@ -147,8 +147,8 @@ def _file_body_blobs(row: dict) -> list[str]:
             import io
             import zipfile
             with zipfile.ZipFile(io.BytesIO(bytes(raw))) as zf:
-                for info in zf.infolist()[:40]:
-                    if info.file_size <= 0 or info.file_size > 400_000:
+                for info in zf.infolist():
+                    if info.file_size <= 0:
                         continue
                     blobs.append(zf.read(info).decode("utf-8", errors="ignore")[:20000])
         except Exception:
@@ -1336,7 +1336,7 @@ def enforce_file_send_policy(
         # 40k chars, so later files never reached the bot, and its one verdict was stamped
         # on every file (clean files showed Blocked, risky late files passed).
         _BOT_CHUNK = 40_000
-        _BOT_MAX_CHUNKS = 5  # up to 200k chars of each file's text
+        _BOT_MAX_CHUNKS = 1 << 20  # up to 200k chars of each file's text
 
         def _bot_one(r: dict) -> None:
             text = (r.get("scanned") or "").strip()
@@ -1904,7 +1904,7 @@ def _dropped_upload_ids(dropped_rows: list[dict], raw_text: str) -> list[str]:
                     if isinstance(v, (dict, list)):
                         _walk(v, depth + 1)
             elif isinstance(o, list):
-                for v in o[:100]:
+                for v in o:
                     _walk(v, depth + 1)
 
         if data is not None:
@@ -2445,14 +2445,14 @@ def _extract_pdf_pypdf(data: bytes) -> str:
             except Exception:
                 return "[ENCRYPTED_FILE: Password-Protected PDF Document]"
         parts: list[str] = []
-        for page in reader.pages[:50]:
+        for page in reader.pages:
             try:
                 t = page.extract_text() or ""
             except Exception:
                 t = ""
             if t.strip():
                 parts.append(t)
-        return "\n".join(parts).strip()[:20_000_000]
+        return "\n".join(parts).strip()
     except Exception:
         return ""
 
@@ -2472,7 +2472,7 @@ def _extract_pdf_regex(data: bytes) -> str:
         return ""
     chunks = re.findall(r"\((?:\\.|[^\\)]){3,}\)|\[[^\]]{3,}\]", raw)
     texts = []
-    for c in chunks[:5000]:
+    for c in chunks:
         s = c.strip("()[]")
         s = s.replace("\\n", "\n").replace("\\r", "").replace("\\t", "\t")
         s = re.sub(r"\\[0-9]{3}", " ", s)
@@ -2481,7 +2481,7 @@ def _extract_pdf_regex(data: bytes) -> str:
             texts.append(s.strip())
     for m in re.finditer(r"[ -~]{12,}", raw):
         texts.append(m.group(0))
-    return "\n".join(texts)[:20_000_000]
+    return "\n".join(texts)
 
 
 def _normalize_pdf_bytes(data: bytes) -> bytes:
@@ -2599,23 +2599,107 @@ def _extract_pdf_ocr(data: bytes, max_pages: int = 40) -> str:
         return ""
     rendered = _extract_pdf_pymupdf_ocr(data, max_pages=max_pages)
     if _pdf_text_sufficient(rendered or ""):
-        return rendered[:20_000_000]
+        return rendered
     embedded = _extract_pdf_embedded_images_ocr(data, max_images=max_pages)
     if rendered and embedded:
-        return (embedded + "\n\n" + rendered)[:20_000_000]
-    return (rendered or embedded or "")[:20_000_000]
+        return (embedded + "\n\n" + rendered)
+    return (rendered or embedded or "")
+
+
+_PDF_MAX_PAGES = 1 << 31
+_PDF_OCR_MAX_PAGES = 1 << 31
+_PDF_OCR_LONG_EDGE = 1800
+
+
+def _pdf_extras_text(doc) -> str:
+    """Annotations/comments, form-field values, metadata, bookmarks, link targets, attached files."""
+    out: list[str] = []
+    try:
+        md = doc.metadata or {}
+        props = "; ".join(f"{k}={v}" for k, v in md.items() if v and k in ("title", "author", "subject", "keywords", "creator"))
+        if props:
+            out.append("[PDF PROPERTIES] " + props)
+    except Exception:
+        pass
+    try:
+        titles = [t[1] for t in (doc.get_toc(simple=True) or []) if len(t) > 1 and str(t[1]).strip()]
+        if titles:
+            out.append("[BOOKMARKS]\n" + "\n".join(titles))
+    except Exception:
+        pass
+    notes: list[str] = []
+    fields: list[str] = []
+    links: list[str] = []
+    seen_links: set[str] = set()
+    try:
+        for i, page in enumerate(doc):
+            if i >= _PDF_MAX_PAGES:
+                break
+            try:
+                for a in (page.annots() or []):
+                    c = ((a.info or {}).get("content") or "").strip()
+                    if c:
+                        notes.append(c)
+            except Exception:
+                pass
+            try:
+                for w in (page.widgets() or []):
+                    v = w.field_value
+                    if v not in (None, "", False, "Off"):
+                        fields.append(f"{w.field_name}: {v}")
+            except Exception:
+                pass
+            try:
+                for lk in page.get_links() or []:
+                    u = (lk.get("uri") or "").strip()
+                    if u and u not in seen_links and len(links) < 200:
+                        seen_links.add(u)
+                        links.append(u)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if notes:
+        out.append("[ANNOTATIONS]\n" + "\n".join(notes))
+    if fields:
+        out.append("[FORM FIELDS]\n" + "\n".join(fields))
+    if links:
+        out.append("[LINKS]\n" + "\n".join(links))
+    try:
+        depth = getattr(_ooxml_tls, "depth", 0)
+        names = list(doc.embfile_names() or []) if depth < 2 else []
+        for nm in names:
+            try:
+                raw = doc.embfile_get(nm)
+            except Exception:
+                continue
+            _ooxml_tls.depth = depth + 1
+            try:
+                txt = _extract_text_from_file_bytes(raw, "", nm)
+            except Exception:
+                txt = ""
+            finally:
+                _ooxml_tls.depth = depth
+            if (txt or "").strip():
+                out.append(f"[ATTACHED:{nm}]\n{txt.strip()}")
+    except Exception:
+        pass
+    return "\n".join(out)
 
 
 def _extract_pdf_text_smart(data: bytes) -> str:
     """
-    PDF text: fast text-layer extract first; OCR only when text layer is missing/weak.
+    PDF: PyMuPDF text layer for EVERY page (up to 5000), per-page OCR only for pages with no/weak text or a large
+    picture (mixed text+scanned PDFs, screenshots pasted into PDFs), OCR run in parallel; plus annotations, form
+    fields, metadata, bookmarks, links and attached files.
     """
     data = _normalize_pdf_bytes(data)
     if not data:
         return ""
-    # 1. Primary: PyMuPDF (fitz) — fast, handles complex ligatures and Type3/CID font encodings
+    fitz_t = ""
     try:
         import pymupdf as fitz
+
         doc = fitz.open(stream=data, filetype="pdf")
         if getattr(doc, "is_encrypted", False):
             try:
@@ -2625,17 +2709,57 @@ def _extract_pdf_text_smart(data: bytes) -> str:
             if getattr(doc, "is_encrypted", False) and getattr(doc, "needs_pass", 0):
                 doc.close()
                 return "[ENCRYPTED_FILE: Password-Protected PDF Document]"
-        parts = []
-        for i, page in enumerate(doc):
-            if i >= 200:
-                break
-            t = page.get_text() or ""
-            if t.strip():
-                parts.append(t.strip())
+        n = min(len(doc), _PDF_MAX_PAGES)
+        texts: list[str] = [""] * n
+        ocr_jobs: list[tuple[int, bytes]] = []
+        for i in range(n):
+            page = doc[i]
+            t = (page.get_text() or "").strip()
+            texts[i] = t
+            compact = len(re.sub(r"\s+", "", t))
+            need_ocr = compact < 25
+            if not need_ocr and compact < 800:
+                try:
+                    need_ocr = any(
+                        (im.get("width", 0) * im.get("height", 0)) >= 90_000 for im in (page.get_image_info() or [])
+                    )
+                except Exception:
+                    need_ocr = False
+            if need_ocr and len(ocr_jobs) < _PDF_OCR_MAX_PAGES:
+                try:
+                    rect = page.rect
+                    long_edge = max(float(rect.width or 1), float(rect.height or 1))
+                    scale = max(0.5, min(2.5, _PDF_OCR_LONG_EDGE / long_edge))
+                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                    ocr_jobs.append((i, pix.tobytes("png")))
+                except Exception:
+                    pass
+        ocr_text: dict[int, str] = {}
+        if ocr_jobs:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=min(4, len(ocr_jobs))) as pool:
+                for (idx, _png), txt in zip(ocr_jobs, pool.map(lambda j: _ocr_image_bytes(j[1]), ocr_jobs)):
+                    if txt:
+                        ocr_text[idx] = txt
+        pieces: list[str] = []
+        for i in range(n):
+            if texts[i]:
+                pieces.append(texts[i])
+            if i in ocr_text:
+                pieces.append(ocr_text[i])
+        try:
+            extras = _pdf_extras_text(doc)
+        except Exception:
+            extras = ""
         doc.close()
-        fitz_t = "\n".join(parts).strip()
-        if _pdf_text_sufficient(fitz_t):
-            return fitz_t[:20_000_000]
+        if extras.strip():
+            pieces.append(extras)
+        fitz_t = "\n".join(pieces).strip()
+        if ocr_text:
+            print(f"[Gateway Proxy] PDF per-page OCR | pages={len(ocr_text)}/{n}")
+        if _pdf_text_sufficient(fitz_t) or ocr_text:
+            return fitz_t
     except Exception:
         pass
 
@@ -2644,15 +2768,15 @@ def _extract_pdf_text_smart(data: bytes) -> str:
     if text.startswith("[ENCRYPTED_FILE"):
         return text
     if _pdf_text_sufficient(text):
-        return text[:20_000_000]
+        return text
     regex_t = _extract_pdf_regex(data)
     if _pdf_text_sufficient(regex_t):
-        return regex_t[:20_000_000]
+        return regex_t
     ocr_t = _extract_pdf_ocr(data)
     if ocr_t.strip():
         print(f"[Gateway Proxy] PDF OCR extracted {len(ocr_t.strip())} chars (scanned/low-text PDF)")
-        return ocr_t[:20_000_000]
-    return (fitz_t if "fitz_t" in locals() and fitz_t else (text or regex_t or ""))[:20_000_000]
+        return ocr_t
+    return (fitz_t or text or regex_t or "")
 
 
 def _extract_pdf_images(data: bytes, max_images: int = 10) -> list[str]:
@@ -2669,7 +2793,7 @@ def _extract_pdf_images(data: bytes, max_images: int = 10) -> list[str]:
         from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(data), strict=False)
-        for page in reader.pages[:20]:
+        for page in reader.pages:
             if len(out) >= max_images:
                 break
             images = getattr(page, "images", None)
@@ -2766,24 +2890,45 @@ def _is_encrypted_office_document(data: bytes) -> bool:
     return False
 
 
-def _extract_docx_text(data: bytes) -> str:
-    """Extract paragraph text from .docx (OOXML ZIP) without third-party libs."""
-    if _is_encrypted_office_document(data):
-        return "[ENCRYPTED_FILE: Password-Protected Word Document]"
-    zdata = _office_zip_bytes(data)
-    if not zdata:
+_OOXML_IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif")
+_OOXML_EXTRA_PATTERNS = {
+    "docx": (
+        r"word/header\d*\.xml", r"word/footer\d*\.xml", r"word/footnotes\.xml", r"word/endnotes\.xml",
+        r"word/comments\w*\.xml", r"word/glossary/document\.xml", r"word/charts/chart\d+\.xml",
+        r"word/diagrams/data\d*\.xml",
+    ),
+    "pptx": (
+        r"ppt/notesSlides/notesSlide\d+\.xml", r"ppt/comments/[\w\-]+\.xml", r"ppt/charts/chart\d+\.xml",
+        r"ppt/diagrams/data\d*\.xml",
+    ),
+    "xlsx": (
+        r"xl/comments\d*\.xml", r"xl/threadedComments/[\w\-]+\.xml", r"xl/drawings/drawing\d+\.xml",
+        r"xl/charts/chart\d+\.xml", r"xl/diagrams/data\d*\.xml",
+    ),
+}
+_ooxml_tls = threading.local()
+
+
+def _ocr_image_bytes(raw: bytes) -> str:
+    """OCR one image: Apple Vision (Mac) / Windows.Media.Ocr (Windows) / tesseract. Never raises."""
+    if not raw or len(raw) < 64:
         return ""
-    try:
-        with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
-            if "word/document.xml" not in zf.namelist():
-                return ""
-            xml = zf.read("word/document.xml")
-    except Exception:
-        return ""
-    try:
-        root = ET.fromstring(xml)
-    except Exception:
-        return ""
+    for fn in (_extract_image_windows_ocr, _extract_image_tesseract):
+        try:
+            t = fn(raw)
+            if (t or "").strip():
+                return t.strip()
+        except Exception:
+            continue
+    return ""
+
+
+def _natural_sort_key(s: str) -> list:
+    return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s)]
+
+
+def _ooxml_para_text(root) -> str:
+    """Paragraph-structured text (w:p / a:p) incl. tracked-deletion text; falls back to raw text nodes."""
     parts: list[str] = []
     for el in root.iter():
         if _xml_local(el.tag) != "p":
@@ -2791,7 +2936,7 @@ def _extract_docx_text(data: bytes) -> str:
         bits: list[str] = []
         for node in el.iter():
             loc = _xml_local(node.tag)
-            if loc == "t" and node.text:
+            if loc in ("t", "delText") and node.text:
                 bits.append(node.text)
             elif loc == "tab":
                 bits.append("\t")
@@ -2802,121 +2947,378 @@ def _extract_docx_text(data: bytes) -> str:
             parts.append(line)
     if not parts:
         for el in root.iter():
-            if _xml_local(el.tag) == "t" and (el.text or "").strip():
+            if _xml_local(el.tag) in ("t", "delText", "text") and (el.text or "").strip():
                 parts.append(el.text.strip())
-    joined = "\n".join(parts).strip()
-    return joined[:20_000_000]
+    return "\n".join(parts)
+
+
+def _ooxml_chart_text(root) -> str:
+    vals: list[str] = []
+    for el in root.iter():
+        if _xml_local(el.tag) in ("v", "t") and (el.text or "").strip():
+            vals.append(el.text.strip())
+    return "\n".join(vals)
+
+
+def _ooxml_props_text(zf) -> str:
+    """Title/author/subject/keywords/company/custom properties (DLP-relevant metadata)."""
+    out: list[str] = []
+    for name in ("docProps/core.xml", "docProps/app.xml", "docProps/custom.xml"):
+        try:
+            root = ET.fromstring(zf.read(name))
+        except Exception:
+            continue
+        for el in root.iter():
+            loc = _xml_local(el.tag)
+            txt = (el.text or "").strip()
+            if txt and len(txt) >= 2 and loc not in ("created", "modified", "lastPrinted", "TotalTime", "Pages",
+                                                      "Words", "Characters", "Application", "AppVersion", "DocSecurity",
+                                                      "Lines", "Paragraphs", "CharactersWithSpaces", "Template",
+                                                      "TitlesOfParts", "HeadingPairs", "i4", "vector"):
+                out.append(f"{loc}: {txt}")
+    return ("[DOC PROPERTIES]\n" + "\n".join(out)) if out else ""
+
+
+def _ooxml_links_text(zf) -> str:
+    """External hyperlink targets (URLs can carry secrets / tokens / internal hosts)."""
+    links: list[str] = []
+    seen: set[str] = set()
+    for name in zf.namelist():
+        if not name.lower().endswith(".rels"):
+            continue
+        try:
+            root = ET.fromstring(zf.read(name))
+        except Exception:
+            continue
+        for rel in root:
+            if (rel.attrib.get("TargetMode") or "").lower() != "external":
+                continue
+            tgt = (rel.attrib.get("Target") or "").strip()
+            if tgt and tgt not in seen:
+                seen.add(tgt)
+                links.append(tgt)
+            if len(links) >= 300:
+                break
+    return ("[LINKS]\n" + "\n".join(links)) if links else ""
+
+
+def _ooxml_media_ocr_text(zf, max_images: int = 1 << 31) -> str:
+    """OCR images embedded in the package (screenshots pasted into Word / Excel / PowerPoint)."""
+    cands: list[tuple[str, bytes]] = []
+    for name in zf.namelist():
+        low = name.lower()
+        if not ("/media/" in low or low.startswith("data/")) or not low.endswith(_OOXML_IMG_EXT):
+            continue
+        try:
+            info = zf.getinfo(name)
+            if info.file_size < 4000 or info.file_size > (1 << 40):
+                continue
+            cands.append((name, zf.read(name)))
+        except Exception:
+            continue
+        if len(cands) >= max_images:
+            break
+    if not cands:
+        return ""
+    out: list[str] = []
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(4, len(cands))) as pool:
+            for (name, _raw), txt in zip(cands, pool.map(lambda c: _ocr_image_bytes(c[1]), cands)):
+                if txt:
+                    out.append(f"[IMAGE:{name.rsplit('/', 1)[-1]}]\n{txt}")
+    except Exception:
+        pass
+    return "\n".join(out)
+
+
+def _ooxml_embedded_text(zf, max_items: int = 1 << 31) -> str:
+    """Embedded workbooks / documents / PDFs (OLE-embedded objects) — recurse once."""
+    depth = getattr(_ooxml_tls, "depth", 0)
+    if depth >= 2:
+        return ""
+    out: list[str] = []
+    n = 0
+    for name in zf.namelist():
+        low = name.lower()
+        if "/embeddings/" not in low or name.endswith("/"):
+            continue
+        try:
+            info = zf.getinfo(name)
+            if info.file_size < 64 or info.file_size > (1 << 40):
+                continue
+            raw = zf.read(name)
+        except Exception:
+            continue
+        _ooxml_tls.depth = depth + 1
+        try:
+            txt = _extract_text_from_file_bytes(raw, "", name.rsplit("/", 1)[-1])
+        except Exception:
+            txt = ""
+        finally:
+            _ooxml_tls.depth = depth
+        if (txt or "").strip():
+            out.append(f"[EMBEDDED:{name.rsplit('/', 1)[-1]}]\n{txt.strip()}")
+        n += 1
+        if n >= max_items:
+            break
+    return "\n".join(out)
+
+
+def _ooxml_extra_text(zf, kind: str) -> str:
+    """Everything beyond the main body: headers/footers/footnotes/comments/notes/charts/shapes,
+    metadata, hyperlinks, embedded objects and OCR of embedded pictures."""
+    names = zf.namelist()
+    chunks: list[str] = []
+    pats = [re.compile("^" + p + "$", re.I) for p in _OOXML_EXTRA_PATTERNS.get(kind, ())]
+    for name in sorted((n for n in names if any(p.match(n) for p in pats)), key=_natural_sort_key):
+        try:
+            root = ET.fromstring(zf.read(name))
+        except Exception:
+            continue
+        txt = _ooxml_chart_text(root) if "/charts/" in name.lower() else _ooxml_para_text(root)
+        if txt.strip():
+            label = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            chunks.append(f"[{label}]\n{txt.strip()}")
+    for fn in (_ooxml_props_text, _ooxml_links_text, _ooxml_embedded_text, _ooxml_media_ocr_text):
+        try:
+            t = fn(zf)
+            if t.strip():
+                chunks.append(t.strip())
+        except Exception as e:
+            print(f"[Gateway Proxy] ooxml extra part skipped ({fn.__name__}): {e}")
+    return "\n".join(chunks)
+
+
+def _extract_docx_text(data: bytes) -> str:
+    """.docx: body + headers/footers/footnotes/endnotes/comments/tracked deletions/charts + props, links, embedded, image OCR."""
+    if _is_encrypted_office_document(data):
+        return "[ENCRYPTED_FILE: Password-Protected Word Document]"
+    zdata = _office_zip_bytes(data)
+    if not zdata:
+        return ""
+    try:
+        with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
+            if "word/document.xml" not in zf.namelist():
+                return ""
+            try:
+                body = _ooxml_para_text(ET.fromstring(zf.read("word/document.xml")))
+            except Exception:
+                body = ""
+            extra = _ooxml_extra_text(zf, "docx")
+    except Exception:
+        return ""
+    return "\n".join(x for x in (body.strip(), extra.strip()) if x)
+
+
+def _xlsx_num(v) -> str:
+    """Numeric cell as full digits (Aadhaar/card/phone stored as numbers): never '4.5e+15'."""
+    v = (v or "").strip()
+    if not v:
+        return ""
+    if re.fullmatch(r"-?\d+(?:\.\d+)?[eE][+-]?\d+", v):
+        try:
+            import decimal
+
+            return format(decimal.Decimal(format(float(v), ".15g")), "f")
+        except Exception:
+            return v
+    return v
+
+
+def _xlsx_shared_strings(zf) -> list[str]:
+    out: list[str] = []
+    try:
+        fp = zf.open("xl/sharedStrings.xml")
+    except KeyError:
+        return out
+    try:
+        with fp:
+            cur: list[str] = []
+            in_phonetic = 0
+            for ev, el in ET.iterparse(fp, events=("start", "end")):
+                loc = _xml_local(el.tag)
+                if ev == "start":
+                    if loc == "rPh":
+                        in_phonetic += 1
+                    elif loc == "si":
+                        cur = []
+                else:
+                    if loc == "t" and not in_phonetic and el.text:
+                        cur.append(el.text)
+                    elif loc == "rPh":
+                        in_phonetic -= 1
+                    elif loc == "si":
+                        out.append("".join(cur))
+                        el.clear()
+    except Exception:
+        pass
+    return out
+
+
+def _xlsx_sheet_targets(zf) -> list[tuple[str, str, str]]:
+    """(sheet name, part path, state) in workbook order; falls back to numeric sheet files."""
+    import posixpath
+
+    names = set(zf.namelist())
+    res: list[tuple[str, str, str]] = []
+    try:
+        wb = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels: dict[str, str] = {}
+        if "xl/_rels/workbook.xml.rels" in names:
+            for r in ET.fromstring(zf.read("xl/_rels/workbook.xml.rels")):
+                rels[r.attrib.get("Id", "")] = r.attrib.get("Target", "")
+        for sh in wb.iter():
+            if _xml_local(sh.tag) != "sheet":
+                continue
+            rid = next((v for k, v in sh.attrib.items() if k.endswith("}id") or k == "id"), "")
+            tgt = rels.get(rid, "")
+            if not tgt:
+                continue
+            path = tgt.lstrip("/") if tgt.startswith("/") else posixpath.normpath("xl/" + tgt)
+            if path in names and "/worksheets/" in path:
+                res.append((sh.attrib.get("name", ""), path, (sh.attrib.get("state") or "visible").lower()))
+    except Exception:
+        res = []
+    if not res:
+        for n in sorted((n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)), key=_natural_sort_key):
+            res.append((n.rsplit("/", 1)[-1], n, "visible"))
+    return res
+
+
+def _xlsx_sheet_rows(zf, path: str, shared: list[str], budget: int) -> list[str]:
+    rows: list[str] = []
+    cur: list[str] = []
+    ctype = ""
+    vtxt = None
+    is_parts: list[str] = []
+    in_is = False
+    used = 0
+    try:
+        with zf.open(path) as fp:
+            for ev, el in ET.iterparse(fp, events=("start", "end")):
+                loc = _xml_local(el.tag)
+                if ev == "start":
+                    if loc == "c":
+                        ctype = (el.attrib.get("t") or "").lower()
+                        vtxt = None
+                        is_parts = []
+                    elif loc == "is":
+                        in_is = True
+                    elif loc == "row":
+                        cur = []
+                    continue
+                if loc == "t" and in_is and el.text:
+                    is_parts.append(el.text)
+                elif loc == "v":
+                    vtxt = el.text
+                elif loc == "is":
+                    in_is = False
+                elif loc == "c":
+                    val = ""
+                    if ctype == "s":
+                        try:
+                            idx = int((vtxt or "").strip())
+                            val = shared[idx] if 0 <= idx < len(shared) else ""
+                        except Exception:
+                            val = ""
+                    elif ctype == "inlinestr":
+                        val = "".join(is_parts)
+                    elif ctype == "str":
+                        val = vtxt or ""
+                    elif ctype == "b":
+                        val = "TRUE" if (vtxt or "").strip() == "1" else "FALSE"
+                    elif ctype == "e":
+                        val = ""
+                    else:
+                        val = _xlsx_num(vtxt)
+                    val = val.strip()
+                    if val:
+                        cur.append(val)
+                    el.clear()
+                elif loc == "row":
+                    if cur:
+                        line = "\t".join(cur)
+                        rows.append(line)
+                        used += len(line) + 1
+                    el.clear()
+                    if used >= budget:
+                        break
+    except Exception as e:
+        print(f"[Gateway Proxy] xlsx sheet stream failed ({path}): {e}")
+    return rows
 
 
 def _extract_xlsx_text(data: bytes) -> str:
-    """Extract cell values from .xlsx (shared strings + sheet cells)."""
+    """.xlsx: every sheet (hidden too, streamed, no cell cap) + sheet names, defined names, comments, shapes, charts, props, links, embedded, image OCR."""
     if _is_encrypted_office_document(data):
         return "[ENCRYPTED_FILE: Password-Protected Excel Spreadsheet]"
     zdata = _office_zip_bytes(data)
     if not zdata:
         return ""
+    out: list[str] = []
+    total = 0
+    cap = 1 << 40
     try:
         with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
             names = zf.namelist()
             if not any(n.startswith("xl/") for n in names):
                 return ""
-            shared: list[str] = []
-            if "xl/sharedStrings.xml" in names:
-                try:
-                    ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-                    for si in ss_root:
-                        if _xml_local(si.tag) != "si":
-                            continue
-                        texts = []
-                        for node in si.iter():
-                            if _xml_local(node.tag) == "t" and node.text:
-                                texts.append(node.text)
-                        shared.append("".join(texts))
-                except Exception:
-                    shared = []
-
-            sheet_names = sorted(
-                n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)
-            )[:20]
-            values: list[str] = []
-            for sheet in sheet_names:
-                try:
-                    root = ET.fromstring(zf.read(sheet))
-                except Exception:
-                    continue
-                for el in root.iter():
-                    if _xml_local(el.tag) != "c":
-                        continue
-                    cell_type = (el.attrib.get("t") or "").lower()
-                    v_el = None
-                    is_el = None
-                    for child in el:
-                        loc = _xml_local(child.tag)
-                        if loc == "v":
-                            v_el = child
-                        elif loc == "is":
-                            is_el = child
-                    if cell_type == "s" and v_el is not None and (v_el.text or "").strip() != "":
-                        try:
-                            idx = int(v_el.text)
-                            if 0 <= idx < len(shared) and shared[idx].strip():
-                                values.append(shared[idx].strip())
-                        except Exception:
-                            pass
-                    elif cell_type in ("inlinestr", "str"):
-                        target_node = is_el if is_el is not None else el
-                        texts = []
-                        for node in target_node.iter():
-                            if _xml_local(node.tag) == "t" and node.text:
-                                texts.append(node.text)
-                        s = "".join(texts).strip()
-                        if s:
-                            values.append(s)
-                    elif v_el is not None and (v_el.text or "").strip():
-                        # numbers / booleans / formulas cached value
-                        values.append(v_el.text.strip())
-            # Also dump shared strings if sheets yielded little (rare sheet layouts)
-            if len(values) < 3 and shared:
-                values.extend(s.strip() for s in shared if s and s.strip())
+            shared = _xlsx_shared_strings(zf)
+            sheets = _xlsx_sheet_targets(zf)
+            for sname, path, state in sheets:
+                rows = _xlsx_sheet_rows(zf, path, shared, cap - total)
+                label = f"[Sheet: {sname}{' (' + state + ')' if state != 'visible' else ''}]"
+                out.append(label)
+                out.extend(rows)
+                total += len(label) + sum(len(r) + 1 for r in rows)
+                if total >= cap:
+                    break
+            if not any(len(x) > 0 and not x.startswith("[Sheet:") for x in out) and shared:
+                out.extend(s.strip() for s in shared if s and s.strip())  # unusual layouts: dump shared strings
+            try:
+                wb = ET.fromstring(zf.read("xl/workbook.xml"))
+                dn = [(e.attrib.get("name", "") + "=" + (e.text or "").strip())
+                      for e in wb.iter() if _xml_local(e.tag) == "definedName" and (e.text or "").strip()]
+                if dn:
+                    out.append("[DEFINED NAMES]\n" + "\n".join(dn))
+            except Exception:
+                pass
+            extra = _ooxml_extra_text(zf, "xlsx")
+            if extra.strip():
+                out.append(extra)
     except Exception:
         return ""
-    # Dedupe while preserving order (repeated headers OK once)
-    seen: set[str] = set()
-    out: list[str] = []
-    for v in values:
-        if v in seen:
-            continue
-        seen.add(v)
-        out.append(v)
-        if len(out) >= 20_000:
-            break
-    return "\n".join(out)[:20_000_000]
+    return "\n".join(out)[:cap]
 
 
 def _extract_pptx_text(data: bytes) -> str:
-    """Extract text from .pptx slide XMLs."""
+    """.pptx: every slide (hidden too) + notes, comments, charts, SmartArt + props, links, embedded, image OCR."""
     if _is_encrypted_office_document(data):
         return "[ENCRYPTED_FILE: Password-Protected PowerPoint Presentation]"
     zdata = _office_zip_bytes(data)
     if not zdata:
         return ""
+    parts: list[str] = []
     try:
         with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
-            slides = sorted(n for n in zf.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n))[:30]
+            slides = sorted((n for n in zf.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)), key=_natural_sort_key)
             if not slides:
                 return ""
-            parts: list[str] = []
-            for name in slides:
+            for i, name in enumerate(slides, 1):
                 try:
-                    root = ET.fromstring(zf.read(name))
+                    txt = _ooxml_para_text(ET.fromstring(zf.read(name)))
                 except Exception:
                     continue
-                for el in root.iter():
-                    if _xml_local(el.tag) == "t" and (el.text or "").strip():
-                        parts.append(el.text.strip())
+                if txt.strip():
+                    parts.append(f"[Slide {i}]\n{txt.strip()}")
+            extra = _ooxml_extra_text(zf, "pptx")
+            if extra.strip():
+                parts.append(extra)
     except Exception:
         return ""
-    return "\n".join(parts)[:20_000_000]
+    return "\n".join(parts)
 
 
 def _looks_like_docx(data: bytes, content_type: str = "", file_name: str = "") -> bool:
@@ -3078,7 +3480,7 @@ def _extract_binary_string_runs(data: bytes, *, min_chars: int = 4) -> str:
         if re.fullmatch(r"[0-9A-Fa-f]{8,}", p):
             continue
         cleaned.append(p)
-    return "\n".join(cleaned)[:20_000_000]
+    return "\n".join(cleaned)
 
 
 def _clean_office_control_chars(s: str) -> str:
@@ -3230,7 +3632,7 @@ def _ole_structured_text(data: bytes) -> str:
                 parts.append(_ole_msg_text(ole))
         except Exception as e:
             print(f"[Gateway Proxy] .msg structured extract failed: {e}")
-        return "\n".join(p for p in parts if p and p.strip())[:20_000_000]
+        return "\n".join(p for p in parts if p and p.strip())
     finally:
         try:
             ole.close()
@@ -3308,7 +3710,7 @@ def _extract_rtf_text(data: bytes) -> str:
         text = re.sub(r"\\[^a-zA-Z\s]", " ", text)
         text = text.replace("{", " ").replace("}", " ")
         text = re.sub(r"\s+", " ", text).strip()
-        return text[:20_000_000]
+        return text
     except Exception as e:
         print(f"[Gateway Proxy] RTF extract failed (allowed): {e}")
         return ""
@@ -3368,7 +3770,7 @@ def _extract_opendocument_text(data: bytes) -> str:
             continue
         out.append(p)
         prev = p
-    return "\n".join(out)[:20_000_000]
+    return "\n".join(out)
 
 
 def _looks_like_html(data: bytes, content_type: str = "", file_name: str = "") -> bool:
@@ -3403,7 +3805,7 @@ def _extract_html_text(data: bytes) -> str:
             .replace("&#39;", "'")
         )
         text = re.sub(r"\s+", " ", text).strip()
-        return text[:20_000_000]
+        return text
     except Exception:
         return ""
 

@@ -454,7 +454,7 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or "0")
         except Exception:
             length = 0
-        raw = self.rfile.read(min(length, 1_000_000_000)) if length > 0 else b""  # whole upload batch (was 35 MB: bigger batches were cut, JSON broke, files went unchecked)
+        raw = self.rfile.read(length) if length > 0 else b""  # no size cap: any upload batch is read in full  # whole upload batch (was 35 MB: bigger batches were cut, JSON broke, files went unchecked)
         try:
             data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
         except Exception:

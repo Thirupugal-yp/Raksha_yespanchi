@@ -1671,7 +1671,7 @@
           var hasFiles = (checkPayload.files && checkPayload.files.length > 0) || (checkPayload.upload_images && checkPayload.upload_images.length > 0);
           // Agent returns local DLP instantly; keep headroom for file OCR / cold cache.
           // Files: 60s ceiling (Safari/page_hook parity) then fail-closed — never hang forever.
-          var checkTimeout = hasFiles ? 60000 : 35000;
+          var checkTimeout = hasFiles ? 0 : 35000; // files: no time limit (progress shown), never cut mid-extract
           var ctrl = (checkTimeout && typeof AbortController !== "undefined") ? new AbortController() : null;
           var tId = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, checkTimeout) : null;
           fetch(base + "/extension/check", {

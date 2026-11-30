@@ -53,6 +53,7 @@ else:
 
 hiddenimports = [
     "faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers", "huggingface_hub", "olefile", "xlrd",
+    "pillow_heif", "psd_tools", "py7zr", "cramjam",
     "pypdf",
     "PIL",
     "PIL.Image",
@@ -72,7 +73,7 @@ hiddenimports = [
     "xml.sax", "xml.sax.saxutils", "pymupdf", "fitz",
 ]
 
-for pkg in ("pypdf", "PIL", "winrt", "mitmproxy", "mitmproxy_windows", "pymupdf", "re2", "faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers"):
+for pkg in ("pypdf", "PIL", "winrt", "mitmproxy", "mitmproxy_windows", "pymupdf", "re2", "faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers", "pillow_heif", "psd_tools", "py7zr", "cramjam"):
     try:
         tmp_ret = collect_all(pkg)
     except Exception:

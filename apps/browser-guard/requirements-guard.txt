@@ -5,7 +5,15 @@
 
 # --- Core proxy + imaging ---
 mitmproxy>=12.2.3
-Pillow>=12.3.0
+Pillow>=13.0.0
+# HEIC/HEIF photos (iPhone) — registered as a Pillow opener
+pillow-heif>=1.9.0
+# Photoshop .psd layers + composite text
+psd-tools>=1.27.0
+# .7z archives (pure Python, LZMA/BZip2/PPMd)
+py7zr>=1.1.4
+# Apple iWork (.pages/.numbers/.key) snappy decompression
+cramjam>=2.14.0
 
 # --- PDF handling (pypdf = read/merge; pymupdf/fitz = true redaction) ---
 pypdf>=6.16.2

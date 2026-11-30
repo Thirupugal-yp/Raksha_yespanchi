@@ -386,7 +386,7 @@
   var _sendGuardSwapping = false;
   var EXCLUDE_TTL_MS = 60000;       // blocked/removed file name memory (was 120s)
   // File predict wait ceiling — never strand Send forever; then fail-closed (Safari parity).
-  var _FILE_PREDICT_WAIT_MS = 60000;
+  var _FILE_PREDICT_WAIT_MS = 2147483000; // no practical limit: large/many-page files finish, never cut mid-extract
   var SCAN_WAIT_MS = _FILE_PREDICT_WAIT_MS;
   // Minimal send-path timings — every Send rechecks; keep only short race/UX windows.
   var _UI_SEND_RACE_MS = 250;       // Gemini pointerdown→fetch same-send race
@@ -478,6 +478,17 @@
   // ChatGPT renames a re-uploaded file ("md.docx" -> "md(5).docx" or
   // "md(20261111-031546).docx"; logs show "md_5_.docx" / "md_20261111-031546_.docx").
   // Same file, two names: compare by this alias key.
+  // Text normalizer for matching chip / pill text against staged names.
+  // Screenshot names use U+202F (narrow no-break space) before "PM"; DOM text often has a plain space.
+  function _normMatchText(s) {
+    return String(s || "")
+      .replace(/[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]/g, "")
+      .replace(/[\u00A0\u2007\u202F\u2009]/g, " ")
+      .replace(/\s+/g, " ")
+      .toLowerCase()
+      .trim();
+  }
+
   function _aliasKey(name) {
     return _fileKey(name).replace(/(?:\s*\(\d[\d-]*\)|_\d[\d-]*_)(?=\.[a-z0-9]{1,8}$)/i, "");
   }
@@ -666,7 +677,45 @@
     try { scheduleComposerSendLockSync(); } catch (_) {}
   }
 
+  // A Blocked/Redacted verdict belongs to the attachment that produced it. On hard-guard
+  // hosts (Gemini / DeepSeek) chip ✕ is not always detected, so the entry used to stay
+  // forever and blocked every later prompt. Drop it only when no chip for that file is in
+  // the composer and no file input still holds it (fail-closed: unknown = still attached).
+  function _blockedStagedStillAttached(sf) {
+    try {
+      if (!sf || !sf.name) return false;
+      if (_findChipCardsForFile(sf.name).length) return true;
+      var fin = querySelectorAllDeep("input[type='file']");
+      for (var i = 0; i < fin.length; i++) {
+        if (fin[i].files && fin[i].files.length) return true;
+      }
+    } catch (_) {
+      return true;
+    }
+    return false;
+  }
+
+  function pruneDetachedBlockedStaged() {
+    if (!stagedFiles || !stagedFiles.length) return;
+    if (!(typeof isHardGuardChatHost === "function" && isHardGuardChatHost())) return;
+    var now = Date.now();
+    var before = stagedFiles.length;
+    stagedFiles = stagedFiles.filter(function (sf) {
+      if (!sf || !sf.name) return false;
+      var v = String(sf.verdict || "").toLowerCase();
+      var isHard = v === "blocked" || v === "redacted" || !!sf.is_blocked;
+      if (!isHard) return true;
+      if (now - (sf.timestamp || 0) < 2000) return true; // DOM settle grace
+      return _blockedStagedStillAttached(sf);
+    });
+    if (stagedFiles.length !== before) {
+      clearDecisionCaches();
+      try { scheduleComposerSendLockSync(); } catch (_) {}
+    }
+  }
+
   function hasHardBlockedStagedFiles() {
+    try { pruneDetachedBlockedStaged(); } catch (_) {}
     try {
       for (var i = 0; i < stagedFiles.length; i++) {
         var sf = stagedFiles[i];
@@ -12383,7 +12432,7 @@
     if (typeof isHardGuardChatHost === "function" && isHardGuardChatHost()) {
       return;
     }
-    var pillTexts = queryDOMAttachmentPillNames();
+    var pillTexts = queryDOMAttachmentPillNames().map(_normMatchText);
     var now = Date.now();
     if (pillTexts.length === 0) {
       // Chips not readable → keep staging. Only clear when force + pills were seen before.
@@ -12435,16 +12484,23 @@
       if (!sf || !sf.name) return false;
       if (sf.scan_pending && !sf.verdict) return true;
       if (now - (sf.timestamp || 0) < _CHIP_GRACE_MS) return true;
-      var cleanName = String(sf.name).toLowerCase().trim();
+      var cleanName = _normMatchText(sf.name);
       var baseName = cleanName.split("/").pop().split("\\").pop();
       var ak = _aliasKey(sf.name);
       var dotIdx = baseName.lastIndexOf(".");
       var noExt = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName;
       var shortStem = noExt.slice(0, 8);
+      // Prefix fallback only when no other staged file shares this stem ("Screenshot 2026…" x4).
+      var stemShared = stagedFiles.some(function (other) {
+        if (!other || other === sf || !other.name) return false;
+        var ob = _normMatchText(other.name).split("/").pop().split("\\").pop();
+        var od = ob.lastIndexOf(".");
+        return (od > 0 ? ob.slice(0, od) : ob).slice(0, 8) === shortStem;
+      });
       var pillHit = fileishPills.some(function (pt) {
         return pt.indexOf(cleanName) >= 0 || pt.indexOf(baseName) >= 0 ||
           (ak && pt.indexOf(ak) >= 0) ||
-          (shortStem.length >= 3 && pt.indexOf(shortStem) >= 0);
+          (!stemShared && shortStem.length >= 3 && pt.indexOf(shortStem) >= 0);
       });
       return pillHit;
     });
@@ -13190,36 +13246,36 @@
 
         var card = attachChip;
 
-        var cText = ((card ? (card.innerText || card.textContent || "") : "") + " " + (btn.getAttribute("aria-label") || "") + " " + (btn.title || "")).toLowerCase();
+        var cText = _normMatchText((card ? (card.innerText || card.textContent || "") : "") + " " + (btn.getAttribute("aria-label") || "") + " " + (btn.title || ""));
 
+        // Strong match only: the chip shows the file's full name (or its stem).
+        // Removing one chip must never remove a sibling that merely shares a prefix
+        // ("Screenshot 2026-…" x4 → clicking one used to drop all four from the Send).
+        var strongHits = [];
+        var weakHits = [];
         for (var si = 0; si < stagedFiles.length; si++) {
 
           var sName = stagedFiles[si] ? stagedFiles[si].name : "";
 
           if (!sName) continue;
 
-          var sLower = sName.toLowerCase();
+          var sLower = _normMatchText(sName);
 
           var sStem = sLower.replace(/\.[a-z0-9]{1,8}$/i, "");
 
           var sPrefix = sStem.slice(0, 8);
 
-          if (
-
-            cText.includes(sLower) ||
-
-            (sStem.length >= 3 && cText.includes(sStem)) ||
-
-            (sPrefix.length >= 3 && cText.includes(sPrefix))
-
-          ) {
-
-            removeStagedFile(sName);
-
-            removedAny = true;
-
+          if (cText.includes(sLower) || (sStem.length >= 3 && cText.includes(sStem))) {
+            strongHits.push(sName);
+          } else if (sPrefix.length >= 3 && cText.includes(sPrefix)) {
+            weakHits.push(sName);
           }
 
+        }
+        var toRemove = strongHits.length ? strongHits : (weakHits.length === 1 ? weakHits : []);
+        for (var ri = 0; ri < toRemove.length; ri++) {
+          removeStagedFile(toRemove[ri]);
+          removedAny = true;
         }
 
         // No sibling-index / "only one file" fallbacks — those wiped unrelated

@@ -1916,6 +1916,8 @@ def detect_real_file_type(raw_b: bytes, ftext: str = "", file_name: str = "", ct
                 import io as _io
                 with zipfile.ZipFile(_io.BytesIO(raw_b)) as zf:
                     names = zf.namelist()
+                    if any(n.lower().endswith(".iwa") for n in names):
+                        return ext if ext in ("pages", "numbers", "key") else "iwork"
                     if "word/document.xml" in names or any(n.startswith("word/") for n in names):
                         return "docx"
                     if any(n.startswith("xl/") for n in names):
@@ -1989,6 +1991,10 @@ def detect_real_file_type(raw_b: bytes, ftext: str = "", file_name: str = "", ct
             return "doc"
         if raw_b.startswith(b"-----BEGIN ") or b"-----BEGIN " in raw_b[:256]:
             return "pem"
+        if raw_b.startswith(b"8BPS"):
+            return "psd"
+        if raw_b.startswith((b"II*\x00", b"MM\x00*")):
+            return "tiff"
         if raw_b.startswith(b"\x89PNG"):
             return "png"
         if len(raw_b) >= 3 and raw_b[0] == 0xFF and raw_b[1] == 0xD8 and raw_b[2] == 0xFF:
@@ -2198,6 +2204,13 @@ def _winrt_ocr_image(img) -> str:
     t.join()
     return str(result.get("t") or "")
 
+
+try:  # HEIC / HEIF / AVIF decode for every PIL-based OCR path in the agent
+    from pillow_heif import register_heif_opener as _register_heif_opener
+
+    _register_heif_opener()
+except Exception:
+    pass
 
 _OCR_IMAGE_MAX_DIM = 1600  # downscale huge scans before OCR (speed + stability)
 
@@ -2451,6 +2464,81 @@ def _extract_pdf_smart(raw_b: bytes, fname: str = "") -> str:
     return ocr_t or ""
 
 
+# File types where an empty extraction is a real "nothing to read" result
+# (plain text, photos without text, audio/video). Anything else that yields no
+# text — unknown binaries, broken/unreadable archives, scans OCR could not read —
+# is fail-closed: the file is marked unscanned and Send is blocked.
+_EMPTY_TEXT_OK_TYPES = frozenset({
+    "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic", "avif", "psd",
+    "mp3", "wav", "m4a", "flac", "ogg", "aac", "opus", "mp4", "mov", "mkv", "avi", "webm",
+    "txt", "text", "csv", "tsv", "json", "xml", "html", "htm", "md", "log", "code",
+})
+
+
+_KNOWN_DOC_TYPES = frozenset({
+    "pdf", "docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "msg",
+    "pages", "numbers", "key", "iwork", "zip", "7z", "gz", "rar", "tar", "eml", "epub",
+})
+
+
+def _is_plain_text_bytes(raw_b: bytes) -> bool:
+    """UTF-8 / UTF-16 text with (almost) only printable characters — any language."""
+    if not raw_b:
+        return True
+    try:
+        if raw_b[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            s = raw_b.decode("utf-16", errors="strict")
+        else:
+            s = raw_b.decode("utf-8", errors="strict")
+    except Exception:
+        return False
+    if not s:
+        return True
+    good = sum(1 for ch in s if ch.isprintable() or ch in "\r\n\t")
+    return good / len(s) >= 0.97
+
+
+def _extraction_outcome_ok(text: str, raw_b: bytes, file_name: str, content_type: str, raw_text: str) -> bool:
+    """True only when the file was fully read. Unknown/unreadable content → False (fail-closed)."""
+    if text and "[UNSCANNED" in text:
+        return False
+    if not raw_b or not raw_b.strip():
+        return True
+    try:
+        real = str(detect_real_file_type(raw_b, raw_text or "", file_name, content_type) or "").lower()
+    except Exception:
+        real = ""
+    if real in _KNOWN_DOC_TYPES:
+        # A real document/archive must yield text; empty = scan could not read it.
+        return bool(text)
+    if real in _EMPTY_TEXT_OK_TYPES:
+        # Images / audio / video / text with nothing to read are fine (nothing to scan).
+        return True
+    # Unknown / binary / unlabeled: only OK if the payload really is readable text.
+    return bool(text) and _is_plain_text_bytes(raw_b)
+
+
+def _looks_like_image_bytes(data: bytes) -> bool:
+    """Real image container by magic bytes (JPEG, PNG, GIF, WebP, BMP, TIFF, HEIC/AVIF)."""
+    if not data or len(data) < 12:
+        return False
+    if data[:3] == b"\xff\xd8\xff":
+        return True
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return True
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return True
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return True
+    if data[:2] == b"BM" and len(data) >= 26:
+        return True
+    if data[:4] in (b"II*\x00", b"MM\x00*"):
+        return True
+    if data[4:8] == b"ftyp" and data[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"avif", b"avis", b"heim", b"heis"):
+        return True
+    return False
+
+
 def extract_file_content_timed(
     raw_b: bytes,
     file_name: str = "",
@@ -2482,7 +2570,9 @@ def extract_file_content_timed(
         for attempt in (1, 2):
             try:
                 text = (extract_file_content(raw_b, file_name, content_type, raw_text) or "").strip()
-                ok = True
+                ok = _extraction_outcome_ok(text, raw_b, file_name, content_type, raw_text)
+                if not ok and "[UNSCANNED" not in text:
+                    text = f"[UNSCANNED: {fname}] file type could not be read" + (("\n" + text) if text else "")
                 break
             except Exception as exc:
                 print(
@@ -2751,9 +2841,9 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
                     _member_hits = 0
                     _member_names: list[str] = []
                     _member_scanned = 0
-                    for zinfo in zf.infolist()[:2000]:
+                    for zinfo in zf.infolist():
                         zn = zinfo.filename
-                        if zn.endswith("/") or zinfo.file_size <= 0 or zinfo.file_size > 200_000_000:
+                        if zn.endswith("/") or zinfo.file_size <= 0:
                             continue
                         base_zn = os.path.basename(zn) or zn
                         _member_scanned += 1
@@ -2761,14 +2851,19 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
                             _member_names.append(base_zn)
                         try:
                             m_bytes = zf.read(zn)
-                        except Exception:
+                        except Exception as _m_err:
+                            # Never skip silently: unreadable member → fail-closed marker.
+                            extracted_parts.append(f"[UNSCANNED: {base_zn}] archive member could not be read: {str(_m_err)[:120]}")
                             continue
                         if _depth < 3:
                             m_txt = extract_file_content(m_bytes, base_zn, "", "", _depth + 1)
                         else:
                             m_txt = m_bytes.decode("utf-8", errors="ignore")
+                        if not _extraction_outcome_ok(m_txt or "", m_bytes, base_zn, "", ""):
+                            extracted_parts.append(f"[UNSCANNED: {base_zn}] unsupported or unreadable file inside archive")
+                            continue
                         if m_txt and m_txt.strip():
-                            extracted_parts.append(f"[FILE:{base_zn}]\n" + m_txt.strip()[:5_000_000])
+                            extracted_parts.append(f"[FILE:{base_zn}]\n" + m_txt.strip())
                             _member_hits += 1
                     if _is_plain_zip:
                         # Prompt Log: clear member list so ZIP shows like other multi-part extracts
@@ -3438,6 +3533,11 @@ def _check_prompt_raw(
             extracted = str(f.get("extracted_text") or "").strip()
             if not extracted and not f.get("extract_failed"):
                 extracted = extract_file_content(raw_b, file_name=fname, content_type=ctype, raw_text=ftext)
+                if not _extraction_outcome_ok(extracted, raw_b, fname, ctype, ftext):
+                    f["extract_failed"] = True
+                    f["extract_ok"] = False
+                    extracted = extracted or f"[UNSCANNED: {fname}] file type could not be read"
+                    f["extracted_text"] = extracted
 
             # Fail-closed marker: extract failed after retry → block + Verification Failed.
             if f.get("extract_failed") or f.get("extract_ok") is False:
@@ -4315,16 +4415,24 @@ def _check_prompt_raw(
                     ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico",
                 )
                 if not f_bytes and fn_ext in _img_exts and images_list:
-                    for img_cand in images_list:
-                        if isinstance(img_cand, str) and img_cand:
-                            cand_b64 = img_cand.split(",")[-1] if "," in img_cand else img_cand
-                            try:
-                                cand_bytes = base64.b64decode(cand_b64)
-                                if len(cand_bytes) >= 8:
-                                    f_bytes = cand_bytes
-                                    break
-                            except Exception:
-                                pass
+                    # Fallback only when this file has no bytes of its own. Never take a
+                    # different file's image: pair by position when counts match, and accept
+                    # only bytes whose magic really is an image (else Prompt Log shows a broken pic).
+                    _cands = [c for c in images_list if isinstance(c, str) and c]
+                    _pick = []
+                    if len(_cands) == len(files_list):
+                        _pick = [_cands[f_idx]]
+                    elif len(files_list) == 1:
+                        _pick = _cands
+                    for img_cand in _pick:
+                        cand_b64 = img_cand.split(",")[-1] if "," in img_cand else img_cand
+                        try:
+                            cand_bytes = base64.b64decode(cand_b64)
+                        except Exception:
+                            continue
+                        if _looks_like_image_bytes(cand_bytes):
+                            f_bytes = cand_bytes
+                            break
                 f_ct = str(f.get("type") or "application/octet-stream").strip()
                 if not f_ct or f_ct == "application/octet-stream":
                     if fn_ext in _img_exts:
@@ -4787,6 +4895,7 @@ def _check_prompt_raw(
             meta["blocked_reason"] = local_decision.get("rule") or "Data Loss Prevention Rule"
         payload["metadata"] = meta
 
+    _text_audit_owned = False
     # When sending a prompt (eval_only=False), evaluate synchronously with the backend (Double-Layer / Ollama)
     if not eval_only:
         # Client already decided Blocked / Verification Failed (e.g. Send full-stop). Do not
@@ -4822,9 +4931,42 @@ def _check_prompt_raw(
                     _RECENT_FILE_POSTS["eval_ts|" + eval_id] = time.time()
             return _force_dec
 
-        # Files: wait for the backend verdict however long extraction takes (was 35s).
         _has_files_payload = bool(files_list) or bool(images_list)
-        code_out, data_out = _queue_or_post(payload, sync_timeout=(10**9 if _has_files_payload else 35))
+        _text_fast = (not _has_files_payload) and (not is_ollama_active)
+        # A local rule hit already decided: answer now, audit in background (never wait on network).
+        if _text_fast and local_decision is not None:
+            _queue_or_post(payload, sync_timeout=0)
+            with _RECENT_FILE_POSTS_LOCK:
+                _RECENT_FILE_POSTS["decision|" + prompt_req_key] = local_decision
+                _RECENT_FILE_POSTS["ts|" + prompt_req_key] = time.time()
+                if eval_id:
+                    _RECENT_FILE_POSTS["eval_dec|" + eval_id] = local_decision
+                    _RECENT_FILE_POSTS["eval_ts|" + eval_id] = time.time()
+            return local_decision
+        # Text with no local hit: the backend verdict gets a short budget (Send must not stall).
+        # One thread owns the single audit row; if the verdict is late, Send goes with the local
+        # decision (allow) and the row is still logged when the backend answers.
+        if _text_fast:
+            _text_holder: dict = {}
+            _text_done = threading.Event()
+
+            def _text_post() -> None:
+                try:
+                    _text_holder["r"] = _queue_or_post(payload, sync_timeout=35)
+                except Exception:
+                    _text_holder["r"] = (0, None)
+                finally:
+                    _text_done.set()
+
+            threading.Thread(target=_text_post, name="text-verdict", daemon=True).start()
+            if _text_done.wait(_TEXT_VERDICT_BUDGET_S):
+                code_out, data_out = _text_holder.get("r", (0, None))
+            else:
+                code_out, data_out = 0, None
+            _text_audit_owned = True
+        else:
+            # Files / Ollama Layer-2: wait for the backend verdict however long it takes.
+            code_out, data_out = _queue_or_post(payload, sync_timeout=(10**9 if _has_files_payload else 35))
         if code_out == 200 and isinstance(data_out, dict):
             allowed_be = bool(data_out.get("allowed", True))
             action_be = canonical_log_action(data_out.get("action") or ("Allowed" if allowed_be else "Blocked"))
@@ -4904,7 +5046,8 @@ def _check_prompt_raw(
 
     # No local DLP match: allow instantly and audit in background (no Send/Predict stall).
     allow_dec = {"blocked": False, "action": "Allowed", "passthrough": True, "message": "", "rule": ""}
-    _queue_or_post(payload, sync_timeout=0)
+    if not _text_audit_owned:  # text budget path: the verdict thread already owns the audit row
+        _queue_or_post(payload, sync_timeout=0)
     with _RECENT_FILE_POSTS_LOCK:
         _RECENT_FILE_POSTS["decision|" + prompt_req_key] = allow_dec
         _RECENT_FILE_POSTS["ts|" + prompt_req_key] = time.time()
@@ -4913,6 +5056,10 @@ def _check_prompt_raw(
             _RECENT_FILE_POSTS["eval_ts|" + eval_id] = time.time()
     return allow_dec
 
+
+# Text Send never waits for the backend: local rules decide at once, the backend audit/verdict
+# runs in the background (Prompt Log row still written). Ollama Layer-2 keeps its own sync wait.
+_TEXT_VERDICT_BUDGET_S = 0.0
 
 _BLOCK_MASK_RECENT: dict = {}
 _BLOCK_MASK_RECENT_LOCK = threading.Lock()
