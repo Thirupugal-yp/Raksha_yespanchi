@@ -54,20 +54,24 @@ test("REDACT value keeps previous partial mask", m == "call 98978XXXXX pin XXXXX
 m, still = ax.full_mask_block_text("hello world")
 test("clean text untouched", m == "hello world" and not still)
 
-print("\n== 2a. Default policy: text BLOCK is a hard Block (never masked + sent)")
+print("\n== 2a. Guard policy: tap Enter/click is a hard Block; the proxy masks the wire fallback")
 blk = {"blocked": True, "action": "Blocked", "rule": "Pin", "message": "x", "redacted_prompt": ""}
-test("agent mask-send flag off by default", ax.BLOCK_TEXT_MASK_SEND is False)
-test("proxy mask-send flag off by default", ccr.BLOCK_TEXT_MASK_SEND is False)
-d = ax._ext_block_as_full_redact(dict(blk), "my pin 613002 ok", None, None, False)
-test("agent keeps hard Block", d["action"] == "Blocked" and d["blocked"] is True and not d.get("block_masked"), str(d))
-out = ccr._block_as_full_mask((False, "Pin", "Blocked", "x", "Blocked msg"), "my pin 613002 ok")
-test("proxy keeps hard Block", out[0] is False and out[2] == "Blocked", str(out))
 import agent_desktop_apps as ada
+test("extension mask-send flag off (hard Block)", ax.BLOCK_TEXT_MASK_SEND is False)
+test("proxy mask-send flag ON (wire fallback masks + answer returns)", ccr.BLOCK_TEXT_MASK_SEND is True)
+test("desktop tap mask-send flag off (hard Block + warning)", ada.GUARD_DESKTOP_BLOCK_MASK_SEND is False)
+test("Mac Send overlay off", ada.GUARD_MAC_SEND_LOCK_VISUAL is False)
+d = ax._ext_block_as_full_redact(dict(blk), "my pin 613002 ok", None, None, False)
+test("extension keeps hard Block", d["action"] == "Blocked" and d["blocked"] is True and not d.get("block_masked"), str(d))
 d = ada._block_as_full_redact(dict(blk), "my pin 613002 ok", None)
 test("desktop agent keeps hard Block", d["action"] == "Blocked" and not d.get("block_masked"), str(d))
-test("macOS block-mask path refuses (caller hard-blocks)", ada._mac_block_mask_and_send("chatgpt.com", "my pin 613002", "Pin", "enter") is False)
+for _kind in ("enter", "send-click"):
+    test(
+        f"macOS tap {_kind}: block-mask path refuses (caller hard-blocks)",
+        ada._mac_block_mask_and_send("chatgpt.com", "my pin 613002", "Pin", _kind) is False,
+    )
 
-# Legacy mask-and-send behaviour (opt-in flag) keeps working when re-enabled.
+# Extension mask-and-send (opt-in flag) keeps working when re-enabled; proxy stays ON.
 ax.BLOCK_TEXT_MASK_SEND = True
 ccr.BLOCK_TEXT_MASK_SEND = True
 

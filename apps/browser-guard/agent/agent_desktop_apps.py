@@ -1529,8 +1529,7 @@ def _mac_show_send_overlay(rects: list[tuple[int, int, int, int]]) -> None:
             )
             win.setLevel_(NSFloatingWindowLevel)
             win.setOpaque_(False)
-            # Fully transparent on Mac: Send is invisible while locked, clicks still absorbed.
-            win.setBackgroundColor_(NSColor.colorWithCalibratedWhite_alpha_(0.15, 0.0))
+            win.setBackgroundColor_(NSColor.colorWithCalibratedWhite_alpha_(0.15, 0.40))
             win.setIgnoresMouseEvents_(False)  # absorb clicks while locked
             win.setCollectionBehavior_(1 << 0)  # can join all spaces lightly
             _mac_send_overlay = win
@@ -1547,6 +1546,10 @@ def set_desktop_send_visual_locked(host: str, locked: bool, reason: str = "") ->
     if not _visual_send_lock_host(host):
         return
     h = _normalize_dom(host)
+    if IS_MAC and not GUARD_MAC_SEND_LOCK_VISUAL:
+        with _send_visual_lock_mu:
+            _send_visual_lock_state[h] = {"locked": False, "reason": "", "ts": time.monotonic()}
+        return
     with _send_visual_lock_mu:
         prev = _send_visual_lock_state.get(h) or {}
         _send_visual_lock_state[h] = {
@@ -3222,10 +3225,17 @@ def _check(
     return _block_as_full_redact(dec, prompt, files)
 
 
-# Guard desktop only: BLOCK prompt on UI Enter / Send button is fully masked and sent.
-# Keypad Enter is always a hard block (see _mac_block_mask_and_send). The browser
-# extension keeps its own BLOCK_TEXT_MASK_SEND (False = hard block).
-GUARD_DESKTOP_BLOCK_MASK_SEND = True
+# Guard policy for a BLOCK prompt (extension OFF):
+#   - Enter (main or keypad) / Send click caught by this tap or hook: HARD BLOCK + warning,
+#     the prompt is never sent (False below).
+#   - Anything that still reaches the network (browser Send click, Gemini Ask panel, tap
+#     cache miss) is fully masked on the wire by the Guard proxy (proxy BLOCK_TEXT_MASK_SEND
+#     = True) and the answer comes back.
+# The browser extension keeps its own BLOCK_TEXT_MASK_SEND (False = hard block).
+GUARD_DESKTOP_BLOCK_MASK_SEND = False
+# Mac Send overlay / AX disable on BLOCK. False = Send stays clickable (the tap already
+# blocks the send and shows the warning; no invisible dead button).
+GUARD_MAC_SEND_LOCK_VISUAL = False
 
 
 def _block_text_mask_send_enabled() -> bool:
@@ -9809,9 +9819,6 @@ def _mac_block_mask_and_send(host: str, prompt: str, rule_name: str, kind: str, 
     """
     if not _block_text_mask_send_enabled():
         return False
-    # Keypad Enter (keycode 76) on a BLOCK prompt: hard block, never masked-send.
-    if kind == "enter-keypad":
-        return False
     if not prompt or "site" in (rule_name or "").lower() or "corporate" in (rule_name or "").lower():
         return False
     _bt0 = time.monotonic()
@@ -10605,6 +10612,40 @@ def _mac_browser_host_cached(bundle_id: str, name: str = "", *, allow_osascript:
     return host
 
 
+_mac_warm_lock = threading.Lock()
+_mac_warm_at = 0.0
+
+
+def _mac_warm_browser_host(app_name: str, bundle_id: str) -> None:
+    """Refresh the active-tab host in a thread (osascript is never safe inside the event tap).
+
+    Cheap per call: returns at once while the cached host is fresh; otherwise at most one
+    refresh per 0.4 s. By the time Enter arrives the host is known, so the Enter gate (and
+    the BLOCK warning) applies instead of the event passing through unchecked.
+    """
+    global _mac_warm_at
+    try:
+        if _extension_live():
+            return
+        kind = _mac_browser_kind(bundle_id, app_name)
+        if not kind:
+            return
+        now = time.monotonic()
+        at, ck, host = _mac_browser_tab_cache
+        if ck == f"{kind}|{(bundle_id or '').strip()}" and host and now - at < 1.5:
+            return
+        with _mac_warm_lock:
+            if now - _mac_warm_at < 0.4:
+                return
+            _mac_warm_at = now
+        threading.Thread(
+            target=lambda: _mac_browser_host_cached(bundle_id, app_name, allow_osascript=True),
+            daemon=True,
+        ).start()
+    except Exception:
+        pass
+
+
 def _mac_browser_target_for(
     app_name: str, bundle_id: str, *, allow_osascript: bool = True
 ) -> tuple[str, str] | None:
@@ -10798,6 +10839,9 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 # Extension OFF → Guard enforces Browser Settings on Chrome/Safari/Edge/…
                 # Tap must NOT osascript (freezes keyboard). Cache miss → pass event through.
                 # (cache-only lookup: a dict read, safe per keystroke)
+                # Keep the active-tab host warm off the tap so an Enter right after a tab
+                # switch / idle gap is not passed through unchecked (cache miss leak).
+                _mac_warm_browser_host(app_name, bundle_id)
                 bt = _mac_browser_target_for(app_name, bundle_id, allow_osascript=False)
                 if not bt:
                     return event
@@ -10924,7 +10968,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                             _file_dlp_active(host)
                             and (_host_has_pending_files(host) or _has_staged_app_files_nowait(host))
                         ):
-                            _mac_queue_send(("enter-keypad" if keycode == 76 else "enter"), host, url, "")
+                            _mac_queue_send("enter", host, url, "")
                             return None  # swallow — worker may re-inject Return
                     return event
                 try:
@@ -10936,7 +10980,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 # Shift+Enter = newline — allow (already buffered as \n)
                 if flags & Quartz.kCGEventFlagMaskShift:
                     return event
-                _mac_queue_send(("enter-keypad" if keycode == 76 else "enter"), host, url, "")
+                _mac_queue_send("enter", host, url, "")
                 return None
 
             if type_ == kCGEventLeftMouseDown:
