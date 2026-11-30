@@ -9489,7 +9489,55 @@
     }
   }
 
+  // After a Send is let through (Allowed / Warned / Redacted), the files that went out must leave the
+  // staged list. Otherwise the next prompt / next upload re-lists them in the Send toast and the Prompt Log.
+  // Only the files that were staged AT SEND TIME are dropped (by identity); anything attached after the
+  // Send (new object) stays staged.
+  function schedulePostSendDrop(sentSnapshot) {
+    if (!sentSnapshot || !sentSnapshot.length) return;
+    setTimeout(function () {
+      try {
+        if (!stagedFiles || !stagedFiles.length) return;
+        var keep = [];
+        for (var i = 0; i < stagedFiles.length; i++) {
+          var sf = stagedFiles[i];
+          if (sentSnapshot.indexOf(sf) >= 0) {
+            try {
+              var k = String(sf.name || "").toLowerCase().trim();
+              delete stagedFilesCache[k];
+              delete stagedFilesCache[sf.name];
+              delete stagedFilesCache[_stageCacheKey(sf.name, sf.size)];
+              delete _excludedSendFiles[k];
+            } catch (_) {}
+          } else {
+            keep.push(sf);
+          }
+        }
+        if (keep.length === stagedFiles.length) return;
+        stagedFiles = keep;
+        if (stagedFiles.length === 0) {
+          clearAllStagedFiles();
+        } else {
+          clearDecisionCaches();
+          _lastAskSig = "";
+          try { scheduleComposerSendLockSync(); } catch (_) {}
+        }
+      } catch (_) {}
+    }, 1500);
+  }
+
   function handleDecision(decision, proceed) {
+
+    // Whatever path lets this Send through, drop the files that were part of it afterwards.
+    var _sendSnap = (stagedFiles || []).slice();
+    var _proceedOrig = proceed;
+    proceed = function (d) {
+      try {
+        return _proceedOrig(d);
+      } finally {
+        schedulePostSendDrop(_sendSnap);
+      }
+    };
 
     var action = String((decision && decision.action) || "").toLowerCase();
 

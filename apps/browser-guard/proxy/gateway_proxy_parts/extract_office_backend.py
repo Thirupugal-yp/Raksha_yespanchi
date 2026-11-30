@@ -3020,6 +3020,17 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
     if not evaluation_only and not (prompt or "").strip() and not upload_images and not (extracted_text or "").strip():
         # No empty rows in Prompt Logs.
         return True, "", "Allowed", prompt or "", "", ""
+    # A "prompt" that is only the name of a file the extension just evaluated (Gemini ProcessFile
+    # upload) is evaluated but never stored as its own Prompt Log row.
+    if not evaluation_only and not upload_images:
+        try:
+            from config_caches_rules import is_recent_extension_file_name, looks_like_file_name_prompt
+            if is_recent_extension_file_name(domain, prompt) or (
+                "processfile" in (url or "").lower() and looks_like_file_name_prompt(prompt)
+            ):
+                evaluation_only = True
+        except Exception:
+            pass
     # Desktop EXE + Apps Monitor OFF → never Prompt Log / DLP via MitM (Browser Monitor alone
     # must not control desktop apps).
     try:

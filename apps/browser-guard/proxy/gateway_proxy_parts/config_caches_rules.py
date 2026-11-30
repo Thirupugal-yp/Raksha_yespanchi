@@ -1678,6 +1678,86 @@ def _text_eval_claim_ok(item: dict) -> bool:
         return True
 
 
+_IMG_EXT_FAMILY = ("png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff", "avif")
+
+
+def _norm_fname(n: str) -> str:
+    """Compare-safe file name: NBSP/NNBSP (Screenshot "9.14.03<U+202F>AM") -> space, no zero-width, lowercase."""
+    t = re.sub(r"[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]", "", str(n or ""))
+    t = re.sub(r"[\u00A0\u2007\u2009\u202F]", " ", t)
+    return " ".join(t.split()).lower().strip()
+
+
+def _fname_ext(n: str) -> str:
+    m = re.search(r"\.([a-z0-9]{1,8})$", _norm_fname(n))
+    return m.group(1) if m else ""
+
+
+def _fname_stem(n: str) -> str:
+    return re.sub(r"\.[a-z0-9]{1,8}$", "", _norm_fname(n)).strip()
+
+
+def _same_file_family(a: str, b: str) -> bool:
+    """Same file after a site converted it (png -> jpg / heic -> jpeg): same stem, both images."""
+    sa, sb = _fname_stem(a), _fname_stem(b)
+    if not sa or sa != sb:
+        return False
+    ea, eb = _fname_ext(a), _fname_ext(b)
+    return ea == eb or (ea in _IMG_EXT_FAMILY and eb in _IMG_EXT_FAMILY)
+
+
+def looks_like_file_name_prompt(prompt: str) -> bool:
+    """A "prompt" that is only a file name (Gemini ProcessFile upload body)."""
+    t = _norm_fname(prompt)
+    return bool(t) and len(t) <= 260 and "\n" not in t and bool(re.search(r"\.[a-z0-9]{2,5}$", t))
+
+
+def is_recent_extension_file_name(domain: str, prompt: str) -> bool:
+    """True when `prompt` is just the name of a file the extension evaluated in the last 60 s.
+
+    Such a "prompt" is the upload request, not a user message: never its own Prompt Log row,
+    whatever the verdict (the Send row already carries the file).
+    """
+    try:
+        if not looks_like_file_name_prompt(prompt):
+            return False
+        clean_d = (domain or "").lower().strip(".")
+        if clean_d.startswith("www."):
+            clean_d = clean_d[4:]
+        if sys.platform == "win32":
+            base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        elif sys.platform == "darwin":
+            base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+        else:
+            base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+        now = time.time()
+        for cp in (
+            os.path.join(base, "Gateway", "Guard", "recent_extension_evals.json"),
+            os.path.join(base, "YP", "Raksha", "recent_extension_evals.json"),
+        ):
+            if not os.path.isfile(cp):
+                continue
+            try:
+                with open(cp, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                continue
+            for item in (data if isinstance(data, list) else []):
+                if not isinstance(item, dict) or now - float(item.get("time") or 0) > 60.0:
+                    continue
+                ih = (item.get("host") or "").lower().strip(".")
+                if ih.startswith("www."):
+                    ih = ih[4:]
+                if not (clean_d == ih or clean_d.endswith("." + ih) or ih.endswith("." + clean_d)):
+                    continue
+                for f in (item.get("files") or []):
+                    if _norm_fname(f) == _norm_fname(prompt) or _same_file_family(str(f), prompt):
+                        return True
+    except Exception:
+        pass
+    return False
+
+
 def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = "", eval_id: str = "") -> dict | None:
     """Find recent evaluation record from the browser extension within the last 60 seconds."""
     try:
@@ -1720,7 +1800,7 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
         # Strip invisible zero-width formatting characters
         p_norm = re.sub(r'[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]', '', prompt or '').replace('\u00A0', ' ')
         p_clean = " ".join(p_norm.strip().split()).lower()[:100]
-        fn_clean = (file_name or "").lower().strip()
+        fn_clean = _norm_fname(file_name)
 
         if not p_clean and not fn_clean:
             return None
@@ -1785,7 +1865,7 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
 
             item_p_raw = re.sub(r'[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]', '', item.get("preview") or '').replace('\u00A0', ' ')
             item_p = " ".join(item_p_raw.strip().split()).lower()[:100]
-            item_files = [str(x).lower().strip() for x in (item.get("files") or [])]
+            item_files = [_norm_fname(x) for x in (item.get("files") or [])]
             # If the eval record was blocked due to an attached file, but current proxy request has no files (user removed file),
             # do not match the old blocked file record!
             if is_item_blocked and item_files and not fn_clean:
@@ -1855,6 +1935,12 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
                         if not f or f == fn_clean or _base(f) != fn_base:
                             continue
                         if _claim_eval_file(f):
+                            file_matched = True
+                            break
+                # 3) Site converted the same upload (png -> jpg, heic -> jpeg): same stem, image family.
+                if not file_matched:
+                    for f in item_files:
+                        if f and _same_file_family(f, fn_clean) and _claim_eval_file(f):
                             file_matched = True
                             break
                 if file_matched:
@@ -2856,16 +2942,15 @@ def _warning_forward(prompt: str, warning_message: str = "") -> str:
     return prompt or ""
 
 
+_PROMPT_EXT_WAIT_S = 3.0  # extension eval record can land a second after the wire request
+
+
 def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> None:
-    if is_already_handled_by_extension(domain, prompt):
+    # Upload request whose body is just the file name (Gemini ProcessFile): not a prompt.
+    if is_recent_extension_file_name(domain, prompt) or (
+        "processfile" in (url or "").lower() and looks_like_file_name_prompt(prompt)
+    ):
         return
-    # Disk race: extension just wrote eval — one short retry before posting a 2nd row.
-    try:
-        time.sleep(0.04)
-        if is_already_handled_by_extension(domain, prompt):
-            return
-    except Exception:
-        pass
     try:
         from extract_office_backend import classify_client_monitor
         if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
@@ -2874,7 +2959,17 @@ def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, ur
         pass
 
     def _run() -> None:
+        # The extension's own Prompt Log record for this Send can be written AFTER the proxy sees the
+        # wire request (race: proxy row first, extension row 1 s later = duplicate). Wait a bounded
+        # time in this background thread (never blocks the Send), then post only if still unhandled.
         try:
+            deadline = time.monotonic() + _PROMPT_EXT_WAIT_S
+            while True:
+                if is_already_handled_by_extension(domain, prompt):
+                    return
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.15)
             send_to_backend(platform, domain, prompt, client_ip, url, method)
         except Exception:
             pass
