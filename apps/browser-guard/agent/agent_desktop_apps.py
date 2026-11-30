@@ -1700,6 +1700,23 @@ _typed: dict[str, str] = {}
 # Send logged the same prompt again ("ui" ×4).
 _mac_just_sent: dict[str, tuple[str, float]] = {}
 _MAC_JUST_SENT_TTL = 4.0
+# Last typed / pasted / edited key per host (monotonic). A keystroke AFTER the last Send means
+# the composer holds a NEW prompt — even when its text equals the one just sent (user re-types
+# the same prompt a second later). Without this the "stale duplicate" guard dropped that
+# second Send: no Prompt Log row and the Enter went through unchecked.
+_mac_last_input_at: dict[str, float] = {}
+# Cmd/Ctrl + these = page change (T new tab, N new window/chat, R reload, L address bar, W close,
+# [ ] back/forward/prev-next tab, 1-9 jump to tab, Tab next tab). F5 reload has no modifier.
+_MAC_PAGE_CHANGE_KEYS = frozenset(
+    {17, 45, 15, 37, 13, 33, 30, 48, 18, 19, 20, 21, 23, 22, 26, 28, 25, 96}
+)
+
+
+def _mac_note_input(host: str) -> None:
+    try:
+        _mac_last_input_at[host] = time.monotonic()
+    except Exception:
+        pass
 
 
 def _mac_recently_sent(host: str, text: str) -> bool:
@@ -1707,7 +1724,12 @@ def _mac_recently_sent(host: str, text: str) -> bool:
     if not got or not text:
         return False
     sent, at = got
-    return time.monotonic() - at < _MAC_JUST_SENT_TTL and sent.strip() == text.strip()
+    if time.monotonic() - at >= _MAC_JUST_SENT_TTL or sent.strip() != text.strip():
+        return False
+    # Typing / paste after the Send ⇒ a fresh prompt, never a stale leftover of the old one.
+    if float(_mac_last_input_at.get(host) or 0.0) > at:
+        return False
+    return True
 _typed_selected: dict[str, bool] = {}
 _last_sent_prompt: dict[str, tuple[str, float]] = {}
 _last_app_hwnd: dict[str, int] = {}
@@ -2228,6 +2250,10 @@ _VK_INSERT = 0x2D
 _VK_SNAPSHOT = 0x2C
 _VK_LWIN = 0x5B
 _VK_RWIN = 0x5C
+# Ctrl + T new tab, N new window/chat, R reload, L address bar, W close, Tab next tab,
+# 1-9 jump to tab; F5 reload. Page change ⇒ text typed before it is not the next prompt.
+_WIN_PAGE_CHANGE_CTRL_VKS = frozenset({0x54, 0x4E, 0x52, 0x4C, 0x57, 0x09, *range(0x31, 0x3A)})
+_VK_F5 = 0x74
 _gov_log_at: dict[str, float] = {}
 # After a screenshot shortcut is eaten, scrub clipboard + kill snip tools briefly.
 _screenshot_block_until = 0.0
@@ -2282,6 +2308,11 @@ def note_composer_key(host: str, vk: int, scan: int) -> None:
     ctrl = _key_down(_VK_CONTROL)
     alt = _key_down(_VK_MENU)
     shift = _key_down(_VK_SHIFT)
+    # New tab / new chat / reload / tab switch: the composer is a different page now — text
+    # typed before it must never be merged into (and logged with) the next prompt.
+    if (ctrl and vk in _WIN_PAGE_CHANGE_CTRL_VKS) or vk == _VK_F5:
+        clear_typed(host)
+        return
     # Browser Settings clipboard block — do not seed typed buffer from paste/cut.
     if _clipboard_policy_applies(host):
         if (ctrl and vk in (_VK_C, _VK_V, _VK_X)) or (shift and vk == _VK_INSERT):
@@ -2306,6 +2337,7 @@ def note_composer_key(host: str, vk: int, scan: int) -> None:
             _store_typed(host, *apply_edit(current, selected, "clear"))
             return
         if ctrl and vk == _VK_V:
+            _mac_note_input(host)  # typed/pasted after the last Send ⇒ a NEW prompt
             _store_typed(host, *apply_edit(current, selected, "insert", pasted))
             return
         if ctrl or alt:
@@ -2318,6 +2350,7 @@ def note_composer_key(host: str, vk: int, scan: int) -> None:
             return
         if not chars or any(not (ch.isprintable() or ch in "\n\t") for ch in chars):
             return
+        _mac_note_input(host)
         _store_typed(host, *apply_edit(current, selected, "insert", chars))
 
 
@@ -2963,7 +2996,9 @@ def write_prompt_log(kind: str, url: str, prompt: str, action: str = "", file_na
 
 _prompt_predict_admin_at: dict[str, float] = {}
 # Allow fresh Prompt Log rows as the user types; still dampen identical re-posts.
-_PROMPT_PREDICT_ADMIN_TTL = 1.0
+# Kept well under 1 s: the same prompt typed/pasted again ~1 s after a Send must still
+# produce its own Admin row (only same-instant double posts are collapsed).
+_PROMPT_PREDICT_ADMIN_TTL = 0.3
 
 
 def _publish_prompt_predict_log(host: str, url: str, text: str, action: str = "", rule: str = "") -> None:
@@ -4727,6 +4762,7 @@ _UIA_EDIT = 50004
 _UIA_DOCUMENT = 50030
 _GA_ROOT = 2
 _browser_tab: dict[int, tuple[str, float]] = {}  # root hwnd -> (host, monotonic ts)
+_browser_tab_page: dict[int, str] = {}  # root hwnd -> address-bar text of the active tab
 _browser_tab_lock = threading.Lock()
 _ext_live_cache: tuple[float, bool] = (0.0, False)
 _URLISH = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?$", re.I)
@@ -4784,10 +4820,11 @@ def _host_from_omnibox(text: str) -> str:
     return _normalize_dom(m.group(1)) if m else ""
 
 
-def _read_browser_tab_host(uia: _UIAutomation, hwnd: int) -> str:
+def _read_browser_tab_host(uia: _UIAutomation, hwnd: int, out: dict | None = None) -> str:
     """Address-bar host of the active tab (Chrome/Edge/Brave/Opera/Vivaldi/Firefox).
 
     Breadth-first over the browser chrome only (page Documents are skipped), bounded.
+    `out["page"]` receives the address-bar text (no #fragment) so callers can see page changes.
     """
     root = uia.from_hwnd(hwnd)
     if not root:
@@ -4802,7 +4839,10 @@ def _read_browser_tab_host(uia: _UIAutomation, hwnd: int) -> str:
             try:
                 ctype = uia.control_type(el)
                 if ctype == _UIA_EDIT:
-                    found = _host_from_omnibox(uia.value_of(el))
+                    _omni = uia.value_of(el)
+                    found = _host_from_omnibox(_omni)
+                    if found and out is not None:
+                        out["page"] = str(_omni or "").split("#", 1)[0].strip()
                 if ctype != _UIA_DOCUMENT and not found:
                     child = uia.first_child(el)
                     while child:
@@ -4824,14 +4864,30 @@ def _refresh_browser_tab(uia: _UIAutomation | None) -> None:
     if not hwnd or not _is_browser_exe(basename):
         return
     root = _root_hwnd(hwnd)
-    host = _read_browser_tab_host(uia, root)
+    seen_page: dict = {}
+    host = _read_browser_tab_host(uia, root, seen_page)
+    cleared_hosts: set[str] = set()
     with _browser_tab_lock:
         if host:
+            prev_host = (_browser_tab.get(root) or ("", 0.0))[0]
+            page = str(seen_page.get("page") or "")
+            prev_page = _browser_tab_page.get(root)
+            _browser_tab_page[root] = page
+            # A different page / tab / chat: text typed on the previous page is not the next prompt.
+            if prev_page is not None and page and prev_page != page:
+                cleared_hosts = {h for h in (prev_host, host) if h}
             _browser_tab[root] = (host, time.monotonic())
         else:
             _browser_tab.pop(root, None)
+            _browser_tab_page.pop(root, None)
         if len(_browser_tab) > 64:
             _browser_tab.clear()
+            _browser_tab_page.clear()
+    for h in cleared_hosts:
+        try:
+            clear_typed(h)
+        except Exception:
+            pass
 
 
 def _browser_tab_host(hwnd: int) -> str:
@@ -6055,7 +6111,14 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
     last_sent_text, last_sent_time = _last_sent_prompt.get(host, ("", 0.0))
     if last_sent_text and (now - last_sent_time < 8.0):
         cleaned_text = (text or "").strip()
-        if cleaned_text and (cleaned_text == last_sent_text or cleaned_text in last_sent_text or last_sent_text in cleaned_text):
+        # Typed / pasted AFTER the Send ⇒ the same text again is a NEW prompt (re-typed ~1 s
+        # later): it must be predicted + logged, not hidden as the leftover of the old one.
+        typed_after_send = float(_mac_last_input_at.get(host) or 0.0) > float(last_sent_time or 0.0)
+        if (
+            cleaned_text
+            and not typed_after_send
+            and (cleaned_text == last_sent_text or cleaned_text in last_sent_text or last_sent_text in cleaned_text)
+        ):
             last["text"] = ""
             last["predicted"] = ""
             return
@@ -10608,8 +10671,33 @@ def _mac_browser_host_cached(bundle_id: str, name: str = "", *, allow_osascript:
             host = _normalize_dom(urlparse(url).hostname or "")
         except Exception:
             host = ""
+    _mac_browser_note_url(key, url, host)
     _mac_browser_tab_cache = (now, key, host)
     return host
+
+
+# browser key -> (url without fragment, host) of the last seen active tab.
+_mac_browser_last_page: dict[str, tuple[str, str]] = {}
+
+
+def _mac_browser_note_url(key: str, url: str, host: str) -> None:
+    """A different page / tab / chat in the browser drops the typed-key buffer.
+
+    Without it text typed on the previous page stayed in the per-host buffer and was merged
+    into (and logged with) the next prompt on the re-opened site. Never raises.
+    """
+    try:
+        page = (url or "").split("#", 1)[0].strip()
+        if not page:
+            return
+        prev = _mac_browser_last_page.get(key)
+        _mac_browser_last_page[key] = (page, host or "")
+        if prev and prev[0] != page:
+            for h in {prev[1], host or ""}:
+                if h:
+                    clear_typed(h)
+    except Exception:
+        pass
 
 
 _mac_warm_lock = threading.Lock()
@@ -10870,6 +10958,20 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                     chars = ""
                 cmd = bool(flags & Quartz.kCGEventFlagMaskCommand)
                 shift = bool(flags & Quartz.kCGEventFlagMaskShift)
+                # Any key except a plain Enter = the composer may hold a NEW prompt now.
+                if keycode not in _RETURN_KEYS or shift:
+                    _mac_note_input(host)
+                # New tab / new chat / reload / tab switch: the composer is empty or belongs to
+                # another page now — text typed before it must never be read as the next prompt.
+                if (
+                    (cmd and keycode in _MAC_PAGE_CHANGE_KEYS)
+                    or keycode == 96  # F5 reload
+                    or (keycode == 48 and bool(flags & Quartz.kCGEventFlagMaskControl))  # Ctrl+Tab
+                ):
+                    try:
+                        clear_typed(host)
+                    except Exception:
+                        pass
                 # Cmd+Shift+3/4/5 = macOS screenshot (Windows PrtScn / Win+Shift+S parity)
                 if cmd and shift and keycode in (20, 21, 23) and _pol("screenshot"):
                     gov = _desktop_gov()

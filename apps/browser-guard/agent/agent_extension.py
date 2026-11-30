@@ -3243,7 +3243,9 @@ def _check_prompt_raw(
         with _RECENT_FILE_POSTS_LOCK:
             cached_dec = _RECENT_FILE_POSTS.get("decision|" + prompt_req_key)
             cached_ts = _RECENT_FILE_POSTS.get("ts|" + prompt_req_key, 0)
-            if cached_dec and (now_ts - cached_ts < 0.8):
+            # Same-instant double post only. The same prompt sent again ~1 s later is a NEW
+            # send: it must be evaluated and get its own Prompt Log row.
+            if cached_dec and (now_ts - cached_ts < 0.3):
                 return dict(cached_dec)
 
     # Caption / prior-eval reuse: suppress ORPHAN text-only Prompt Log rows that belong

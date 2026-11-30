@@ -258,6 +258,97 @@ _nb = ra._gemini_rewrite_strings(_b, _pairs or [])
 test("context masked in-flight", _nb is not None and b"613002" not in _gm_raws(_nb)[0])
 test("missing string stays fail-closed", ra._gemini_rewrite_strings(_b, [("absent 613002", "x")]) is None)
 
+print("\n== 6. Repeat send: the same prompt sent again ~1 s later is a NEW send (own Prompt Log row)")
+_H = "chatgpt.com"
+# Desktop tap: re-typed identical text after a Send is never a "stale duplicate".
+ada._mac_just_sent[_H] = ("613002", time.monotonic())
+ada._mac_last_input_at.pop(_H, None)
+test("no typing since Send: leftover composer text is stale", ada._mac_recently_sent(_H, "613002") is True)
+ada._mac_note_input(_H)
+test("typed after Send: same text is a fresh prompt", ada._mac_recently_sent(_H, "613002") is False)
+ada._mac_just_sent[_H] = ("613002", time.monotonic())
+test("new Send re-arms the stale guard", ada._mac_recently_sent(_H, "613002") is True)
+ada._mac_just_sent.pop(_H, None)
+ada._mac_last_input_at.pop(_H, None)
+test("predict admin dedupe stays under 1 s", ada._PROMPT_PREDICT_ADMIN_TTL < 0.8, str(ada._PROMPT_PREDICT_ADMIN_TTL))
+# Proxy: a decision / eval record covers one send; later identical text is evaluated + logged again.
+test("proxy decision cache gap under 1 s", ccr.REPEAT_SEND_GAP < 1.0, str(ccr.REPEAT_SEND_GAP))
+_dec = (True, "", "Allowed", "hi", "")
+ccr.remember_guard_decision("repeat.test", "hello repeat", _dec)
+test("same-instant retry reuses the decision", ccr.get_remembered_guard_decision("repeat.test", "hello repeat") == _dec)
+_key = ccr._prompt_decision_key("repeat.test", "hello repeat")
+with ccr._dedupe_lock:
+    ccr._recent_decisions[_key] = (time.time() - 1.2, _dec)
+test("same prompt 1.2 s later is not reused", ccr.get_remembered_guard_decision("repeat.test", "hello repeat") is None)
+_rec = {"time": time.time(), "host": "chatgpt.com", "eval_id": "t_repeat_1", "preview": "613002"}
+test("first request claims the eval record", ccr._text_eval_claim_ok(_rec) is True)
+test("retry of the same send still matches", ccr._text_eval_claim_ok(_rec) is True)
+ccr._TEXT_EVAL_CLAIMS[(round(float(_rec["time"]), 3), "chatgpt.com", "t_repeat_1")] = time.monotonic() - 1.0
+test("same record 1 s later is NOT reused for a new send", ccr._text_eval_claim_ok(_rec) is False)
+_rec2 = dict(_rec, time=time.time() + 1, eval_id="t_repeat_2")
+test("the new send's own record is claimable", ccr._text_eval_claim_ok(_rec2) is True)
+# Extension: only a same-instant double post is collapsed.
+print("\n== 6b. Re-opened site / new page never inherits text typed on the previous page")
+ada._store_typed("chatgpt.com", "old text from before", False)
+ada._mac_browser_last_page.pop("t|b", None)
+ada._mac_browser_note_url("t|b", "https://chatgpt.com/c/aaa", "chatgpt.com")
+test("first sight of a page keeps the buffer", ada.typed_prompt("chatgpt.com") == "old text from before")
+ada._mac_browser_note_url("t|b", "https://chatgpt.com/c/aaa#frag", "chatgpt.com")
+test("same page (fragment only) keeps the buffer", ada.typed_prompt("chatgpt.com") == "old text from before")
+ada._mac_browser_note_url("t|b", "https://chatgpt.com/", "chatgpt.com")
+test("different page clears the old text", ada.typed_prompt("chatgpt.com") == "")
+ada._store_typed("claude.ai", "typed on claude", False)
+ada._mac_browser_note_url("t|b", "https://claude.ai/new", "claude.ai")
+test("switching site clears both hosts", ada.typed_prompt("claude.ai") == "" and ada.typed_prompt("chatgpt.com") == "")
+test("page-change shortcuts cover new tab / reload / new chat", {17, 15, 45} <= set(ada._MAC_PAGE_CHANGE_KEYS))
+print("\n== 6c. Windows EXE: same rules (page change clears buffer, re-typed prompt is predicted)")
+_orig_kd = ada._key_down
+_orig_cp = ada._clipboard_policy_applies
+ada._clipboard_policy_applies = lambda h: False
+try:
+    ada._key_down = lambda vk: vk == ada._VK_CONTROL
+    ada._store_typed("chatgpt.com", "old win text", False)
+    ada.note_composer_key("chatgpt.com", 0x41, 0)  # Ctrl+A keeps the buffer
+    test("Ctrl+A keeps the typed buffer", ada.typed_prompt("chatgpt.com") == "old win text")
+    ada.note_composer_key("chatgpt.com", 0x54, 0)  # Ctrl+T new tab
+    test("Ctrl+T clears the typed buffer", ada.typed_prompt("chatgpt.com") == "")
+    ada._store_typed("chatgpt.com", "old win text", False)
+    ada.note_composer_key("chatgpt.com", ada._VK_F5, 0)
+    test("F5 clears the typed buffer", ada.typed_prompt("chatgpt.com") == "")
+    ada._store_typed("chatgpt.com", "old win text", False)
+    ada.note_composer_key("chatgpt.com", 0x4E, 0)  # Ctrl+N new chat
+    test("Ctrl+N clears the typed buffer", ada.typed_prompt("chatgpt.com") == "")
+finally:
+    ada._key_down = _orig_kd
+    ada._clipboard_policy_applies = _orig_cp
+_o = (ada._foreground, ada._root_hwnd, ada._read_browser_tab_host)
+_pages = ["https://chatgpt.com/c/1"]
+def _fake_read(uia, hwnd, out=None):
+    if out is not None:
+        out["page"] = _pages[0]
+    return "chatgpt.com"
+ada._foreground = lambda: ("chrome.exe", 7)
+ada._root_hwnd = lambda h: h
+ada._read_browser_tab_host = _fake_read
+try:
+    ada._browser_tab_page.clear()
+    ada._store_typed("chatgpt.com", "typed on tab one", False)
+    ada._refresh_browser_tab(object())
+    test("first tab poll keeps the buffer", ada.typed_prompt("chatgpt.com") == "typed on tab one")
+    ada._refresh_browser_tab(object())
+    test("same page keeps the buffer", ada.typed_prompt("chatgpt.com") == "typed on tab one")
+    _pages[0] = "https://chatgpt.com/"
+    ada._refresh_browser_tab(object())
+    test("new page / chat clears the buffer", ada.typed_prompt("chatgpt.com") == "")
+finally:
+    ada._foreground, ada._root_hwnd, ada._read_browser_tab_host = _o
+    ada._browser_tab_page.clear()
+    ada._browser_tab.clear()
+_src_ada = open(ada.__file__, encoding="utf-8").read()
+test("Windows predict hides old text only when nothing was typed after the Send",
+     "typed_after_send = float(_mac_last_input_at.get(host)" in _src_ada)
+test("extension prompt cache window under 1 s", "now_ts - cached_ts < 0.3" in open(ax.__file__, encoding="utf-8").read())
+
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
 print("ALL BLOCK-AS-FULL-MASK CHECKS PASSED!" if not failed else "SOME CHECKS FAILED")
 sys.exit(1 if failed else 0)

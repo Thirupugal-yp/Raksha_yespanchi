@@ -562,6 +562,10 @@ _UNIVERSAL_PROMPT_KEYS = (
 DEDUPE_TTL = 0.8
 # 3 seconds debounce for duplicate packet retransmissions only (never suppresses repeat user tests)
 BLOCK_DEDUPE_TTL = 3.0
+# A decision / Guard-or-extension eval record covers ONE send. The same prompt arriving again
+# later than this is a NEW user send (re-typed after ~1 s) and must be evaluated + logged on
+# its own — never swallowed as a "duplicate" of the previous one.
+REPEAT_SEND_GAP = 0.8
 # Typing bursts: observe each keystroke, commit once.
 # Same rule for ALL admin Target Websites — not per-domain hardcode.
 # Keep holds SHORT — long sleeps on the mitm request thread caused intermittent
@@ -1585,7 +1589,7 @@ def remember_guard_decision(domain: str, prompt: str, decision: tuple) -> None:
                 _recent_decisions.pop(k, None)
 
 
-def get_remembered_guard_decision(domain: str, prompt: str, ttl: float = BLOCK_DEDUPE_TTL) -> tuple | None:
+def get_remembered_guard_decision(domain: str, prompt: str, ttl: float = REPEAT_SEND_GAP) -> tuple | None:
     key = _prompt_decision_key(domain, prompt)
     with _dedupe_lock:
         item = _recent_decisions.get(key)
@@ -1641,6 +1645,37 @@ def _masked_prompt_matches(wire_p: str, original_p: str) -> bool:
         return re.fullmatch(pattern, original_p, flags=re.S) is not None
     except re.error:
         return False
+
+
+_TEXT_EVAL_CLAIMS: dict = {}
+_TEXT_EVAL_CLAIMS_LOCK = threading.Lock()
+
+
+def _text_eval_claim_ok(item: dict) -> bool:
+    """One Guard/extension eval record covers ONE text send.
+
+    The first proxy request that matches the record claims it; further requests of the SAME send
+    (prepare + conversation, retries) arrive within REPEAT_SEND_GAP and still match. The same prompt
+    arriving later is a new send (user re-typed it ~1 s later) → False, so it is evaluated and
+    logged instead of being skipped as "already handled by the extension / Guard".
+    """
+    try:
+        key = (
+            round(float(item.get("time") or 0), 3),
+            str(item.get("host") or ""),
+            str(item.get("eval_id") or item.get("id") or ""),
+        )
+        now = time.monotonic()
+        with _TEXT_EVAL_CLAIMS_LOCK:
+            first = _TEXT_EVAL_CLAIMS.get(key)
+            if first is None:
+                if len(_TEXT_EVAL_CLAIMS) > 500:
+                    _TEXT_EVAL_CLAIMS.clear()
+                _TEXT_EVAL_CLAIMS[key] = now
+                return True
+            return (now - first) <= REPEAT_SEND_GAP
+    except Exception:
+        return True
 
 
 def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = "", eval_id: str = "") -> dict | None:
@@ -1781,7 +1816,7 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
                     masked_item["action"] = "Redacted"
                     masked_item["is_blocked"] = False
                     return masked_item
-                if matched:
+                if matched and _text_eval_claim_ok(item):
                     return item
 
             if fn_clean:
