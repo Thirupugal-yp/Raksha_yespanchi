@@ -119,6 +119,10 @@ apps/browser-guard/release/windows/*.exe
 apps/browser-guard/release/extension/*.crx
 apps/browser-guard/release/extension/*.zip
 apps/browser-guard/release/extension/*.xpi
+# Generated from apps/browser-guard/extension/ on every build (single source = extension/).
+apps/browser-guard/extension-safari/
+apps/browser-guard/release/extension/yp-raksha/
+apps/browser-guard/release/extension/update.xml
 # Enterprise Licensing Security
 tools/license/master_private.key
 tools/license/license_registry.json

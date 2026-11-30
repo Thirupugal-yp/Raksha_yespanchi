@@ -185,6 +185,12 @@ fi
 mkdir -p "$APP_REL/Contents/Resources"
 printf '%s\n' "$VERSION" > "$APP_REL/Contents/Resources/VERSION.txt"
 printf '%s\n' "$VERSION" > release/VERSION.txt
+# extension/ is the ONLY hand-edited source. Safari (extension-safari/) and the release
+# copies (release/extension/yp-raksha, .crx, .zip) are regenerated from it on every build.
+echo ""
+echo "0) Regenerate extension variants from extension/"
+"$PYTHON" scripts/prepare_safari_extension.py || { echo "ERROR: Safari extension prep failed"; exit 1; }
+"$PYTHON" scripts/pack_all_extensions.py || { echo "ERROR: extension packing failed"; exit 1; }
 # Chromium extension inside the app itself (not only the ZIP's staged copy): the
 # installer stages <app>/Contents/Resources/extension, and extension_source_dir()
 # reads manifest.json from there. Without it a release/mac install had only endpoint.js.
