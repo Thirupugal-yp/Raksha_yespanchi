@@ -3471,7 +3471,9 @@
           for (var li = 0; li < stagedFiles.length; li++) {
             var lsf = stagedFiles[li];
             if (!lsf || !lsf.name) continue;
-            var lateHit = lateFiles.length === 0 || lateFiles.some(function (n) {
+            // A late answer that names no file must not be stamped on every chip: it could be
+            // the answer for an earlier file and would hand its verdict to the next one.
+            var lateHit = lateFiles.length > 0 && lateFiles.some(function (n) {
               return _fileKey(n) === _fileKey(lsf.name) || _aliasKey(n) === _aliasKey(lsf.name);
             });
             if (!lateHit) continue;
@@ -9953,6 +9955,9 @@
 
   function applyFileImportDecision(stagedItem, dec) {
     if (!stagedItem) return;
+    // Late answer for a file that was removed or replaced by a newer attach: drop it. Otherwise
+    // pushStagedFile() below would put the OLD file (and its verdict) back next to the new one.
+    if (stagedFiles.indexOf(stagedItem) < 0) return;
     dec = dec || { blocked: false, action: "Allowed" };
     if (dec.extracted_text) stagedItem.text = dec.extracted_text;
     if (dec.detected_types && dec.detected_types[0]) {
@@ -10055,6 +10060,14 @@
       delete stagedFilesCache[_stageCacheKey(name, size)];
       delete stagedFilesCache[name];
       delete _excludedSendFiles[nk];
+      // A freshly attached file is judged on its own: an earlier Blocked "x.png" must not
+      // exclude a new "x (2).png" through the site-rename alias match in isFileExcluded().
+      try {
+        var nAlias = _aliasKey(name);
+        for (var exK in _excludedSendFiles) {
+          if (Object.prototype.hasOwnProperty.call(_excludedSendFiles, exK) && _aliasKey(exK) === nAlias) delete _excludedSendFiles[exK];
+        }
+      } catch (_) {}
       clearDecisionCaches();
       // New attach into a non-empty composer → remaining siblings re-predict.
       if (hadSiblings && stagedFiles.length > 0) {
@@ -10164,8 +10177,8 @@
       if (forceImg) {
         var rImg = new FileReader();
         rImg.onload = function (e) {
-          if (!_stagedByName(name, size) && !_stagedByName(name)) {
-            // User removed the chip while reading — do not re-add.
+          if (stagedFiles.indexOf(stagedItem) < 0) {
+            // User removed the chip (or attached a newer file with the same name) while reading — do not re-add.
             return;
           }
           if (e.target && e.target.result) {
@@ -10217,7 +10230,7 @@
         // Still ship raw bytes to Guard (rename-proof + perfect extract), plus text for client rules.
         var rText = new FileReader();
         rText.onload = function (e) {
-          if (!_stagedByName(name, size) && !_stagedByName(name)) return;
+          if (stagedFiles.indexOf(stagedItem) < 0) return;
           if (e.target && typeof e.target.result === "string") {
             var fContent = e.target.result;
             stagedItem.text = fContent;
@@ -10235,7 +10248,7 @@
             // Also attach base64 so EXE can re-detect by header if rename lied.
             var rB64 = new FileReader();
             rB64.onload = function (ev2) {
-              if (!_stagedByName(name, size) && !_stagedByName(name)) return;
+              if (stagedFiles.indexOf(stagedItem) < 0) return;
               try {
                 var u = String((ev2.target && ev2.target.result) || "");
                 stagedItem.base64 = u.split(",")[1] || "";
@@ -10266,7 +10279,7 @@
       if (forceBin) {
         var rDoc = new FileReader();
         rDoc.onload = function (e) {
-          if (!_stagedByName(name, size) && !_stagedByName(name)) return;
+          if (stagedFiles.indexOf(stagedItem) < 0) return;
           if (e.target && typeof e.target.result === "string") {
             var b64 = e.target.result.split(",")[1] || "";
             // Guard is the ONLY extractor for binary/Office/PDF/media: no crude client-side "strings" text.
@@ -10303,7 +10316,7 @@
       // Fallback: always binary to Guard (header decides extract method)
       var rAny = new FileReader();
       rAny.onload = function (e) {
-        if (!_stagedByName(name, size) && !_stagedByName(name)) return;
+        if (stagedFiles.indexOf(stagedItem) < 0) return;
         if (e.target && typeof e.target.result === "string") {
           var b64Any = e.target.result.split(",")[1] || "";
           // Guard is the ONLY extractor: no crude client-side "strings" text for unknown binaries.

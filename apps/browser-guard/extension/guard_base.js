@@ -102,9 +102,10 @@ function resolveGuardBase(done) {
     // Parallel probe — first live /extension/ping wins (instant connect when EXE appears).
     var settled = false;
     var pending = cands.length;
-    function failOne() {
+    function failRound() {
       pending -= 1;
       if (!settled && pending <= 0) {
+        settled = true;
         forgetGuardBase();
         _finishGuardWaiters("");
       }
@@ -117,6 +118,13 @@ function resolveGuardBase(done) {
     }
     for (var i = 0; i < cands.length; i++) {
       (function (base) {
+        // Timeout and the aborted fetch's rejection both report; count each candidate once.
+        var probeDone = false;
+        function failOne() {
+          if (probeDone) return;
+          probeDone = true;
+          failRound();
+        }
         var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
         var timer = setTimeout(function () {
           try { if (ctrl) ctrl.abort(); } catch (_) {}

@@ -641,6 +641,8 @@ function cancelDownloadIfGoverned(item, sourceUrl) {
               title: "Download Policy",
               message: dlMsg,
               action: "download"
+            }, function () {
+              void chrome.runtime.lastError;
             });
           } catch (_) {}
         }
@@ -701,6 +703,7 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       try {
         if (chrome.cookies && chrome.cookies.getAll) {
           chrome.cookies.getAll({}, function (allCookies) {
+            if (chrome.runtime.lastError) allCookies = null;
             if (!allCookies) {
               try { sendResponse({ ok: false }); } catch (_) {}
               return;
@@ -717,7 +720,9 @@ if (chrome.runtime && chrome.runtime.onMessage) {
                 var protocol = c.secure ? "https:" : "http:";
                 var url = protocol + "//" + c.domain.replace(/^\./, "") + c.path;
                 try {
-                  chrome.cookies.remove({ url: url, name: c.name });
+                  chrome.cookies.remove({ url: url, name: c.name }, function () {
+                    void chrome.runtime.lastError;
+                  });
                 } catch (_) {}
               }
             }
@@ -957,7 +962,11 @@ function refreshOpenTargetTabs() {
             return host === s || host.slice(-(s.length + 1)) === "." + s;
           });
           if (isTarget && tab.id != null) {
-            try { chrome.tabs.reload(tab.id); } catch (_) {}
+            try {
+              chrome.tabs.reload(tab.id, function () {
+                void chrome.runtime.lastError;
+              });
+            } catch (_) {}
           }
         });
       });

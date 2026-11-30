@@ -28,6 +28,56 @@ def html_escape(s: str) -> str:
     )
 
 
+def _excluded_entries_with_sha(excl: list, files: object) -> list:
+    """Attach a content fingerprint to each not-sent file name the extension reports.
+
+    The extension only sends names. Without a fingerprint the proxy remembers a Blocked/Redacted
+    file by NAME alone for minutes, so a new, different file with the same name (screenshots reuse
+    names) inherited the old verdict. With sha256 the proxy compares the bytes instead.
+    Names with no readable bytes stay plain strings (old name-only behaviour).
+    """
+    import base64
+    import hashlib
+    import re
+
+    alias_re = re.compile(r"(?:\s*\(\d[\d-]*\)|_\d[\d-]*_)(?=\.[a-z0-9]{1,8}$)")
+
+    def _alias(n: str) -> str:
+        return alias_re.sub("", (n or "").strip().lower())
+
+    by_name: dict = {}
+    by_alias: dict = {}
+    for f in files if isinstance(files, list) else []:
+        if not isinstance(f, dict):
+            continue
+        nm = str(f.get("name") or "").strip()
+        b64 = str(f.get("base64") or "").strip()
+        if not nm or not b64:
+            continue
+        try:
+            raw = base64.b64decode(b64.split(",")[-1])
+        except Exception:
+            continue
+        if len(raw) < 32:  # the proxy only fingerprints bodies of at least 32 bytes
+            continue
+        sha = hashlib.sha256(raw).hexdigest()
+        by_name[nm.lower()] = sha
+        by_alias.setdefault(_alias(nm), set()).add(sha)
+    out: list = []
+    for n in excl:
+        if not isinstance(n, str):
+            out.append(n)
+            continue
+        key = n.strip().lower()
+        sha = by_name.get(key, "")
+        if not sha:
+            cands = by_alias.get(_alias(key)) or set()
+            if len(cands) == 1:  # site-renamed copy of exactly one reported file
+                sha = next(iter(cands))
+        out.append({"name": n, "sha256": sha} if sha else n)
+    return out
+
+
 def _silent_employee_page() -> str:
     """Blank auto-close page — employee must never see Off/Remove messaging (website only)."""
     return (
@@ -475,7 +525,7 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
 
                 record_excluded_send_files(
                     str(data.get("host") or ""),
-                    excl,
+                    _excluded_entries_with_sha(excl, data.get("files")),
                     str(data.get("excluded_verdict") or data.get("action") or "Blocked"),
                 )
             except Exception as exc:

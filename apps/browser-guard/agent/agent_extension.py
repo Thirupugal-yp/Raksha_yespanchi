@@ -3159,7 +3159,48 @@ def redact_file_bytes(file_name: str, content_type: str, raw: bytes, rule: str) 
     return masked
 
 
-_LAST_REDACTED_B64: dict = {}
+class _PerRequestDict:
+    """dict-like store private to the calling thread.
+
+    The Guard HTTP server handles each browser request on its own thread. A single shared dict let
+    one upload's masked copies be cleared or replaced by a parallel upload (two files attached
+    quickly) and let a file inherit the previous request's masked copy of the same name.
+    """
+
+    _tl = threading.local()
+
+    def _d(self) -> dict:
+        d = getattr(self._tl, "d", None)
+        if d is None:
+            d = self._tl.d = {}
+        return d
+
+    def clear(self) -> None:
+        self._d().clear()
+
+    def __setitem__(self, k, v) -> None:
+        self._d()[k] = v
+
+    def __getitem__(self, k):
+        return self._d()[k]
+
+    def __contains__(self, k) -> bool:
+        return k in self._d()
+
+    def __iter__(self):
+        return iter(list(self._d()))
+
+    def __len__(self) -> int:
+        return len(self._d())
+
+    def keys(self):
+        return list(self._d().keys())
+
+    def get(self, k, default=None):
+        return self._d().get(k, default)
+
+
+_LAST_REDACTED_B64 = _PerRequestDict()
 
 
 def _split_file_redaction(files_list: list, violating: list, file_text_map: dict, rule: str) -> tuple[list, dict]:
@@ -3224,6 +3265,8 @@ def _check_prompt_raw(
 ) -> dict:
     """Evaluate browser extension prompts, files, and images against Gateway DLP policies."""
     import base64
+    # Masked copies belong to ONE request: never reuse a previous file's copy by name.
+    _LAST_REDACTED_B64.clear()
     if _is_telemetry_payload(prompt, url):
         return {"blocked": False, "passthrough": True, "action": "Allowed", "message": "", "rule": ""}
     # Desktop/web composer placeholders are not real user prompts.
@@ -4542,8 +4585,11 @@ def _check_prompt_raw(
 
             # Dedupe by platform+name+caption (not eval_id) so UI ask + network replay
             # cannot create two Prompt Log rows for the same file send.
+            # Include the file's bytes: two different files with the same name (screenshots,
+            # pasted "image.png") must each get their own row, not be dropped as a replay.
+            _f_fp = hashlib.sha1(f_bytes).hexdigest()[:12] if f_bytes else ""
             f_dedupe_key = (
-                f"ext_file|{platform}|{fn}|{hash((user_caption or '').strip().lower())}|{n_total_files}"
+                f"ext_file|{platform}|{fn}|{_f_fp}|{hash((user_caption or '').strip().lower())}|{n_total_files}"
             )
 
             if not _is_duplicate_file_post(f_dedupe_key, ttl=12.0):
