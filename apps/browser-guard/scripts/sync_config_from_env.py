@@ -131,9 +131,18 @@ def update_json_config(
         if guard_secret and data.get("guard_secret") != guard_secret:
             data["guard_secret"] = guard_secret
             changed = True
+        pac_route_mode = read_env_var(repo_root, "GATEWAY_PAC_ROUTE_MODE", "targets").strip().lower()
+        if pac_route_mode not in ("all", "everything", "full"):
+            pac_route_mode = "targets"
+        else:
+            pac_route_mode = "all"
+        if data.get("pac_route_mode") != pac_route_mode:
+            data["pac_route_mode"] = pac_route_mode
+            changed = True
         comment = (
             "Generated from .env — run sync_config_from_env.py after changing "
-            "SERVER_DOMAIN / GATEWAY_PROXY_ADDR / PAC_HTTP_HOST / PAC_HTTP_PORT / GATEWAY_GUARD_SECRET"
+            "SERVER_DOMAIN / GATEWAY_PROXY_ADDR / PAC_HTTP_HOST / PAC_HTTP_PORT / "
+            "GATEWAY_GUARD_SECRET / GATEWAY_PAC_ROUTE_MODE"
         )
         if data.get("_comment") != comment:
             data["_comment"] = comment

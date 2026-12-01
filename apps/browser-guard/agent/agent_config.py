@@ -48,7 +48,7 @@ DEFAULT_BACKEND = (
     or os.environ.get("GATEWAY_BACKEND_URL")
     or ""
 ).strip().rstrip("/")
-AGENT_VERSION_BAKED = "1.5"
+AGENT_VERSION_BAKED = "1.5.11"
 
 
 def _read_version_file(path: str) -> str:
@@ -315,9 +315,9 @@ def load_runtime_config() -> dict:
     else:
         pac_url = pick("GATEWAY_PAC_URL", "pac_url", f"{backend}/api/browser-ai/pac")
     # targets = only Target Websites + search engines. all = every site via MitM.
-    # All-site routing is needed to attribute arbitrary result clicks when the extension is off.
+    # Default targets: MitM-all breaks Teams/Office/pinned-TLS apps (certificate unknown).
     # DLP always stays Target-only inside the proxy — this flag changes PAC routing only.
-    pac_route_mode = pick("GATEWAY_PAC_ROUTE_MODE", "pac_route_mode", "all").strip().lower()
+    pac_route_mode = pick("GATEWAY_PAC_ROUTE_MODE", "pac_route_mode", "targets").strip().lower()
     if pac_route_mode in ("all", "everything", "full"):
         pac_route_mode = "all"
     else:

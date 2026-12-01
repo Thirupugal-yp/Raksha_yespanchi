@@ -479,6 +479,9 @@ def _download_and_install_mac(server_version: str) -> bool:
 def nudge_update_check(server_version: str) -> None:
     """Heartbeat says the server serves a newer Guard: run the update check now, not in up to 1h."""
     global _last_check, _last_nudge
+    _dis = (os.environ.get("GATEWAY_DISABLE_AUTOUPDATE") or os.environ.get("YP_RAKSHA_DISABLE_AUTOUPDATE") or "").strip().lower()
+    if _dis in ("1", "true", "yes", "on"):
+        return
     if not server_version or not _versions_differ(AGENT_VERSION, server_version):
         return
     now = time.time()
@@ -500,6 +503,12 @@ def check_and_update_if_needed() -> None:
     if now - _last_check < _CHECK_INTERVAL:
         return
     _last_check = now
+
+    # Local/dev builds: set GATEWAY_DISABLE_AUTOUPDATE=1 so a stale server package
+    # cannot silently replace a newer local EXE and kill Search/Prompt logs mid-session.
+    _dis = (os.environ.get("GATEWAY_DISABLE_AUTOUPDATE") or os.environ.get("YP_RAKSHA_DISABLE_AUTOUPDATE") or "").strip().lower()
+    if _dis in ("1", "true", "yes", "on"):
+        return
 
     if not GATEWAY_BACKEND_URL:
         return

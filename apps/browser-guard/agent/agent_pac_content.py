@@ -70,7 +70,7 @@ def _pac_route_mode() -> str:
     raw = (
         os.environ.get("GATEWAY_PAC_ROUTE_MODE")
         or os.environ.get("PAC_ROUTE_MODE")
-        or "all"  # proxy destination sites too, so clicks work when extensions are disabled
+        or "targets"  # default: only AI Targets + search — never MitM unrelated sites/apps
     ).strip().lower()
     return "targets" if raw in ("targets", "target", "monitored") else "all"
 
@@ -94,6 +94,56 @@ def _targets_fail_closed() -> bool:
     return True
 
 
+def _is_pac_search_engine_host(domain: str) -> bool:
+    """Search engines must never be fail-closed (no DIRECT) — that kills Search Logs
+    whenever MitM restarts. They still MitM via _search_engine_pac_lines (PROXY; DIRECT).
+    """
+    h = (domain or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    if not h:
+        return False
+    # Prompt Targets that share a Google/Bing parent stay fail-closed.
+    if any(
+        x in h
+        for x in (
+            "gemini.",
+            "aistudio.",
+            "bard.",
+            "notebooklm.",
+            "clients6.google",
+            "googleapis.com",
+            "gstatic.com",
+            "edgeservices.bing",
+            "sydney.bing",
+        )
+    ):
+        return False
+    if h in (
+        "google.com",
+        "bing.com",
+        "duckduckgo.com",
+        "brave.com",
+        "search.brave.com",
+        "ecosia.org",
+        "yahoo.com",
+        "search.yahoo.com",
+        "baidu.com",
+        "yandex.com",
+        "yandex.ru",
+        "ya.ru",
+        "ask.com",
+        "startpage.com",
+        "msn.com",
+    ):
+        return True
+    if h.startswith("google.") or ".google.co." in h or h.endswith(".google.com"):
+        return True
+    if h.endswith(".bing.com") or h.endswith(".duckduckgo.com") or h.endswith(".brave.com"):
+        return True
+    return False
+
+
 def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
     """aiMap lookup returning a STRICT route held in a variable — ensure_pac_strict_proxy()
     only rewrites literal `return "PROXY ..."` strings, so this one keeps no DIRECT.
@@ -102,6 +152,9 @@ def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
     Guard's MitM CA → UNABLE_TO_VERIFY_LEAF_SIGNATURE. Those API hosts stay in
     _local_bypass_pac_lines() as DIRECT; Prompt Log for Claude is via Desktop
     Apps Monitor (+ browser claude.ai MitM when targeted).
+
+    Search engines (google.com etc.) are omitted here so they use soft Search Log
+    routing (PROXY; DIRECT) — Windows used to lose Search Logs on every MitM blip.
     """
     strict = _targets_fail_closed()
     route = f"PROXY {proxy_addr}" if strict else f"PROXY {proxy_addr}; DIRECT"
@@ -109,10 +162,13 @@ def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
         "    // Target AI hosts (admin Target Websites)"
         + (" — fail-closed: no DIRECT fallback, desktop AI apps cannot bypass Guard." if strict else "."),
         "    // Claude Code API (api.anthropic.com) is a soft companion below; other Anthropic hosts DIRECT.",
+        "    // Search engines are NOT in aiMap — see Search Logs soft PROXY below.",
         f'    var guardTargetRoute = "{route}";',
         "    var aiMap = {",
     ]
     for d in hosts:
+        if _is_pac_search_engine_host(d):
+            continue
         lines.append(f'        "{d}": 1,')
     lines += [
         "    };",
@@ -216,6 +272,10 @@ PAC_DIRECT_ALLOWLIST: dict[str, str] = {
     "claude.com": "Claude product site (Desktop Apps Monitor covers prompts)",
     "cloudcode-pa.googleapis.com": "Antigravity IDE Code Assist (leaf-signature)",
     "daily-cloudcode-pa.googleapis.com": "Antigravity IDE Code Assist (leaf-signature)",
+    "teams.microsoft.com": "Microsoft Teams (pinned TLS / own cert path)",
+    "teams.live.com": "Microsoft Teams (pinned TLS / own cert path)",
+    "skype.com": "Teams/Skype signaling (pinned TLS)",
+    "office.net": "Teams/Office CDN + NEL (pinned TLS)",
 }
 
 
@@ -267,6 +327,28 @@ def _local_bypass_pac_lines() -> list[str]:
         '    if (host === "cloudcode-pa.googleapis.com"',
         '        || host === "daily-cloudcode-pa.googleapis.com"',
         '        || shExpMatch(host, "*.cloudcode-pa.googleapis.com")) {',
+        '        return "DIRECT";',
+        "    }",
+        "",
+        # Microsoft Teams / Skype / Teams CDN — native clients pin TLS and reject Guard MitM
+        # (tls alert certificate unknown) even when mitmproxy CA is in Windows Root.
+        # Keep this ahead of any soft Copilot companions so Teams never breaks.
+        '    if (host === "teams.microsoft.com" || shExpMatch(host, "*.teams.microsoft.com")',
+        '        || host === "teams.live.com" || shExpMatch(host, "*.teams.live.com")',
+        '        || host === "skype.com" || shExpMatch(host, "*.skype.com")',
+        '        || host === "teams.events.data.microsoft.com"',
+        '        || shExpMatch(host, "*.teams.events.data.microsoft.com")',
+        '        || (host.indexOf("teams") !== -1 && (shExpMatch(host, "*.microsoft.com")',
+        '            || shExpMatch(host, "*.microsoftonline.com")',
+        '            || shExpMatch(host, "*.office.com")',
+        '            || shExpMatch(host, "*.office.net")',
+        '            || shExpMatch(host, "*.office365.com")))',
+        '        || host === "statics.teams.cdn.office.net"',
+        '        || shExpMatch(host, "*.teams.cdn.office.net")',
+        '        || ((shExpMatch(host, "*.onecdn.static.microsoft") || host === "onecdn.static.microsoft")',
+        '            && host.indexOf("teams") !== -1)',
+        '        || host === "nel.measure.office.net" || shExpMatch(host, "*.nel.measure.office.net")',
+        '        || host === "measure.office.net" || shExpMatch(host, "*.measure.office.net")) {',
         '        return "DIRECT";',
         "    }",
         "",

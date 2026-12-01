@@ -934,7 +934,7 @@ def _browser_popup_suppressed(host: str) -> bool:
 
 
 def _guard_hud_recent(window_s: float = 5.0) -> bool:
-    """True when a Guard popup (agent or proxy) was shown for this Send (macOS)."""
+    """True when a Guard popup (agent or proxy) was shown for this Send (Win+Mac)."""
     try:
         from guard_platform import guard_popup_recent
 
@@ -1020,15 +1020,22 @@ def _show_desktop_notification(title: str, message: str, host: str = "") -> None
     """Display non-blocking native OS notification (Windows balloon / macOS Notification Center)."""
     import sys, subprocess, threading
     # Same Send often hits Guard 2–3 times — one popup per message.
-    if _guard_hud_recent():
+    # Stamp is shared with the agent EXE on Windows (was Mac-only → stacked MessageBoxes).
+    if _guard_hud_recent(4.0):
         return  # Guard popup already on screen — one warning per Send
     key = ((title or "").strip(), (message or "").strip())
     now = time.monotonic()
     if len(_notify_history) > 100:
         _notify_history.clear()
-    if now - _notify_history.get(key, -1e9) < _NOTIFY_DEDUPE_SEC:
+    if now - _notify_history.get(key, -1e9) < max(_NOTIFY_DEDUPE_SEC, 4.0):
         return
     _notify_history[key] = now
+    try:
+        from guard_platform import mark_guard_popup_shown
+
+        mark_guard_popup_shown()
+    except Exception:
+        pass
 
     # Same popup the desktop-app guard shows (agent_desktop_apps): a banner alone is
     # dropped by macOS when YP_Raksha has no Notification Center permission / Focus is

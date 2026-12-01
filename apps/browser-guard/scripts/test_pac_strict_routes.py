@@ -42,12 +42,12 @@ os.environ.pop("GATEWAY_PAC_TARGETS_FAIL_CLOSED", None)
 import agent_pac_content as pc  # noqa: E402
 
 print("\n" + "=" * 70)
-print(" PAC 1. Default route mode captures extension-off result clicks")
+print(" PAC 1. Default route mode is targets-only (unrelated sites stay DIRECT)")
 print("=" * 70)
 
 os.environ.pop("GATEWAY_PAC_ROUTE_MODE", None)
 os.environ.pop("PAC_ROUTE_MODE", None)
-test("all-site routing is the default", pc._pac_route_mode() == "all", pc._pac_route_mode())
+test("targets routing is the default (no MitM of unrelated sites)", pc._pac_route_mode() == "targets", pc._pac_route_mode())
 test("targets fail-closed is ON by default (all OS)", pc._targets_fail_closed() is True)
 
 _old_get_text = pc._http_get_text

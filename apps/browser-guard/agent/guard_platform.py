@@ -186,9 +186,23 @@ def _hud_files() -> tuple[str, str]:
     return os.path.join(d, "hud.pid"), os.path.join(d, "hud_last.txt")
 
 
+def mark_guard_popup_shown() -> None:
+    """Stamp a Guard popup so agent + MitM worker share one-on-screen (Win+Mac). Never raises."""
+    try:
+        _, stamp_file = _hud_files()
+        with open(stamp_file, "w", encoding="utf-8") as f:
+            f.write(f"{time.time():.3f}")
+    except Exception:
+        pass
+
+
 def show_guard_popup(title: str, message: str, kind: str = "block", secs: float = 0) -> bool:
     """Show the YP-Raksha popup (macOS). Replaces any popup still on screen, from ANY
-    Guard process (agent or proxy) — never a stack. True when shown. Never raises."""
+    Guard process (agent or proxy) — never a stack. True when shown. Never raises.
+
+    Windows uses MessageBoxTimeout from agent/proxy; both call mark_guard_popup_shown()
+    + guard_popup_recent() so they do not stack either.
+    """
     if not IS_MAC:
         return False
     try:
@@ -218,8 +232,7 @@ def show_guard_popup(title: str, message: str, kind: str = "block", secs: float 
         try:
             with open(pid_file, "w", encoding="utf-8") as f:
                 f.write(str(proc.pid))
-            with open(stamp_file, "w", encoding="utf-8") as f:
-                f.write(f"{time.time():.3f}")
+            mark_guard_popup_shown()
         except Exception:
             pass
         return True
@@ -229,9 +242,11 @@ def show_guard_popup(title: str, message: str, kind: str = "block", secs: float 
 
 
 def guard_popup_recent(window_s: float = 5.0) -> bool:
-    """True when a Guard popup was shown in the last `window_s` seconds (any process)."""
-    if not IS_MAC:
-        return False
+    """True when a Guard popup was shown in the last `window_s` seconds (any process).
+
+    Shared stamp file — works on Windows and macOS so agent EXE + MitM worker
+    never stack 2–4 Block dialogs for one Send.
+    """
     try:
         with open(_hud_files()[1], "r", encoding="utf-8") as f:
             at = float((f.read() or "0").strip() or 0)

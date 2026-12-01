@@ -1,5 +1,5 @@
 #define MyAppName "YP Raksha"
-#define MyAppVersion "1.5"
+#define MyAppVersion "1.5.11"
 ; Publisher comes from GATEWAY_COMPANY_SHORT_NAME via build_installer.bat /DMyAppPublisher=...
 #ifndef MyAppPublisher
 #define MyAppPublisher "Company"
@@ -26,7 +26,7 @@ SetupIconFile=yp_raksha.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-VersionInfoVersion=1.5.0.0
+VersionInfoVersion=1.5.11.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=YP Raksha Setup
 VersionInfoProductName={#MyAppName}

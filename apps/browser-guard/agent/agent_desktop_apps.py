@@ -3143,15 +3143,30 @@ def _notify(
     Windows: MessageBoxTimeoutW (icon + timeout + optional owner HWND).
     macOS: timed display dialog (same title/body/timeout/icon rules). Notification
     Center is optional only — dialog is the real UX so Focus cannot hide Block/Warn.
+
+    One Send can hit agent + MitM + sticky predict within ms — Mac HUD replaces;
+    Windows must share guard_popup_recent stamp or MessageBoxes stack 2–4 deep.
     """
     message = (text or "Blocked by company security policy.").strip()[:1800]
     safe_title = (title or "YP-Raksha").strip()
     print(f"[Gateway Guard] {safe_title}: {message.splitlines()[0] if message else ''}", flush=True)
 
+    # Cross-process: agent EXE + MitM worker (Win+Mac stamp file).
+    # Claim stamp FIRST so parallel Block paths cannot stack MessageBoxes.
+    try:
+        from guard_platform import guard_popup_recent, mark_guard_popup_shown
+
+        if guard_popup_recent(8.0):
+            return
+        mark_guard_popup_shown()
+    except Exception:
+        mark_guard_popup_shown = None  # type: ignore
+
     now = time.monotonic()
-    key = f"{safe_title}|{message[:50]}"
-    # Short dedupe so predict Block/Warn tips stay snappy when the prompt changes.
-    if not modal and now - _last_notify_time.get(key, 0) < 0.8:
+    key = f"{safe_title}|{message[:80]}"
+    # Modal Blocks used to skip dedupe → 2–4 stacked Win MessageBoxes for one Pin.
+    ttl = 8.0 if modal else 1.2
+    if now - _last_notify_time.get(key, 0) < ttl:
         return
     _last_notify_time[key] = now
     if len(_last_notify_time) > 64:
@@ -3305,13 +3320,28 @@ def _notify(
         u_type = (icon_flag | 0x00040000 | 0x00010000) if modal else (icon_flag | 0x00040000)
 
     def _show_native() -> None:
+        mutex = None
         try:
+            # One OS-level Block dialog at a time (agent + MitM worker race).
+            try:
+                mutex = windll.kernel32.CreateMutexW(None, False, "Local\\YPRakshaGuardPopup")
+                if mutex and windll.kernel32.WaitForSingleObject(mutex, 0) not in (0, 0x80):
+                    return
+            except Exception:
+                mutex = None
             if hasattr(windll.user32, "MessageBoxTimeoutW"):
                 windll.user32.MessageBoxTimeoutW(hwnd or None, message, safe_title, u_type, 0, t_ms)
             else:
                 windll.user32.MessageBoxW(hwnd or None, message, safe_title, u_type)
         except Exception as exc:
             print(f"[Gateway Guard] Native notice failed: {exc}", flush=True)
+        finally:
+            try:
+                if mutex:
+                    windll.kernel32.ReleaseMutex(mutex)
+                    windll.kernel32.CloseHandle(mutex)
+            except Exception:
+                pass
 
     threading.Thread(target=_show_native, name="desktop-native-dialog", daemon=True).start()
 
@@ -3363,6 +3393,9 @@ def _one_line(text: str) -> str:
     return (text or "").replace("\r", " ").replace("\n", "\\n")
 
 
+_prompt_log_dedupe_at: dict[str, float] = {}
+
+
 def write_prompt_log(kind: str, url: str, prompt: str, action: str = "", file_name: str = "") -> None:
     """Append the full prompt to the Guard log the user is tailing."""
     # Predict rows are evaluation noise unless the text is a real composer prompt
@@ -3370,6 +3403,16 @@ def write_prompt_log(kind: str, url: str, prompt: str, action: str = "", file_na
     if kind == "PROMPT PREDICT" and not _usable_prompt(prompt or ""):
         return
     body = _one_line(prompt)
+    # One Win Send used to print PROMPT SEND 4–8× (sticky + worker + proxy echoes).
+    if kind in ("PROMPT SEND", "FILE SEND"):
+        dkey = f"{kind}|{(url or '').strip()}|{(action or '').strip()}|{body[:160]}"
+        now = time.monotonic()
+        if now - float(_prompt_log_dedupe_at.get(dkey) or 0) < 2.0:
+            return
+        _prompt_log_dedupe_at[dkey] = now
+        if len(_prompt_log_dedupe_at) > 256:
+            _prompt_log_dedupe_at.clear()
+            _prompt_log_dedupe_at[dkey] = now
     line = f"[Gateway Guard] {kind} | to={url}"
     if file_name:
         line += f" | file={file_name}"
@@ -9143,6 +9186,9 @@ def _poll_file_imports() -> None:
         title_buf = (wintypes.WCHAR * 256)()
         windll.user32.GetWindowTextW(hwnd, title_buf, 256)
         title = (title_buf.value or "").strip().lower()
+        # Guard's own Block/Warn MessageBox is also #32770 — never treat it as a file dialog.
+        if "yp-raksha" in title or "yp raksha" in title or title.startswith("blocked"):
+            return True
         # Download / Save As — close immediately when download policy is on.
         if any(tok in title for tok in ("save", "export", "download")) and _download_policy_applies(app[0]):
             save_hwnds.append((int(hwnd), app[0], app[1]))
