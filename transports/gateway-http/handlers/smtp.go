@@ -493,16 +493,16 @@ func smtpEnabled(store configstore.ConfigStore, ctx *fasthttp.RequestCtx) bool {
 func welcomeAccountEmailBody(username, email, tempPassword string) string {
 	var passInfo string
 	if tempPassword != "" {
-		passInfo = fmt.Sprintf("\nTemporary Password: %s\n\nImportant: You will be required to set a new permanent password upon your first sign in.\n", tempPassword)
+		passInfo = fmt.Sprintf("Temporary Password: %s\n\nImportant: You will be required to set a new permanent password upon your first sign in.\n", tempPassword)
 	} else {
-		passInfo = "\nSign in with the temporary password provided by your administrator. You will be required to set a new permanent password upon your first sign in.\n"
+		passInfo = "Sign in with the temporary password provided by your administrator. You will be required to set a new permanent password upon your first sign in.\n"
 	}
-	loginLine := "Sign in on the login page."
+	loginLine := "Login link: sign in on the login page."
 	if loginURL := publicLoginURL(); loginURL != "" && loginURL != "/login" {
-		loginLine = "Sign in: " + loginURL
+		loginLine = "Login link: " + loginURL
 	}
 	return fmt.Sprintf(
-		"Hello %s,\n\nYour Gateway Enterprise account has been created.\n\n%s\n\nUsername: %s\nEmail: %s%s\nPlease keep your credentials confidential.\n",
+		"Hello %s,\n\nYour AI Gateway admin account has been created.\n\n%s\n\nUsername: %s\nEmail: %s\n%s\nPlease keep your credentials confidential.\n\nRegards,\nYP-RAKSHA Admin\n",
 		username, loginLine, username, email, passInfo,
 	)
 }
@@ -571,12 +571,12 @@ func requestLoginURL(ctx *fasthttp.RequestCtx) string {
 }
 
 func provisionedAccountEmailBody(username, email, tempPassword string) string {
-	loginLine := "Sign in on the login page."
+	loginLine := "Login link: sign in on the login page."
 	if loginURL := publicLoginURL(); loginURL != "" && loginURL != "/login" {
-		loginLine = "Sign in: " + loginURL
+		loginLine = "Login link: " + loginURL
 	}
 	return fmt.Sprintf(
-		"Hello %s,\n\nYour account has been created.\n\n%s\n\nUsername: %s\nEmail: %s\nTemporary Password: %s\n\nImportant: You will be required to set a new permanent password upon your first sign in.\n",
+		"Hello %s,\n\nYour AI Gateway admin account has been created.\n\n%s\n\nUsername: %s\nEmail: %s\nTemporary Password: %s\n\nImportant: You will be required to set a new permanent password upon your first sign in.\n\nPlease keep your credentials confidential.\n\nRegards,\nYP-RAKSHA Admin\n",
 		username, loginLine, username, email, tempPassword,
 	)
 }
@@ -595,7 +595,7 @@ func trySendProvisionedEmail(store configstore.ConfigStore, ctx *fasthttp.Reques
 		}
 		return
 	}
-	if err := sendAuthEmail(store, ctx, email, "Your account - login details", provisionedAccountEmailBody(username, email, tempPassword)); err != nil && logger != nil {
+	if err := sendAuthEmail(store, ctx, email, "Your AI Gateway admin account has been created", provisionedAccountEmailBody(username, email, tempPassword)); err != nil && logger != nil {
 		logger.Warn("scim welcome email failed username=%s: %v", username, err)
 	}
 }
@@ -629,7 +629,7 @@ func trySendTemporaryPasswordEmail(store configstore.ConfigStore, ctx *fasthttp.
 	if !emailServiceConfigured(smtpRow) {
 		return false, "Email service is not enabled. Turn on SMTP or Outlook under Security settings so the temporary password can be emailed."
 	}
-	if err := sendAuthEmail(store, ctx, email, "Your Gateway Account - Login Credentials", welcomeAccountEmailBody(username, email, password)); err != nil {
+	if err := sendAuthEmail(store, ctx, email, "Your AI Gateway admin account has been created", welcomeAccountEmailBody(username, email, password)); err != nil {
 		return false, err.Error()
 	}
 	return true, ""
@@ -649,7 +649,7 @@ func trySendWelcomeEmail(store configstore.ConfigStore, ctx *fasthttp.RequestCtx
 	if !emailServiceConfigured(smtpRow) || !smtpRow.NotifyOnUserCreate {
 		return false, ""
 	}
-	if err := sendAuthEmail(store, ctx, email, "Your Gateway Account - Login Credentials", welcomeAccountEmailBody(username, email, password)); err != nil {
+	if err := sendAuthEmail(store, ctx, email, "Your AI Gateway admin account has been created", welcomeAccountEmailBody(username, email, password)); err != nil {
 		return false, err.Error()
 	}
 	return true, ""
