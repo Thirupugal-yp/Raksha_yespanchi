@@ -1536,6 +1536,7 @@ func (m *BrowserAIManager) AutoMigrate(ctx context.Context) error {
 		&BrowserAILicenseRecord{},
 		&BrowserAIInstallRecord{},
 		&BrowserAIAttachmentBlob{},
+		&BrowserAIUninstallLockout{},
 	)
 	if err != nil {
 		return err

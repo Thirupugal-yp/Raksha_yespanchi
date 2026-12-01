@@ -4,7 +4,9 @@ package governance
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,7 +72,10 @@ type UsageTracker struct {
 }
 
 const (
-	workerInterval = 10 * time.Second
+	// defaultWorkerInterval is how often usage deltas are flushed to the database. Kept short so a
+	// crash loses at most a few seconds of budget / rate-limit usage. Override with
+	// GOVERNANCE_USAGE_FLUSH_INTERVAL (Go duration, e.g. "1s", "5s"; minimum 500ms).
+	defaultWorkerInterval = 5 * time.Second
 	// billedEntryTTL bounds the idempotency set. It must comfortably exceed the
 	// lifetime of a single logical request (max retries × backoff + stream idle
 	// timeout); 5 minutes is well beyond any real request.
@@ -296,7 +301,7 @@ func withRequestAttribution(ctx context.Context, update *UsageUpdate) context.Co
 // startWorkers starts all background workers for business logic
 func (t *UsageTracker) startWorkers(ctx context.Context) {
 	// Counter reset manager (business logic)
-	t.resetTicker = time.NewTicker(workerInterval)
+	t.resetTicker = time.NewTicker(usageFlushInterval())
 	t.wg.Add(1)
 	go t.resetWorker(ctx)
 }
@@ -453,7 +458,7 @@ func (t *UsageTracker) validateStartupResetDurations(ctx context.Context) []erro
 // Cleanup stops all background workers and flushes pending operations
 func (t *UsageTracker) Cleanup() error {
 	// Final flush of in-memory deltas to DB before shutdown. Without this,
-	// any deltas accumulated since the last `workerInterval` tick are lost.
+	// any deltas accumulated since the last flush tick are lost.
 	if err := t.store.DumpBudgets(context.Background(), nil); err != nil {
 		t.logger.Error("final budget dump on shutdown failed: %v", err)
 	}
@@ -474,4 +479,14 @@ func (t *UsageTracker) Cleanup() error {
 
 	t.logger.Debug("usage tracker cleanup completed")
 	return nil
+}
+
+// usageFlushInterval returns the usage flush period (env override, bounded below).
+func usageFlushInterval() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("GOVERNANCE_USAGE_FLUSH_INTERVAL")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 500*time.Millisecond {
+			return d
+		}
+	}
+	return defaultWorkerInterval
 }

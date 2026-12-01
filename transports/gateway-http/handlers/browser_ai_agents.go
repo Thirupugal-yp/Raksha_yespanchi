@@ -65,6 +65,46 @@ func runBrowserAIAgentKeyDailyRotation(manager *logstore.BrowserAIManager) {
 	}
 }
 
+// uninstallLocked reports whether clientIP is locked out. The DB is the source of truth so the
+// lockout survives restarts and is shared across nodes; memory is only a fallback without a DB.
+func (h *BrowserAIHandler) uninstallLocked(ctx context.Context, clientIP string) bool {
+	if h.manager != nil && h.manager.GetDB() != nil {
+		if locked, err := h.manager.IsUninstallLockedOut(ctx, clientIP, maxUninstallAttempts, uninstallLockoutPeriod); err == nil {
+			return locked
+		}
+	}
+	uninstallAttemptsMu.Lock()
+	defer uninstallAttemptsMu.Unlock()
+	state, exists := uninstallAttempts[clientIP]
+	return exists && state.count >= maxUninstallAttempts && time.Since(state.last) <= uninstallLockoutPeriod
+}
+
+// uninstallRecordFailure records a failed attempt and returns the current failure count.
+func (h *BrowserAIHandler) uninstallRecordFailure(ctx context.Context, clientIP string) int {
+	if h.manager != nil && h.manager.GetDB() != nil {
+		if n, err := h.manager.RecordUninstallFailure(ctx, clientIP, uninstallLockoutPeriod); err == nil {
+			return n
+		}
+	}
+	uninstallAttemptsMu.Lock()
+	defer uninstallAttemptsMu.Unlock()
+	state := uninstallAttempts[clientIP]
+	if time.Since(state.last) > uninstallLockoutPeriod {
+		state.count = 0
+	}
+	state.count++
+	state.last = time.Now()
+	uninstallAttempts[clientIP] = state
+	return state.count
+}
+
+func (h *BrowserAIHandler) uninstallClearFailures(ctx context.Context, clientIP string) {
+	if h.manager != nil && h.manager.GetDB() != nil {
+		_ = h.manager.ClearUninstallLockout(ctx, clientIP)
+	}
+	h.uninstallClearFailures(ctx, clientIP)
+}
+
 const (
 	maxUninstallAttempts   = 5
 	uninstallLockoutPeriod = 15 * time.Minute
@@ -302,13 +342,10 @@ func (h *BrowserAIHandler) verifyUninstall(ctx *fasthttp.RequestCtx) {
 	h.ensureDB(ctx)
 	clientIP := clientIPAddress(ctx)
 
-	uninstallAttemptsMu.Lock()
-	if state, exists := uninstallAttempts[clientIP]; exists && state.count >= maxUninstallAttempts && time.Since(state.last) <= uninstallLockoutPeriod {
-		uninstallAttemptsMu.Unlock()
+	if h.uninstallLocked(ctx, clientIP) {
 		SendError(ctx, fasthttp.StatusTooManyRequests, "Too many failed uninstall attempts. Locked out for 15 minutes.")
 		return
 	}
-	uninstallAttemptsMu.Unlock()
 
 	var req struct {
 		Key     string `json:"key"`
@@ -336,25 +373,14 @@ func (h *BrowserAIHandler) verifyUninstall(ctx *fasthttp.RequestCtx) {
 		if targetID != "" && h.manager != nil {
 			_ = h.manager.RecordAgentTamper(ctx, targetID, "Unauthorized key verification attempted with invalid key")
 		}
-		uninstallAttemptsMu.Lock()
-		state := uninstallAttempts[clientIP]
-		if time.Since(state.last) > uninstallLockoutPeriod {
-			state.count = 0
-		}
-		state.count++
-		state.last = time.Now()
-		uninstallAttempts[clientIP] = state
-		fails := state.count
-		uninstallAttemptsMu.Unlock()
+		fails := h.uninstallRecordFailure(ctx, clientIP)
 
 		if fails >= maxUninstallAttempts {
 			SendError(ctx, fasthttp.StatusTooManyRequests, "Too many failed uninstall attempts. Locked out for 15 minutes.")
 			return
 		}
 	} else {
-		uninstallAttemptsMu.Lock()
-		delete(uninstallAttempts, clientIP)
-		uninstallAttemptsMu.Unlock()
+		h.uninstallClearFailures(ctx, clientIP)
 	}
 
 	SendJSON(ctx, map[string]any{
@@ -367,13 +393,10 @@ func (h *BrowserAIHandler) uninstallAgent(ctx *fasthttp.RequestCtx) {
 	h.ensureDB(ctx)
 	clientIP := clientIPAddress(ctx)
 
-	uninstallAttemptsMu.Lock()
-	if state, exists := uninstallAttempts[clientIP]; exists && state.count >= maxUninstallAttempts && time.Since(state.last) <= uninstallLockoutPeriod {
-		uninstallAttemptsMu.Unlock()
+	if h.uninstallLocked(ctx, clientIP) {
 		SendError(ctx, fasthttp.StatusTooManyRequests, "Too many failed uninstall attempts. Locked out for 15 minutes.")
 		return
 	}
-	uninstallAttemptsMu.Unlock()
 
 	var req struct {
 		AgentID string `json:"agent_id"`
@@ -407,16 +430,7 @@ func (h *BrowserAIHandler) uninstallAgent(ctx *fasthttp.RequestCtx) {
 			SendError(ctx, fasthttp.StatusForbidden, "Set a company uninstall key in Browser AI → Setup, or use this Guard's uninstall key")
 			return
 		}
-		uninstallAttemptsMu.Lock()
-		state := uninstallAttempts[clientIP]
-		if time.Since(state.last) > uninstallLockoutPeriod {
-			state.count = 0
-		}
-		state.count++
-		state.last = time.Now()
-		uninstallAttempts[clientIP] = state
-		fails := state.count
-		uninstallAttemptsMu.Unlock()
+		fails := h.uninstallRecordFailure(ctx, clientIP)
 
 		if fails >= maxUninstallAttempts {
 			SendError(ctx, fasthttp.StatusTooManyRequests, "Too many failed uninstall attempts. Locked out for 15 minutes.")
@@ -426,9 +440,7 @@ func (h *BrowserAIHandler) uninstallAgent(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	uninstallAttemptsMu.Lock()
-	delete(uninstallAttempts, clientIP)
-	uninstallAttemptsMu.Unlock()
+	h.uninstallClearFailures(ctx, clientIP)
 	agent, err := h.manager.MarkAgentUninstalled(ctx, req.AgentID)
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())

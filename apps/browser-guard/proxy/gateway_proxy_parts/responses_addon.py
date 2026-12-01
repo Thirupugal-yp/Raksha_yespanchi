@@ -182,6 +182,132 @@ _CH_IGNORE = {
 # Module-level search session tracker to maintain Incognito state and link clicks with queries
 _recent_search_sessions: dict[str, dict] = {}
 
+# Result links of recent search-engine results pages (status 200 HTML), per client.
+# A result click that arrives with no Referer (Brave, strict privacy, Incognito/Private
+# windows where the extension is not allowed) is attributed to the query whose SERP
+# actually listed that destination — no extension needed.
+_serp_result_index: list = []
+import threading as _serp_threading
+_serp_index_lock = _serp_threading.Lock()
+_SERP_INDEX_TTL_SEC = 300.0
+_SERP_INDEX_MAX = 12
+_SERP_SKIP_PATHS = ("/url", "/go", "/imgres", "/ck/", "/l/", "/redirect", "/click", "/out", "/api", "/complete", "/suggest")
+_SERP_NOISE_HOST_PARTS = (
+    "gstatic.", "googleapis.", "googleusercontent.", "googleadservices.", "doubleclick.",
+    "googlesyndication.", "w3.org", "schema.org", "brave.com", "bravesoftware.",
+    "bing.com", "duckduckgo.com", "yahoo.com", "ecosia.org", "startpage.com",
+    "baidu.com", "yandex.", "ya.ru", "msn.com", "google.", "ask.com",
+)
+
+
+def _engine_label_for_search_host(host: str) -> str:
+    h = (host or "").lower()
+    for key, label in (
+        ("search.brave.com", "Brave Search"), ("brave.com", "Brave Search"),
+        ("google.", "Google"), ("bing.com", "Bing"), ("msn.com", "Bing"),
+        ("duckduckgo.com", "DuckDuckGo"), ("yahoo.com", "Yahoo"), ("ecosia.org", "Ecosia"),
+        ("baidu.com", "Baidu"), ("yandex.", "Yandex"), ("ya.ru", "Yandex"),
+        ("startpage.com", "Startpage"), ("ask.com", "Ask"),
+    ):
+        if key in h:
+            return label
+    return h.replace("www.", "").split(".")[0].title() or "Search"
+
+
+def _serp_decode_body(data: bytes, enc: str):
+    """Decode a (possibly compressed) SERP body. None when the coding cannot be decoded here."""
+    import zlib
+    enc = (enc or "").strip().lower()
+    if not enc or enc == "identity":
+        return data
+    try:
+        return mitm_encoding.decode(data, enc)
+    except Exception:
+        pass
+    try:
+        if enc in ("gzip", "x-gzip"):
+            return zlib.decompress(data, 16 + zlib.MAX_WBITS)
+        if enc == "deflate":
+            try:
+                return zlib.decompress(data)
+            except zlib.error:
+                return zlib.decompress(data, -zlib.MAX_WBITS)
+        if enc == "br":
+            import brotli  # type: ignore
+            return brotli.decompress(data)
+        if enc == "zstd":
+            import zstandard  # type: ignore
+            return zstandard.ZstdDecompressor().decompressobj().decompress(data)
+    except Exception:
+        return None
+    return None
+
+
+def _serp_norm_host(netloc: str) -> str:
+    h = (netloc or "").lower().split("@")[-1].split(":")[0].strip(".")
+    return h[4:] if h.startswith("www.") else h
+
+
+def _serp_index_store(client_ip: str, engine: str, browser: str, query: str, is_incognito: bool, html: bytes) -> int:
+    """Remember external result hosts of a SERP. Returns how many hosts were indexed."""
+    import re
+    import html as _html
+    urls: dict = {}
+    try:
+        for m in re.finditer(rb'href\s*=\s*["\'](https?://[^"\'\s<>]{8,800})["\']', html[:2_000_000]):
+            url = _html.unescape(m.group(1).decode("utf-8", "ignore"))
+            try:
+                from urllib.parse import urlparse
+                host = _serp_norm_host(urlparse(url).netloc)
+            except Exception:
+                continue
+            if not host or "." not in host or any(part in host + "." for part in _SERP_NOISE_HOST_PARTS):
+                continue
+            urls.setdefault(host, url)
+    except Exception:
+        return 0
+    if not urls:
+        return 0
+    entry = {
+        "client_ip": client_ip,
+        "engine": engine,
+        "browser": browser,
+        "query": query,
+        "is_incognito": bool(is_incognito),
+        "ts": _search_time.time(),
+        "urls": urls,
+    }
+    with _serp_index_lock:
+        _serp_result_index.append(entry)
+        del _serp_result_index[:-_SERP_INDEX_MAX]
+    return len(urls)
+
+
+def _serp_index_lookup(client_ip: str, clicked_url: str) -> dict | None:
+    """Query of the newest recent SERP (same client) that listed this destination host."""
+    try:
+        from urllib.parse import urlparse
+        host = _serp_norm_host(urlparse(clicked_url or "").netloc)
+    except Exception:
+        return None
+    if not host:
+        return None
+    now = _search_time.time()
+    with _serp_index_lock:
+        entries = list(_serp_result_index)
+    for e in reversed(entries):
+        if e.get("client_ip") != client_ip or (now - float(e.get("ts") or 0)) > _SERP_INDEX_TTL_SEC:
+            continue
+        if host in (e.get("urls") or {}):
+            return {
+                "query": e["query"],
+                "engine": e["engine"],
+                "browser": e["browser"],
+                "is_incognito": e["is_incognito"],
+                "_from_index": True,
+            }
+    return None
+
 import threading
 import time as _search_time
 
@@ -2159,10 +2285,12 @@ class BrowserAIInterceptor:
             hint_waiting = _pending_serp_clicks_recent()
             if sec_site in ("same-origin", "same-site"):
                 return
-            if sec_site and sec_site != "cross-site" and not hint_waiting:
+            # Proxy-side evidence: this destination was listed on a recent results page of this client.
+            index_hint = _serp_index_lookup(client_ip, flow.request.url or "")
+            if sec_site and sec_site != "cross-site" and not hint_waiting and not index_hint:
                 return
-            if not sec_site and not hint_waiting:
-                # No Fetch-Metadata (old Safari): only check when a hint is already waiting.
+            if not sec_site and not hint_waiting and not index_hint:
+                # No Fetch-Metadata (old Safari): only check when a hint or SERP evidence exists.
                 return
             if self._is_search_engine_host(h_lower):
                 return
@@ -2191,6 +2319,8 @@ class BrowserAIInterceptor:
                 while hint is None and _search_time.time() < deadline:
                     _search_time.sleep(_HINT_CLICK_POLL_SEC)
                     hint = _take_pending_serp_click_entry(clicked_url)
+                if not hint and index_hint:
+                    hint = index_hint
                 if not hint:
                     return
                 query = str(hint.get("query") or "").strip()[:500]
@@ -2208,6 +2338,11 @@ class BrowserAIInterceptor:
                 is_incognito = bool(
                     sess and (_search_time.time() - sess.get("ts", 0) < 600) and sess.get("is_incognito")
                 )
+                log_browser = browser
+                if hint.get("_from_index"):
+                    # Index evidence carries the flags of the SERP it came from (exact client + query).
+                    is_incognito = bool(hint.get("is_incognito"))
+                    log_browser = str(hint.get("browser") or browser)
 
                 try:
                     p = urllib.parse.urlparse(clicked_url)
@@ -2225,7 +2360,7 @@ class BrowserAIInterceptor:
                 wire_fields = _agent_wire_fields() if "_agent_wire_fields" in globals() else {}
                 payload = {
                     "engine": engine,
-                    "browser": browser,
+                    "browser": log_browser,
                     "is_incognito": is_incognito,
                     "query": query,
                     "clicked_url": clicked_url[:2000],
@@ -3762,7 +3897,78 @@ class BrowserAIInterceptor:
         if "gemini.google.com" in host or "bard.google.com" in host or "streamgenerate" in path:
             resp.stream = True
             return
+        if self._serp_body_wanted(flow):
+            _serp_tee = _tee_response_body(flow)
+
+            def _serp_tee_with_index(chunk, _tee=_serp_tee, _self=self, _flow=flow):
+                out = _tee(chunk)
+                if not chunk:  # end of body: copy is complete, index the result links now
+                    try:
+                        _self._capture_serp_results(_flow)
+                    except Exception as serp_ex:
+                        print(f"[Gateway Proxy WARNING] SERP index skipped: {serp_ex}")
+                return out
+
+            resp.stream = _serp_tee_with_index
+            return
         resp.stream = _tee_response_body(flow) if _response_body_worth_learning(flow) else True
+
+    def _serp_body_wanted(self, flow: http.HTTPFlow) -> bool:
+        """Search-results HTML that the proxy must keep a copy of (to index its result links)."""
+        try:
+            resp = flow.response
+            if (flow.request.method or "").upper() != "GET" or (resp.status_code or 0) != 200:
+                return False
+            if not self._is_search_engine_host(_serp_norm_host(flow.request.pretty_host or "")):
+                return False
+            if (flow.request.path or "").lower().split("?", 1)[0].startswith(_SERP_SKIP_PATHS):
+                return False
+            return "html" in (resp.headers.get("content-type", "") or "").lower()
+        except Exception:
+            return False
+
+    def _capture_serp_results(self, flow: http.HTTPFlow) -> None:
+        """Index the external result links of a search-engine results page (GET, 200, HTML)."""
+        if flow.metadata.get("yp_serp_indexed"):
+            return
+        resp = flow.response
+        if resp is None or (resp.status_code or 0) != 200:
+            return
+        if (flow.request.method or "").upper() != "GET":
+            return
+        host = _serp_norm_host(flow.request.pretty_host or "")
+        if not self._is_search_engine_host(host):
+            return
+        path_l = (flow.request.path or "").lower().split("?", 1)[0]
+        if path_l.startswith(_SERP_SKIP_PATHS):
+            return
+        ct = (resp.headers.get("content-type", "") or "").lower()
+        if "html" not in ct:
+            return
+        query = (_extract_search_query_from_url(flow.request.url) or "").strip()
+        if not query or self._is_junk_search_query(query):
+            return
+        teed = flow.metadata.get(_RESPONSE_LEARN_META)
+        if teed is not None:
+            enc = (resp.headers.get("content-encoding", "") or "").strip()
+            raw = _serp_decode_body(teed, enc)
+            if raw is None:
+                print(f"[Gateway Proxy WARNING] SERP index skipped: cannot decode Content-Encoding={enc!r}")
+                return
+        elif resp.stream:
+            return
+        else:
+            raw = resp.content or b""
+        if not raw:
+            return
+        client_ip = get_client_ip(flow)
+        browser = self._detect_search_browser(flow)
+        sess = _recent_search_sessions.get(client_ip)
+        is_incognito = bool(sess and sess.get("is_incognito") and sess.get("query") == query)
+        engine = _engine_label_for_search_host(host)
+        flow.metadata["yp_serp_indexed"] = True
+        n = _serp_index_store(client_ip, engine, browser, query, is_incognito, raw)
+        print(f"[Gateway Proxy] SERP INDEXED | {engine} ({browser}) | Query={query!r} result-links={n}")
 
     def response(self, flow: http.HTTPFlow) -> None:
         """Learn real filenames from upload/create responses on ANY Target / CDN.
@@ -3771,6 +3977,10 @@ class BrowserAIInterceptor:
         byte PUT and only return {id, filename} after. Request-side cache then
         stays 'attachment' unless we bind here.
         """
+        try:
+            self._capture_serp_results(flow)
+        except Exception as serp_ex:
+            print(f"[Gateway Proxy WARNING] SERP index skipped: {serp_ex}")
         if flow.metadata.pop("yp_inject_clear", False):
             try:
                 if inject_guard_clear_script(flow):
