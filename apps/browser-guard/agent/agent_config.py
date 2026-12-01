@@ -60,9 +60,11 @@ def _read_version_file(path: str) -> str:
         return ""
 
 
-HEARTBEAT_SECONDS = 30
-HEALTH_SECONDS = 45
-_HEALTH_WHEN_PROXY_DOWN_SECONDS = 8
+# Website Agents "Online" stays green when heartbeats land often; 30s left long
+# offline gaps after Wi‑Fi blips / laptop sleep. 12s keeps Connected + fast commands.
+HEARTBEAT_SECONDS = 12
+HEALTH_SECONDS = 20
+_HEALTH_WHEN_PROXY_DOWN_SECONDS = 5
 # Overwritten after load_runtime_config() from pac_http_host / listen_host / .env
 PAC_HTTP_HOST = os.environ.get("PAC_HTTP_HOST", "127.0.0.1")
 _FIRST_RUN_FLAG = "first_run_done.flag"

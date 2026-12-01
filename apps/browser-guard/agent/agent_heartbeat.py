@@ -50,18 +50,15 @@ def resume_guard(agent_id: str) -> None:
 
 def send_heartbeat(agent_id: str, status: str = "active", *, reconnect: bool = False) -> dict | None:
     info = collect_agent_info(agent_id, status=status)
-    # After network loss: short timeout + fewer retries so reconnect is near-instant
-    # when Wi‑Fi returns (avoid 3×15s hanging while Agent shows Offline).
-    if reconnect:
-        code, data = _http_json(
-            "POST",
-            f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/heartbeat",
-            info,
-            timeout=5,
-            max_attempts=2,
-        )
-    else:
-        code, data = _http_json("POST", f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/heartbeat", info)
+    # Always short timeout — long hangs flip website Agents → Offline even when Guard is up.
+    # Reconnect path is even tighter so Wi‑Fi return flips Connected in ~1–2s.
+    code, data = _http_json(
+        "POST",
+        f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/heartbeat",
+        info,
+        timeout=4 if reconnect else 6,
+        max_attempts=2,
+    )
     if code == 200:
         print(f"[Gateway Guard] Heartbeat OK ({info.get('hostname')} / {info.get('ip_address')} / {info.get('mac_address')} / {status})")
         apply_fleet_config_from_heartbeat(data if isinstance(data, dict) else None)
@@ -304,8 +301,20 @@ def apply_admin_uninstall(agent_id: str) -> None:
 def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
     ticks = 0
     fail_streak = 0
+    last_mono = time.monotonic()
     while not stop_event.is_set():
         try:
+            # Laptop sleep/wake: monotonic jumps → force reconnect heartbeat immediately
+            # so website Agents do not sit Offline until the next 12s tick.
+            now_mono = time.monotonic()
+            if now_mono - last_mono > 45.0:
+                fail_streak = max(fail_streak, 1)
+                print(
+                    "[Gateway Guard] Wake/gap detected — immediate heartbeat so Agent stays Online.",
+                    flush=True,
+                )
+            last_mono = now_mono
+
             current_status = "paused" if is_guard_paused() else "active"
             data = send_heartbeat(agent_id, status=current_status, reconnect=(fail_streak > 0))
             if data is None:
@@ -359,8 +368,8 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
             if not is_guard_paused():
                 if data is not None and ticks >= 2:
                     confirm_bundle_healthy()
-                # Re-assert PAC only every ~2 min — every-30s registry poke can drop tunnels on Windows.
-                if ticks % 4 == 1:
+                # Re-assert PAC only every ~2 min — every-tick registry poke can drop tunnels on Windows.
+                if ticks % 10 == 1:
                     ensure_pac_still_on(silent=True)
                 set_browser_quic(enable_quic=False)
 
@@ -370,14 +379,16 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
             fail_streak += 1
             print(f"[Gateway Guard WARNING] Unexpected error in heartbeat loop: {e}")
         # Network down → retry very fast so SERVER_DOMAIN reconnect is near-instant when net returns.
-        # 2s for first misses, then 3–5s; healthy → normal HEARTBEAT_SECONDS.
+        # 1s for first misses, then 2–3s; healthy → HEARTBEAT_SECONDS (12s).
         if fail_streak <= 0:
             wait_s = HEARTBEAT_SECONDS
-        elif fail_streak <= 3:
-            wait_s = 2
+        elif fail_streak <= 5:
+            wait_s = 1
         else:
-            wait_s = 5
+            wait_s = 3
         stop_event.wait(wait_s)
+        # last_mono stays at loop-start time; after laptop sleep the next iteration
+        # sees a large monotonic gap and forces an immediate reconnect heartbeat.
 
 
 COMMAND_WAIT_TIMEOUT = 40  # server holds the request ~25s

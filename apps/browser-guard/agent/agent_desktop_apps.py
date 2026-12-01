@@ -1798,7 +1798,12 @@ def set_desktop_send_visual_locked(host: str, locked: bool, reason: str = "") ->
                         rects = find_send_rects(uia, hwnd)
                 except Exception:
                     rects = []
-            _win_show_send_overlays(rects)
+            # Empty UIA rects → no grey phantom overlays (Mac skips visual when no rects).
+            # Zone + mouse hook still catch Send clicks.
+            if rects:
+                _win_show_send_overlays(rects)
+            else:
+                _win_clear_send_overlays()
         elif IS_MAC:
             _mac_try_ax_disable_send(False)
             rects_m: list[tuple[int, int, int, int]] = []
@@ -2595,19 +2600,38 @@ def note_composer_key(host: str, vk: int, scan: int) -> None:
             return
         if ctrl and vk == _VK_V:
             _mac_note_input(host)  # typed/pasted after the last Send ⇒ a NEW prompt
+            # Mac parity: real TEXT into composer (paste) — HELD / unread rescue need this.
+            try:
+                _mac_last_text_input_at[host] = time.monotonic()
+            except Exception:
+                pass
             _store_typed(host, *apply_edit(current, selected, "insert", pasted))
             return
         if ctrl or alt:
             return
         if vk == _VK_BACK:
+            _mac_note_input(host)
+            try:
+                _mac_last_text_input_at[host] = time.monotonic()
+            except Exception:
+                pass
             _store_typed(host, *apply_edit(current, selected, "backspace"))
             return
         if vk == _VK_RETURN and _key_down(_VK_SHIFT):
+            _mac_note_input(host)
+            try:
+                _mac_last_text_input_at[host] = time.monotonic()
+            except Exception:
+                pass
             _store_typed(host, *apply_edit(current, selected, "insert", "\n"))
             return
         if not chars or any(not (ch.isprintable() or ch in "\n\t") for ch in chars):
             return
         _mac_note_input(host)
+        try:
+            _mac_last_text_input_at[host] = time.monotonic()
+        except Exception:
+            pass
         _store_typed(host, *apply_edit(current, selected, "insert", chars))
 
 
@@ -6139,6 +6163,15 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 _release(element)
                 element = None
             element, text = _prompt_text(uia, host, hwnd=send_hwnd, snap_typed=snap_prompt)
+            # Mac parity: wake Chromium a11y + brief re-read + last polled composer text.
+            if not _usable_prompt(text) and _is_primary_desktop_chat_host(host):
+                rescued, rsrc = _win_rescue_unread_prompt(host, uia, send_hwnd, snap_prompt)
+                if _usable_prompt(rescued):
+                    text = rescued
+                    print(
+                        f"[Gateway Guard] Desktop Send rescued unread prompt | {host} | via={rsrc}",
+                        flush=True,
+                    )
         if not _usable_prompt(text) and not staged:
             # All desktop apps (ChatGPT / Claude / Gemini / Copilot / DeepSeek / …):
             # never replay Enter/Send while a hard upload verdict remains (chips often empty).
@@ -6196,9 +6229,15 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 return
             # ChatGPT / Claude / Copilot: typed text was unreadable (UIA + buffer miss).
             # Never empty-replay — that leaked prompts without _check (Mac fail-closed parity).
-            if _is_primary_desktop_chat_host(host) and (
-                _mac_typed_since_last_send(host) or _usable_prompt(snap_prompt or "")
-            ):
+            _typed_evidence = (
+                _mac_typed_since_last_send(host)
+                or _usable_prompt(snap_prompt or "")
+                or (
+                    float(_mac_last_input_at.get(host) or 0.0)
+                    > float((_mac_just_sent.get(host) or ("", 0.0))[1] or 0.0)
+                )
+            )
+            if _is_primary_desktop_chat_host(host) and _typed_evidence:
                 print(
                     f"[Gateway Guard] Desktop Send HELD — prompt unreadable | {host}",
                     flush=True,
@@ -6537,6 +6576,52 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
         _send_busy = False
 
 
+def _win_rescue_unread_prompt(
+    host: str,
+    uia: "_UIAutomation | None",
+    hwnd: int,
+    snap_prompt: str = "",
+) -> tuple[str, str]:
+    """Mac `_mac_rescue_unread_prompt` parity for Windows ChatGPT/Claude/Copilot.
+
+    Electron builds the UIA tree lazily — first Send after focus often reads empty.
+    Returns (text, source).
+    """
+    if not (
+        _mac_typed_since_last_send(host)
+        or _usable_prompt(snap_prompt or "")
+        or float(_mac_last_input_at.get(host) or 0.0) > 0.0
+    ):
+        return "", ""
+    try:
+        if hwnd and uia is not None:
+            _wake_chromium_accessibility(int(hwnd))
+    except Exception:
+        pass
+    deadline = time.monotonic() + 0.35
+    while True:
+        try:
+            el, got = _prompt_text(uia, host, hwnd=int(hwnd or 0), snap_typed=snap_prompt)
+            if el:
+                _release(el)
+            got = (got or "").strip()
+        except Exception:
+            got = ""
+        if _usable_prompt(got):
+            return got, "field-retry"
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    if _usable_prompt(snap_prompt or ""):
+        return (snap_prompt or "").strip(), "snap"
+    polled = _mac_polled_text.get(host)
+    if polled and time.monotonic() - float(polled[1]) <= _MAC_POLLED_TEXT_TTL:
+        txt = (polled[0] or "").strip()
+        if txt and not _mac_recently_sent(host, txt):
+            return txt, "polled"
+    return "", ""
+
+
 def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
     basename, hwnd = _foreground()
     app = desktop_app_for_process(basename, hwnd)
@@ -6551,6 +6636,7 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
     if not app:
         with _state_lock:
             _composer_cache_set("")
+        last.pop("focus_key", None)
         return
     _last_app_hwnd[app[0]] = hwnd
     predict_monitor = "browser" if mode_b else "app"
@@ -6604,6 +6690,9 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
 
     # Never re-predict or re-populate a prompt that was already sent or blocked recently
     host, url = app
+    if _usable_prompt(text):
+        # Mac parity: last polled composer — Send rescue uses this when UIA is empty.
+        _mac_polled_text[host] = (text, now)
     last_sent_text, last_sent_time = _last_sent_prompt.get(host, ("", 0.0))
     if last_sent_text and (now - last_sent_time < 8.0):
         cleaned_text = (text or "").strip()
@@ -6619,7 +6708,29 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
             last["predicted"] = ""
             return
 
-    if (not mode_b) and uia is not None and hwnd and now - float(last.get("rects_at") or 0) > 1.2:
+    # Mac open_baseline parity: app focus/open → don't predict leftover draft as new typing.
+    focus_key = f"{basename}|{host}|{int(hwnd or 0)}"
+    if focus_key != str(last.get("focus_key") or ""):
+        last["focus_key"] = focus_key
+        last["open_baseline"] = text or ""
+        last["text"] = text or ""
+        last["predicted"] = text or ""
+        last["since"] = now
+        # Warm Send rects immediately so UI button hit-test works on first click.
+        if (not mode_b) and uia is not None and hwnd:
+            try:
+                rects0 = find_send_rects(uia, hwnd)
+                with _state_lock:
+                    _send_rects.clear()
+                    _send_rects.extend(rects0)
+                last["rects_at"] = now
+            except Exception:
+                pass
+        return
+
+    # Primary chat hosts: refresh Send button rects often (Mac refreshes every active loop).
+    rect_ttl = 0.25 if _is_primary_desktop_chat_host(host) else 1.2
+    if (not mode_b) and uia is not None and hwnd and now - float(last.get("rects_at") or 0) > rect_ttl:
         last["rects_at"] = now
         rects = find_send_rects(uia, hwnd)
         with _state_lock:
@@ -6650,10 +6761,11 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
         last["text"] = text
         last["since"] = now
         return
-    # Fast predict (~0.12s pause) so Prompt Log + Block/Warn notify within ~1s.
+    # Fast predict (~0.12s pause) so Prompt Log + Block/Warn notify quickly.
+    # Skip leftover draft that was already in the composer when the app gained focus.
     if not text or now - float(last.get("since") or now) < 0.12:
         return
-    if text == last.get("predicted"):
+    if text == last.get("predicted") or text == last.get("open_baseline"):
         return
     last["predicted"] = text
     # Align typed buffer with reconciled composer (fill missed keys only — never merge 2 prompts).

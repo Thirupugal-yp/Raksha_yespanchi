@@ -12,7 +12,9 @@ import urllib.request
 from agent_config import AGENT_VERSION, GATEWAY_GUARD_SECRET
 
 # Keep agent↔backend calls resilient under load (targets/rules/intercept).
-_DEFAULT_TIMEOUT = 15
+# Heartbeat uses a shorter timeout (see send_heartbeat) so a half-dead NIC
+# cannot stall the loop for 15s×3 and flip the website Agent to Offline.
+_DEFAULT_TIMEOUT = 12
 # Extra attempt so brief Wi‑Fi blips do not drop website connect.
 _MAX_ATTEMPTS = 3
 
@@ -78,6 +80,13 @@ def _is_transient_http_error(exc: BaseException) -> bool:
             "connection reset",
             "connection refused",
             "broken pipe",
+            "network is unreachable",
+            "errno 51",
+            "errno 50",
+            "errno 64",
+            "nodename nor servname",
+            "name or service not known",
+            "temporary failure in name resolution",
             "10054",
             "10060",
             "10061",
