@@ -152,6 +152,13 @@
         sf._extract_t0 = Date.now();
         if (sf.base64 || sf.text) {
           try { finishAskRepredict(sf); } catch (_) {}
+        } else if (sf._read_failed) {
+          // Unreadable file: nothing to re-extract. Keep it Blocked (fail-closed) instead of leaving it
+          // "pending" forever, which hung the next Send without any message.
+          try {
+            setFileVerdict(sf, "blocked", "File Verification Failed", "Could not read this file. Not allowed.");
+            sf.scan_pending = false;
+          } catch (_) {}
         }
       }
       clearDecisionCaches();
@@ -274,6 +281,18 @@
     try { delete stagedFilesCache[_stageCacheKey(name, sizeHint)]; } catch (_) {}
     try { delete _excludedSendFiles[key]; } catch (_) {}
 
+    // The removed file's image copy (upload_images) must go too — a leftover data URL was sent to
+    // Guard on the next check, matched no staged file, and wrongly marked the remaining files blocked.
+    try {
+      for (var rmi = 0; rmi < stagedFiles.length; rmi++) {
+        var rmf = stagedFiles[rmi];
+        if (rmf && rmf._dataUrl && (rmf.name === name || String(rmf.name).toLowerCase().trim() === key)) {
+          var rmPos = stagedImages.indexOf(rmf._dataUrl);
+          if (rmPos >= 0) stagedImages.splice(rmPos, 1);
+        }
+      }
+    } catch (_) {}
+
     stagedFiles = stagedFiles.filter(function (f) {
 
       return f.name !== name && String(f.name).toLowerCase().trim() !== key;
@@ -387,6 +406,9 @@
   var EXCLUDE_TTL_MS = 60000;       // blocked/removed file name memory (was 120s)
   // File predict wait ceiling — never strand Send forever; then fail-closed (Safari parity).
   var _FILE_PREDICT_WAIT_MS = 2147483000; // no practical limit: large/many-page files finish, never cut mid-extract
+  // A name that was never staged (no File object reached the guard: library/storage file) is not "still
+  // extracting" — it never started. Short bound, then fail-closed (visible Blocked), never a silent hang.
+  var _UNSTAGED_WAIT_MS = 5000;
   var SCAN_WAIT_MS = _FILE_PREDICT_WAIT_MS;
   // Minimal send-path timings — every Send rechecks; keep only short race/UX windows.
   var _UI_SEND_RACE_MS = 250;       // Gemini pointerdown→fetch same-send race
@@ -688,6 +710,48 @@
       var fin = querySelectorAllDeep("input[type='file']");
       for (var i = 0; i < fin.length; i++) {
         if (fin[i].files && fin[i].files.length) return true;
+      }
+      // Fail-closed: "no chip found" alone is NOT proof the file was removed. Chips in shadow DOM
+      // or thumbnail-only image chips are invisible to _findChipCardsForFile, and pruning the
+      // verdict then let a Blocked/Redacted file be sent. Prune only with positive evidence:
+      //  (a) the chip detector demonstrably works (it still finds another staged file's chip), or
+      //  (b) the deep composer scan finds no attachment of any kind.
+      for (var oi = 0; oi < stagedFiles.length; oi++) {
+        var other = stagedFiles[oi];
+        if (!other || other === sf || !other.name) continue;
+        if (_findChipCardsForFile(other.name).length) return false;
+      }
+      if (sf._dataUrl && stagedImages && stagedImages.indexOf(sf._dataUrl) >= 0) return true;
+      if (typeof queryDOMAttachmentPillNames === "function") {
+        // Only pills that look like a file (name.ext) count; generic "Upload" buttons must not
+        // keep a removed file's verdict alive forever.
+        var anyPill = queryDOMAttachmentPillNames() || [];
+        for (var pi = 0; pi < anyPill.length; pi++) {
+          if (/\.[a-z0-9]{2,6}(?![a-z0-9])/i.test(anyPill[pi])) return true;
+        }
+      }
+    } catch (_) {
+      return true;
+    }
+    return false;
+  }
+
+  // Is an attachment with this name still in the composer? Unknown = yes (fail-closed).
+  function _unstagedChipPresent(name) {
+    try {
+      var k = _fileKey(name);
+      if (!k) return false;
+      if (_findChipCardsForFile(name).length) return true;
+      if (typeof mergeStagedAndDomFiles === "function") {
+        var merged = mergeStagedAndDomFiles() || [];
+        for (var i = 0; i < merged.length; i++) {
+          if (merged[i] && merged[i].name && _fileKey(merged[i].name) === k) return true;
+        }
+      }
+      var fin = querySelectorAllDeep("input[type='file']");
+      for (var j = 0; j < fin.length; j++) {
+        var fl = fin[j].files;
+        if (fl) for (var q = 0; q < fl.length; q++) if (fl[q] && _fileKey(fl[q].name) === k) return true;
       }
     } catch (_) {
       return true;
@@ -1406,6 +1470,24 @@
     } catch (_) {}
   }
 
+  // True when Guard blocked/redacted ONLY because of the prompt text: it answered with an explicit EMPTY
+  // violating_files list, no per-file verdicts and it is not a verification failure. Clean attached files
+  // must then keep their own verdict (they used to all be re-marked Blocked, locking Send for good files).
+  // Anything unclear (no list, verification failed, unmatched names) stays fail-closed.
+  function _isPromptOnlyDecision(decision) {
+    try {
+      if (!decision) return false;
+      var a = String(decision.action || "").toLowerCase();
+      if (a === "verification failed" || String(decision.rule || "") === "File Verification Failed") return false;
+      if (!Array.isArray(decision.violating_files) || decision.violating_files.length) return false;
+      if (decision.file_verdicts && typeof decision.file_verdicts === "object" && Object.keys(decision.file_verdicts).length) return false;
+      if (decision.redacted_files && typeof decision.redacted_files === "object" && Object.keys(decision.redacted_files).length) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Send-time EXE check said files are bad: mark verdicts and FULL-STOP (do not auto-resend).
   // User must remove Blocked/Redacted chips, then press Send again.
   function autoDropViolatingFiles(decision) {
@@ -1442,7 +1524,7 @@
     // Fail-closed guarantee: If decision is blocked/bad and files are staged,
     // but filename matching missed (e.g. rename, quotes, truncation) or violating_files was empty:
     // Mark ALL staged files with the bad verdict!
-    if (!marked && stagedFiles.length > 0) {
+    if (!marked && stagedFiles.length > 0 && !_isPromptOnlyDecision(decision)) {
       for (var sm = 0; sm < stagedFiles.length; sm++) {
         var sfBad = stagedFiles[sm];
         if (!sfBad || !sfBad.name) continue;
@@ -2631,11 +2713,42 @@
       var lastLeft = pendingNames.length;
       var waitStarted = Date.now();
       var poll = setInterval(function () {
+        var unstagedExpired = [];
         var still = pendingNames.filter(function (n) {
           var s2 = _stagedByName(n);
-          if (!s2) return true; // still not staged
+          if (!s2) {
+            // Never staged = no File object ever reached the guard (file picked from the site's own
+            // library/storage, or the chip was removed). Waiting forever hung Send with no message.
+            if (!_unstagedChipPresent(n)) return false; // chip removed -> nothing to wait for
+            if (Date.now() - waitStarted >= _UNSTAGED_WAIT_MS) { unstagedExpired.push(n); return false; }
+            return true;
+          }
           return (s2.scan_pending && !s2.verdict) || (!s2.verdict && !s2.is_blocked && !s2.is_warned);
         });
+        if (unstagedExpired.length) {
+          // Fail-closed + visible: an attachment whose content cannot be read must never be sent
+          // unchecked. Mark it Blocked (user removes the chip, then Send works); the re-send below
+          // runs the normal hard stop (summary card, lock, Prompt Log row).
+          clearInterval(poll);
+          _sendGuardWaiting = false;
+          try {
+            for (var ue = 0; ue < unstagedExpired.length; ue++) {
+              var synName = unstagedExpired[ue];
+              var synItem = {
+                name: synName, size: 0, type: "", text: "", base64: "", timestamp: Date.now(),
+                sniffedType: "", scan_pending: false, _extract_t0: Date.now(),
+                extract_ms: 0, extract_pct: 0, extract_ok: false, _no_bytes: true
+              };
+              pushStagedFile(synItem);
+              setFileVerdict(
+                synItem, "blocked", "File Verification Failed",
+                "This file was attached from the site's library/storage, so its content cannot be read for checking. Remove it and upload it from your computer."
+              );
+            }
+          } catch (_) {}
+          try { resendFn(); } catch (_) {}
+          return;
+        }
         if (still.length) {
           if (Date.now() - waitStarted >= _FILE_PREDICT_WAIT_MS) {
             clearInterval(poll);
@@ -9305,6 +9418,70 @@
     for (var i = 0; i < btns.length; i++) applyComposerSendLockToEl(btns[i], true);
   }, 1200);
 
+  // Pressing the dimmed (locked) Send button. The lock uses pointer-events:none, so the press falls
+  // through to the page: nothing was sent, but no warning was shown either. Hit-test the press against
+  // the locked Send button(s), swallow it, and show the same per-file warning card (or the block reason).
+  var _lockedPressUntil = 0;
+  function _stagedGroupsForSummary() {
+    var g = { blocked: [], redacted: [], warned: [], allowed: [], masked: [], sent: [] };
+    for (var i = 0; i < stagedFiles.length; i++) {
+      var sf = stagedFiles[i];
+      if (!sf || !sf.name) continue;
+      var v = String(sf.verdict || (sf.is_blocked ? "blocked" : (sf.is_warned ? "warned" : "allowed"))).toLowerCase();
+      var ent = {
+        name: sf.name,
+        rule: sf.verdict_rule || sf.blocked_reason || "",
+        size: sf.size || 0,
+        type: sf.type || "",
+        file: null,
+        staged: sf,
+        extract_ms: sf.extract_ms,
+        extract_ok: sf.extract_ok,
+        extract_pct: sf.extract_pct
+      };
+      if (v === "blocked") g.blocked.push(ent);
+      else if (v === "redacted") g.redacted.push(ent);
+      else if (v === "warned") g.warned.push(ent);
+      else g.allowed.push(ent);
+    }
+    return g;
+  }
+  function handleLockedSendPress(e) {
+    try {
+      if (!armed || !_composerSendLocked || passClick || passKey) return;
+      if (e && e.button != null && e.button !== 0) return;
+      if (!e || typeof e.clientX !== "number") return;
+      var btns = findAllComposerSendButtons();
+      var hit = false;
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if (!b || b.getAttribute("data-yp-send-locked") !== "1") continue;
+        var r = b.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        if (e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2) { hit = true; break; }
+      }
+      if (!hit) return;
+      try { e.preventDefault(); } catch (_) {}
+      try { e.stopPropagation(); } catch (_) {}
+      try { e.stopImmediatePropagation(); } catch (_) {}
+      var nowLp = Date.now();
+      if (nowLp < _lockedPressUntil) return; // pointerdown/up/click of the same press: warn once
+      _lockedPressUntil = nowLp + 700;
+      if (hasHardBlockedStagedFiles()) {
+        var lg = _stagedGroupsForSummary();
+        try { postExcludedFilesLog(lg.blocked, "blocked", ""); } catch (_) {}
+        try { postExcludedFilesLog(lg.redacted, "redacted", ""); } catch (_) {}
+        showFileSendSummary(lg);
+      } else {
+        var lr = _composerSendLockReason || "Security Policy";
+        showBubble("Send is blocked by corporate security policy: " + lr, lr, "block");
+      }
+    } catch (_) {}
+  }
+  ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function (evN) {
+    window.addEventListener(evN, handleLockedSendPress, true);
+  });
+
 
 
   // Sleek, compact In-Page YP-Raksha Alert Toast
@@ -9560,7 +9737,7 @@
             setFileVerdict(stagedFiles[0], "blocked", decision.rule || "", decision.message || "");
           }
         }
-      } else if (stagedFiles.length > 0) {
+      } else if (stagedFiles.length > 0 && !_isPromptOnlyDecision(decision)) {
         for (var sfIdx = 0; sfIdx < stagedFiles.length; sfIdx++) {
           setFileVerdict(stagedFiles[sfIdx], "blocked", decision.rule || "", decision.message || "");
         }
@@ -14980,6 +15157,19 @@
       }
 
 
+
+      // File-only Send (empty caption) that carries attachments: the Blocked/Redacted hard stop must
+      // run BEFORE the pass-through below, otherwise a blocked file sent without a caption skipped it.
+      // Real upload endpoints (the file upload itself) are untouched.
+      if (!promptText && !isPureUploadEndpoint && netFiles.length > 0) {
+        var hardBlockedNoCaption = hasHardBlockedStagedFiles();
+        if (hardBlockedNoCaption) {
+          var hncRule = hardBlockedNoCaption.verdict_rule || hardBlockedNoCaption.blocked_reason || "File Security Policy";
+          var hncMsg = "Request blocked: file '" + hardBlockedNoCaption.name + "' violates security policy. Please remove the file before sending.";
+          showBubble(hncMsg, hncRule, "block");
+          return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: hncMsg, rule: hncRule }, url, fetchWantsJson);
+        }
+      }
 
       // Pure file uploads without a typed prompt MUST pass through immediately with zero delay and unmodified headers!
 

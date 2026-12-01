@@ -79,3 +79,35 @@ func WidenMySQLTextColumns(tx *gorm.DB, models ...any) error {
 	}
 	return nil
 }
+
+// WidenAllMySQLTextColumns converts every TEXT column (64 KB cap) in the current
+// MySQL/MariaDB schema to LONGTEXT, preserving nullability. Unlike
+// WidenMySQLTextColumns it needs no model list, so tables created by any
+// AutoMigrate path (config store, log store, Browser AI, plugins) are covered and
+// nothing can be silently truncated. It is idempotent and a no-op on other dialects.
+func WidenAllMySQLTextColumns(tx *gorm.DB) error {
+	if tx == nil || tx.Dialector == nil || tx.Dialector.Name() != "mysql" {
+		return nil
+	}
+	type row struct {
+		TableName  string `gorm:"column:table_name"`
+		ColumnName string `gorm:"column:column_name"`
+		IsNullable string `gorm:"column:is_nullable"`
+	}
+	var rows []row
+	if err := tx.Raw(
+		`SELECT c.table_name AS table_name, c.column_name AS column_name, c.is_nullable AS is_nullable
+		   FROM information_schema.columns c
+		   JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+		  WHERE c.table_schema = DATABASE() AND t.table_type = 'BASE TABLE' AND c.data_type = 'text'`,
+	).Scan(&rows).Error; err != nil {
+		return fmt.Errorf("list TEXT columns: %w", err)
+	}
+	for _, r := range rows {
+		col := MySQLTextColumn{Table: r.TableName, Column: r.ColumnName, NotNull: strings.EqualFold(r.IsNullable, "NO")}
+		if err := SafeExec(tx, MySQLWidenToLongtextSQL(col)).Error; err != nil {
+			return fmt.Errorf("widen %s.%s to LONGTEXT: %w", col.Table, col.Column, err)
+		}
+	}
+	return nil
+}

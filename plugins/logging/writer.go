@@ -22,7 +22,38 @@ const (
 	// logging plugin can fully drain in the worst case; remaining entries beyond
 	// the deadline are dropped so the process is never wedged on a slow store.
 	cleanupDrainTimeout = 30 * time.Second
+	// queueFullWait is how long an enqueue waits for room in the write queue before the
+	// entry is counted as dropped. A short wait absorbs DB stalls and traffic bursts so
+	// logs are not lost, while still bounding latency added to request handling.
+	queueFullWait = 3 * time.Second
+	// insertRetryAttempts is how many times a single failing log insert is retried
+	// (transient connection/lock errors) before the entry is counted as dropped.
+	insertRetryAttempts = 4
 )
+
+// insertRetryDelays are the backoff delays between insert retries.
+var insertRetryDelays = []time.Duration{200 * time.Millisecond, time.Second, 3 * time.Second}
+
+// retryInsert runs fn until it succeeds or attempts are exhausted, backing off between
+// tries. It aborts early when the plugin context is cancelled.
+func (p *LoggerPlugin) retryInsert(fn func() error) error {
+	var err error
+	for attempt := 0; attempt < insertRetryAttempts; attempt++ {
+		if err = fn(); err == nil {
+			return nil
+		}
+		if attempt == insertRetryAttempts-1 {
+			break
+		}
+		delay := insertRetryDelays[min(attempt, len(insertRetryDelays)-1)]
+		select {
+		case <-time.After(delay):
+		case <-p.ctx.Done():
+			return err
+		}
+	}
+	return err
+}
 
 // PendingLogData holds PreLLMHook input data until PostLLMHook fires.
 // Stored in pendingLogs sync.Map keyed by requestID.
@@ -161,7 +192,9 @@ func (p *LoggerPlugin) processBatch(batch []*writeQueueEntry) {
 			p.logger.Warn("batch insert failed for %d entries, falling back to individual inserts: %v", len(logs), err)
 			// Individual fallback — isolate the bad entry instead of losing the whole batch
 			for _, log := range logs {
-				if err := p.store.BatchCreateIfNotExists(p.ctx, []*logstore.Log{log}); err != nil {
+				if err := p.retryInsert(func() error {
+					return p.store.BatchCreateIfNotExists(p.ctx, []*logstore.Log{log})
+				}); err != nil {
 					p.logger.Warn("individual insert failed for log %s: %v", log.ID, err)
 					p.droppedRequests.Add(1)
 				}
@@ -172,7 +205,9 @@ func (p *LoggerPlugin) processBatch(batch []*writeQueueEntry) {
 		if err := p.store.BatchCreateMCPToolLogsIfNotExists(p.ctx, mcpLogs); err != nil {
 			p.logger.Warn("batch insert failed for %d MCP tool logs, falling back to individual inserts: %v", len(mcpLogs), err)
 			for _, log := range mcpLogs {
-				if err := p.store.BatchCreateMCPToolLogsIfNotExists(p.ctx, []*logstore.MCPToolLog{log}); err != nil {
+				if err := p.retryInsert(func() error {
+					return p.store.BatchCreateMCPToolLogsIfNotExists(p.ctx, []*logstore.MCPToolLog{log})
+				}); err != nil {
 					p.logger.Warn("individual insert failed for MCP tool log %s: %v", log.ID, err)
 					p.droppedRequests.Add(1)
 				}
@@ -272,7 +307,7 @@ func (p *LoggerPlugin) cleanupStalePendingLogs() {
 }
 
 // enqueueLogEntry pushes a complete log entry to the write queue.
-// If the queue is full, the entry is dropped to prevent Postgres slowness
+// If the queue stays full for queueFullWait, the entry is dropped to prevent Postgres slowness
 // from cascading into request handling goroutines.
 func (p *LoggerPlugin) enqueueLogEntry(entry *logstore.Log, callback func(entry *logstore.Log)) {
 	if p.closed.Load() {
@@ -284,12 +319,20 @@ func (p *LoggerPlugin) enqueueLogEntry(entry *logstore.Log, callback func(entry 
 			p.droppedRequests.Add(1)
 		}
 	}()
+	item := &writeQueueEntry{log: entry, callback: callback}
 	select {
-	case p.writeQueue <- &writeQueueEntry{log: entry, callback: callback}:
-		// enqueued successfully
+	case p.writeQueue <- item:
+		return
 	default:
+	}
+	// Queue is full: apply bounded back-pressure instead of dropping immediately.
+	timer := time.NewTimer(queueFullWait)
+	defer timer.Stop()
+	select {
+	case p.writeQueue <- item:
+	case <-timer.C:
 		p.droppedRequests.Add(1)
-		p.logger.Warn("log write queue full, dropping log entry %s", entry.ID)
+		p.logger.Warn("log write queue full for %s, dropping log entry %s (total dropped: %d)", queueFullWait, entry.ID, p.droppedRequests.Load())
 	}
 }
 
@@ -311,11 +354,19 @@ func (p *LoggerPlugin) enqueueMCPToolLogEntry(entry *logstore.MCPToolLog, callba
 			p.droppedRequests.Add(1)
 		}
 	}()
+	item := &writeQueueEntry{mcpLog: entry, mcpCallback: callback}
 	select {
-	case p.writeQueue <- &writeQueueEntry{mcpLog: entry, mcpCallback: callback}:
+	case p.writeQueue <- item:
+		return
 	default:
+	}
+	timer := time.NewTimer(queueFullWait)
+	defer timer.Stop()
+	select {
+	case p.writeQueue <- item:
+	case <-timer.C:
 		p.droppedRequests.Add(1)
-		p.logger.Warn("log write queue full, dropping MCP tool log entry %s", entry.ID)
+		p.logger.Warn("log write queue full for %s, dropping MCP tool log entry %s (total dropped: %d)", queueFullWait, entry.ID, p.droppedRequests.Load())
 	}
 }
 

@@ -455,7 +455,7 @@ func (m *BrowserAIManager) GetActiveLicense(ctx context.Context) (*LicenseStatus
 		RemainingSeats:   rem,
 		ServerHardwareID: payload.ServerHardwareID,
 		HostHardwareID:   GetServerHardwareID(),
-		IsHardwareBound:  payload.ServerHardwareID != "",
+		IsHardwareBound:  payload.ServerHardwareID != "" && payload.ServerHardwareID != "*" && !strings.EqualFold(payload.ServerHardwareID, "ANY"),
 		ExpiresAt:        payload.ExpiresAt,
 		IssuedAt:         payload.IssuedAt,
 		Features:         payload.Features,

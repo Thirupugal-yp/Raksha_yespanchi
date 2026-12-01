@@ -44,6 +44,9 @@ func isSubAdminBootstrapPath(method, path string) bool {
 	switch path {
 	case "/api/config", "/api/version", "/api/rbac/me/permissions":
 		return method == fasthttp.MethodGet
+	case "/api/session/preferences":
+		// Every signed-in user may read and save their own UI preferences.
+		return method == fasthttp.MethodGet || method == fasthttp.MethodPut
 	case "/api/session/ws-ticket", "/api/session/change-temporary-password":
 		return method == fasthttp.MethodPost
 	default:

@@ -10,6 +10,7 @@ import {
 	isPublicWorkspacePath,
 } from "@/lib/utils/workspaceAccess";
 import { createFileRoute, Outlet, redirect, useLocation } from "@tanstack/react-router";
+import { hydratePreferencesFromServer } from "@/lib/userPreferences";
 import { ShieldOff } from "lucide-react";
 import { ClientLayout } from "../clientLayout";
 
@@ -97,6 +98,11 @@ export const Route = createFileRoute("/workspace")({
 		const redirectTo = getWorkspaceAccessRedirect(auth, location.pathname);
 		if (redirectTo) {
 			throw redirect({ to: redirectTo, replace: true });
+		}
+		// Pull this user's saved UI preferences (language, timezone, columns, ...) from the
+		// database into the local cache before any page renders.
+		if (!auth || !auth.is_auth_enabled || auth.has_valid_token) {
+			await hydratePreferencesFromServer();
 		}
 	},
 	pendingComponent: PendingComponent,

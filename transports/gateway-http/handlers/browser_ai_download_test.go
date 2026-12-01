@@ -148,6 +148,7 @@ func TestFindFirstExistingSkipsGitLFSPointer(t *testing.T) {
 
 func TestGuardKeyAcceptsOlderBrandHeader(t *testing.T) {
 	var ctx fasthttp.RequestCtx
+	ctx.Init(&fasthttp.Request{}, nil, nil)
 	ctx.Request.Header.Set("X-Acme-Guard-Key", "secret")
 	if got := extractGuardKey(&ctx); got != "secret" {
 		t.Fatalf("extractGuardKey = %q", got)
@@ -161,6 +162,7 @@ func TestGuardKeyAcceptsOlderBrandHeader(t *testing.T) {
 	}
 
 	var cur fasthttp.RequestCtx
+	cur.Init(&fasthttp.Request{}, nil, nil)
 	cur.Request.Header.Set("X-Gateway-Guard-Key", "k")
 	cur.Request.Header.Set("X-Other-Guard-Key", "ignored")
 	if got := extractGuardKey(&cur); got != "k" {
@@ -168,6 +170,7 @@ func TestGuardKeyAcceptsOlderBrandHeader(t *testing.T) {
 	}
 
 	var bad fasthttp.RequestCtx
+	bad.Init(&fasthttp.Request{}, nil, nil)
 	bad.Request.Header.Set("X-Guard-Key", "nope")
 	if got := extractGuardKey(&bad); got != "" {
 		t.Fatalf("unexpected key from %q", got)

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -29,6 +30,9 @@ var unsafeAttachmentNameChars = regexp.MustCompile(`[^a-zA-Z0-9._\- ]+`)
 var (
 	browserAIAttachCleanOnce sync.Once
 	browserAIAttachCleanStop chan struct{}
+	// browserAIBlobManager is the database-backed source of truth for attachment bytes.
+	// The files under APP_DIR/attachments are only a cache that is rebuilt from it.
+	browserAIBlobManager atomic.Pointer[logstore.BrowserAIManager]
 )
 
 // browserAIAttachmentDir stores intercepted uploads under APP_DIR/attachments (or ./data/attachments).
@@ -421,8 +425,14 @@ func storeBrowserAIAttachment(logID, originalName string, data []byte, contentTy
 	}, id)
 	storedName = id + "_" + safe
 	path := filepath.Join(dir, storedName)
-	if err := os.WriteFile(path, payload, 0o600); err != nil {
-		return "", "", err
+	fileErr := os.WriteFile(path, payload, 0o600)
+	// Write-through to the database so the upload survives restarts and is shared by all nodes.
+	var dbErr error
+	if mgr := browserAIBlobManager.Load(); mgr != nil {
+		dbErr = mgr.SaveAttachmentBlob(context.Background(), storedName, ctype, payload)
+	}
+	if fileErr != nil && (dbErr != nil || browserAIBlobManager.Load() == nil) {
+		return "", "", fileErr
 	}
 	return storedName, ctype, nil
 }
@@ -454,6 +464,23 @@ func resolveBrowserAIAttachmentPath(storedName string) (string, error) {
 		}
 		if _, err := os.Stat(absFile); err == nil {
 			return absFile, nil
+		}
+	}
+	// Not on local disk (restart, new container, another node): rebuild the cache from the DB.
+	if mgr := browserAIBlobManager.Load(); mgr != nil {
+		if data, _, created, err := mgr.GetAttachmentBlob(context.Background(), storedName); err == nil && len(data) > 0 {
+			if dir, derr := ensureBrowserAIAttachmentDir(); derr == nil {
+				path := filepath.Join(dir, storedName)
+				if werr := os.WriteFile(path, data, 0o600); werr == nil {
+					if !created.IsZero() {
+						_ = os.Chtimes(path, created, created)
+					}
+					if abs, aerr := filepath.Abs(path); aerr == nil {
+						return abs, nil
+					}
+					return path, nil
+				}
+			}
 		}
 	}
 	return "", fmt.Errorf("attachment not found")
@@ -488,6 +515,9 @@ func browserAIAttachmentExpired(path string, ttl time.Duration) bool {
 // and triggers search/prompt log auto-deletion periodically.
 // Prompt log rows and attachment_name stay permanent; only disk bytes are removed.
 func startBrowserAIAttachmentCleanup(manager *logstore.BrowserAIManager) {
+	if manager != nil {
+		browserAIBlobManager.Store(manager)
+	}
 	browserAIAttachCleanOnce.Do(func() {
 		browserAIAttachCleanStop = make(chan struct{})
 		go func() {
@@ -518,6 +548,13 @@ func startBrowserAIAttachmentCleanup(manager *logstore.BrowserAIManager) {
 func purgeExpiredBrowserAIAttachments(manager *logstore.BrowserAIManager) {
 	ttl, _ := getBrowserAIAttachmentTTL(manager)
 	cutoff := time.Now().Add(-ttl)
+	if manager != nil {
+		if names, err := manager.PurgeAttachmentBlobsBefore(context.Background(), cutoff); err == nil {
+			for _, n := range names {
+				_ = manager.ClearLogAttachmentFileByStoredName(context.Background(), n)
+			}
+		}
+	}
 	for _, dirFn := range []func() string{browserAIAttachmentDir, browserAIPdfDir} {
 		dir := dirFn()
 		entries, err := os.ReadDir(dir)

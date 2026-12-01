@@ -1581,7 +1581,9 @@ def _publish_extension_predict_logs(
         now = time.monotonic()
         posts: list[dict] = []
         for body, f_act, f_rule in rows:
-            dedupe = f"{clean_h}|{(f_act or '').lower()}|{body[:120]}"
+            # Hash of the FULL row text: long file names sharing a 120-char prefix must not collide
+            # (a collided row was silently dropped from the Prompt Log).
+            dedupe = f"{clean_h}|{(f_act or '').lower()}|{hashlib.sha1(body.encode('utf-8', 'ignore')).hexdigest()}"
             if now - float(_ext_predict_log_at.get(dedupe) or 0) < _EXT_PREDICT_LOG_TTL:
                 continue
             _ext_predict_log_at[dedupe] = now
@@ -1625,13 +1627,43 @@ def _publish_extension_predict_logs(
         if not posts:
             return
 
-        def _run() -> None:
+        def _post_one(item: dict) -> None:
+            # One row per file. Retry once on a connection-level failure only (never on a normal
+            # reply, so a row that reached the backend is not duplicated).
             base = GATEWAY_BACKEND_URL.rstrip("/")
-            for item in posts:
+            err = ""
+            for attempt in (1, 2):
                 try:
-                    _http_json("POST", f"{base}/api/browser-ai/intercept", item, timeout=12)
+                    code, _body = _http_json("POST", f"{base}/api/browser-ai/intercept", item, timeout=12)
+                    if code and int(code) not in (502, 503, 504):
+                        if int(code) >= 400:
+                            # Backend rejected the row: surface it (it used to vanish silently).
+                            print(
+                                f"[Gateway Guard] Extension FILE/PROMPT PREDICT log rejected (HTTP {code}) | "
+                                f"{str(item.get('prompt') or '')[:80]}",
+                                flush=True,
+                            )
+                        return
+                    err = f"status {code}"
                 except Exception as exc:
-                    print(f"[Gateway Guard] Extension FILE/PROMPT PREDICT log failed: {exc}", flush=True)
+                    err = str(exc)
+                if attempt == 1:
+                    time.sleep(0.3)
+            print(
+                f"[Gateway Guard] Extension FILE/PROMPT PREDICT log failed after retry: {err} | "
+                f"{str(item.get('prompt') or '')[:80]}",
+                flush=True,
+            )
+
+        def _run() -> None:
+            # Parallel posts: N files no longer take N x backend latency (30 files @0.2s = 6.7s before).
+            if len(posts) == 1:
+                _post_one(posts[0])
+                return
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=min(8, len(posts)), thread_name_prefix="ext-predict-log") as pool:
+                list(pool.map(_post_one, posts))
 
         threading.Thread(target=_run, name="ext-predict-log", daemon=True).start()
     except Exception as exc:
@@ -3506,6 +3538,43 @@ def _check_prompt_raw(
         cleaned_files.append(f)
     files_list = cleaned_files
 
+    # Images that arrive only in upload_images (no matching file entry) must go through the same
+    # file pipeline (OCR/DLP, per-file verdict, Prompt Log row) on predict AND send. Before this,
+    # such images were silently skipped on the predict path and never scanned or logged.
+    # Images already present as a file entry (same base64) are not duplicated.
+    # Multiset match: N identical staged images with N file entries -> 0 extras; N identical
+    # staged images with 0 file entries -> N extras (each attachment is its own row).
+    _known_b64: dict[str, int] = {}
+    for f in files_list:
+        if isinstance(f, dict):
+            _k = str(f.get("base64") or "").strip()
+            if _k:
+                _known_b64[_k] = _known_b64.get(_k, 0) + 1
+    _extra_imgs: list[dict] = []
+    for _ii, _img in enumerate(images_list):
+        if not isinstance(_img, str) or not _img.strip():
+            continue
+        _ib64 = _img.split(",")[-1].strip() if "," in _img else _img.strip()
+        if not _ib64:
+            continue
+        if _known_b64.get(_ib64, 0) > 0:
+            _known_b64[_ib64] -= 1
+            continue
+        _head = _img[:40].lower()
+        _imime = "image/png"
+        if "jpeg" in _head or "jpg" in _head:
+            _imime = "image/jpeg"
+        elif "webp" in _head:
+            _imime = "image/webp"
+        _extra_imgs.append({
+            "name": f"staged_image_{len(_extra_imgs) + 1}.{_imime.split('/')[-1]}",
+            "type": _imime,
+            "base64": _ib64,
+            "size": (len(_ib64) * 3) // 4,
+        })
+    if _extra_imgs:
+        files_list = list(files_list) + _extra_imgs
+
     # Instant check deduplication for identical requests within 10 seconds (bypass for explicit governance actions)
     is_governance_action = bool(
         prompt.startswith("--drag drop")
@@ -4000,6 +4069,10 @@ def _check_prompt_raw(
                 blocked_files.append(fn)
         if blocked_files:
             violating_files = blocked_files
+        elif prompt_violated and not violating_files:
+            # Blocked because of the PROMPT TEXT only: clean attached files are not violating and
+            # must not be reported (they were all marked Blocked and locked Send for good files).
+            pass
         elif files_list:
             for f in files_list:
                 fn = (f.get("name") if isinstance(f, dict) else str(f)).strip()
@@ -4022,9 +4095,18 @@ def _check_prompt_raw(
             if violating_files:
                 f_str = ", ".join(f"'{fn}'" for fn in violating_files)
                 f_label = "File" if len(violating_files) == 1 else "Files"
-                block_message = f"{rule_reason} ({f_label}: {f_str}). Please remove before sending."
+                _warn_only = (not is_blocked) and str(matched_action or "").upper() in ("WARN", "WARNED", "ALERT")
+                block_message = f"{rule_reason} ({f_label}: {f_str}). " + ("Review before sending." if _warn_only else "Please remove before sending.")
             else:
                 block_message = rule_reason
+        elif not block_message and not is_blocked and str(matched_action or "").upper() in ("WARN", "WARNED", "ALERT"):
+            # Warn-only: the Send is ALLOWED after the warning, so never say "blocked / remove".
+            if violating_files:
+                f_str = ", ".join(f"'{fn}'" for fn in violating_files)
+                f_label = "file" if len(violating_files) == 1 else "files"
+                block_message = f"Warning: {f_label} {f_str} matched Guard Rule ({r_name}). Review before sending."
+            else:
+                block_message = f"Warning: this request matched Guard Rule ({r_name}). Review before sending."
         elif not block_message:
             if violating_files and prompt_violated:
                 f_str = ", ".join(f"'{fn}'" for fn in violating_files)
@@ -4320,7 +4402,7 @@ def _check_prompt_raw(
         # Offline mode: evaluate locally against cached DLP rules
         if is_blocked:
             all_v = list(violating_files)
-            if not all_v and files_list:
+            if not all_v and files_list and not prompt_violated:
                 all_v = [(f.get("name") if isinstance(f, dict) else str(f)).strip() for f in files_list]
             return {
                 "blocked": True,
@@ -4368,7 +4450,7 @@ def _check_prompt_raw(
                         rule_label = f"{r_name}: {r_reason}" if (r_reason and r_reason.lower() != r_name.lower()) else (r_reason or r_name)
 
                         if act in ("BLOCK", "BLOCKED"):
-                            all_v = list(f_matches) if f_matches else ([(f.get("name") if isinstance(f, dict) else str(f)).strip() for f in files_list] if files_list else [])
+                            all_v = list(f_matches) if f_matches else ([(f.get("name") if isinstance(f, dict) else str(f)).strip() for f in files_list] if (files_list and not p_match) else [])
                             return {
                                 "blocked": True,
                                 "action": "Blocked",
@@ -4516,24 +4598,6 @@ def _check_prompt_raw(
         if b not in seen_bases:
             seen_bases.add(b)
             unique_candidates.append(b)
-
-    # If images were attached without explicit file entries, synthesize file items so they enter full file pipeline
-    if not files_list and images_list:
-        files_list = []
-        for img_idx, img_cand in enumerate(images_list):
-            if isinstance(img_cand, str) and img_cand.strip():
-                cand_b64 = img_cand.split(",")[-1].strip() if "," in img_cand else img_cand.strip()
-                cand_mime = "image/png"
-                if "data:image/jpeg" in img_cand.lower() or "data:image/jpg" in img_cand.lower():
-                    cand_mime = "image/jpeg"
-                elif "data:image/webp" in img_cand.lower():
-                    cand_mime = "image/webp"
-                ext = cand_mime.split("/")[-1]
-                files_list.append({
-                    "name": f"image_{img_idx + 1}.{ext}",
-                    "type": cand_mime,
-                    "base64": cand_b64,
-                })
 
     # Multi-file support: Post individual clean record for each attached file (no phantom joined row!)
     if files_list:
@@ -4768,7 +4832,8 @@ def _check_prompt_raw(
 
         if is_blocked:
             all_v = list(violating_files)
-            if not all_v and files_list:
+            # Prompt-text-only block: clean attached files are NOT violating (never list them).
+            if not all_v and files_list and not prompt_violated:
                 all_v = [(f.get("name") if isinstance(f, dict) else str(f)).strip() for f in files_list]
             b_msg = block_message or (f"Blocked by security policy: {rule}" if rule else "Blocked by security policy.")
             if all_v and not any(fn in b_msg for fn in all_v):

@@ -293,6 +293,26 @@ var logstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"logs_add_skill_columns_v1"}, run: migrationAddSkillColumns},
 	{IDs: []string{"mcp_tool_logs_add_entity_names_columns"}, run: migrationAddEntityNamesColumnsToMCPToolLogs},
 	{IDs: []string{"logs_widen_text_columns_to_longtext_mysql"}, run: migrationWidenTextColumnsToLongtextMySQL},
+	{IDs: []string{"logstore_widen_all_text_columns_to_longtext_mysql"}, run: migrationWidenAllTextColumnsMySQL},
+}
+
+// migrationWidenAllTextColumnsMySQL widens every remaining TEXT column in the log DB schema
+// (Browser AI tables included) to LONGTEXT on MySQL/MariaDB. No-op on other engines.
+func migrationWidenAllTextColumnsMySQL(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "logstore_widen_all_text_columns_to_longtext_mysql"
+	logger.Info("[logstore] starting migration %s", migrationName)
+	defer logger.Info("[logstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			return dbdialect.WidenAllMySQLTextColumns(tx.WithContext(ctx))
+		},
+		Rollback: func(tx *gorm.DB) error { return nil },
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error while widening text columns: %s", err.Error())
+	}
+	return nil
 }
 
 // migrationWidenTextColumnsToLongtextMySQL widens the large JSON/payload text

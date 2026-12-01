@@ -148,6 +148,11 @@ func (m *BrowserAIManager) rememberAcceptedLicense(ctx context.Context, payload 
 		memoryInstall.revision = rev
 		return nil
 	}
+	// Floating (any DB / any server) licenses never call GetOrCreateInstallID during the
+	// binding check, so make sure the install row exists before recording the accepted license.
+	if _, err := m.GetOrCreateInstallID(ctx); err != nil {
+		return err
+	}
 	var row BrowserAIInstallRecord
 	if err := db.WithContext(ctx).Where("id = ?", BrowserAIInstallRowID).First(&row).Error; err != nil {
 		return err

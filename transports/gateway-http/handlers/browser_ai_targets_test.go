@@ -106,6 +106,7 @@ func TestImportTargets_PausedRowsAndSubdomainNesting(t *testing.T) {
 	}
 
 	var again fasthttp.RequestCtx
+	again.Init(&fasthttp.Request{}, nil, nil)
 	again.Request.SetBody([]byte(body))
 	h.importTargets(&again)
 	_ = sonic.Unmarshal(again.Response.Body(), &res)

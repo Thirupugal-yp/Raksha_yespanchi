@@ -431,6 +431,10 @@ def _resolve_click_parent_query(referer: str, clicked_url: str, recent_sess) -> 
                     or "baidu.com" in rh or "yandex." in rh or "startpage.com" in rh
                     or "msn.com" in rh
                 ):
+                    # Search engines send origin-only Referer (no q=). A click within ~90s of the
+                    # search is the same SERP in practice; older sessions stay unattributed.
+                    if _search_time.time() - float(recent_sess.get("ts", 0) or 0) <= 90:
+                        return str(recent_sess.get("query") or "").strip()
                     return ""
             except Exception:
                 pass
@@ -2326,11 +2330,15 @@ class BrowserAIInterceptor:
                 ):
                     is_incognito = True
                 # 2. Complete absence of cookies on search engines indicates Incognito / Private session
-                elif not cookie or len(cookie) < 10:
+                #    (Safari excluded: a signed-out / cookie-less normal Safari window looks identical
+                #    to a Private window, so only explicit signals may label it INCOGNITO.)
+                elif browser != "Safari" and (not cookie or len(cookie) < 10):
                     is_incognito = True
                 # 3. Active Incognito session state from recent search queries in this window
-                elif sess_valid and recent_sess.get("is_incognito"):
+                elif browser != "Safari" and sess_valid and recent_sess.get("is_incognito"):
                     is_incognito = True
+                elif browser == "Safari":
+                    pass
                 # 4. Engine-specific cookie inspection: persistent user account cookies mean normal mode; absence means incognito
                 elif engine == "Google":
                     has_persistent = any(

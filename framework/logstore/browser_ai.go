@@ -1535,9 +1535,14 @@ func (m *BrowserAIManager) AutoMigrate(ctx context.Context) error {
 		&BrowserGuardRebuildLog{},
 		&BrowserAILicenseRecord{},
 		&BrowserAIInstallRecord{},
+		&BrowserAIAttachmentBlob{},
 	)
 	if err != nil {
 		return err
+	}
+	// MySQL/MariaDB: TEXT caps at 64 KB; Browser AI prompts, licenses and rule payloads can be larger.
+	if werr := dbdialect.WidenAllMySQLTextColumns(db.WithContext(ctx)); werr != nil {
+		log.Printf("[BrowserAI] widen TEXT columns to LONGTEXT: %v", werr)
 	}
 	m.ensureBrowserTargetColumns(ctx)
 
@@ -1934,8 +1939,8 @@ func browserAIMonitorLabelExpr(dialect string) string {
 	END`, mon, src, ua, ua, ua, ua, ua)
 }
 
-func browserAIChannelLabelExpr() string {
-	return `CASE
+func browserAIChannelLabelExpr(dialect string) string {
+	expr := `CASE
 		WHEN LOWER(COALESCE(predicted_category, '')) LIKE '%clipboard%'
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '%[CLIPBOARD%'
 			OR LOWER(COALESCE(user_prompt_preview, '')) LIKE '%--copy paste%'
@@ -1949,7 +1954,7 @@ func browserAIChannelLabelExpr() string {
 			OR LOWER(COALESCE(user_prompt_preview, '')) LIKE '%screenshot%'
 			OR LOWER(COALESCE(user_prompt_full, '')) LIKE '%screenshot%'
 		THEN 'Screenshot'
-		WHEN COALESCE(attachment_stored_name, '') <> ''
+		WHEN __ATTACHMENT_NON_EMPTY__
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '[FILE UPLOAD]%'
 			OR UPPER(COALESCE(user_prompt_full, '')) LIKE '[FILE UPLOAD]%'
 		THEN 'File upload'
@@ -1970,6 +1975,8 @@ func browserAIChannelLabelExpr() string {
 		THEN 'Corporate'
 		ELSE 'Prompt'
 	END`
+	// Oracle stores '' as NULL, so COALESCE(col,'') <> '' is never true there.
+	return strings.ReplaceAll(expr, "__ATTACHMENT_NON_EMPTY__", dbdialect.NonEmptyColumn(dialect, "attachment_stored_name"))
 }
 
 // browserAIPostureScore is a single 0–100 glance metric for executives.
@@ -2204,6 +2211,11 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 	allowedExpr := browserAIAllowedCaseExpr()
 	warnedExpr := browserAIWarnedCaseExpr()
 	highRiskExpr := browserAIHighRiskCaseExpr()
+	kpiDialect := ""
+	if db.Dialector != nil {
+		kpiDialect = strings.ToLower(db.Dialector.Name())
+	}
+	attachExpr := dbdialect.NonEmptyColumn(kpiDialect, "attachment_stored_name")
 	var kpi struct {
 		Total          int64
 		Blocked        int64
@@ -2246,15 +2258,15 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 			OR UPPER(COALESCE(predicted_category, '')) LIKE '%%EXPOSURE%%'
 			OR UPPER(COALESCE(predicted_category, '')) LIKE '%%PII%%'
 			THEN 1 ELSE 0 END), 0) AS sensitive,
-		COALESCE(SUM(CASE WHEN COALESCE(attachment_stored_name, '') <> ''
+		COALESCE(SUM(CASE WHEN %[8]s
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '[FILE UPLOAD]%%'
 			OR UPPER(COALESCE(user_prompt_full, '')) LIKE '[FILE UPLOAD]%%'
 			THEN 1 ELSE 0 END), 0) AS file_uploads,
-		COALESCE(SUM(CASE WHEN (COALESCE(attachment_stored_name, '') <> ''
+		COALESCE(SUM(CASE WHEN (%[8]s
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '[FILE UPLOAD]%%'
 			OR UPPER(COALESCE(user_prompt_full, '')) LIKE '[FILE UPLOAD]%%')
 			AND LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS file_blocked,
-		MAX(timestamp) AS last_activity_at`, redactExpr, warnedExpr, allowedExpr, highRiskExpr, userKeyExpr, leakExpr, highRiskExpr)).Scan(&kpi).Error; err != nil {
+		MAX(timestamp) AS last_activity_at`, redactExpr, warnedExpr, allowedExpr, highRiskExpr, userKeyExpr, leakExpr, highRiskExpr, attachExpr)).Scan(&kpi).Error; err != nil {
 		return out, err
 	}
 	out.Total = kpi.Total
@@ -2406,7 +2418,7 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 		dialectName = strings.ToLower(db.Dialector.Name())
 	}
 	monitorExpr := browserAIMonitorLabelExpr(dialectName)
-	channelExpr := browserAIChannelLabelExpr()
+	channelExpr := browserAIChannelLabelExpr(dialectName)
 
 	type monitorRow struct {
 		Name     string

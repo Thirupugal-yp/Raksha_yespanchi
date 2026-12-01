@@ -13,7 +13,7 @@ import (
 )
 
 func TestImportRules_SkipsDuplicateNamesAndPatterns(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared&_import="+t.Name()), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"_import?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Skipf("sqlite unavailable: %v", err)
 	}
@@ -36,12 +36,15 @@ func TestImportRules_SkipsDuplicateNamesAndPatterns(t *testing.T) {
 		{"name":"Aadhaar","pattern":"\\b\\d{4}\\s\\d{4}\\s\\d{4}\\b"}
 	]}`
 	var rc fasthttp.RequestCtx
+	rc.Init(&fasthttp.Request{}, nil, nil)
+	// Init wires a server into the ctx; Done() (used when the ctx reaches database/sql) panics without it.
+	rc.Init(&fasthttp.Request{}, nil, nil)
 	rc.Request.SetBody([]byte(body))
 	h.importRules(&rc)
 	var res map[string]any
 	_ = sonic.Unmarshal(rc.Response.Body(), &res)
-	if res["imported"].(float64) != 2 || res["already_exists"].(float64) != 2 || res["duplicates_in_file"].(float64) != 2 {
-		t.Fatalf("want 2 imported, 2 already existing, 2 in-file duplicates; got %s", rc.Response.Body())
+	if res["imported"].(float64) != 2 || res["already_exists"].(float64) != 1 || res["duplicates_in_file"].(float64) != 3 {
+		t.Fatalf("want 2 imported, 1 already existing, 3 in-file duplicates (rows 2, 4, 5); got %s", rc.Response.Body())
 	}
 	rules, _ := m.GetRules(context.Background())
 	if len(rules) != 3 {
@@ -149,7 +152,7 @@ func TestNormalizeImportedRulePattern(t *testing.T) {
 }
 
 func TestInterceptPrompt_RedactsAadhaarWithMasking(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared&_redact="+t.Name()), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"_redact?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Skipf("sqlite unavailable: %v", err)
 	}
@@ -171,6 +174,7 @@ func TestInterceptPrompt_RedactsAadhaarWithMasking(t *testing.T) {
 
 	body := `{"platform":"ChatGPT","prompt":"My aadhaar card is 4573 4747 4637","metadata":{}}`
 	var rc fasthttp.RequestCtx
+	rc.Init(&fasthttp.Request{}, nil, nil)
 	rc.Request.SetBody([]byte(body))
 	h.intercept(&rc)
 

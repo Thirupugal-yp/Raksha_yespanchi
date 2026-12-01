@@ -59,6 +59,9 @@ func (h *WorkspaceHandler) RegisterRoutes(r *router.Router, middlewares ...schem
 		return lib.ChainMiddlewares(fn, middlewares...)
 	}
 
+	r.GET("/api/session/preferences", wrap(h.getUserPreferences))
+	r.PUT("/api/session/preferences", wrap(h.putUserPreferences))
+
 	r.GET("/api/circuit-breaker/policies", wrap(h.listCircuitBreakerPolicies))
 	r.POST("/api/circuit-breaker/policies", wrap(h.createCircuitBreakerPolicy))
 	r.PUT("/api/circuit-breaker/policies/{name}", wrap(h.updateCircuitBreakerPolicy))

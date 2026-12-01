@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,10 +26,12 @@ import (
 	"github.com/fasthttp/router"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/gateway/gateway/framework/objectstore"
 	"github.com/gateway/gateway/plugins/prompts"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
+	"gorm.io/gorm"
 )
 
 const (
@@ -48,6 +51,39 @@ type PromptRepoFileHandler struct {
 	client       *gateway.Gateway
 	config       *lib.Config
 	cleanupCount atomic.Uint64
+
+	dbObjectsMu  sync.Mutex
+	dbObjectsFor *gorm.DB
+	dbObjects    objectstore.ObjectStore
+	legacyOnce   sync.Once
+}
+
+// objects returns the store that holds library files and generated artifacts: the configured
+// S3/GCS object store when present, otherwise a database-backed store so nothing is kept only
+// on local disk. It returns nil only when neither is available.
+func (h *PromptRepoFileHandler) objects() objectstore.ObjectStore {
+	if h == nil || h.config == nil {
+		return nil
+	}
+	if h.config.ObjectStore != nil {
+		return h.config.ObjectStore
+	}
+	if h.config.ConfigStore == nil {
+		return nil
+	}
+	db := h.config.ConfigStore.DB()
+	if db == nil {
+		return nil
+	}
+	h.dbObjectsMu.Lock()
+	defer h.dbObjectsMu.Unlock()
+	if h.dbObjects == nil || h.dbObjectsFor != db {
+		h.dbObjects = objectstore.NewDBStore(db)
+		h.dbObjectsFor = db
+		store := h.dbObjects
+		h.legacyOnce.Do(func() { go h.importLegacyLibraryFiles(store) })
+	}
+	return h.dbObjects
 }
 
 type promptRepoFileInput struct {
@@ -652,8 +688,8 @@ func promptRepoImageSize(size string) string {
 }
 
 func (h *PromptRepoFileHandler) saveArtifact(ctx context.Context, id string, data []byte) error {
-	if h.config != nil && h.config.ObjectStore != nil {
-		return h.config.ObjectStore.Put(ctx, promptFileStorePrefix+id, data, map[string]string{"expires_at": strings.SplitN(id, "_", 2)[0]})
+	if h.objects() != nil {
+		return h.objects().Put(ctx, promptFileStorePrefix+id, data, map[string]string{"expires_at": strings.SplitN(id, "_", 2)[0]})
 	}
 	directory := promptRepoLocalArtifactDirectory()
 	if err := os.MkdirAll(directory, 0o700); err != nil {
@@ -666,8 +702,8 @@ func (h *PromptRepoFileHandler) loadArtifact(ctx context.Context, id string) ([]
 	if !validPromptArtifactID(id) {
 		return nil, errors.New("The download link has expired or is invalid.")
 	}
-	if h.config != nil && h.config.ObjectStore != nil {
-		data, err := h.config.ObjectStore.Get(ctx, promptFileStorePrefix+id)
+	if h.objects() != nil {
+		data, err := h.objects().Get(ctx, promptFileStorePrefix+id)
 		if err != nil {
 			return nil, errors.New("The saved file is no longer available.")
 		}
@@ -710,8 +746,8 @@ func (h *PromptRepoFileHandler) download(ctx *fasthttp.RequestCtx) {
 	}
 	var data []byte
 	var err error
-	if h.config != nil && h.config.ObjectStore != nil {
-		data, err = h.config.ObjectStore.Get(ctx, promptFileStorePrefix+id)
+	if h.objects() != nil {
+		data, err = h.objects().Get(ctx, promptFileStorePrefix+id)
 	} else {
 		data, err = os.ReadFile(filepath.Join(promptRepoLocalArtifactDirectory(), id+".bin"))
 	}
@@ -749,15 +785,15 @@ func promptRepoRouteValue(ctx *fasthttp.RequestCtx, key string) string {
 }
 
 func (h *PromptRepoFileHandler) cleanupExpiredArtifacts(ctx context.Context) {
-	if h.config != nil && h.config.ObjectStore != nil {
-		objects, err := h.config.ObjectStore.ListByPrefix(ctx, promptFileStorePrefix)
+	if h.objects() != nil {
+		objects, err := h.objects().ListByPrefix(ctx, promptFileStorePrefix)
 		if err != nil {
 			return
 		}
 		for _, object := range objects {
 			id := strings.TrimPrefix(object.Key, promptFileStorePrefix)
 			if !validPromptArtifactID(id) {
-				_ = h.config.ObjectStore.Delete(ctx, object.Key)
+				_ = h.objects().Delete(ctx, object.Key)
 			}
 		}
 		return

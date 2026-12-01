@@ -19,6 +19,7 @@ import (
 
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
+	"github.com/gateway/gateway/framework/objectstore"
 	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
 )
@@ -139,14 +140,14 @@ func (h *PromptRepoFileHandler) saveLibraryFile(
 		return nil, fmt.Errorf("could not encode file metadata: %w", err)
 	}
 
-	if h.config != nil && h.config.ObjectStore != nil {
+	if h.objects() != nil {
 		contentKey := h.libraryObjectKey(ownerID, entry.ID, "content.bin")
 		metadataKey := h.libraryObjectKey(ownerID, entry.ID, "metadata.json")
-		if err := h.config.ObjectStore.Put(ctx, contentKey, data, map[string]string{"owner": promptRepoLibraryOwnerKey(ownerID), "source": source}); err != nil {
+		if err := h.objects().Put(ctx, contentKey, data, map[string]string{"owner": promptRepoLibraryOwnerKey(ownerID), "source": source}); err != nil {
 			return nil, fmt.Errorf("could not save file content: %w", err)
 		}
-		if err := h.config.ObjectStore.Put(ctx, metadataKey, metadata, map[string]string{"owner": promptRepoLibraryOwnerKey(ownerID)}); err != nil {
-			_ = h.config.ObjectStore.Delete(ctx, contentKey)
+		if err := h.objects().Put(ctx, metadataKey, metadata, map[string]string{"owner": promptRepoLibraryOwnerKey(ownerID)}); err != nil {
+			_ = h.objects().Delete(ctx, contentKey)
 			return nil, fmt.Errorf("could not save file metadata: %w", err)
 		}
 		return entry, nil
@@ -175,9 +176,9 @@ func (h *PromptRepoFileHandler) loadLibraryMetadata(ctx context.Context, ownerID
 		return nil, errors.New("file not found")
 	}
 	var data []byte
-	if h.config != nil && h.config.ObjectStore != nil {
+	if h.objects() != nil {
 		var err error
-		data, err = h.config.ObjectStore.Get(ctx, h.libraryObjectKey(ownerID, id, "metadata.json"))
+		data, err = h.objects().Get(ctx, h.libraryObjectKey(ownerID, id, "metadata.json"))
 		if err != nil {
 			return nil, errors.New("file not found")
 		}
@@ -202,8 +203,8 @@ func (h *PromptRepoFileHandler) loadLibraryContent(ctx context.Context, ownerID,
 	if _, err := uuid.Parse(id); err != nil {
 		return nil, errors.New("file not found")
 	}
-	if h.config != nil && h.config.ObjectStore != nil {
-		data, err := h.config.ObjectStore.Get(ctx, h.libraryObjectKey(ownerID, id, "content.bin"))
+	if h.objects() != nil {
+		data, err := h.objects().Get(ctx, h.libraryObjectKey(ownerID, id, "content.bin"))
 		if err != nil {
 			return nil, errors.New("file not found")
 		}
@@ -222,8 +223,8 @@ func (h *PromptRepoFileHandler) loadLibraryContent(ctx context.Context, ownerID,
 
 func (h *PromptRepoFileHandler) listPromptRepoLibraryFiles(ctx context.Context, ownerID string) ([]promptRepoLibraryFile, error) {
 	entries := make([]promptRepoLibraryFile, 0)
-	if h.config != nil && h.config.ObjectStore != nil {
-		objects, err := h.config.ObjectStore.ListByPrefix(ctx, h.libraryPrefix(ownerID))
+	if h.objects() != nil {
+		objects, err := h.objects().ListByPrefix(ctx, h.libraryPrefix(ownerID))
 		if err != nil {
 			return nil, fmt.Errorf("could not list saved files: %w", err)
 		}
@@ -231,7 +232,7 @@ func (h *PromptRepoFileHandler) listPromptRepoLibraryFiles(ctx context.Context, 
 			if !strings.HasSuffix(object.Key, "/metadata.json") {
 				continue
 			}
-			data, err := h.config.ObjectStore.Get(ctx, object.Key)
+			data, err := h.objects().Get(ctx, object.Key)
 			if err != nil {
 				continue
 			}
@@ -417,8 +418,8 @@ func (h *PromptRepoFileHandler) deleteLibraryFile(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusNotFound, "Saved file not found.")
 		return
 	}
-	if h.config != nil && h.config.ObjectStore != nil {
-		if err := h.config.ObjectStore.DeleteBatch(ctx, []string{
+	if h.objects() != nil {
+		if err := h.objects().DeleteBatch(ctx, []string{
 			h.libraryObjectKey(ownerID, id, "content.bin"),
 			h.libraryObjectKey(ownerID, id, "metadata.json"),
 		}); err != nil {
@@ -437,4 +438,48 @@ func (h *PromptRepoFileHandler) deleteLibraryFile(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	SendJSON(ctx, map[string]bool{"deleted": true})
+}
+
+// importLegacyLibraryFiles copies library files that older versions kept only on local disk
+// (<root>/<owner-hash>/<file-id>/{content.bin,metadata.json}) into the database object store.
+// It is idempotent: entries already present in the store are skipped, and local files are left
+// untouched.
+func (h *PromptRepoFileHandler) importLegacyLibraryFiles(store objectstore.ObjectStore) {
+	root, err := promptRepoLibraryLocalRoot()
+	if err != nil {
+		return
+	}
+	owners, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	ctx := context.Background()
+	for _, owner := range owners {
+		if !owner.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(root, owner.Name()))
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			if _, perr := uuid.Parse(entry.Name()); perr != nil {
+				continue
+			}
+			for _, part := range []string{"content.bin", "metadata.json"} {
+				key := promptRepoLibraryPrefix + owner.Name() + "/" + entry.Name() + "/" + part
+				if _, gerr := store.Get(ctx, key); gerr == nil {
+					continue
+				}
+				data, rerr := os.ReadFile(filepath.Join(root, owner.Name(), entry.Name(), part))
+				if rerr != nil {
+					continue
+				}
+				_ = store.Put(ctx, key, data, map[string]string{"owner": owner.Name(), "source": "legacy-disk-import"})
+			}
+		}
+	}
 }

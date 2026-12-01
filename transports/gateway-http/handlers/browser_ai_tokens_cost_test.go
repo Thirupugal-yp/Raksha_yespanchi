@@ -195,6 +195,7 @@ func TestBrowserAITokensAndCostFullSuite(t *testing.T) {
 		targetLog, _, _ := mgr.InterceptPrompt(ctx, "Claude", "Tell me a story", "127.0.0.1", nil)
 
 		var reqCtx fasthttp.RequestCtx
+		reqCtx.Init(&fasthttp.Request{}, nil, nil)
 		reqCtx.Request.Header.SetMethod("POST")
 		reqCtx.SetUserValue("id", targetLog.ID)
 

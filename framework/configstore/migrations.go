@@ -493,6 +493,52 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"enforce_oauth_auth_mode_not_null_multidb"}, run: migrationEnforceOauthAuthModeNotNullMultiDB},
 	{IDs: []string{"oauth_user_tokens_unique_fallbacks_multidb"}, run: migrationOauthUserTokenUniqueFallbacksMultiDB},
 	{IDs: []string{"model_parameters_widen_data_to_longtext_mysql"}, run: migrationWidenModelParametersDataMySQL},
+	{IDs: []string{"create_user_preferences_table"}, run: migrationCreateUserPreferencesTable},
+	{IDs: []string{"configstore_widen_all_text_columns_to_longtext_mysql"}, run: migrationWidenAllTextColumnsMySQL},
+}
+
+// migrationCreateUserPreferencesTable creates the per-user UI preferences table.
+func migrationCreateUserPreferencesTable(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "create_user_preferences_table"
+	logger.Info("[configstore] starting migration %s", migrationName)
+	defer logger.Info("[configstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			if tx.Migrator().HasTable(&tables.TableUserPreference{}) {
+				return nil
+			}
+			return tx.Migrator().CreateTable(&tables.TableUserPreference{})
+		},
+		Rollback: func(tx *gorm.DB) error {
+			return tx.Migrator().DropTable(&tables.TableUserPreference{})
+		},
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error creating user_preferences table: %s", err.Error())
+	}
+	return nil
+}
+
+// migrationWidenAllTextColumnsMySQL widens every TEXT column in the schema to LONGTEXT on
+// MySQL/MariaDB so no config value (provider JSON, prompts, skills, MCP library, license) is
+// capped at 64 KB. No-op on other engines.
+func migrationWidenAllTextColumnsMySQL(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "configstore_widen_all_text_columns_to_longtext_mysql"
+	logger.Info("[configstore] starting migration %s", migrationName)
+	defer logger.Info("[configstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			return dbdialect.WidenAllMySQLTextColumns(tx.WithContext(ctx))
+		},
+		Rollback: func(tx *gorm.DB) error { return nil },
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error while widening text columns: %s", err.Error())
+	}
+	return nil
 }
 
 // migrationWidenModelParametersDataMySQL widens model_parameters.data to LONGTEXT on
