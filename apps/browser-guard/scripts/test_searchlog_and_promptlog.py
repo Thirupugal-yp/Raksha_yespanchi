@@ -148,6 +148,26 @@ test("Google search engine identified", len(recorded_searches) > 0 and recorded_
 test("Google browser detected", len(recorded_searches) > 0 and recorded_searches[-1].get("browser") == "Chrome")
 test("Normal search mode is not incognito", len(recorded_searches) > 0 and recorded_searches[-1].get("is_incognito") is False)
 
+# Logged-out Chrome (NID only, no SID) must NOT be flagged Incognito — that hid Windows Search Logs.
+recorded_searches.clear()
+logged_out_flow = MockFlow(
+    "www.google.com",
+    "/search?q=windows+logged+out+search",
+    headers={
+        "sec-fetch-dest": "document",
+        "sec-fetch-mode": "navigate",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0",
+        "cookie": "NID=511; 1P_JAR=2026-11-30",
+    },
+)
+interceptor._maybe_record_search_engine(logged_out_flow, "www.google.com")
+time.sleep(0.25)
+test(
+    "Logged-out Google is NOT incognito",
+    len(recorded_searches) > 0 and recorded_searches[-1].get("is_incognito") is False,
+    f"got={recorded_searches[-1] if recorded_searches else None}",
+)
+
 # 1.3 Incognito Mode Detection
 incognito_flow = MockFlow(
     "www.bing.com",
