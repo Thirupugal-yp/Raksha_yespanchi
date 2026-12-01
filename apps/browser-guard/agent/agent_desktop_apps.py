@@ -2616,6 +2616,17 @@ def note_composer_key(host: str, vk: int, scan: int) -> None:
             chars = _chars_for_key(vk, scan)
             if not chars and vk == _VK_SPACE:
                 chars = " "
+    # Shared Mac+Win key ring — recovers leading letters UIA/host buffer miss (iiiii←hiiiii).
+    try:
+        if not ctrl and not alt:
+            if vk == _VK_BACK:
+                _mac_key_ring_push("\b")
+            elif chars:
+                _mac_key_ring_push(chars)
+            elif pasted:
+                _mac_key_ring_push(pasted)
+    except Exception:
+        pass
     with _typed_lock:
         current = _typed.get(host, "")
         selected = _typed_selected.get(host, False)
@@ -5683,6 +5694,13 @@ def _prompt_text(uia: _UIAutomation | None, host: str, hwnd: int = 0, snap_typed
 
     merged = _reconcile_composer_texts(typed, uia_text, host=host)
     merged = _strip_stale_sent_prefix(host, merged or "")
+    # Mac parity: restore leading letters both typed buffer and UIA dropped.
+    try:
+        repaired = _repair_truncated_with_key_ring(merged, host=host)
+        if repaired and len(repaired) > len(merged or ""):
+            merged = repaired
+    except Exception:
+        pass
     if merged and _usable_prompt(merged):
         # Sync buffer forward when UIA filled missed keystrokes (prefix extend only).
         # Never re-seed right after Send — that reintroduced "okkok" then appended "nonle".
@@ -5702,6 +5720,14 @@ def _prompt_text(uia: _UIAutomation | None, host: str, hwnd: int = 0, snap_typed
                     # Never seed a transcript or a totally different second prompt.
                     if not _looks_like_transcript(merged):
                         _store_typed(host, merged, False)
+                elif (
+                    _letters_only(cur)
+                    and _letters_only(merged).endswith(_letters_only(cur))
+                    and len(merged) > len(cur)
+                    and not _looks_like_transcript(merged)
+                ):
+                    # Leading-letter rescue (hiiiii vs iiiii) — same as Mac composer seed.
+                    _store_typed(host, merged, False)
         except Exception:
             pass
         return element, merged
@@ -6624,6 +6650,10 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 pass
             try:
                 sync_desktop_send_visual_lock(host, prompt_blocked=False, file_blocked=False)
+            except Exception:
+                pass
+            try:
+                _mac_key_ring_clear()
             except Exception:
                 pass
         clear_typed(host)
@@ -11796,9 +11826,10 @@ _mac_warm_at = 0.0
 _mac_browser_pending_typed: str = ""
 _mac_browser_pending_at: float = 0.0
 _mac_browser_pending_lock = threading.Lock()
-# Host-agnostic keystroke ring (Mode B). First letters often land before the active-tab
-# host cache is warm, so per-host `_typed` / AX miss them ("hiiiii"→"iiiii", "how are u"→"u").
-# Record every printable key here with almost no work; repair truncated Send text from it.
+# Host-agnostic keystroke ring (Mac CGEventTap + Windows LL-hook Mode B / desktop).
+# First letters often land before the active-tab host cache is warm, so per-host `_typed`
+# / AX/UIA miss them ("hiiiii"→"iiiii", "how are u"→"u"). Same ring on both OSes — no
+# platform-specific hardcoding; repair truncated Send/predict text from it.
 _mac_key_ring: list[tuple[float, str]] = []
 _mac_key_ring_lock = threading.Lock()
 _MAC_KEY_RING_TTL = 8.0

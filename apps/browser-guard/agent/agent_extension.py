@@ -5593,36 +5593,129 @@ def _find_chrome() -> str:
     return ""
 
 
-def _mac_uchg(path: str, locked: bool) -> None:
-    """macOS: toggle Guard's own immutable flag on the extension folder (no-op elsewhere)."""
+def _mac_uchg(path: str, locked: bool) -> bool:
+    """macOS: toggle Guard's own immutable flag on the extension folder (no-op elsewhere).
+
+    Returns True when the flag change applied (or not needed). Never raises.
+    """
     if sys.platform != "darwin" or not os.path.exists(path):
-        return
+        return True
     try:
-        subprocess.run(["chflags", "-R", "uchg" if locked else "nouchg", path],
-                       capture_output=True, timeout=60)
+        r = subprocess.run(
+            ["chflags", "-R", "uchg" if locked else "nouchg", path],
+            capture_output=True,
+            timeout=60,
+        )
+        return int(getattr(r, "returncode", 1) or 0) == 0
+    except Exception:
+        return False
+
+
+def _dir_is_writable(path: str) -> bool:
+    """True when we can create AND replace files in path (uchg / ACL aware)."""
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, f".gw_write_probe_{os.getpid()}")
+        with open(probe, "w", encoding="utf-8") as handle:
+            handle.write("1")
+        # Re-open existing path for write — uchg on a leftover file fails here even when
+        # creating a *new* probe file succeeded.
+        with open(probe, "w", encoding="utf-8") as handle:
+            handle.write("2")
+        os.remove(probe)
+        endpoint = os.path.join(path, "endpoint.js")
+        if os.path.isfile(endpoint):
+            with open(endpoint, "a", encoding="utf-8"):
+                pass
+        return True
+    except Exception:
+        return False
+
+
+def _write_endpoint_js(dst: str, base_url: str, srv_host: str) -> None:
+    body = (
+        "var GATEWAY_GUARD_BASE = "
+        + json.dumps(base_url)
+        + ";\nvar GATEWAY_SERVER_HOST = "
+        + json.dumps(srv_host)
+        + ";\n"
+    )
+    path = os.path.join(dst, "endpoint.js")
+    # Clear immutable on this one file before replace (tree unlock can miss leftovers).
+    _mac_uchg(path, locked=False)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(body)
+
+
+def _extension_live_mirror_dir(src: str) -> str:
+    """Writable unpack target that is never the source tree."""
+    alt = os.path.join(data_dir(), "extension_live")
+    try:
+        os.makedirs(alt, exist_ok=True)
     except Exception:
         pass
+    if os.path.abspath(alt) == os.path.abspath(src):
+        alt = os.path.join(data_dir(), "extension_live_unpack")
+        try:
+            os.makedirs(alt, exist_ok=True)
+        except Exception:
+            pass
+    return alt
+
+
+def _copy_extension_tree(src: str, dst: str) -> None:
+    if os.path.abspath(dst) == os.path.abspath(src):
+        raise RuntimeError("refusing to unpack extension onto its own source dir")
+    if os.path.isdir(dst):
+        shutil.rmtree(dst, ignore_errors=False)
+    os.makedirs(dst, exist_ok=True)
+    shutil.copytree(
+        src,
+        dst,
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns("*.pem", "*.crx", "*.zip", "*.xpi"),
+    )
 
 
 def _write_unpacked(base_url: str) -> str:
     src = extension_source_dir()
-    dst = _unpacked_dir()
+    primary = _unpacked_dir()
+    dst = primary
     # Guard locks its own extension copy (uchg). Unlock only for this rewrite, then re-lock,
     # so the update actually lands and the tamper protection stays on.
     _mac_uchg(dst, locked=False)
+    # If uchg unlock failed (common after TCC / immutable leftovers), never spam
+    # "Operation not permitted" — fall back to a writable mirror.
+    if not _dir_is_writable(dst):
+        alt = _extension_live_mirror_dir(src)
+        if _dir_is_writable(alt):
+            print(
+                f"[Gateway Guard] Extension unpack using writable mirror ({alt}) — "
+                f"locked copy at {primary} skipped.",
+                flush=True,
+            )
+            dst = alt
+        else:
+            raise PermissionError(f"Extension unpack dirs not writable: {primary}")
     try:
-        if os.path.isdir(dst):
-            shutil.rmtree(dst, ignore_errors=True)
-        os.makedirs(dst, exist_ok=True)
-        shutil.copytree(
-            src,
-            dst,
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns("*.pem", "*.crx", "*.zip", "*.xpi"),
-        )
+        _copy_extension_tree(src, dst)
     except Exception:
-        _mac_uchg(dst, locked=True)
-        raise
+        # Primary tree still partially locked — retry once on the writable mirror.
+        alt = _extension_live_mirror_dir(src)
+        if os.path.abspath(alt) != os.path.abspath(dst) and _dir_is_writable(alt):
+            print(
+                f"[Gateway Guard] Extension unpack retry on writable mirror ({alt}).",
+                flush=True,
+            )
+            dst = alt
+            _copy_extension_tree(src, dst)
+        else:
+            try:
+                if os.path.abspath(dst) == os.path.abspath(primary):
+                    _mac_uchg(dst, locked=True)
+            except Exception:
+                pass
+            raise
     srv_host = ""
     try:
         from agent_config import GATEWAY_BACKEND_URL
@@ -5637,14 +5730,19 @@ def _write_unpacked(base_url: str) -> str:
             srv_host = parsed.netloc.rsplit("@", 1)[-1]
     except Exception:
         pass
-    with open(os.path.join(dst, "endpoint.js"), "w", encoding="utf-8") as f:
-        f.write(
-            "var GATEWAY_GUARD_BASE = "
-            + json.dumps(base_url)
-            + ";\nvar GATEWAY_SERVER_HOST = "
-            + json.dumps(srv_host)
-            + ";\n"
+    try:
+        _write_endpoint_js(dst, base_url, srv_host)
+    except OSError:
+        alt = _extension_live_mirror_dir(src)
+        if os.path.abspath(alt) == os.path.abspath(dst):
+            raise
+        print(
+            f"[Gateway Guard] endpoint.js locked on {dst}; finishing unpack on {alt}.",
+            flush=True,
         )
+        dst = alt
+        _copy_extension_tree(src, dst)
+        _write_endpoint_js(dst, base_url, srv_host)
     # Keep the extension identity and version aligned with the private key used
     # to sign the CRX. The private key never enters the extension bundle.
     pem = _ensure_pem()
@@ -5660,7 +5758,12 @@ def _write_unpacked(base_url: str) -> str:
                 json.dump(man_data, f, indent=2)
         except Exception:
             pass
-    _mac_uchg(dst, locked=True)
+    # Only re-lock the canonical guard_extension tree (not the writable mirror).
+    try:
+        if os.path.abspath(dst) == os.path.abspath(primary):
+            _mac_uchg(dst, locked=True)
+    except Exception:
+        pass
     return dst
 
 
@@ -5995,9 +6098,15 @@ def install_guard_extension(base_url: str) -> None:
         if packed:
             print(f"[Gateway Guard] Extension package ready for manual install ({ext_id or 'id-pending'}).")
         else:
-            print("[Gateway Guard] Extension pack skipped — install your own CRX/ZIP; Guard will connect when it pairs.")
+            # Mac never packs via Chrome in the live agent — unpacked + served CRX is enough.
+            print(
+                f"[Gateway Guard] Extension files ready at {base}/extension/install — "
+                f"connect when the browser extension pairs (id={ext_id or 'pending'}).",
+                flush=True,
+            )
     except Exception as exc:
-        print(f"[Gateway Guard WARNING] Extension pack: {exc}")
+        # Keep endpoint up; avoid alarming "Operation not permitted" as a hard failure.
+        print(f"[Gateway Guard] Extension unpack note: {exc}", flush=True)
         print(f"[Gateway Guard] Endpoint still listening on {base}; connect when you install the extension.")
     try:
         ensure_extension_seek_loop(base)
