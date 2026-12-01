@@ -67,6 +67,7 @@ import (
 	gateway "github.com/gateway/gateway/core"
 	schemas "github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/logstore"
+	"github.com/gateway/gateway/framework/modelcatalog/datasheet"
 	"github.com/gateway/gateway/transports/gateway-http/handlers"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
 	"github.com/gateway/gateway/transports/gateway-http/profiling"
@@ -177,6 +178,8 @@ func init() {
 func main() {
 	// Parse command line flags
 	flag.Parse()
+	// Let file:// pricing / model-parameter / MCP-library datasheets resolve from -app-dir.
+	datasheet.SetLocalSearchDirs(server.AppDir)
 
 	if *showServerID {
 		fmt.Printf("Server Hardware ID: %s\n", logstore.GetServerHardwareID())

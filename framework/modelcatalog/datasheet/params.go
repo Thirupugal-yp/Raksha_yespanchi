@@ -127,11 +127,7 @@ func (s *Store) loadModelParametersFromURL(ctx context.Context) (map[string]json
 		data, err = os.ReadFile(targetPath)
 		if err != nil {
 			baseName := filepath.Base(targetPath)
-			for _, candidate := range []string{
-				filepath.Join("configs", baseName),
-				filepath.Join("..", "configs", baseName),
-				filepath.Join("..", "..", "configs", baseName),
-			} {
+			for _, candidate := range LocalFileCandidates(baseName) {
 				if d, e := os.ReadFile(candidate); e == nil {
 					data = d
 					err = nil

@@ -170,11 +170,7 @@ func ResolveLocalFile(parsed *url.URL) (string, error) {
 		return target, nil
 	} else {
 		base := filepath.Base(target)
-		for _, candidate := range []string{
-			filepath.Join("configs", base),
-			filepath.Join("..", "configs", base),
-			filepath.Join("..", "..", "configs", base),
-		} {
+		for _, candidate := range LocalFileCandidates(base) {
 			if _, e := os.Stat(candidate); e == nil {
 				return candidate, nil
 			}
@@ -217,11 +213,7 @@ func (s *Store) loadPricingFromURL(ctx context.Context) (map[string]Entry, error
 		data, err = os.ReadFile(targetPath)
 		if err != nil {
 			baseName := filepath.Base(targetPath)
-			for _, candidate := range []string{
-				filepath.Join("configs", baseName),
-				filepath.Join("..", "configs", baseName),
-				filepath.Join("..", "..", "configs", baseName),
-			} {
+			for _, candidate := range LocalFileCandidates(baseName) {
 				if d, e := os.ReadFile(candidate); e == nil {
 					data = d
 					err = nil

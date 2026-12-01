@@ -93,10 +93,24 @@ func (h *BrowserAIHandler) createTarget(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if err := h.manager.CreateTarget(safeCtx(ctx), &target); err != nil {
-		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
+		SendError(ctx, browserAITargetErrorStatus(err), err.Error())
 		return
 	}
 	SendJSON(ctx, map[string]any{"status": "success", "target": target})
+}
+
+// browserAITargetErrorStatus maps validation-style target errors to 4xx so a
+// duplicate domain or missing row is not reported as a server fault (5xx).
+func browserAITargetErrorStatus(err error) int {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "already exists"):
+		return fasthttp.StatusConflict
+	case strings.Contains(msg, "not found"):
+		return fasthttp.StatusNotFound
+	default:
+		return fasthttp.StatusInternalServerError
+	}
 }
 
 func isReservedBrowserAITargetPathID(id string) bool {
@@ -125,7 +139,7 @@ func (h *BrowserAIHandler) updateTarget(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if err := h.manager.UpdateTarget(safeCtx(ctx), id, updates); err != nil {
-		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
+		SendError(ctx, browserAITargetErrorStatus(err), err.Error())
 		return
 	}
 	SendJSON(ctx, map[string]any{"status": "success"})

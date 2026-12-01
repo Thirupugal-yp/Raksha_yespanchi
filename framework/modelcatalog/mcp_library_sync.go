@@ -17,6 +17,7 @@ import (
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
 	configstoreTables "github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/gateway/gateway/framework/modelcatalog/datasheet"
 	"gorm.io/gorm"
 )
 
@@ -257,11 +258,7 @@ func fetchMCPLibrary(ctx context.Context, rawURL string) ([]MCPLibraryEntry, err
 		f, err := os.Open(targetPath)
 		if err != nil {
 			baseName := filepath.Base(targetPath)
-			for _, candidate := range []string{
-				filepath.Join("configs", baseName),
-				filepath.Join("..", "configs", baseName),
-				filepath.Join("..", "..", "configs", baseName),
-			} {
+			for _, candidate := range datasheet.LocalFileCandidates(baseName) {
 				if f2, e := os.Open(candidate); e == nil {
 					f = f2
 					err = nil

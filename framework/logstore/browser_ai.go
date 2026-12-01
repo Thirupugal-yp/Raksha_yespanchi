@@ -3,6 +3,7 @@ package logstore
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"database/sql/driver"
 	"crypto/sha256"
 	"encoding/base64"
@@ -2219,7 +2220,9 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 		Sensitive      int64
 		FileUploads    int64
 		FileBlocked    int64
-		LastActivityAt *time.Time
+		// Aggregate MAX() loses the column type on SQLite (returns text), so scan raw
+		// and normalize instead of scanning straight into *time.Time.
+		LastActivityAt sql.NullString
 	}
 	if err := base().Select(fmt.Sprintf(`
 		COUNT(*) AS total,
@@ -2268,7 +2271,11 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 	out.SensitiveEvents = kpi.Sensitive
 	out.FileUploads = kpi.FileUploads
 	out.FileBlocked = kpi.FileBlocked
-	out.LastActivityAt = kpi.LastActivityAt
+	if raw := normalizeAggregateTimestamp(kpi.LastActivityAt.String); raw != "" {
+		if ts, perr := time.Parse(time.RFC3339Nano, raw); perr == nil {
+			out.LastActivityAt = &ts
+		}
+	}
 	if kpi.AvgRisk != nil && kpi.Total > 0 {
 		out.AvgRisk = int(*kpi.AvgRisk + 0.5)
 	}
