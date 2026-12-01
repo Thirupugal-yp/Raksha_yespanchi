@@ -2,7 +2,7 @@ YP Raksha — Chrome / Edge / Brave extension (macOS)
 ===================================================
 
 Same unpacked extension as Windows. Agent must be running
-(http://127.0.0.1:18195) so the popup can connect.
+(http://127.0.0.1:18196) so the popup can connect.
 
 After Install_YP_Raksha.command
 ------------------------------
@@ -18,4 +18,4 @@ After Install_YP_Raksha.command
 
 Safari users: see Safari_Extension_README.txt (enable under Safari → Settings → Extensions).
 
-Health: http://127.0.0.1:18195/
+Health: http://127.0.0.1:18196/

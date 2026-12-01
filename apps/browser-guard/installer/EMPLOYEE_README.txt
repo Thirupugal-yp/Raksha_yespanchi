@@ -16,7 +16,7 @@ Company server: (set SERVER_DOMAIN in .env — run sync_config_from_env.py)
 What it does
 ------------
 - Connects to the company backend for rules & target websites
-- Runs a local proxy on this PC only (127.0.0.1:18103)
+- Runs a local proxy on this PC only (127.0.0.1:18104)
 - Does NOT need the Docker proxy container or direct database access
 
 Logs (if IT asks)

@@ -48,7 +48,7 @@ DEFAULT_BACKEND = (
     or os.environ.get("GATEWAY_BACKEND_URL")
     or ""
 ).strip().rstrip("/")
-AGENT_VERSION_BAKED = "1.5.12"
+AGENT_VERSION_BAKED = "1.5.13"
 
 
 def _read_version_file(path: str) -> str:

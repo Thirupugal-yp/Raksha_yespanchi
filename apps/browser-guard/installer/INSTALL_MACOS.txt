@@ -1,7 +1,7 @@
 YP Raksha — macOS Install (turn ON)
 ===================================
 
-Company server: https://raksha.yespanchi.com
+Company server: https://ypraksha.yespanchi.com
 (If IT gave you a different URL, use the config packaged in this ZIP. Synced from root .env.)
 
 Preferred: if IT gave you a YP_Raksha_Setup.pkg — double-click and follow prompts.
@@ -44,7 +44,7 @@ ZIP path
    Extension popup: SEARCHING → ACTIVE when YP_Raksha.app is running.
    ChatGPT/Claude desktop: warn/block toasts + Enter/Send control like Windows EXE.
 
-Health check: http://127.0.0.1:18195/
+Health check: http://127.0.0.1:18196/
   → proxy_port must be OK (not FAIL).
 Logs: ~/Library/Application Support/Gateway/Guard/gateway_guard.log
 

@@ -30,7 +30,7 @@ if [[ -n "$PKG" ]]; then
   # Non-interactive installer — no Installer.app UI prompts mid-way when possible
   if installer -pkg "$PKG" -target / 2>/dev/null; then
     echo "Done. Package applied silently."
-    echo "Health: http://127.0.0.1:18195/"
+    echo "Health: http://127.0.0.1:18196/"
     exit 0
   fi
   echo "NOTE: installer(1) needs admin — falling back to Install_YP_Raksha.command"

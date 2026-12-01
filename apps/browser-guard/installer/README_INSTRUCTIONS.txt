@@ -3,7 +3,7 @@ UnifAI Enterprise AI Security Guard - Deployment Suite
 
 1. DESKTOP AGENT (Standalone Executable or Installer):
    - Windows: Go to windows/ and run YP_Raksha_Setup.exe (installer) or YP_Raksha.exe (portable).
-     It connects to your UnifAI Security website and starts protection on 127.0.0.1:18195.
+     It connects to your UnifAI Security website and starts protection on 127.0.0.1:18196.
    - macOS: Go to mac/ and run Install_YP_Raksha.command (or extract YP_Raksha_macOS.zip).
 
 2. BROWSER EXTENSION (Independent Installation):
@@ -29,7 +29,7 @@ UnifAI Enterprise AI Security Guard - Deployment Suite
 
 3. HOW IT WORKS TOGETHER:
    - The Desktop Agent (YP_Raksha.exe) syncs DLP rules, prompt policies, and monitored domains from the website.
-   - The Browser Extension connects directly to YP_Raksha.exe on 127.0.0.1:18195.
+   - The Browser Extension connects directly to YP_Raksha.exe on 127.0.0.1:18196.
    - Both work seamlessly to predict, inspect, and enforce DLP policies on all AI chats and file uploads!
 
 4. UNINSTALL PROTECTION:

@@ -19,7 +19,7 @@ BEFORE company rollout — verify server APIs return JSON (not HTML):
   ${SERVER_DOMAIN}/health
   ${SERVER_DOMAIN}/api/browser-ai/targets
   ${SERVER_DOMAIN}/api/browser-ai/rules
-  ${SERVER_DOMAIN}/api/browser-ai/proxy.pac?proxy=127.0.0.1:18103
+  ${SERVER_DOMAIN}/api/browser-ai/proxy.pac?proxy=127.0.0.1:18104
   Network PAC example:
   ${SERVER_DOMAIN}/api/browser-ai/pac?proxy=proxy.company.local:8087
 
