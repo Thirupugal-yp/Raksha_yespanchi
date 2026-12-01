@@ -6855,12 +6855,22 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
         last["text"] = text
         last["since"] = now
         return
-    # Fast predict (~0.12s pause) so Prompt Log + Block/Warn notify quickly.
+    # Fast predict pause — primary chat hosts fire almost immediately so Block/Warn
+    # lands before Enter/Send/Submit. Allowed partials are NOT logged (Send writes the
+    # one full-text row), so a short settle does not spam Prompt Logs.
     # Skip leftover draft that was already in the composer when the app gained focus.
-    if not text or now - float(last.get("since") or now) < 0.12:
+    predict_settle = 0.08 if _is_primary_desktop_chat_host(host) else 0.12
+    if not text or now - float(last.get("since") or now) < predict_settle:
         return
     if text == last.get("predicted") or text == last.get("open_baseline"):
         return
+    # Restore any leading letters UIA/typed still missed before policy runs.
+    try:
+        repaired = _repair_truncated_with_key_ring(text, host=host)
+        if repaired and len(repaired) > len(text):
+            text = repaired
+    except Exception:
+        pass
     last["predicted"] = text
     # Align typed buffer with reconciled composer (fill missed keys only — never merge 2 prompts).
     if _usable_prompt(text) and not _looks_like_transcript(text):
@@ -6875,6 +6885,12 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
                     _store_typed(host, text, False)
             elif text.startswith(cur) and len(text) - len(cur) <= 120:
                 # UIA caught characters the key hook missed — extend buffer for accurate redact.
+                _store_typed(host, text, False)
+            elif (
+                _letters_only(cur)
+                and _letters_only(text).endswith(_letters_only(cur))
+                and len(text) > len(cur)
+            ):
                 _store_typed(host, text, False)
     # Predict → notify immediately. Allowed partials while typing are not logged (the Send
     # writes the full-text row); Blocked/Redacted/Warned predicts are logged.
@@ -12689,7 +12705,7 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     pass
             active = bool(last.get("fg_desktop"))
             # Active AI app → snappy Enter/Send job + predict; idle → light CPU.
-            poll_timeout = 0.12 if active else 0.75
+            poll_timeout = 0.08 if active else 0.75
             try:
                 job = _mac_jobs.get(timeout=poll_timeout)
             except queue.Empty:
@@ -12917,13 +12933,11 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 last["text"] = text
                 last["since"] = now
                 last["app"] = app_name
-            # Predict after a real typing pause. 0.12s ran a backend check (and an Admin
-            # Prompt Log row) on nearly every keystroke: one message became 10–20 partial
-            # "Allowed" rows ("1.ipa nadha", "1.ipa anda", …). ~0.9s still warns within ~1s.
-            # Primary desktop (Copilot/ChatGPT/Claude): faster settle so msg1 still predicts
-            # before a quick Enter/Send.
+            # Predict after a short typing pause. Allowed partials are NOT logged (Send
+            # writes the one full-text row), so a tight settle is safe and keeps Block/Warn
+            # ahead of Enter / Send / Submit on ChatGPT / Copilot / Claude / Gemini.
             # Skip text that was already in the composer when the app gained focus.
-            predict_settle = 0.28 if _is_primary_desktop_chat_host(host) else 0.9
+            predict_settle = 0.08 if _is_primary_desktop_chat_host(host) else 0.18
             # Text Guard itself just masked/sent (XXXXXX) is not a new user prompt — no
             # predict row / popup for it (was logging "XXXXXX Allowed" noise).
             if text and _mac_recently_sent(host, text):
@@ -12942,6 +12956,12 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 except Exception:
                     pass
                 text = _strip_masked_residue(host, text)
+                try:
+                    repaired = _repair_truncated_with_key_ring(text, host=host)
+                    if repaired and len(repaired) > len(text or ""):
+                        text = repaired
+                except Exception:
+                    pass
             if (
                 text
                 and text != last.get("open_baseline")
