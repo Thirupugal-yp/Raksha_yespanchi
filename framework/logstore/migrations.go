@@ -292,6 +292,31 @@ var logstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"logs_add_canonical_model_columns_v2"}, run: migrationAddCanonicalModelColumns},
 	{IDs: []string{"logs_add_skill_columns_v1"}, run: migrationAddSkillColumns},
 	{IDs: []string{"mcp_tool_logs_add_entity_names_columns"}, run: migrationAddEntityNamesColumnsToMCPToolLogs},
+	{IDs: []string{"logs_widen_text_columns_to_longtext_mysql"}, run: migrationWidenTextColumnsToLongtextMySQL},
+}
+
+// migrationWidenTextColumnsToLongtextMySQL widens the large JSON/payload text
+// columns on logs, mcp_tool_logs and async_jobs to LONGTEXT on MySQL/MariaDB.
+// TEXT there caps at 64 KB, which silently drops or rejects big LLM payloads.
+// No-op on SQLite, Postgres, Oracle and SQL Server.
+func migrationWidenTextColumnsToLongtextMySQL(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "logs_widen_text_columns_to_longtext_mysql"
+	logger.Info("[logstore] starting migration %s", migrationName)
+	defer logger.Info("[logstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			return dbdialect.WidenMySQLTextColumns(tx, &Log{}, &MCPToolLog{}, &AsyncJob{})
+		},
+		Rollback: func(tx *gorm.DB) error {
+			return nil
+		},
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error running %s migration: %w", migrationName, err)
+	}
+	return nil
 }
 
 // areThereAnyPendingMigrations returns true if there are any pending migrations to be applied.

@@ -1949,8 +1949,14 @@ def detect_real_file_type(raw_b: bytes, ftext: str = "", file_name: str = "", ct
             return "7z"
         if raw_b.startswith(b"\x1f\x8b"):
             return "gz"
+        if raw_b.startswith(b"BZh") and len(raw_b) > 10 and raw_b[3:4] in b"123456789" and raw_b[4:10] == b"\x31\x41\x59\x26\x53\x59":
+            return "bz2"
+        if raw_b.startswith(b"\xfd7zXZ\x00"):
+            return "xz"
         if raw_b.startswith(b"Rar!\x1a\x07"):
             return "rar"
+        if raw_b[257:262] == b"ustar":
+            return "tar"
         # PDF magic only at start (not "%PDF-" mentioned inside a .md)
         if raw_b.startswith(b"%PDF-"):
             return "pdf"
@@ -2313,11 +2319,83 @@ def _pdf_native_text_ok(text: str, min_chars: int = 25) -> bool:
 
 
 # Native text is fast — cover large PDFs. OCR is heavier (downscaled pages); Send waits until done.
-_PDF_TEXT_PAGES_MAX = 200
-_PDF_OCR_PAGES_MAX = 40
+_PDF_TEXT_PAGES_MAX = 1 << 31
+_PDF_OCR_PAGES_MAX = 1 << 31
 _PDF_OCR_RENDER_MAX_DIM = 1600
 
 
+_PYMUPDF_LOCK = None  # set below (shared across gateway + agent modules)
+
+
+def _shared_mupdf_lock():
+    """One process-wide lock for MuPDF + subprocess spawns.
+
+    MuPDF is not thread-safe, and a fork() taken while another thread is inside MuPDF leaves the child with
+    half-updated MuPDF state (crash report: "multi-threaded process forked ... crashed on child side of fork").
+    So every PyMuPDF call and every subprocess spawn takes this same lock.
+    """
+    import builtins
+    lk = getattr(builtins, "_YP_MUPDF_LOCK", None)
+    if lk is None:
+        lk = threading.RLock()
+        setattr(builtins, "_YP_MUPDF_LOCK", lk)
+    return lk
+
+
+_PYMUPDF_LOCK = _shared_mupdf_lock()
+
+
+def _install_spawn_lock():
+    import subprocess
+    if getattr(subprocess.Popen, "_yp_mupdf_locked", False):
+        return
+    _orig_init = subprocess.Popen.__init__
+
+    def _locked_init(self, *a, **kw):
+        with _PYMUPDF_LOCK:
+            return _orig_init(self, *a, **kw)
+
+    subprocess.Popen.__init__ = _locked_init
+    subprocess.Popen._yp_mupdf_locked = True
+
+
+_install_spawn_lock()
+
+
+def _pymupdf_serialized(fn):
+    """MuPDF is not thread-safe: concurrent parses from worker threads can corrupt state and segfault."""
+    import functools
+
+    @functools.wraps(fn)
+    def _wrapper(*a, **kw):
+        with _PYMUPDF_LOCK:
+            return fn(*a, **kw)
+
+    return _wrapper
+
+
+def _open_real_pdf(fitz, raw_b: bytes):
+    """Open bytes as a PDF; return None if PyMuPDF opened them as another format (not a genuine PDF).
+
+    PDF-only APIs on a non-PDF document dereference a NULL pdf_document and segfault the whole process.
+    """
+    try:
+        doc = fitz.open(stream=raw_b, filetype="pdf")
+    except Exception:
+        return None  # not a PDF MuPDF can parse at all — caller treats as "no PDF text"
+    try:
+        if getattr(doc, "is_pdf", False) and not getattr(doc, "is_closed", False):
+            return doc
+    except Exception:
+        pass
+    try:
+        doc.close()
+    except Exception:
+        pass
+    return None
+
+
+@_pymupdf_serialized
 def _extract_pdf_pymupdf_native(raw_b: bytes, fname: str = "") -> tuple[str, bool]:
     """Fast native text via PyMuPDF. Returns (text, encrypted)."""
     try:
@@ -2329,7 +2407,9 @@ def _extract_pdf_pymupdf_native(raw_b: bytes, fname: str = "") -> tuple[str, boo
             return "", False
     doc = None
     try:
-        doc = fitz.open(stream=raw_b, filetype="pdf")
+        doc = _open_real_pdf(fitz, raw_b)
+        if doc is None:
+            return "", False
         if getattr(doc, "is_encrypted", False):
             try:
                 doc.authenticate("")
@@ -2355,6 +2435,7 @@ def _extract_pdf_pymupdf_native(raw_b: bytes, fname: str = "") -> tuple[str, boo
                 pass
 
 
+@_pymupdf_serialized
 def _extract_pdf_pymupdf_ocr(raw_b: bytes, max_pages: int = _PDF_OCR_PAGES_MAX) -> str:
     """Render first N pages (downscaled) and OCR — scanned / image-only PDFs only."""
     try:
@@ -2367,7 +2448,9 @@ def _extract_pdf_pymupdf_ocr(raw_b: bytes, max_pages: int = _PDF_OCR_PAGES_MAX) 
     doc = None
     parts: list[str] = []
     try:
-        doc = fitz.open(stream=raw_b, filetype="pdf")
+        doc = _open_real_pdf(fitz, raw_b)
+        if doc is None:
+            return ""
         n = min(int(doc.page_count or 0), max_pages)
         for i in range(n):
             try:
@@ -2478,6 +2561,7 @@ _EMPTY_TEXT_OK_TYPES = frozenset({
 _KNOWN_DOC_TYPES = frozenset({
     "pdf", "docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "msg",
     "pages", "numbers", "key", "iwork", "zip", "7z", "gz", "rar", "tar", "eml", "epub",
+    "bz2", "xz", "tgz", "tbz2", "tbz", "txz",
 })
 
 
@@ -2591,6 +2675,30 @@ def extract_file_content_timed(
             pass
 
 
+# No depth / size / count caps on archives. The only guard is a CYCLE check: an archive that (directly or
+# through nesting) contains a byte-identical copy of itself (quine-style zip) would recurse forever.
+_ARCHIVE_TLS = threading.local()
+
+
+def _nested_extract(m_bytes: bytes, name: str, depth: int) -> str:
+    """Extract an archive member recursively; stop only on a true self-containing cycle."""
+    active = getattr(_ARCHIVE_TLS, "active", None)
+    if active is None:
+        active = set()
+        _ARCHIVE_TLS.active = active
+    h = hashlib.sha256(m_bytes).digest()
+    if h in active:
+        return f"[UNSCANNED: {name}] archive contains itself (cycle)"
+    active.add(h)
+    try:
+        return extract_file_content(m_bytes, name, "", "", depth + 1)
+    except RecursionError:
+        # Python's own stack limit — never swallow it silently (that would drop content unnoticed).
+        return f"[UNSCANNED: {name}] archive nesting exceeds the interpreter stack"
+    finally:
+        active.discard(h)
+
+
 def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = "", raw_text: str = "", _depth: int = 0) -> str:
     """Robust extraction for DLP: PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, code, OCR images, ZIP."""
     fname = (file_name or "").strip()
@@ -2611,6 +2719,7 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
             "mp3": ".mp3", "wav": ".wav", "ogg": ".ogg", "flac": ".flac",
             "m4a": ".m4a", "webm": ".webm", "aac": ".aac",
             "zip": ".zip", "7z": ".7z", "gz": ".gz", "rar": ".rar", "tar": ".tar",
+            "bz2": ".bz2", "xz": ".xz",
             "exe": ".exe", "csv": ".csv", "sql": ".sql", "pem": ".pem", "env": ".env",
         }.get(str(real).lower())
         _real_ct = {
@@ -2855,10 +2964,7 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
                             # Never skip silently: unreadable member → fail-closed marker.
                             extracted_parts.append(f"[UNSCANNED: {base_zn}] archive member could not be read: {str(_m_err)[:120]}")
                             continue
-                        if _depth < 3:
-                            m_txt = extract_file_content(m_bytes, base_zn, "", "", _depth + 1)
-                        else:
-                            m_txt = m_bytes.decode("utf-8", errors="ignore")
+                        m_txt = _nested_extract(m_bytes, base_zn, _depth)
                         if not _extraction_outcome_ok(m_txt or "", m_bytes, base_zn, "", ""):
                             extracted_parts.append(f"[UNSCANNED: {base_zn}] unsupported or unreadable file inside archive")
                             continue
@@ -2894,27 +3000,38 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
             pass
 
     # 3.5 TAR / TAR.GZ / GZ archives
-    if not extracted_parts and (raw_b[:2] == b"\x1f\x8b" or raw_b[257:262] == b"ustar" or fext in (".tar", ".tgz", ".gz")):
+    if not extracted_parts and (
+        raw_b[:2] == b"\x1f\x8b" or raw_b[:3] == b"BZh" or raw_b[:6] == b"\xfd7zXZ\x00"
+        or raw_b[257:262] == b"ustar" or fext in (".tar", ".tgz", ".gz", ".bz2", ".tbz2", ".xz", ".txz")
+    ):
         try:
             import io
             import tarfile
             with tarfile.open(fileobj=io.BytesIO(raw_b), mode="r:*") as tf:
-                for mem in tf.getmembers()[:2000]:
-                    if not mem.isfile() or mem.size <= 0 or mem.size > 20_000_000:
+                for mem in tf.getmembers():
+                    if not mem.isfile() or mem.size <= 0:
                         continue
                     fh = tf.extractfile(mem)
                     if fh is None:
+                        extracted_parts.append(f"[UNSCANNED: {os.path.basename(mem.name)}] archive member could not be opened")
                         continue
                     m_bytes = fh.read()
-                    m_txt = extract_file_content(m_bytes, os.path.basename(mem.name), "", "", _depth + 1) if _depth < 3 else ""
+                    m_txt = _nested_extract(m_bytes, os.path.basename(mem.name), _depth)
                     if m_txt and m_txt.strip():
                         extracted_parts.append(f"[{mem.name}]: " + m_txt.strip()[:5_000_000])
         except Exception:
             try:
-                import gzip
-                inner = gzip.decompress(raw_b[:50_000_000])
-                inner_name = fname[:-3] if fname.lower().endswith(".gz") else fname
-                m_txt = extract_file_content(inner, inner_name, "", "", _depth + 1) if _depth < 3 else ""
+                if raw_b[:3] == b"BZh":
+                    import bz2
+                    inner = bz2.decompress(raw_b)
+                elif raw_b[:6] == b"\xfd7zXZ\x00":
+                    import lzma
+                    inner = lzma.decompress(raw_b)
+                else:
+                    import gzip
+                    inner = gzip.decompress(raw_b)
+                inner_name = os.path.splitext(fname)[0] if fname.lower().endswith((".gz", ".bz2", ".xz")) else fname
+                m_txt = _nested_extract(inner, inner_name, _depth)
                 if m_txt and m_txt.strip():
                     extracted_parts.append(m_txt.strip())
             except Exception:
@@ -3093,6 +3210,7 @@ def _redact_office_bytes(raw: bytes, rule: str) -> bytes | None:
     return out.getvalue() if changed else None
 
 
+@_pymupdf_serialized
 def _redact_pdf_bytes(raw: bytes, rule: str) -> bytes | None:
     """PDF: true redaction with PyMuPDF — matched text is removed and covered by a black box."""
     try:
@@ -3103,8 +3221,10 @@ def _redact_pdf_bytes(raw: bytes, rule: str) -> bytes | None:
         except Exception:
             return None
     try:
-        doc = fitz.open(stream=raw, filetype="pdf")
+        doc = _open_real_pdf(fitz, raw)
     except Exception:
+        return None
+    if doc is None:
         return None
     hits = 0
     try:

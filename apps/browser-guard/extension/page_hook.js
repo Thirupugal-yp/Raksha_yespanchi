@@ -10475,7 +10475,6 @@
   // Blocked files are removed (the rest are still attached), text files that hit a
   // REDACT rule are replaced by their masked copy, warned files go through with a
   // warning. Works for the file picker, drag-drop and paste.
-  var GW_GATE_MAX_BYTES = 25 * 1024 * 1024;
 
   function _gwReadB64(file) {
     return new Promise(function (resolve) {

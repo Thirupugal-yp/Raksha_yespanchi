@@ -1989,7 +1989,6 @@ def _dedupe_cached_uploads_by_bytes(cached_list: list[dict]) -> list[dict]:
 # Do NOT use the full 15m cache TTL for "same Send" — that re-attached old files.
 _UPLOAD_BURST_WINDOW = 12.0          # 1-file / unknown: only the newest gesture
 _UPLOAD_MULTI_BURST_WINDOW = 180.0   # Send lists N>1 files: allow longer multi-attach
-_UPLOAD_SEND_MAX_FILES = 1 << 20   # one Send may attach 100+ files; do not drop the rest
 
 
 def _has_known_file_magic(data: bytes) -> bool:
@@ -2064,7 +2063,6 @@ def _drop_stale_and_partial_uploads(cached_list: list[dict]) -> list[dict]:
         ]
     else:
         keep = burst
-    keep = keep[-_UPLOAD_SEND_MAX_FILES:]
     if len(keep) != len(cached_list):
         print(
             f"[Gateway Proxy] FILE CACHE trimmed {len(cached_list)} -> {len(keep)} "
@@ -4756,7 +4754,7 @@ def take_all_cached_uploads_for_send(
                     if expected_n > 0:
                         limit = max(expected_n, matched_before_latest)
                     else:
-                        limit = _UPLOAD_SEND_MAX_FILES
+                        limit = float("inf")
                     if len(found) >= max(limit, 1):
                         break
                     age = now - float(entry.get("ts") or 0)
@@ -4778,8 +4776,6 @@ def take_all_cached_uploads_for_send(
                     _remove_cache_keys_for_entry(entry, aliases)
                     # Unknown count: keep collecting burst siblings (do NOT stop at 1).
                     if expected_n <= 0 and matched_before_latest == 0:
-                        if len(found) >= _UPLOAD_SEND_MAX_FILES:
-                            break
                         continue
                 if qkey in _UPLOAD_FILE_QUEUES:
                     _UPLOAD_FILE_QUEUES[qkey] = [
@@ -4801,7 +4797,7 @@ def take_all_cached_uploads_for_send(
                 burst = [
                     e for e in high
                     if newest - float(e.get("ts") or 0) <= _UPLOAD_MULTI_BURST_WINDOW
-                ][:_UPLOAD_SEND_MAX_FILES]
+                ]
                 found = sorted(burst, key=lambda x: float(x.get("ts") or 0))
             else:
                 real_byte_found = [e for e in found if len(e.get("raw_bytes") or b"") >= 32]
@@ -4823,7 +4819,7 @@ def take_all_cached_uploads_for_send(
                 if newest - float(e.get("ts") or 0) <= _UPLOAD_MULTI_BURST_WINDOW
                 and (_upload_evidence(e) >= 1 or len(e.get("raw_bytes") or b"") >= 32)
             ]
-            found = burst[:_UPLOAD_SEND_MAX_FILES] if burst else found[:1]
+            found = burst if burst else found[:1]
     return _dedupe_cached_uploads_by_bytes(found)
 
 
@@ -4861,7 +4857,7 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
     now = time.time()
     out: list[dict] = []
     seen: set[str] = set()
-    cap = max_files if max_files > 0 else _UPLOAD_SEND_MAX_FILES
+    cap = max_files if max_files > 0 else float("inf")
     # Unknown / 1-file → newest only; multi Send may take same-gesture siblings.
     burst_w = _UPLOAD_MULTI_BURST_WINDOW if max_files > 1 else _UPLOAD_BURST_WINDOW
     with _UPLOAD_FILE_CACHE_LOCK:

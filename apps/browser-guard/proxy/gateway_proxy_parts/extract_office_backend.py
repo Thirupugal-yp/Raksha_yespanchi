@@ -1,3 +1,4 @@
+import hashlib
 # Part of Gateway browser_ai_proxy — do not import directly.
 import asyncio
 import base64
@@ -764,7 +765,7 @@ def _extract_plain_text_bytes(data: bytes) -> str:
     return text
 
 
-def _extract_binary_strings(data: bytes, min_len: int = 4, max_chars: int = 200_000) -> str:
+def _extract_binary_strings(data: bytes, min_len: int = 4, max_chars: int = 1 << 40) -> str:
     """Extract printable ASCII / UTF-8 string runs from binary files (models, binaries, databases).
 
     Enables Guard Rules to inspect strings, keys, secrets, numbers, and tokens inside binary files.
@@ -1141,9 +1142,10 @@ def _extract_zip_archive_members_text(
     data: bytes,
     *,
     depth: int = 0,
-    max_depth: int = 2,
+    max_depth: int = 1 << 31,
     max_files: int = 1 << 31,
     max_chars: int = 1 << 40,
+    _ancestors: frozenset = frozenset(),
 ) -> str:
     """Unpack a real .zip and extract text from each inner file (PDF/Office/image/plain/nested zip).
 
@@ -1151,11 +1153,16 @@ def _extract_zip_archive_members_text(
     """
     if not data or depth > max_depth:
         return ""
+    # gzip / bz2 / xz / 7z / rar / tar streams can contain literal "PK\x03\x04" bytes
+    # (stored deflate blocks of an inner .zip) — they are not zips; let the tar/7z steps run.
+    if data.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"\x28\xb5\x2f\xfd")) or data[257:262] == b"ustar":
+        return ""
     zdata = data
     if data[:2] != b"PK":
         zdata = _office_zip_bytes(data) or data
     if not zdata or zdata[:2] != b"PK":
         return ""
+    _sliced = zdata is not data
     chunks: list[str] = []
     jobs: list = []
     queued_bytes = 0
@@ -1187,7 +1194,7 @@ def _extract_zip_archive_members_text(
                     chunks.append(piece)
                     total += len(piece)
                     continue
-                if not inner or len(inner) < 8:
+                if not inner:
                     continue
                 n_files += 1
                 try:
@@ -1199,14 +1206,19 @@ def _extract_zip_archive_members_text(
                 if queued_bytes > (1 << 40):
                     break
                 if inner_kind == "zip" or low.endswith(".zip"):
-                    if depth >= max_depth:
+                    ih = hashlib.sha256(inner).digest()
+                    if ih in _ancestors:
+                        piece = f"[UNSCANNED:{base}] archive contains itself (cycle)"
+                        chunks.append(piece)
+                        total += len(piece)
                         continue
 
-                    def _nested_job(inner=inner, base=base, nfiles=n_files, tot=total):
+                    def _nested_job(inner=inner, base=base, nfiles=n_files, tot=total, ih=ih):
                         nested = _extract_zip_archive_members_text(
                             inner, depth=depth + 1, max_depth=max_depth,
                             max_files=max(8, max_files - nfiles),
                             max_chars=max_chars - tot,
+                            _ancestors=_ancestors | {ih},
                         )
                         return f"[ZIP:{base}]\n{nested}" if nested else ""
 
@@ -1237,6 +1249,8 @@ def _extract_zip_archive_members_text(
                         total += len(piece)
     except Exception as e:
         print(f"[Gateway Guard] zip member extract failed: {e}")
+        if _sliced and not chunks:
+            return ""
         return f"[UNSCANNED:archive] zip could not be read: {str(e)[:160]}"
     if not chunks:
         return "[ZIP:archive] Unzipped — no extractable text."
@@ -1251,9 +1265,10 @@ def _extract_tar_archive_members_text(
     data: bytes,
     *,
     depth: int = 0,
-    max_depth: int = 2,
+    max_depth: int = 1 << 31,
     max_files: int = 1 << 31,
     max_chars: int = 1 << 40,
+    _ancestors: frozenset = frozenset(),
 ) -> str:
     """Unpack a .tar, .tar.gz, .tgz, .tar.bz2, .tar.xz or standalone .gz/.xz and extract text from each member."""
     if not data or depth > max_depth:
@@ -1283,9 +1298,12 @@ def _extract_tar_archive_members_text(
                     if not f:
                         continue
                     inner = f.read((1 << 40))
-                except Exception:
+                except Exception as read_err:
+                    piece = f"[UNSCANNED:{base}] archive member could not be read: {str(read_err)[:120]}"
+                    chunks.append(piece)
+                    total += len(piece)
                     continue
-                if not inner or len(inner) < 2:
+                if not inner:
                     continue
                 n_files += 1
                 try:
@@ -1293,16 +1311,21 @@ def _extract_tar_archive_members_text(
                 except Exception:
                     inner_kind = "unknown"
                 if inner_kind in ("zip", "tar") or low.endswith((".zip", ".tar", ".tar.gz", ".tgz")):
-                    if depth < max_depth:
-                        nested = ""
-                        if inner_kind == "zip" or low.endswith(".zip"):
-                            nested = _extract_zip_archive_members_text(inner, depth=depth + 1, max_depth=max_depth)
-                        else:
-                            nested = _extract_tar_archive_members_text(inner, depth=depth + 1, max_depth=max_depth)
-                        if nested:
-                            piece = f"[ARCHIVE:{base}]\n{nested}"
-                            chunks.append(piece)
-                            total += len(piece)
+                    ih = hashlib.sha256(inner).digest()
+                    if ih in _ancestors:
+                        piece = f"[UNSCANNED:{base}] archive contains itself (cycle)"
+                        chunks.append(piece)
+                        total += len(piece)
+                        continue
+                    nested = ""
+                    if inner_kind == "zip" or low.endswith(".zip"):
+                        nested = _extract_zip_archive_members_text(inner, depth=depth + 1, max_depth=max_depth, _ancestors=_ancestors | {ih})
+                    else:
+                        nested = _extract_tar_archive_members_text(inner, depth=depth + 1, max_depth=max_depth, _ancestors=_ancestors | {ih})
+                    if nested:
+                        piece = f"[ARCHIVE:{base}]\n{nested}"
+                        chunks.append(piece)
+                        total += len(piece)
                     continue
                 try:
                     t = _extract_text_from_file_bytes(inner, "", base)

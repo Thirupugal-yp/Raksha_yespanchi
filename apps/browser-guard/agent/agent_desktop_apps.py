@@ -1706,6 +1706,13 @@ _MAC_JUST_SENT_TTL = 4.0
 # the same prompt a second later). Without this the "stale duplicate" guard dropped that
 # second Send: no Prompt Log row and the Enter went through unchecked.
 _mac_last_input_at: dict[str, float] = {}
+# Last key that really put TEXT into the composer (printable char / paste / delete) per host.
+# Evidence that the composer holds a prompt even when AX and the key buffer both read empty.
+_mac_last_text_input_at: dict[str, float] = {}
+# Last composer text the worker's poll loop read while the app was focused: (text, monotonic).
+_mac_polled_text: dict[str, tuple[str, float]] = {}
+_MAC_POLLED_TEXT_TTL = 2.5
+_mac_unread_notice_at: dict[str, float] = {}
 # Cmd/Ctrl + these = page change (T new tab, N new window/chat, R reload, L address bar, W close,
 # [ ] back/forward/prev-next tab, 1-9 jump to tab, Tab next tab). F5 reload has no modifier.
 _MAC_PAGE_CHANGE_KEYS = frozenset(
@@ -9427,6 +9434,11 @@ def _mac_note_key(host: str, keycode: int, flags: int, chars: str) -> None:
         except Exception:
             cmd = alt = shift = False
 
+        if (cmd and keycode == 9) or keycode == 51 or (
+            not cmd and not alt and chars and keycode not in (36, 76)
+            and all(ch.isprintable() for ch in chars)
+        ):
+            _mac_last_text_input_at[host] = time.monotonic()
         # keycode 51 = delete/backspace, 36/76 = return/enter
         with _typed_lock:
             current = _typed.get(host, "")
@@ -10163,6 +10175,51 @@ def _strip_masked_residue(host: str, raw: str) -> str:
     return raw
 
 
+def _mac_typed_since_last_send(host: str) -> bool:
+    """True when a real text key/paste/delete happened after the last evaluated Send."""
+    typed_at = float(_mac_last_text_input_at.get(host) or 0.0)
+    if not typed_at:
+        return False
+    sent = _mac_just_sent.get(host)
+    return not sent or typed_at > float(sent[1])
+
+
+def _mac_rescue_unread_prompt(host: str) -> tuple[str, str]:
+    """Composer read empty at Send: wake AX and re-read briefly, then fall back to the last polled text.
+
+    Electron / freshly-focused apps build their accessibility tree lazily, so the first read right
+    after focus (often the FIRST prompt of a session) comes back empty. Returns (text, source).
+    """
+    if not _mac_typed_since_last_send(host):
+        return "", ""
+    pid = 0
+    try:
+        pid = int(_mac_frontmost_app_state()[2] or 0)
+    except Exception:
+        pid = 0
+    if pid:
+        _mac_a11y_armed_at.pop(pid, None)  # force a fresh AXManualAccessibility wake
+    deadline = time.monotonic() + 0.35
+    while True:
+        try:
+            if pid:
+                _mac_arm_electron_a11y(pid)
+            got = (_mac_composer_text(host) or "").strip()
+        except Exception:
+            got = ""
+        if got:
+            return got, "field-retry"
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    polled = _mac_polled_text.get(host)
+    if polled and time.monotonic() - float(polled[1]) <= _MAC_POLLED_TEXT_TTL:
+        txt = (polled[0] or "").strip()
+        if txt and not _mac_recently_sent(host, txt):
+            return txt, "polled"
+    return "", ""
+
+
 def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
     """Run prompt (+ best-effort file) policy on Send/Enter. Return True to allow native send.
 
@@ -10211,6 +10268,12 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
     raw = _reconcile_composer_texts(buf, field) if (buf and field) else (field or buf)
     raw = (raw or "").strip()
     if not raw:
+        raw, src_rescue = _mac_rescue_unread_prompt(host)
+    else:
+        src_rescue = ""
+    if src_rescue:
+        src = src_rescue
+    elif not raw:
         src = "none"
     elif raw == buf and raw != field:
         src = "buffer"
@@ -10360,6 +10423,21 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
         monitor = "browser" if _browser_site_in_targets(host) else "app"
 
     if not prompt and not files_meta:
+        if src == "none" and _mac_typed_since_last_send(host):
+            # Text was typed/pasted but neither AX nor the key buffer could read it. Never let it
+            # leave unchecked (that was the "first prompt missing from Prompt Logs" leak):
+            # hold the Send; the next Enter reads the now-warm AX tree.
+            print(f"[Gateway Guard] macOS {kind} HELD — prompt unreadable | {host}", flush=True)
+            now_n = time.monotonic()
+            if now_n - float(_mac_unread_notice_at.get(host) or 0.0) > 6.0:
+                _mac_unread_notice_at[host] = now_n
+                _notify(
+                    "YP-Raksha",
+                    "Your message was not sent — security check is still reading it. Press Enter again.",
+                    modal=False,
+                    timeout_ms=4000,
+                )
+            return False
         return True
 
     _mac_send_t["files"] = time.monotonic()
@@ -11726,6 +11804,8 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 text = _mac_composer_text(host) or ""
             except Exception:
                 text = ""
+            if text:
+                _mac_polled_text[host] = (text, time.monotonic())
             try:
                 file_labels = _mac_focused_files()
                 _mac_files_cache["at"] = time.monotonic()

@@ -492,6 +492,29 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"enforce_mcp_client_id_not_null_multidb"}, run: migrationEnforceMCPClientIDNotNullMultiDB},
 	{IDs: []string{"enforce_oauth_auth_mode_not_null_multidb"}, run: migrationEnforceOauthAuthModeNotNullMultiDB},
 	{IDs: []string{"oauth_user_tokens_unique_fallbacks_multidb"}, run: migrationOauthUserTokenUniqueFallbacksMultiDB},
+	{IDs: []string{"model_parameters_widen_data_to_longtext_mysql"}, run: migrationWidenModelParametersDataMySQL},
+}
+
+// migrationWidenModelParametersDataMySQL widens model_parameters.data to LONGTEXT on
+// MySQL/MariaDB. The raw JSON blob can exceed TEXT's 64 KB cap. No-op on other engines.
+func migrationWidenModelParametersDataMySQL(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "model_parameters_widen_data_to_longtext_mysql"
+	logger.Info("[configstore] starting migration %s", migrationName)
+	defer logger.Info("[configstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			return dbdialect.WidenMySQLTextColumns(tx, &tables.TableModelParameters{})
+		},
+		Rollback: func(tx *gorm.DB) error {
+			return nil
+		},
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error running %s migration: %w", migrationName, err)
+	}
+	return nil
 }
 
 // migrationWidenPromptMessageJSONMySQL turns prompt message_json columns into LONGTEXT on MySQL,

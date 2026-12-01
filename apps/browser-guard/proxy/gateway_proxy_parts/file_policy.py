@@ -2548,6 +2548,80 @@ def _extract_pdf_embedded_images_ocr(data: bytes, max_images: int = 10) -> str:
     return "\n\n".join(parts)
 
 
+_PYMUPDF_LOCK = None  # set below (shared across gateway + agent modules)
+
+
+def _shared_mupdf_lock():
+    """One process-wide lock for MuPDF + subprocess spawns.
+
+    MuPDF is not thread-safe, and a fork() taken while another thread is inside MuPDF leaves the child with
+    half-updated MuPDF state (crash report: "multi-threaded process forked ... crashed on child side of fork").
+    So every PyMuPDF call and every subprocess spawn takes this same lock.
+    """
+    import builtins
+    lk = getattr(builtins, "_YP_MUPDF_LOCK", None)
+    if lk is None:
+        lk = threading.RLock()
+        setattr(builtins, "_YP_MUPDF_LOCK", lk)
+    return lk
+
+
+_PYMUPDF_LOCK = _shared_mupdf_lock()
+
+
+def _install_spawn_lock():
+    import subprocess
+    if getattr(subprocess.Popen, "_yp_mupdf_locked", False):
+        return
+    _orig_init = subprocess.Popen.__init__
+
+    def _locked_init(self, *a, **kw):
+        with _PYMUPDF_LOCK:
+            return _orig_init(self, *a, **kw)
+
+    subprocess.Popen.__init__ = _locked_init
+    subprocess.Popen._yp_mupdf_locked = True
+
+
+_install_spawn_lock()
+
+
+def _pymupdf_serialized(fn):
+    """MuPDF is not thread-safe: concurrent parses from proxy worker threads can corrupt state and segfault."""
+    import functools
+
+    @functools.wraps(fn)
+    def _wrapper(*a, **kw):
+        with _PYMUPDF_LOCK:
+            return fn(*a, **kw)
+
+    return _wrapper
+
+
+def _open_real_pdf(fitz, data: bytes):
+    """Open bytes as a PDF with PyMuPDF; return None when the bytes are not a genuine PDF.
+
+    MuPDF may open mislabeled data (zip/xps/epub/...) through another handler even with filetype="pdf". PDF-only
+    APIs (embfile_names, xref_*, trailer access) on such a document dereference a NULL pdf_document and crash the
+    whole process with SIGSEGV (asserts are stripped in optimized/frozen builds) — so reject them up front.
+    """
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+    except Exception:
+        return None  # not a PDF MuPDF can parse at all — caller treats as "no PDF text"
+    try:
+        if getattr(doc, "is_pdf", False) and not getattr(doc, "is_closed", False):
+            return doc
+    except Exception:
+        pass
+    try:
+        doc.close()
+    except Exception:
+        pass
+    return None
+
+
+@_pymupdf_serialized
 def _extract_pdf_pymupdf_ocr(data: bytes, max_pages: int = 40) -> str:
     """Render first N PDF pages (downscaled) and OCR — scanned PDFs without a text layer."""
     data = _normalize_pdf_bytes(data)
@@ -2564,7 +2638,9 @@ def _extract_pdf_pymupdf_ocr(data: bytes, max_pages: int = 40) -> str:
     doc = None
     _OCR_DIM = 1600
     try:
-        doc = fitz.open(stream=data, filetype="pdf")
+        doc = _open_real_pdf(fitz, data)
+        if doc is None:
+            return ""
         for i, page in enumerate(doc):
             if i >= max_pages:
                 break
@@ -2614,6 +2690,8 @@ _PDF_OCR_LONG_EDGE = 1800
 def _pdf_extras_text(doc) -> str:
     """Annotations/comments, form-field values, metadata, bookmarks, link targets, attached files."""
     out: list[str] = []
+    if not getattr(doc, "is_pdf", False) or getattr(doc, "is_closed", False):
+        return ""
     try:
         md = doc.metadata or {}
         props = "; ".join(f"{k}={v}" for k, v in md.items() if v and k in ("title", "author", "subject", "keywords", "creator"))
@@ -2700,40 +2778,54 @@ def _extract_pdf_text_smart(data: bytes) -> str:
     try:
         import pymupdf as fitz
 
-        doc = fitz.open(stream=data, filetype="pdf")
-        if getattr(doc, "is_encrypted", False):
-            try:
-                doc.authenticate("")
-            except Exception:
-                pass
-            if getattr(doc, "is_encrypted", False) and getattr(doc, "needs_pass", 0):
-                doc.close()
-                return "[ENCRYPTED_FILE: Password-Protected PDF Document]"
-        n = min(len(doc), _PDF_MAX_PAGES)
-        texts: list[str] = [""] * n
+        n = 0
+        texts: list[str] = []
         ocr_jobs: list[tuple[int, bytes]] = []
-        for i in range(n):
-            page = doc[i]
-            t = (page.get_text() or "").strip()
-            texts[i] = t
-            compact = len(re.sub(r"\s+", "", t))
-            need_ocr = compact < 25
-            if not need_ocr and compact < 800:
+        extras = ""
+        # MuPDF section: holds the lock. The OCR pool below runs OUTSIDE it, because OCR workers may spawn
+        # subprocesses (tesseract) that also need the lock — waiting on them while holding it would deadlock.
+        with _PYMUPDF_LOCK:
+            doc = _open_real_pdf(fitz, data)
+            if doc is None:
+                raise ValueError("not a genuine PDF (PyMuPDF opened it as another format)")
+            if getattr(doc, "is_encrypted", False):
                 try:
-                    need_ocr = any(
-                        (im.get("width", 0) * im.get("height", 0)) >= 90_000 for im in (page.get_image_info() or [])
-                    )
-                except Exception:
-                    need_ocr = False
-            if need_ocr and len(ocr_jobs) < _PDF_OCR_MAX_PAGES:
-                try:
-                    rect = page.rect
-                    long_edge = max(float(rect.width or 1), float(rect.height or 1))
-                    scale = max(0.5, min(2.5, _PDF_OCR_LONG_EDGE / long_edge))
-                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-                    ocr_jobs.append((i, pix.tobytes("png")))
+                    doc.authenticate("")
                 except Exception:
                     pass
+                if getattr(doc, "is_encrypted", False) and getattr(doc, "needs_pass", 0):
+                    doc.close()
+                    return "[ENCRYPTED_FILE: Password-Protected PDF Document]"
+            n = min(len(doc), _PDF_MAX_PAGES)
+            texts = [""] * n
+            for i in range(n):
+                page = doc[i]
+                t = (page.get_text() or "").strip()
+                texts[i] = t
+                compact = len(re.sub(r"\s+", "", t))
+                need_ocr = compact < 25
+                if not need_ocr and compact < 800:
+                    try:
+                        need_ocr = any(
+                            (im.get("width", 0) * im.get("height", 0)) >= 90_000
+                            for im in (page.get_image_info() or [])
+                        )
+                    except Exception:
+                        need_ocr = False
+                if need_ocr and len(ocr_jobs) < _PDF_OCR_MAX_PAGES:
+                    try:
+                        rect = page.rect
+                        long_edge = max(float(rect.width or 1), float(rect.height or 1))
+                        scale = max(0.5, min(2.5, _PDF_OCR_LONG_EDGE / long_edge))
+                        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                        ocr_jobs.append((i, pix.tobytes("png")))
+                    except Exception:
+                        pass
+            try:
+                extras = _pdf_extras_text(doc)
+            except Exception:
+                extras = ""
+            doc.close()
         ocr_text: dict[int, str] = {}
         if ocr_jobs:
             from concurrent.futures import ThreadPoolExecutor
@@ -2748,11 +2840,6 @@ def _extract_pdf_text_smart(data: bytes) -> str:
                 pieces.append(texts[i])
             if i in ocr_text:
                 pieces.append(ocr_text[i])
-        try:
-            extras = _pdf_extras_text(doc)
-        except Exception:
-            extras = ""
-        doc.close()
         if extras.strip():
             pieces.append(extras)
         fitz_t = "\n".join(pieces).strip()

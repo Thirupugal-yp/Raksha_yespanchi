@@ -1357,10 +1357,13 @@ def _handle_gemini_webchannel(flow) -> None:
         _gemini_popup(decision, prompt)  # same prompt sent again → popup again
     else:
         ask_panel = _gm_surface["glic"] > _gm_surface["app"] and now - _gm_surface["glic"] < 600
+        # Monitor tag is decided by the CLIENT PROCESS (never forced here):
+        #   - Gemini in Chrome (Ask Gemini side panel / gemini.google.com tab) → Chrome process → Browser
+        #   - Gemini desktop app → Gemini process → App (same as ChatGPT / Claude / Copilot desktop)
+        # The old force_monitor="app" for the panel made Chrome prompts show as App, and flipped
+        # whenever a background Gemini tab polled /app (timestamp race) → inconsistent Monitor column.
         prev = getattr(_client_ua_tls, "force_monitor", "")
         try:
-            if ask_panel:
-                _client_ua_tls.force_monitor = "app"  # Ask Gemini (Gemini in Chrome) = App
             decision = send_to_backend(
                 "gemini", "gemini.google.com", prompt, get_client_ip(flow),
                 "https://gemini.google.com/glic" if ask_panel else "https://gemini.google.com/app", "POST",
@@ -1397,7 +1400,7 @@ def _handle_gemini_webchannel(flow) -> None:
             _gm_recent.clear()
         _gemini_popup(decision, prompt, ask_panel=ask_panel)
         print(
-            f"[Gateway Proxy] GEMINI {'ASK (app)' if ask_panel else 'WEB'} | action={decision[2]} "
+            f"[Gateway Proxy] GEMINI {'ASK PANEL (Chrome)' if ask_panel else 'WEB'} | action={decision[2]} "
             f"rule={decision[1] or '-'} | prompt={prompt[:80]!r}"
             + (f" | context={len(context)}" if context else "")
         )
