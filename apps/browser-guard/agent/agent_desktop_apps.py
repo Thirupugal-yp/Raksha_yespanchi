@@ -97,6 +97,8 @@ _SEND_NAMES = {
     "send a message",
     "talk to copilot",
     "send to copilot",
+    "ask copilot",
+    "message copilot",
     "ask gemini",
     "send to gemini",
     "ask google",
@@ -105,10 +107,13 @@ _SEND_NAMES = {
     "send to deepseek",
     "ask perplexity",
     "send to perplexity",
-    # Claude / Gemini / Copilot / Google Ask desktop aria & tooltip variants
+    # ChatGPT / Claude / Copilot desktop aria & tooltip variants
     "send message to chatgpt",
     "submit prompt",
     "send prompt to claude",
+    "send prompt to chatgpt",
+    "send prompt to copilot",
+    "submit to copilot",
 }
 
 _RULE_PREFIX = "YP-Raksha desktop "
@@ -144,8 +149,18 @@ _DESKTOP_HOST_ALIAS_GROUPS: tuple[frozenset[str], ...] = (
     frozenset({"cursor.com", "www.cursor.com", "api2.cursor.sh", "cursor.sh"}),
     frozenset({"antigravity.google", "www.antigravity.google"}),
     frozenset({"chatgpt.com", "chat.openai.com", "openai.com"}),
+    frozenset({"claude.ai", "www.claude.ai", "anthropic.com"}),
     frozenset({"gemini.google.com", "bard.google.com"}),
-    frozenset({"copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com"}),
+    # Copilot desktop + wire hosts (Sydney / Substrate / Edge Services) share one Send memory.
+    frozenset({
+        "copilot.microsoft.com",
+        "copilot.cloud.microsoft",
+        "copilot.com",
+        "sydney.bing.com",
+        "substrate.office.com",
+        "edgeservices.bing.com",
+        "bing.com",
+    }),
     frozenset({"www.perplexity.ai", "perplexity.ai"}),
 )
 _send_visual_lock_state: dict[str, dict] = {}  # host -> {locked, reason, ts}
@@ -331,7 +346,8 @@ _swallow_click_up = False
 def is_send_button_name(name: str) -> bool:
     """True for composer Send on ChatGPT / Claude / Gemini / Copilot / DeepSeek / …"""
     cleaned = " ".join((name or "").strip().lower().split())
-    if not cleaned or "feedback" in cleaned or len(cleaned) > 48:
+    # Copilot/Claude often ship long AX labels; 48 chars dropped real Send buttons.
+    if not cleaned or "feedback" in cleaned or len(cleaned) > 96:
         return False
     if cleaned in _SEND_NAMES:
         return True
@@ -1199,7 +1215,10 @@ def _looks_like_composer(name: str, control_type: int, text: str) -> bool:
     lowered = (name or "").lower()
     named = any(
         token in lowered
-        for token in ("message", "prompt", "composer", "reply", "chatgpt", "claude", "chat")
+        for token in (
+            "message", "prompt", "composer", "reply", "chatgpt", "claude", "chat",
+            "copilot", "ask",
+        )
     )
     if control_type == _UIA_EDIT and (named or not lowered or len(text) < 8000):
         return True
@@ -1223,8 +1242,31 @@ def _is_claude_desktop_host(host: str) -> bool:
     )
 
 
+def _is_primary_desktop_chat_host(host: str) -> bool:
+    """ChatGPT / Claude / Copilot desktop — empty focus must still find the composer."""
+    h = (host or "").strip().lower()
+    if h.startswith("www."):
+        h = h[4:]
+    if not h:
+        return False
+    if _is_claude_desktop_host(h):
+        return True
+    if h in ("chatgpt.com", "chat.openai.com", "openai.com") or h.endswith(".chatgpt.com") or h.endswith(".openai.com"):
+        return True
+    if h in (
+        "copilot.microsoft.com",
+        "copilot.cloud.microsoft",
+        "copilot.com",
+        "sydney.bing.com",
+        "substrate.office.com",
+        "edgeservices.bing.com",
+    ) or h.endswith(".copilot.microsoft.com") or h.endswith(".copilot.cloud.microsoft"):
+        return True
+    return False
+
+
 def _find_composer_in_window(uia: _UIAutomation, hwnd) -> tuple[object | None, str]:
-    """Scan HWND for chat composer Edit/Document. Claude Electron often leaves focus empty."""
+    """Scan HWND for chat composer Edit/Document. Electron apps often leave focus empty."""
     if not hwnd:
         return None, ""
     root = None
@@ -1250,7 +1292,13 @@ def _find_composer_in_window(uia: _UIAutomation, hwnd) -> tuple[object | None, s
                     if _looks_like_composer(name, ctype, text):
                         score = len(text or "")
                         low = (name or "").lower()
-                        if any(tok in low for tok in ("message", "prompt", "composer", "claude", "chat")):
+                        if any(
+                            tok in low
+                            for tok in (
+                                "message", "prompt", "composer", "claude", "chat",
+                                "chatgpt", "copilot", "ask",
+                            )
+                        ):
                             score += 500
                         if ctype == _UIA_EDIT:
                             score += 50
@@ -1328,8 +1376,9 @@ def read_composer(uia: _UIAutomation, hwnd: int = 0, host: str = ""):
                 except Exception:
                     pass
 
-    # Claude Desktop only: wake Chromium a11y + scan window for composer.
-    if hwnd and _is_claude_desktop_host(host):
+    # ChatGPT / Claude / Copilot desktop: wake Chromium a11y + scan window for composer
+    # when focus is empty (Electron often hides the live text box from FocusedElement).
+    if hwnd and _is_primary_desktop_chat_host(host):
         try:
             return _find_composer_in_window(uia, hwnd)
         except Exception:
@@ -1466,14 +1515,26 @@ def _mac_front_is_desktop_ai_applescript() -> str:
 
 
 def _mac_find_send_rects() -> list[tuple[int, int, int, int]]:
-    """Send button rects as (left, top, right, bottom) — Windows `_send_rects` parity."""
+    """Send button rects as (left, top, right, bottom) — Windows `_send_rects` parity.
+
+    ChatGPT / Claude / Copilot Electron nest Send under windows/groups — scan those
+    too (top-level `every button of frontApp` alone often misses the composer arrow).
+    """
     gate = _mac_front_is_desktop_ai_applescript()
     script = f'''
     tell application "System Events"
       {gate}
       set outList to {{}}
+      my collectSend(frontApp, outList, 0)
+      set AppleScript's text item delimiters to "|"
+      set joined to outList as text
+      set AppleScript's text item delimiters to ""
+      return joined
+    end tell
+    on collectSend(el, outList, depth)
+      if depth > 4 then return
       try
-        set btns to every button of frontApp
+        set btns to every button of el
         repeat with b in btns
           try
             set n to name of b
@@ -1499,11 +1560,26 @@ def _mac_find_send_rects() -> list[tuple[int, int, int, int]]:
           end if
         end repeat
       end try
-      set AppleScript's text item delimiters to "|"
-      set joined to outList as text
-      set AppleScript's text item delimiters to ""
-      return joined
-    end tell
+      if depth >= 4 then return
+      try
+        set wins to every window of el
+        repeat with w in wins
+          my collectSend(w, outList, depth + 1)
+        end repeat
+      end try
+      try
+        set grps to every group of el
+        repeat with g in grps
+          my collectSend(g, outList, depth + 1)
+        end repeat
+      end try
+      try
+        set scrolls to every scroll area of el
+        repeat with sc in scrolls
+          my collectSend(sc, outList, depth + 1)
+        end repeat
+      end try
+    end collectSend
     on toLower(t)
       set s to t as text
       set lowerChars to "abcdefghijklmnopqrstuvwxyz"
@@ -3971,6 +4047,7 @@ def _check_raw(
         if is_ollama_active and ollama_targets:
             is_ollama_active = any(t in host or host in t for t in ollama_targets)
 
+        ollama_logged = False
         if not files_list and is_ollama_active:
             payload = {
                 "platform": plat_label,
@@ -3994,7 +4071,45 @@ def _check_raw(
                         if be_res.get("redacted_prompt"):
                             decision["redacted_prompt"] = str(be_res["redacted_prompt"])
                         decision["layer"] = be_res.get("layer", 2)
-                        return decision
+                        # Keep Admin Prompt Log aligned with the final Ollama verdict.
+                        meta["is_blocked"] = bool(decision.get("blocked"))
+                        meta["action"] = str(decision.get("action") or "Allowed")
+                        meta["rule"] = str(decision.get("rule") or "")
+                        meta["blocked_reason"] = meta["rule"] if decision.get("blocked") else ""
+                        meta["status"] = (
+                            f"{meta['action']} ({meta['rule']})" if meta["rule"] else meta["action"]
+                        )
+                        if decision.get("action") == "Redacted":
+                            meta["is_redacted"] = True
+                            meta["redacted_prompt"] = decision.get("redacted_prompt", "")
+                            meta["original_prompt"] = raw_prompt
+                        elif decision.get("action") == "Warned":
+                            meta["is_warned"] = True
+                            meta["warning_message"] = decision.get("message", "")
+                        # Confirm final Ollama verdict in Admin Prompt Log (request meta may
+                        # have been the pre-Ollama local action).
+                        final_payload = {
+                            "platform": plat_label,
+                            "prompt": raw_prompt,
+                            "original_prompt": raw_prompt,
+                            "client_ip": "127.0.0.1",
+                            "agent_id": agent_id,
+                            "agent_hostname": agent_hostname,
+                            "metadata": dict(meta),
+                        }
+                        if decision.get("redacted_prompt"):
+                            final_payload["redacted_prompt"] = decision["redacted_prompt"]
+                        threading.Thread(
+                            target=_http_json,
+                            args=(
+                                "POST",
+                                f"{GATEWAY_BACKEND_URL.rstrip('/')}/api/browser-ai/intercept",
+                                final_payload,
+                            ),
+                            kwargs=dict(timeout=10),
+                            daemon=True,
+                        ).start()
+                        ollama_logged = True
             except Exception as e:
                 print(f"[Gateway Guard] Desktop Ollama check fallback: {e}", flush=True)
 
@@ -4094,7 +4209,7 @@ def _check_raw(
                         kwargs=dict(timeout=10),
                         daemon=True,
                     ).start()
-        else:
+        elif not ollama_logged:
             payload = {
                 "platform": plat_label,
                 "prompt": raw_prompt,
@@ -5764,11 +5879,14 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             except Exception:
                 send_hwnd = 0
         # Extension OFF browser tab → Prompt Log Monitor=Browser (not the sticky desktop App).
+        # ChatGPT / Claude / Copilot desktop must stay monitor=app so redact never "wire-only"
+        # skips in-composer mask (desktop traffic is outside the browser proxy).
         _send_mon = "app"
         try:
-            _fg_bn, _fg_h = _foreground()
-            if _is_browser_exe(_fg_bn):
-                _send_mon = "browser"
+            if not _is_primary_desktop_chat_host(host):
+                _fg_bn, _fg_h = _foreground()
+                if _is_browser_exe(_fg_bn):
+                    _send_mon = "browser"
         except Exception:
             _send_mon = "app"
         # Fast text Send: skip heavy UIA when snap already looks complete. Only reconcile
@@ -6076,6 +6194,27 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 clear_typed(host)
                 _clear_pending_decision(host)
                 return
+            # ChatGPT / Claude / Copilot: typed text was unreadable (UIA + buffer miss).
+            # Never empty-replay — that leaked prompts without _check (Mac fail-closed parity).
+            if _is_primary_desktop_chat_host(host) and (
+                _mac_typed_since_last_send(host) or _usable_prompt(snap_prompt or "")
+            ):
+                print(
+                    f"[Gateway Guard] Desktop Send HELD — prompt unreadable | {host}",
+                    flush=True,
+                )
+                try:
+                    _notify(
+                        "YP-Raksha",
+                        "Your message was not sent — security check is still reading it. Press Enter again.",
+                        modal=False,
+                        timeout_ms=4000,
+                        owner_hwnd=_app_notify_hwnd(host),
+                    )
+                except Exception:
+                    pass
+                _clear_pending_decision(host)
+                return
             # No live hard stop (and no TTL-wide previous-file haunt) → native empty Send OK.
             # Empty / placeholder composer: allow native Send (nothing to guard).
             if _still_in_app(host):
@@ -6112,7 +6251,6 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             _remember_sent_prompt(host, text)
             return
 
-        write_prompt_log("PROMPT SEND", url, text)
         sticky = _take_pending_decision(host, text) or {}
         # Previous-file sticky Block must die when composer has no live files.
         if sticky.get("violating_files") and not staged:
@@ -10279,10 +10417,48 @@ def _mac_point_is_stop_control(x: int, y: int) -> bool:
     return False
 
 
+def _mac_front_window_bounds_for_pid(pid: int) -> tuple[int, int, int, int] | None:
+    """Frontmost on-screen window LTRB for pid — Win GetWindowRect parity for Send zone."""
+    if not pid:
+        return None
+    try:
+        from Quartz import (  # type: ignore
+            CGWindowListCopyWindowInfo,
+            kCGNullWindowID,
+            kCGWindowListExcludeDesktopElements,
+            kCGWindowListOptionOnScreenOnly,
+        )
+
+        wins = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID
+        ) or []
+        for w in wins:
+            if int(w.get("kCGWindowLayer", 1) or 0) != 0:
+                continue
+            if int(w.get("kCGWindowOwnerPID", 0) or 0) != int(pid):
+                continue
+            b = w.get("kCGWindowBounds") or {}
+            try:
+                left = int(float(b.get("X", 0)))
+                top = int(float(b.get("Y", 0)))
+                width = int(float(b.get("Width", 0)))
+                height = int(float(b.get("Height", 0)))
+            except Exception:
+                continue
+            if width < 80 or height < 80:
+                continue
+            return left, top, left + width, top + height
+    except Exception:
+        return None
+    return None
+
+
 def _mac_click_is_send_fast() -> bool:
     """True when mouse is over Send — rect cache first, then Win `_send_zone_hit` parity.
 
-    Never runs osascript (safe inside CGEventTap).
+    Never runs osascript (safe inside CGEventTap). Zone uses the front app WINDOW
+    bounds (not the whole main display) so windowed / multi-monitor ChatGPT /
+    Claude / Copilot Send clicks are not missed or false-hit.
     """
     try:
         import Quartz  # type: ignore
@@ -10297,6 +10473,7 @@ def _mac_click_is_send_fast() -> bool:
         # apps (ChatGPT/Claude/Copilot/Gemini). Requiring typed/files let Send clicks
         # bypass Guard when the key buffer was empty (same Win bug).
         host = ""
+        pid = 0
         try:
             an, bi, pid = _mac_frontmost_app_state()
             pair = _mac_app_for_name(an, bi, pid)
@@ -10304,6 +10481,7 @@ def _mac_click_is_send_fast() -> bool:
                 host = pair[0]
         except Exception:
             host = ""
+            pid = 0
         if not host:
             return False
         pending = False
@@ -10311,13 +10489,22 @@ def _mac_click_is_send_fast() -> bool:
             pending = bool(_host_has_pending_files(host))
         except Exception:
             pending = False
-        main = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
-        w = int(main.size.width)
-        h = int(main.size.height)
-        band = max(220, int(h * 0.34)) if pending else int(h * 0.30)
-        # Send sits at the RIGHT end of the composer (not the whole text box).
-        x_min = int(w * (0.42 if pending else 0.58))
-        return y >= (h - band) and x >= x_min
+        bounds = _mac_front_window_bounds_for_pid(int(pid or 0))
+        if bounds:
+            left, top, right, bottom = bounds
+        else:
+            main = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
+            left, top = int(main.origin.x), int(main.origin.y)
+            right = left + int(main.size.width)
+            bottom = top + int(main.size.height)
+        w = max(1, right - left)
+        h = max(1, bottom - top)
+        if not (left <= x <= right and top <= y <= bottom):
+            return False
+        # Match Windows `_send_zone_hit`: bottom-right composer band of THIS window.
+        band = max(260, int(h * 0.42)) if pending else max(200, int(h * 0.38))
+        x_min = left + int(w * (0.45 if pending else 0.50))
+        return y >= bottom - band and x >= x_min
     except Exception:
         return False
 
@@ -10713,21 +10900,31 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
     # while ChatGPT held the keyboard → "redacted (wire)" → PIN sent unmasked.
     # Browser focus → "browser"; desktop app focus → "app" and only THAT app's host is marked.
     # The browser host is never marked desktop (it made every later browser row read "App").
-    try:
-        fan, fbi, fpid = _mac_focused_app_via_ax()
-        if (fan or fbi) and _mac_browser_kind(fbi, fan):
-            monitor = "browser"
-        elif fan or fbi:
-            pair_f = _mac_app_for_name(fan, fbi, fpid)
-            if pair_f:
-                from guard_platform import mark_desktop_monitor_active
+    # ChatGPT / Claude / Copilot desktop hosts ALWAYS stay monitor=app (never wire-only).
+    if _is_primary_desktop_chat_host(host):
+        monitor = "app"
+        try:
+            from guard_platform import mark_desktop_monitor_active
 
-                mark_desktop_monitor_active(pair_f[0])
-            monitor = "app"
-        else:
+            mark_desktop_monitor_active(host)
+        except Exception:
+            pass
+    else:
+        try:
+            fan, fbi, fpid = _mac_focused_app_via_ax()
+            if (fan or fbi) and _mac_browser_kind(fbi, fan):
+                monitor = "browser"
+            elif fan or fbi:
+                pair_f = _mac_app_for_name(fan, fbi, fpid)
+                if pair_f:
+                    from guard_platform import mark_desktop_monitor_active
+
+                    mark_desktop_monitor_active(pair_f[0])
+                monitor = "app"
+            else:
+                monitor = "browser" if _browser_site_in_targets(host) else "app"
+        except Exception:
             monitor = "browser" if _browser_site_in_targets(host) else "app"
-    except Exception:
-        monitor = "browser" if _browser_site_in_targets(host) else "app"
 
     if not prompt and not files_meta:
         if src == "none" and _mac_typed_since_last_send(host):
@@ -10748,8 +10945,7 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
         return True
 
     _mac_send_t["files"] = time.monotonic()
-    if prompt:
-        write_prompt_log("PROMPT SEND", url, prompt)
+    # Single PROMPT SEND row after the decision (below) — avoid a pre-check row without action.
     # Always persist Prompt Log on Enter/Send (Mac browser Mode B + desktop). Proxy may
     # also log Allowed; skipping allowed_log made UI Enter look like "no log".
     allowed_log = True

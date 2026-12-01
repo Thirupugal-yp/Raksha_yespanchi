@@ -904,8 +904,12 @@ def ca_trusted(status_path: str) -> bool:
     return False
 
 
-def install_ca_certificate(status_path: str) -> bool:
-    """Install mitmproxy CA into the user trust store (Windows Root / macOS login keychain)."""
+def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -> bool:
+    """Install mitmproxy CA into the user trust store (Windows Root / macOS login keychain).
+
+    allow_ui_prompt: Mac admin password / MessageBox only when True (installer / --trust-ca).
+    Health retries and daily Guard starts must leave this False so trust is never re-asked.
+    """
     try:
         from pathlib import Path
         from mitmproxy.certs import CertStore
@@ -1002,7 +1006,10 @@ def install_ca_certificate(status_path: str) -> bool:
                 is_root = os.geteuid() == 0
             except Exception:
                 is_root = False
+            # SILENT_CA: suppress MessageBox only (installer still allows admin dialog).
+            # allow_ui_prompt=False: never elevate / never MessageBox (post-install retries).
             silent_ca = (os.environ.get("GATEWAY_GUARD_SILENT_CA") or "").strip() in ("1", "true", "yes")
+            can_prompt = bool(allow_ui_prompt) and not silent_ca
 
             def _ssl_ok() -> bool:
                 try:
@@ -1091,9 +1098,8 @@ def install_ca_certificate(status_path: str) -> bool:
                     with open(status_path, "w", encoding="utf-8") as f:
                         f.write(f"FAILED root\n{out}\n")
                     return False
-            else:
-                # System keychain first when possible (browser SSL), then login fallback.
-                # modern macOS needs System trust for browsers to accept MITM SSL.
+            elif allow_ui_prompt:
+                # Install / --trust-ca only: System keychain via admin dialog, then login fallback.
                 print("[Gateway Guard] Elevating to System keychain (SSL trust)...")
                 code3, out3 = _add_trusted_system_via_osascript()
                 if not _ssl_ok():
@@ -1105,6 +1111,14 @@ def install_ca_certificate(status_path: str) -> bool:
                             with open(status_path, "w", encoding="utf-8") as f:
                                 f.write(f"FAILED\n{out3}\n{out}\n")
                             return False
+            else:
+                # Post-install retries: never re-prompt admin. Try non-interactive login add only.
+                print("[Gateway Guard] CA not trusted — silent retry (no admin prompt)…")
+                _add_trusted(False)
+                if not _ssl_ok():
+                    with open(status_path, "w", encoding="utf-8") as f:
+                        f.write("FAILED: CA not trusted (silent retry; run Trust_Certificate.command once)\n")
+                    return False
 
             if not _ssl_ok():
                 print(
@@ -1116,8 +1130,8 @@ def install_ca_certificate(status_path: str) -> bool:
                     set_desktop_ai_environment(target_cert)
                 except Exception:
                     pass
-                # Install-time / silent: never pop Keychain Access instructions mid-flight.
-                if not silent_ca and not is_root:
+                # Install-time only: MessageBox once. Never during health/PAC retries.
+                if can_prompt and not is_root:
                     try:
                         import threading as _thr
 

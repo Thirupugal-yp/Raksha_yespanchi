@@ -1782,6 +1782,17 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
                             evals.extend(data)
                 except Exception:
                     pass
+        # Same-process memory (agent_extension) — covers disk write races and
+        # Copilot Sydney/Substrate alias rows that were just recorded.
+        try:
+            from agent_extension import _RECENT_EXTENSION_EVALS, _RECENT_EXTENSION_EVALS_LOCK
+
+            with _RECENT_EXTENSION_EVALS_LOCK:
+                for item in list(_RECENT_EXTENSION_EVALS or []):
+                    if isinstance(item, dict):
+                        evals.append(item)
+        except Exception:
+            pass
         if not evals:
             return None
         now = time.time()

@@ -176,11 +176,11 @@ def main() -> None:
             pass
         if sys.argv[1] == "--ensure-ca":
             sys.exit(0 if pem.is_file() else 1)
-        # --trust-ca: install into OS trust store (may prompt admin once on Mac)
+        # --trust-ca: install into OS trust store (may prompt admin once on Mac at install)
         if ca_trusted():
             print("[Gateway Guard] CA already trusted — nothing to do.")
             sys.exit(0)
-        ok = install_ca_certificate()
+        ok = install_ca_certificate(allow_ui_prompt=True)
         sys.exit(0 if ok else 1)
 
     log_path = setup_file_logging()
@@ -337,34 +337,16 @@ def main() -> None:
         print("[Gateway Guard] SERVER MODE — shared network proxy (same Gateway dashboard as laptop Guard).")
         print(f"[Gateway Guard] Point office browsers / GPO PAC to: {corp_pac}")
         print("[Gateway Guard] Skipping local OS PAC + browser policy (endpoint-only).")
-        if not install_ca_certificate():
+        # Server mode: silent CA ensure only — never interactive trust prompts here.
+        if not install_ca_certificate(allow_ui_prompt=False):
             print(f"[Gateway Guard ERROR] CA trust failed — open {log_hint_path()}/ca_install_status.txt")
             print("[Gateway Guard ERROR] Distribute this CA to employee machines for HTTPS MITM.")
     else:
-        if not install_ca_certificate():
+        # Daily Guard start: never re-prompt certificate trust (install / --trust-ca only).
+        if not install_ca_certificate(allow_ui_prompt=False):
             print(f"[Gateway Guard ERROR] CA trust failed — open {log_hint_path()}/ca_install_status.txt")
             print("[Gateway Guard ERROR] Without CA trust, browsers will not accept MITM HTTPS.")
             print("[Gateway Guard ERROR] On Mac: run Trust_Certificate.command once (admin password), then reopen browsers.")
-            # Avoid duplicate scary dialogs when install already asked for trust —
-            # only show if status is FAILED (not PARTIAL / silent install path).
-            try:
-                st = os.path.join(log_hint_path(), "ca_install_status.txt")
-                body = ""
-                if os.path.isfile(st):
-                    with open(st, "r", encoding="utf-8", errors="replace") as f:
-                        body = f.read().strip().upper()
-                if body.startswith("FAILED"):
-                    show_message_async(
-                        "YP Raksha — Certificate trust needed",
-                        "Browsers need the YP Raksha HTTPS certificate trusted once.\n\n"
-                        "Mac: run Trust_Certificate.command from the install package "
-                        "(enter your Mac password).\n"
-                        "Windows: restart YP Raksha — it installs the cert automatically.\n\n"
-                        f"Details: {st}",
-                        0x10,
-                    )
-            except Exception:
-                pass
 
         try:
             if getattr(sys, "frozen", False):
@@ -405,8 +387,8 @@ def main() -> None:
                 return
             if port_open("127.0.0.1", port):
                 if not ca_trusted():
-                    print("[Gateway Guard] Proxy up but CA not trusted yet — installing before PAC…")
-                    _install_ca()
+                    print("[Gateway Guard] Proxy up but CA not trusted yet — silent install before PAC…")
+                    _install_ca(allow_ui_prompt=False)
                     if not ca_trusted():
                         time.sleep(0.2)
                         continue

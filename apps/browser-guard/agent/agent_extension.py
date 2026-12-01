@@ -689,9 +689,23 @@ def ingest_chrome_storage(data: dict) -> None:
         try:
             from agent_pac_content import build_pac_from_targets, write_local_pac
             from agent_config import PROXY_ADDR
-            pac = build_pac_from_targets(PROXY_ADDR)
-            if pac:
-                write_local_pac(pac)
+            # Never re-arm fail-closed Target PAC while MitM is down — that breaks
+            # ChatGPT/Claude/Copilot websites during EXE/network/server outages.
+            proxy_up = True
+            try:
+                from agent_desktop_apps import _proxy_listening
+
+                proxy_up = bool(_proxy_listening())
+            except Exception:
+                proxy_up = True
+            if not proxy_up:
+                from agent_pac_orchestration import pac_fail_open_direct
+
+                pac_fail_open_direct("policy refresh while local proxy down")
+            else:
+                pac = build_pac_from_targets(PROXY_ADDR)
+                if pac:
+                    write_local_pac(pac)
         except Exception:
             pass
 

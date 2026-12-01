@@ -213,7 +213,27 @@ def apply_admin_uninstall(agent_id: str) -> None:
     """Remote uninstall after admin verified company key on the API request.
 
     Stops Guard, clears PAC/autostart, then deletes the installed EXE / .app.
+    Always re-checks uninstall-status first so a flaky offline/reconnect race can
+    never wipe the install without a live admin authorization.
     """
+    from agent_lifecycle import remote_uninstall_authorized
+
+    try:
+        if not remote_uninstall_authorized(agent_id):
+            print(
+                "[Gateway Guard] Ignoring uninstall command — server did not confirm "
+                "admin authorization (offline / stale). Guard stays installed.",
+                flush=True,
+            )
+            return
+    except Exception as exc:
+        print(
+            f"[Gateway Guard WARNING] Uninstall authorization check failed ({exc}) — "
+            "refusing to auto-uninstall while unsure. Guard stays installed.",
+            flush=True,
+        )
+        return
+
     print("[Gateway Guard] Remote uninstall authorized — stopping Guard + removing install.")
     # Signal first so PAC/health loops never re-arm dead 127.0.0.1 proxy.
     agent_policy_sync.signal_uninstalling()

@@ -7094,17 +7094,12 @@ func (m *BrowserAIManager) RequestRemoteUninstall(ctx context.Context, agentID s
 		}
 		return &agent, nil
 	}
-	if agent.LastSeenAt.IsZero() || now.Sub(agent.LastSeenAt) > 2*time.Minute {
-		agent.Status = AgentStatusUninstalled
-		agent.UninstallRequested = true
-		agent.UninstalledAt = &now
-		agent.ExtensionStatus = "uninstalled"
-		agent.ExtensionStatusStartedAt = &now
-		_ = recordAgentExtensionStatus(ctx, db, agent.ID, "uninstalled", now)
-	} else {
-		agent.UninstallRequested = true
-		agent.Status = AgentStatusUninstallPending
-	}
+	// Always pending until Guard acks — never mark Uninstalled while the EXE may
+	// still be running. Offline agents used to flip straight to Uninstalled, then a
+	// later heartbeat resurrected them (or raced into a wipe). Pending sticks until
+	// uninstall-ack; frequent offline must never look like / become auto-uninstall.
+	agent.UninstallRequested = true
+	agent.Status = AgentStatusUninstallPending
 	agent.UpdatedAt = now
 	if err := db.WithContext(ctx).Save(&agent).Error; err != nil {
 		return nil, err

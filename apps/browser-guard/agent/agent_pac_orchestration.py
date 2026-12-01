@@ -118,7 +118,13 @@ def _restore_hard_proxy_paths_when_healthy() -> None:
 
 
 def pac_fail_open_direct(reason: str = "") -> None:
-    """Keep browsers AND desktop apps online while the local proxy restarts.
+    """Keep browsers AND desktop apps online while the local proxy / server is down.
+
+    CRITICAL: while Guard's MitM port is dead, Target AI hosts MUST also get
+    ``PROXY; DIRECT``. A strict PROXY-only route (no DIRECT) is what made
+    ChatGPT / Claude / Copilot websites fail when the EXE had network or
+    proxy trouble. Availability wins until the proxy is listening again;
+    Desktop Apps Monitor (Enter/Send hooks) still gates desktop apps without MitM.
 
     Never serve a DIRECT-only PAC: Chrome caches it (policy ProxyPacUrl is not
     re-read when the ?v= bust changes) and then bypasses the proxy for hours —
@@ -135,24 +141,11 @@ def pac_fail_open_direct(reason: str = "") -> None:
         print("[Gateway Guard ERROR] GATEWAY_PROXY_ADDR / PROXY_ADDR missing — cannot write fail-open PAC")
         _fail_open_clear_hard_proxy_paths()
         return
-    try:
-        from agent_pac_content import _targets_fail_closed, build_pac_from_targets
-
-        if _targets_fail_closed():
-            # macOS: Target AI hosts stay PROXY-only even while the engine restarts —
-            # a DIRECT window here is exactly when desktop Claude/ChatGPT escaped DLP
-            # and kept direct HTTP/2 connections. Every other site still fails open.
-            strict = build_pac_from_targets(proxy_addr)
-            if strict:
-                write_local_pac(strict)
-                _fail_open_clear_hard_proxy_paths()
-                apply_pac_with_bust(silent=True, force_new=True)
-                print(f"[Gateway Guard] PAC fail-open for non-target sites only ({note}); Target AI hosts stay via Guard.")
-                return
-    except Exception as exc:
-        print(f"[Gateway Guard WARNING] strict target PAC during restart: {exc}")
+    # Always PROXY; DIRECT for EVERY host while Guard itself is unhealthy.
+    # Do not rebuild a fail-closed Target PAC here — that breaks sites when the
+    # EXE/proxy/server path is down (user-facing outage on chatgpt.com / claude.ai / …).
     write_local_pac(
-        f"// Gateway Guard — {note} (fail-open via PROXY; DIRECT fallback)\n"
+        f"// Gateway Guard — {note} (fail-open via PROXY; DIRECT fallback for ALL hosts)\n"
         "function FindProxyForURL(url, host) {\n"
         '    if (isPlainHostName(host) || host === "127.0.0.1" || host === "localhost") return "DIRECT";\n'
         f'    return "PROXY {proxy_addr}; DIRECT";\n'
@@ -160,7 +153,7 @@ def pac_fail_open_direct(reason: str = "") -> None:
     )
     _fail_open_clear_hard_proxy_paths()
     apply_pac_with_bust(silent=True, force_new=True)
-    print(f"[Gateway Guard] PAC fail-open DIRECT ({note})")
+    print(f"[Gateway Guard] PAC fail-open DIRECT for all hosts ({note})")
 
 
 def pac_restore_strict_proxy() -> None:

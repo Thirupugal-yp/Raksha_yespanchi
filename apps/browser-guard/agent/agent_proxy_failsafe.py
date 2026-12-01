@@ -205,14 +205,18 @@ def _start_windows_failsafe(pid: int, flag: str) -> None:
     auth_marker = os.path.join(data_dir(), "authorized_uninstall.flag").replace("'", "''")
     tamper_path = os.path.join(data_dir(), "tamper.flag").replace("'", "''")
     contact_path = _failsafe_contact_path().replace("'", "''")
+    upd_marker = os.path.join(data_dir(), "update_in_progress.flag").replace("'", "''")
     _ps_app_list = ",".join(
         "'" + str(b).replace("'", "''") + "'" for b in desktop_ai_firewall_basenames()
     )
     # Order matters:
     # 1) Wait for parent PID to die
     # 2) If authorized_uninstall.flag → clean exit (NO Tampered) — key / website uninstall
-    # 3) If a new Guard already started → exit (upgrade / KeepAlive restart)
-    # 4) Else strip dead PAC + write tamper.flag + POST report-tamper
+    # 3) If update_in_progress.flag → exit (autoupdate restart)
+    # 4) If a new Guard already started → exit (KeepAlive / Start Menu restart)
+    # 5) Else strip dead PAC + write tamper.flag + POST report-tamper
+    # Settle ~20s like macOS — short waits false-fired on every brief restart and
+    # looked like Guard "auto-uninstalled" after offline/crash blips.
     ps = (
         "$ErrorActionPreference = 'SilentlyContinue'\n"
         f"$ppid = {pid}\n"
@@ -220,6 +224,7 @@ def _start_windows_failsafe(pid: int, flag: str) -> None:
         f"$auth = '{auth_marker}'\n"
         f"$tamper = '{tamper_path}'\n"
         f"$contact = '{contact_path}'\n"
+        f"$upd = '{upd_marker}'\n"
         f"$dataDir = '{data}'\n"
         "while ($true) {\n"
         "  if (-not (Get-Process -Id $ppid -ErrorAction SilentlyContinue)) { break }\n"
@@ -231,21 +236,32 @@ def _start_windows_failsafe(pid: int, flag: str) -> None:
         "  Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
         "  exit 0\n"
         "}\n"
+        # Autoupdate / package replace — never strip PAC / never Tamper
+        "if (Test-Path -LiteralPath $upd) {\n"
+        "  Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
+        "  exit 0\n"
+        "}\n"
         # New Guard may have already started — never strip its live PAC / never Tamper
         "if (Get-Process -Name 'YP_Raksha','Gateway_Guard' -ErrorAction SilentlyContinue) {\n"
         "  Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
         "  exit 0\n"
         "}\n"
-        # Brief settle — LaunchAgent / Start Menu restart may spawn within ~1s
-        "Start-Sleep -Milliseconds 800\n"
-        "if (Get-Process -Name 'YP_Raksha','Gateway_Guard' -ErrorAction SilentlyContinue) {\n"
-        "  Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
-        "  exit 0\n"
-        "}\n"
-        "if (Test-Path -LiteralPath $auth) {\n"
-        "  Remove-Item -Force -ErrorAction SilentlyContinue $auth\n"
-        "  Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
-        "  exit 0\n"
+        # Settle for autostart / update relaunch (parity with macOS 20s window)
+        "for ($i = 0; $i -lt 40; $i++) {\n"
+        "  Start-Sleep -Milliseconds 500\n"
+        "  if (Test-Path -LiteralPath $auth) {\n"
+        "    Remove-Item -Force -ErrorAction SilentlyContinue $auth\n"
+        "    Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
+        "    exit 0\n"
+        "  }\n"
+        "  if (Test-Path -LiteralPath $upd) {\n"
+        "    Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
+        "    exit 0\n"
+        "  }\n"
+        "  if (Get-Process -Name 'YP_Raksha','Gateway_Guard' -ErrorAction SilentlyContinue) {\n"
+        "    Remove-Item -Force -ErrorAction SilentlyContinue $flag\n"
+        "    exit 0\n"
+        "  }\n"
         "}\n"
         # Unauthorized kill / remove → Tampered
         "try {\n"

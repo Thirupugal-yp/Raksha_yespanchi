@@ -337,10 +337,10 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
                     # Healthy steady-state: do NOT rotate ?v= (avoids mid-session disconnects).
                     ensure_pac_still_on(silent=True)
                 fail_streak = 0
-                # Keep CA trust healthy without DB — retry install if missing.
+                # Keep CA trust healthy without DB — silent retry only (never re-prompt).
                 if not ca_trusted():
-                    print("[Gateway Guard] CA not trusted — retrying certificate install…")
-                    install_ca_certificate()
+                    print("[Gateway Guard] CA not trusted — silent certificate retry…")
+                    install_ca_certificate(allow_ui_prompt=False)
             set_browser_quic(enable_quic=False)
 
         except Exception as e:

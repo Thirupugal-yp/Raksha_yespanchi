@@ -29,7 +29,13 @@ def ensure_mitm_certs() -> None:
         print(f"[Gateway Guard WARNING] Could not ensure mitm certs: {e}")
 
 
-def install_ca_certificate() -> bool:
+def install_ca_certificate(*, allow_ui_prompt: bool = False) -> bool:
+    """Install / verify mitmproxy CA trust.
+
+    allow_ui_prompt=True only for installers / --trust-ca (may show Mac admin dialog).
+    Normal Guard start, health retries, and PAC wait paths MUST pass False so
+    employees are never re-prompted after install.
+    """
     ensure_mitm_certs()
     status_path = os.path.join(data_dir(), "ca_install_status.txt")
     # Always clear sticky HTTP(S)_PROXY left by older Guard builds. Proxy env is
@@ -45,4 +51,4 @@ def install_ca_certificate() -> bool:
     if platform_ca_trusted(status_path):
         print("[Gateway Guard] Current CA already trusted — skip reinstall.")
         return True
-    return platform_install_ca(status_path)
+    return platform_install_ca(status_path, allow_ui_prompt=allow_ui_prompt)
