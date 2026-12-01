@@ -1833,8 +1833,13 @@ class BrowserAIInterceptor:
         # Desktop EXE + Apps Monitor OFF → skip MitM prompt path (Browser Monitor alone ≠ Apps).
         try:
             from extract_office_backend import classify_client_monitor
-            from config_caches_rules import is_apps_monitor_enabled
-            if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
+            from config_caches_rules import is_apps_monitor_enabled, is_guard_extension_active
+            mon = classify_client_monitor(domain)
+            if mon == "app" and not is_apps_monitor_enabled(domain):
+                return
+            # Extension Connected + browser tab → extension owns predict/warn/prompt UI.
+            # Guard MitM must not double-predict or warn-loop the same Send.
+            if mon == "browser" and is_guard_extension_active():
                 return
         except Exception:
             pass
@@ -3817,6 +3822,14 @@ class BrowserAIInterceptor:
                 prompt = stable
 
 
+        # Extension Connected + browser tab → extension owns predict/prompt UI (no Guard double).
+        try:
+            from extract_office_backend import classify_client_monitor
+            from config_caches_rules import is_guard_extension_active
+            if classify_client_monitor(domain) == "browser" and is_guard_extension_active():
+                return
+        except Exception:
+            pass
         # Collapse browser double-fire — MUST still enforce the same guard decision
         # (silent return here previously let the 2nd request bypass BLOCK).
         if is_duplicate_event(domain, prompt, ttl=DEDUPE_TTL, mark=False):

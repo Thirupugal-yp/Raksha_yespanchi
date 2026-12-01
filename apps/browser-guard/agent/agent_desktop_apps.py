@@ -3404,15 +3404,39 @@ def write_prompt_log(kind: str, url: str, prompt: str, action: str = "", file_na
         return
     body = _one_line(prompt)
     # One Win Send used to print PROMPT SEND 4–8× (sticky + worker + proxy echoes).
-    if kind in ("PROMPT SEND", "FILE SEND"):
+    if kind in ("PROMPT SEND", "FILE SEND", "PROMPT PREDICT"):
         dkey = f"{kind}|{(url or '').strip()}|{(action or '').strip()}|{body[:160]}"
         now = time.monotonic()
-        if now - float(_prompt_log_dedupe_at.get(dkey) or 0) < 2.0:
+        if now - float(_prompt_log_dedupe_at.get(dkey) or 0) < 3.0:
             return
         _prompt_log_dedupe_at[dkey] = now
         if len(_prompt_log_dedupe_at) > 256:
             _prompt_log_dedupe_at.clear()
             _prompt_log_dedupe_at[dkey] = now
+        # Cross-process (agent + MitM): one Prompt Log row per Send/Predict.
+        try:
+            from guard_platform import data_dir
+
+            stamp = os.path.join(data_dir(), "prompt_log_dedupe.stamp")
+            payload = f"{dkey}|{time.time():.0f}"
+            if os.path.isfile(stamp):
+                prev = ""
+                try:
+                    with open(stamp, "r", encoding="utf-8") as sf:
+                        prev = (sf.read() or "").strip()
+                except Exception:
+                    prev = ""
+                if prev.startswith(dkey + "|"):
+                    try:
+                        at = float(prev.rsplit("|", 1)[-1])
+                        if 0 <= time.time() - at < 3.0:
+                            return
+                    except Exception:
+                        pass
+            with open(stamp, "w", encoding="utf-8") as sf:
+                sf.write(payload)
+        except Exception:
+            pass
     line = f"[Gateway Guard] {kind} | to={url}"
     if file_name:
         line += f" | file={file_name}"
@@ -6943,9 +6967,15 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
         print(f"[Gateway Guard] Desktop predict failed ({host}): {exc}", flush=True)
         return
     action = str(decision.get("action") or "Allowed")
+    # Browser + extension Connected → extension owns predict/warn (no Guard duplicate).
+    if mode_b and _extension_live():
+        return
     if action.lower() != "allowed":
         write_prompt_log("PROMPT PREDICT", url, text, action=action)
     _remember_pending_decision(host, text, decision)
+    # One warn/block toast per composer text — never loop while user keeps focus.
+    notice_key = f"{action.lower()}|{text[:120]}"
+    already_warned = str(last.get("warned") or "") == notice_key
     # Surface Block/Warn/Redact early so apps feel the same as browser (before Enter/Send).
     if _is_block_decision(decision):
         msg = str(decision.get("message") or "This prompt is blocked by company security policy.")
@@ -6956,7 +6986,9 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
                 prompt_blocked=True,
                 reason=str(decision.get("rule") or "Security Policy"),
             )
-        _notify(str(decision.get("rule") or "Blocked"), msg, modal=False, timeout_ms=3000)
+        if not already_warned:
+            last["warned"] = notice_key
+            _notify(str(decision.get("rule") or "Blocked"), msg, modal=False, timeout_ms=3000)
     else:
         # Prompt allowed — unlock unless a hard file Block is still live.
         file_hard = False
@@ -6974,11 +7006,17 @@ def _predict_typing(uia: _UIAutomation | None, last: dict) -> None:
         if action.lower() in ("warned", "warn", "alert"):
             msg = str(decision.get("message") or "Warning: This prompt contains restricted content.")
             print(f"[Gateway Guard] Desktop predict WARN | {host} | {msg[:120]}", flush=True)
-            _notify(str(decision.get("rule") or "Security Warning"), msg, modal=False, timeout_ms=3000)
+            if not already_warned:
+                last["warned"] = notice_key
+                _notify(str(decision.get("rule") or "Security Warning"), msg, modal=False, timeout_ms=3000)
         elif action.lower() in ("redacted", "redact"):
             msg = str(decision.get("message") or "Notice: Sensitive tokens will be redacted before sending.")
             print(f"[Gateway Guard] Desktop predict REDACT | {host} | {msg[:120]}", flush=True)
-            _notify(str(decision.get("rule") or "Sensitive Data Detected"), msg, modal=False, timeout_ms=3000)
+            if not already_warned:
+                last["warned"] = notice_key
+                _notify(str(decision.get("rule") or "Sensitive Data Detected"), msg, modal=False, timeout_ms=3000)
+        else:
+            last["warned"] = ""
     # Admin predict row only when predict FOUND something (Windows parity with Mac):
     # Allowed partials ("1.ipa nadha", "1.ipa anda", …) flooded Prompt Logs.
     if action.lower() not in ("allowed", "allow", ""):
@@ -13062,6 +13100,8 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 try:
                     decision = _check(host, url, text, eval_only=True) or {}
                     action = str(decision.get("action") or "Allowed")
+                    notice_key = f"{action.lower()}|{text[:120]}"
+                    already_warned = str(last.get("warned") or "") == notice_key
                     # Allowed partials (typing pauses) are NOT logged: the Send itself writes
                     # the one full-text row. Only Blocked/Redacted/Warned early rows are kept.
                     if action.lower() != "allowed":
@@ -13082,15 +13122,17 @@ def _mac_worker(stop_event: threading.Event) -> None:
                             )
                         except Exception:
                             pass
-                        try:
-                            _notify(
-                                str(decision.get("rule") or "Blocked"),
-                                msg,
-                                modal=False,
-                                timeout_ms=3000,
-                            )
-                        except Exception:
-                            pass
+                        if not already_warned:
+                            last["warned"] = notice_key
+                            try:
+                                _notify(
+                                    str(decision.get("rule") or "Blocked"),
+                                    msg,
+                                    modal=False,
+                                    timeout_ms=3000,
+                                )
+                            except Exception:
+                                pass
                     else:
                         try:
                             sync_desktop_send_visual_lock(
@@ -13103,31 +13145,37 @@ def _mac_worker(stop_event: threading.Event) -> None:
                                 decision.get("message")
                                 or "Warning: This prompt contains restricted content."
                             )
-                            try:
-                                _notify(
-                                    str(decision.get("rule") or "Security Warning"),
-                                    msg,
-                                    modal=False,
-                                    timeout_ms=3000,
-                                    send_dialog=True,
-                                )
-                            except Exception:
-                                pass
+                            if not already_warned:
+                                last["warned"] = notice_key
+                                try:
+                                    _notify(
+                                        str(decision.get("rule") or "Security Warning"),
+                                        msg,
+                                        modal=False,
+                                        timeout_ms=3000,
+                                        send_dialog=True,
+                                    )
+                                except Exception:
+                                    pass
                         elif action.lower() in ("redacted", "redact"):
                             msg = str(
                                 decision.get("message")
                                 or "Sensitive details will be hidden before send."
                             )
-                            try:
-                                _notify(
-                                    str(decision.get("rule") or "Sensitive Data Detected"),
-                                    msg,
-                                    modal=False,
-                                    send_dialog=True,
-                                    timeout_ms=3000,
-                                )
-                            except Exception:
-                                pass
+                            if not already_warned:
+                                last["warned"] = notice_key
+                                try:
+                                    _notify(
+                                        str(decision.get("rule") or "Sensitive Data Detected"),
+                                        msg,
+                                        modal=False,
+                                        send_dialog=True,
+                                        timeout_ms=3000,
+                                    )
+                                except Exception:
+                                    pass
+                        else:
+                            last["warned"] = ""
                     # Admin row only when predict FOUND something; Allowed text is logged
                     # once, in full, by the Send row.
                     if action.lower() not in ("allowed", "allow", ""):

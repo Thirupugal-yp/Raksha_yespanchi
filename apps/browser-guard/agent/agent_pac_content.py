@@ -399,7 +399,8 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
             "onecdn.static.microsoft",
             "login.microsoftonline.com",
             "login.live.com",
-            "graph.microsoft.com",
+            # graph.microsoft.com stays DIRECT — MitM breaks Teams/Office (certificate unknown)
+            # and cuts connections. Copilot prompts stay covered by Desktop Apps Monitor.
         ):
             _add(h)
 
