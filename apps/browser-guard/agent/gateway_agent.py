@@ -503,9 +503,10 @@ def main() -> None:
             if not SERVER_MODE:
                 # Known restart window: fail-open FIRST so browsers do not get ERR_PROXY.
                 pac_fail_open_direct("proxy engine restarting")
-            print("[Gateway Guard] Proxy stopped — staying Active, restarting in 2s (sleep/wake safe).")
+            print("[Gateway Guard] Proxy stopped — staying Active, restarting in 0.5s (sleep/wake safe).")
             free_proxy_port(port)
-            stop_event.wait(2)
+            # Fast rebind after sleep/crash so Admin UI does not flip Offline / Degraded.
+            stop_event.wait(0.5)
     finally:
         stop_event.set()
         if not SERVER_MODE and not _cleaned["done"] and not _update_in_progress():

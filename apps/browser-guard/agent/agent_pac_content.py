@@ -231,6 +231,16 @@ def _local_bypass_pac_lines() -> list[str]:
         '        return "DIRECT";',
         "    }",
         "",
+        # Apple OS services (Spotlight / push / updates) — never MitM. Guard must not
+        # break macOS itself; AI Targets stay on the Target list below.
+        '    if (host === "apple.com" || shExpMatch(host, "*.apple.com")',
+        '        || host === "icloud.com" || shExpMatch(host, "*.icloud.com")',
+        '        || host === "mzstatic.com" || shExpMatch(host, "*.mzstatic.com")',
+        '        || shExpMatch(host, "*.smoot.apple.com")',
+        '        || shExpMatch(host, "*.push.apple.com")) {',
+        '        return "DIRECT";',
+        "    }",
+        "",
         # Cursor / IDE product APIs must never go through Guard MITM (PAC mode=all
         # would otherwise PROXY them → UNABLE_TO_VERIFY_LEAF_SIGNATURE in Electron).
         '    if (host === "cursor.com" || shExpMatch(host, "*.cursor.com")',

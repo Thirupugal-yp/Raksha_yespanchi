@@ -5777,7 +5777,7 @@ def pack_extension(base_url: str) -> str:
     unpacked = _write_unpacked(base_url)
     chrome = _find_chrome()
     if not chrome:
-        print("[Gateway Guard] Extension files are ready. Chrome was not found to pack the install file.")
+        # Mac live agent never packs via Chrome — silence (not an employee-facing error).
         return ""
     packed = unpacked + ".crx"
     try:

@@ -1930,8 +1930,9 @@ def register_autostart(exe_path: str) -> None:
   <!-- Always restart (EXE Task Scheduler parity). Turn_Off/Uninstall remove this plist. -->
   <key>KeepAlive</key>
   <true/>
+  <!-- 1s relaunch after crash/kill (was 5s — Admin UI looked Offline after restart). -->
   <key>ThrottleInterval</key>
-  <integer>5</integer>
+  <integer>1</integer>
   <key>StandardOutPath</key>
   <string>{os.path.join(data_dir(), "launchd.out.log")}</string>
   <key>StandardErrorPath</key>

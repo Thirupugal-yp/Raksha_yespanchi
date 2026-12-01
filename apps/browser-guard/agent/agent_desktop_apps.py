@@ -7320,6 +7320,26 @@ def enforce_desktop_proxy_path() -> None:
 _mac_ca_env_armed_at = 0.0
 _mac_health_state: tuple = ()
 _mac_ca_trust_cache: dict = {"at": 0.0, "ok": False}
+# Boot race: MitM comes up a few seconds after desktop health first runs. Never popup
+# "Protection Degraded / proxy not listening" during that window — it scared employees
+# and looked like Guard was broken while startup was still normal.
+_mac_health_boot_at = 0.0
+_mac_proxy_seen_up = False
+_MAC_PROXY_BOOT_GRACE_S = 90.0
+
+
+def note_mac_wake_gap() -> None:
+    """After laptop sleep/wake: re-arm boot grace so MitM rebind does not popup Degraded.
+
+    Called from heartbeat when a wall-clock/monotonic gap is detected. Never raises.
+    """
+    global _mac_health_boot_at, _mac_proxy_seen_up, _mac_health_state
+    try:
+        _mac_health_boot_at = time.monotonic()
+        _mac_proxy_seen_up = False
+        _mac_health_state = ()
+    except Exception:
+        pass
 
 
 def _mac_ca_trusted_cached() -> bool:
@@ -7345,19 +7365,36 @@ def _mac_protection_health() -> None:
     Only alerts when the failing set changes (no repeat spam). Target hosts stay fail-closed
     in the PAC itself (no DIRECT), so a failure here means target traffic is refused, not
     sent unchecked. Never raises.
+
+    Startup: do NOT notify for "proxy not listening" until MitM has been up once, or the
+    boot grace expires still down — avoids the mid-boot "Protection Degraded" popup.
     """
-    global _mac_health_state
+    global _mac_health_state, _mac_health_boot_at, _mac_proxy_seen_up
     try:
         from agent_pac_content import local_pac_path
 
+        now = time.monotonic()
+        if _mac_health_boot_at <= 0.0:
+            _mac_health_boot_at = now
+        proxy_up = bool(_proxy_listening())
+        if proxy_up:
+            _mac_proxy_seen_up = True
+        # Real proxy failure only: dropped after it was healthy, or still down past boot grace.
+        proxy_bad = False
+        if not proxy_up:
+            if _mac_proxy_seen_up:
+                proxy_bad = True
+            elif (now - _mac_health_boot_at) >= _MAC_PROXY_BOOT_GRACE_S:
+                proxy_bad = True
         checks = {
-            "proxy not listening": not _proxy_listening(),
+            "proxy not listening": proxy_bad,
             "local PAC missing": not os.path.isfile(local_pac_path()),
             "Guard CA not trusted": not _mac_ca_trusted_cached(),
         }
         failing = tuple(name for name, bad in checks.items() if bad)
         if failing == _mac_health_state:
             return
+        prev = _mac_health_state
         _mac_health_state = failing
         if failing:
             detail = "; ".join(failing)
@@ -7368,7 +7405,8 @@ def _mac_protection_health() -> None:
                 modal=False,
                 timeout_ms=10000,
             )
-        else:
+        elif prev:
+            # Only celebrate recovery when we had actually alerted.
             print("[Gateway Guard] macOS protection healthy again.")
     except Exception as exc:
         print(f"[Gateway Guard WARNING] macOS health check failed: {exc}")

@@ -19,7 +19,7 @@ from agent_lifecycle import launch_windows_uninstaller, schedule_install_removal
 from agent_pac_orchestration import clear_guard_runtime, ensure_pac_still_on, pac_restore_strict_proxy
 from agent_proxy_bundle import confirm_bundle_healthy, maybe_apply_bundle_async
 from agent_proxy_engine import stop_proxy_worker
-from guard_platform import IS_MAC, data_dir
+from guard_platform import IS_MAC, data_dir  # IS_MAC: wake grace for Protection Degraded
 
 _guard_paused = False
 
@@ -302,21 +302,39 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
     ticks = 0
     fail_streak = 0
     last_mono = time.monotonic()
+    last_wall = time.time()
+    # Wall clock catches Mac/Windows sleep (monotonic often pauses while asleep).
+    _WAKE_GAP_S = 20.0
     while not stop_event.is_set():
         try:
-            # Laptop sleep/wake: monotonic jumps → force reconnect heartbeat immediately
+            # Laptop sleep/wake / long stall → force reconnect heartbeat immediately
             # so website Agents do not sit Offline until the next 12s tick.
             now_mono = time.monotonic()
-            if now_mono - last_mono > 45.0:
+            now_wall = time.time()
+            woke = (now_mono - last_mono > _WAKE_GAP_S) or (now_wall - last_wall > _WAKE_GAP_S)
+            if woke:
                 fail_streak = max(fail_streak, 1)
                 print(
                     "[Gateway Guard] Wake/gap detected — immediate heartbeat so Agent stays Online.",
                     flush=True,
                 )
+                # Suppress false "Protection Degraded" while MitM re-binds after sleep.
+                try:
+                    if IS_MAC:
+                        from agent_desktop_apps import note_mac_wake_gap
+
+                        note_mac_wake_gap()
+                except Exception:
+                    pass
+                try:
+                    agent_policy_sync.pac_nudge.set()
+                except Exception:
+                    pass
             last_mono = now_mono
+            last_wall = now_wall
 
             current_status = "paused" if is_guard_paused() else "active"
-            data = send_heartbeat(agent_id, status=current_status, reconnect=(fail_streak > 0))
+            data = send_heartbeat(agent_id, status=current_status, reconnect=(fail_streak > 0 or woke))
             if data is None:
                 fail_streak += 1
                 if fail_streak == 1 or fail_streak % 5 == 0:
