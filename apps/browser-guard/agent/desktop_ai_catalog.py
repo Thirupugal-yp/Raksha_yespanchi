@@ -23,9 +23,12 @@ DESKTOP_AI_WIN_EXES: dict[str, tuple[str, str]] = {
     "geminiapplauncher.exe": ("gemini.google.com", "https://gemini.google.com/"),
     # Google app for desktop search launcher (separate from Gemini Ask)
     "google.exe": ("www.google.com", "https://www.google.com/"),
-    # Microsoft Copilot
+    # Microsoft Copilot (Win32 + Store / WebView2 shell names)
     "copilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    "copilotapp.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    "copilotapphost.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "microsoftcopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    "windowscopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     # DeepSeek (web chat + Harness desktop)
     "deepseek.exe": ("chat.deepseek.com", "https://chat.deepseek.com/"),
     "deepseek harness.exe": ("chat.deepseek.com", "https://chat.deepseek.com/"),
@@ -58,7 +61,9 @@ DESKTOP_AI_MAC_APPS: dict[str, tuple[str, str]] = {
     "Gemini Ask": ("gemini.google.com", "https://gemini.google.com/"),
     "Google": ("www.google.com", "https://www.google.com/"),
     "Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    "CopilotApp": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "Microsoft Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    "Windows Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "DeepSeek": ("chat.deepseek.com", "https://chat.deepseek.com/"),
     "DeepSeek Harness": ("chat.deepseek.com", "https://chat.deepseek.com/"),
     "Perplexity": ("www.perplexity.ai", "https://www.perplexity.ai/"),

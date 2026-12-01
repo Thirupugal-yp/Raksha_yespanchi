@@ -99,7 +99,14 @@ def _is_empty_log_row(url: str, payload: dict | None) -> bool:
     return True
 
 
-def _http_json(method: str, url: str, payload: dict | None = None, timeout: int = _DEFAULT_TIMEOUT) -> tuple[int, dict | None]:
+def _http_json(
+    method: str,
+    url: str,
+    payload: dict | None = None,
+    timeout: int = _DEFAULT_TIMEOUT,
+    *,
+    max_attempts: int | None = None,
+) -> tuple[int, dict | None]:
     if _is_empty_log_row(url, payload):
         # No empty rows in Prompt Logs.
         return 200, {"status": "skipped", "allowed": True, "action": "Allowed", "reason": "empty prompt"}
@@ -108,8 +115,9 @@ def _http_json(method: str, url: str, payload: dict | None = None, timeout: int 
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
+    attempts = _MAX_ATTEMPTS if max_attempts is None else max(1, int(max_attempts))
     last_err: BaseException | None = None
-    for attempt in range(1, _MAX_ATTEMPTS + 1):
+    for attempt in range(1, attempts + 1):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
@@ -127,7 +135,7 @@ def _http_json(method: str, url: str, payload: dict | None = None, timeout: int 
             return e.code, parsed
         except Exception as e:
             last_err = e
-            if attempt < _MAX_ATTEMPTS and _is_transient_http_error(e):
+            if attempt < attempts and _is_transient_http_error(e):
                 time.sleep(0.15 * attempt)
                 continue
             print(f"[Gateway Guard WARNING] HTTP {method} {url} failed: {e}")

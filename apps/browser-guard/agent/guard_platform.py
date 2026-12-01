@@ -675,6 +675,9 @@ def _mitm_ca_sha1_thumbprint() -> str:
         return ""
 
 
+_WIN_CA_TRUST_CACHE: tuple[str, bool, float] = ("", False, 0.0)  # thumb, trusted, monotonic
+
+
 def _win_root_store_text() -> str:
     try:
         completed = subprocess.run(
@@ -682,7 +685,7 @@ def _win_root_store_text() -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            timeout=20,
+            timeout=12,
             creationflags=subprocess.CREATE_NO_WINDOW,
             check=False,
         )
@@ -692,14 +695,46 @@ def _win_root_store_text() -> str:
 
 
 def _win_root_has_thumbprint(thumb: str) -> bool:
+    """Fast path: certutil by hash; cache positive hits ~90s so install/health stay snappy."""
+    global _WIN_CA_TRUST_CACHE
     if not thumb:
         return False
+    needle = thumb.replace(" ", "").upper()
+    now = time.monotonic()
+    cached_thumb, cached_ok, cached_at = _WIN_CA_TRUST_CACHE
+    if cached_thumb == needle and (now - cached_at) < 90.0:
+        return cached_ok
+    # Prefer hash-scoped store lookup (seconds) over dumping the whole Root store.
+    try:
+        completed = subprocess.run(
+            ["certutil.exe", "-user", "-store", "Root", needle],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=8,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            check=False,
+        )
+        out = ((completed.stdout or "") + (completed.stderr or ""))
+        compact = out.replace(" ", "").replace("\r", "").replace("\n", "").upper()
+        if completed.returncode == 0 and needle in compact and "FAILED" not in out.upper():
+            _WIN_CA_TRUST_CACHE = (needle, True, now)
+            return True
+    except Exception:
+        pass
     out = _win_root_store_text()
     if not out:
+        _WIN_CA_TRUST_CACHE = (needle, False, now)
         return False
-    needle = thumb.replace(" ", "").upper()
     compact = out.replace(" ", "").replace("\r", "").replace("\n", "").upper()
-    return needle in compact
+    ok = needle in compact
+    _WIN_CA_TRUST_CACHE = (needle, ok, now)
+    return ok
+
+
+def invalidate_win_ca_trust_cache() -> None:
+    global _WIN_CA_TRUST_CACHE
+    _WIN_CA_TRUST_CACHE = ("", False, 0.0)
 
 
 def _win_purge_stale_mitmproxy_cas(keep_thumb: str = "") -> None:
@@ -911,6 +946,7 @@ def install_ca_certificate(status_path: str) -> bool:
             # Purge ANY prior mitmproxy Root entries (wrong CA → Chrome privacy errors),
             # then install the CA that MitM will actually use.
             print("[Gateway Guard] Replacing Windows Trusted Root mitmproxy CA with current Guard CA...")
+            invalidate_win_ca_trust_cache()
             _win_purge_stale_mitmproxy_cas(keep_thumb=thumb)
             completed = subprocess.run(
                 ["certutil.exe", "-user", "-addstore", "Root", target_cert],
@@ -919,8 +955,10 @@ def install_ca_certificate(status_path: str) -> bool:
                 text=True,
                 creationflags=subprocess.CREATE_NO_WINDOW,
                 check=False,
+                timeout=15,
             )
             out = ((completed.stdout or "") + (completed.stderr or "")).strip()
+            invalidate_win_ca_trust_cache()
             if completed.returncode != 0 and "already in store" not in out.lower():
                 print(f"[Gateway Guard ERROR] CA install failed (code={completed.returncode}): {out}")
                 with open(status_path, "w", encoding="utf-8") as f:
@@ -929,6 +967,7 @@ def install_ca_certificate(status_path: str) -> bool:
             if thumb and not _win_root_has_thumbprint(thumb):
                 # Retry once: some Windows builds need PEM → CER via certutil -encode
                 print("[Gateway Guard WARNING] Thumbprint not in store after add — retrying once…")
+                invalidate_win_ca_trust_cache()
                 _win_purge_stale_mitmproxy_cas(keep_thumb=thumb)
                 completed2 = subprocess.run(
                     ["certutil.exe", "-user", "-addstore", "Root", target_cert],
@@ -937,8 +976,10 @@ def install_ca_certificate(status_path: str) -> bool:
                     text=True,
                     creationflags=subprocess.CREATE_NO_WINDOW,
                     check=False,
+                    timeout=15,
                 )
                 out2 = ((completed2.stdout or "") + (completed2.stderr or "")).strip()
+                invalidate_win_ca_trust_cache()
                 if thumb and not _win_root_has_thumbprint(thumb):
                     print(f"[Gateway Guard ERROR] CA trust verify failed after install: {out2 or out}")
                     with open(status_path, "w", encoding="utf-8") as f:

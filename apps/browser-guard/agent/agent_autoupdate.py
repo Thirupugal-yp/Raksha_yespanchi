@@ -140,19 +140,42 @@ def _download_and_install_windows(server_version: str) -> bool:
     try:
         local = os.environ.get("LOCALAPPDATA", "")
         pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        # Prefer the running EXE path (current install), then known YP Raksha locations.
+        # Old Gateway_Guard paths are last-resort only — wrong path left laptops "uninstalled"
+        # after silent update because the safety relaunch never found the binary.
+        running = ""
+        try:
+            import sys as _sys
+
+            if getattr(_sys, "frozen", False) and _sys.executable.lower().endswith(".exe"):
+                running = _sys.executable
+        except Exception:
+            running = ""
         candidates = [
+            running,
+            os.path.join(local, "Programs", "YP Raksha", "YP_Raksha.exe") if local else "",
+            os.path.join(pf, "YP Raksha", "YP_Raksha.exe"),
+            os.path.join(local, "Programs", "Gateway", "Guard", "YP_Raksha.exe") if local else "",
             os.path.join(local, "Programs", "Gateway", "Guard", "Gateway_Guard.exe") if local else "",
             os.path.join(pf, "Gateway", "Guard", "Gateway_Guard.exe"),
         ]
-        guard_exe = next((p for p in candidates if p and os.path.isfile(p)), candidates[0] or "")
+        guard_exe = next((p for p in candidates if p and os.path.isfile(p)), candidates[1] or candidates[0] or "")
+        # Mark update so orphan failsafe does not treat this exit as tamper/uninstall.
+        try:
+            from guard_platform import data_dir
+
+            flag = os.path.join(data_dir(), "update_in_progress.flag")
+            with open(flag, "w", encoding="utf-8") as uf:
+                uf.write(f"windows_autoupdate {server_version}\n")
+        except Exception:
+            pass
         # The installer relaunches Guard too; both must not inherit this onefile's _MEI dir.
         fresh_env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
         if guard_exe:
-            # Safety-net relaunch if the installer's own restart fails. `timeout` exits
-            # instantly without a console, so wait with ping instead. Passed as a string so
-            # the quotes reach cmd.exe unescaped.
+            # Safety-net relaunch if the installer's own restart fails. ~20s wait (was ~45s)
+            # so Agent status reconnects faster after update.
             subprocess.Popen(
-                f'cmd.exe /d /q /c ping -n 46 127.0.0.1 >nul & start /B "" "{guard_exe}"',
+                f'cmd.exe /d /q /c ping -n 21 127.0.0.1 >nul & start /B "" "{guard_exe}"',
                 env=fresh_env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -176,7 +199,7 @@ def _download_and_install_windows(server_version: str) -> bool:
             close_fds=True,
         )
         print("[Gateway Guard AutoUpdate] Install launched. Guard will restart.")
-        time.sleep(5)
+        time.sleep(3)
         os._exit(0)
     except Exception as e:
         print(f"[Gateway Guard AutoUpdate] Install launch failed: {e}")

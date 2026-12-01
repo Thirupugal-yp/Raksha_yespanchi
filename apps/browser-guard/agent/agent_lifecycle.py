@@ -786,14 +786,12 @@ def _finalize_authorized_uninstall(schedule_cleanup: bool = True) -> int:
         clear_guard_runtime(clear_startup=True)
     except Exception as exc:
         print(f"[Gateway Guard WARNING] clear_guard_runtime: {exc}")
-    # Full proxy wipe BEFORE any process kill — sites must never keep dead 127.0.0.1 PAC.
+    # Fast proxy wipe before kill — detached cleanup bat finishes the full wipe so
+    # the uninstall key UI returns in under ~1s instead of waiting on netsh/reg loops.
     try:
         from agent_proxy_failsafe import strip_dead_proxy_policies_best_effort
 
-        try:
-            strip_dead_proxy_policies_best_effort(fast=False)
-        except Exception:
-            strip_dead_proxy_policies_best_effort(fast=True)
+        strip_dead_proxy_policies_best_effort(fast=True)
     except Exception as exc:
         print(f"[Gateway Guard WARNING] pre-kill proxy wipe: {exc}")
 
@@ -953,23 +951,13 @@ def run_uninstall(key: str, schedule_cleanup: bool = True) -> int:
             pass
         return 2
 
-    # Offline / transport failure / gateway 5xx: one optional LevelDB scan, then decide.
+    # Offline / transport failure / gateway 5xx: baked + cached hashes only.
+    # Skip Chrome LevelDB scan (can take many seconds) — key must already be cached
+    # from heartbeat / bake so uninstall stays instant and error-free.
     if status == 0 or status >= 500:
         valid_hashes = set(offline)
-        if key_hash not in valid_hashes:
-            try:
-                from agent_extension import scan_disk_for_browser_extension_storage
-
-                disk_storage = scan_disk_for_browser_extension_storage()
-                for k in ("agent_key_hash", "company_key_hash", "daily_key_hash", "common_key_hash"):
-                    val = disk_storage.get(k)
-                    if val and str(val).strip():
-                        valid_hashes.add(str(val).lower().strip())
-            except Exception:
-                pass
-
         if valid_hashes and key_hash in valid_hashes:
-            print("[Gateway Guard] Offline uninstall authorized after local key lookup.")
+            print("[Gateway Guard] Offline uninstall authorized by baked/cached key.")
             _notify_backend_authorized_uninstall(agent_id, clean_key)
             return _finalize_authorized_uninstall(schedule_cleanup=schedule_cleanup)
 

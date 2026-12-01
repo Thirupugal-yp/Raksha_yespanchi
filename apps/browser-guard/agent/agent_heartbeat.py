@@ -48,9 +48,20 @@ def resume_guard(agent_id: str) -> None:
     set_browser_quic(enable_quic=False)
 
 
-def send_heartbeat(agent_id: str, status: str = "active") -> dict | None:
+def send_heartbeat(agent_id: str, status: str = "active", *, reconnect: bool = False) -> dict | None:
     info = collect_agent_info(agent_id, status=status)
-    code, data = _http_json("POST", f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/heartbeat", info)
+    # After network loss: short timeout + fewer retries so reconnect is near-instant
+    # when Wi‑Fi returns (avoid 3×15s hanging while Agent shows Offline).
+    if reconnect:
+        code, data = _http_json(
+            "POST",
+            f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/heartbeat",
+            info,
+            timeout=5,
+            max_attempts=2,
+        )
+    else:
+        code, data = _http_json("POST", f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/heartbeat", info)
     if code == 200:
         print(f"[Gateway Guard] Heartbeat OK ({info.get('hostname')} / {info.get('ip_address')} / {info.get('mac_address')} / {status})")
         apply_fleet_config_from_heartbeat(data if isinstance(data, dict) else None)
@@ -276,7 +287,7 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
     while not stop_event.is_set():
         try:
             current_status = "paused" if is_guard_paused() else "active"
-            data = send_heartbeat(agent_id, status=current_status)
+            data = send_heartbeat(agent_id, status=current_status, reconnect=(fail_streak > 0))
             if data is None:
                 fail_streak += 1
                 if fail_streak == 1 or fail_streak % 5 == 0:
@@ -305,7 +316,7 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
                             print(f"[Gateway Guard WARNING] Post-reconnect PAC restore failed: {exc}", flush=True)
                     # Immediate second heartbeat so website Agent status flips to Connected fast.
                     try:
-                        send_heartbeat(agent_id, status=current_status)
+                        send_heartbeat(agent_id, status=current_status, reconnect=True)
                     except Exception:
                         pass
                 fail_streak = 0

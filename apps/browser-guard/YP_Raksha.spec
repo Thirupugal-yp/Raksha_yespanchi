@@ -69,6 +69,8 @@ hiddenimports = [
     "shlex", "runpy", "csv", "difflib", "glob", "fnmatch", "queue", "secrets", "hmac",
     "gzip", "tarfile", "plistlib", "sqlite3", "xml.etree.ElementTree", "http.server",
     "concurrent.futures", "ctypes.wintypes", "winreg",
+    # Search Logs SERP link index (frozen EXE must keep stdlib html.parser).
+    "html", "html.parser", "html.entities",
     # Redact-and-send: Office masking (xml.sax) + PDF true redaction (PyMuPDF).
     "xml.sax", "xml.sax.saxutils", "pymupdf", "fitz",
 ]

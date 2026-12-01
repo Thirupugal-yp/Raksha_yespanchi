@@ -389,8 +389,9 @@
   // Direct backend fallback when the EXE is unreachable. The background worker sends it:
   // it holds the guard key and its host permission is not blocked by the page's CORS.
   function directInterceptFallback(payload) {
-    // Predict / attach checks (eval_only) are never a Send: they must not write a Prompt Log row.
-    if (!payload || payload.eval_only) return;
+    // Predict / attach (eval_only without send_log) must not write a Prompt Log row.
+    // Real Enter/Send uses send_log=true even with eval_only echo — always log those.
+    if (!payload || (payload.eval_only && !payload.send_log)) return;
     try {
       if (isExtensionValid() && chrome.runtime && chrome.runtime.sendMessage) {
         chrome.runtime.sendMessage({ type: "direct_intercept", payload: payload }, function () {

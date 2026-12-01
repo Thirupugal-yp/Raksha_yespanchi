@@ -4313,11 +4313,10 @@ def _check_prompt_raw(
                 file_verdicts=file_verdicts,
                 violating_files=all_violating,
                 eval_id=str(eval_id or ""),
-                # Persist only hard outcomes of a real Send: Allowed/Warned text reaches the
-                # wire and is logged by the proxy (persisting here would duplicate the row).
-                persist=bool(send_log) and str(act_out or "").strip().lower() in (
-                    "blocked", "redacted", "verification failed"
-                ),
+                # Real Send (Enter/Send UI): always persist a Prompt Log row — Allowed/Warned
+                # too. Proxy may also log; admin dedupes by eval_id. Skipping Allowed here
+                # made Mac/Windows extension Enter look like "no predict / no log".
+                persist=bool(send_log),
             )
             _record_extension_eval(
                 host=host,

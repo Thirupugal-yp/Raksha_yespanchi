@@ -304,7 +304,23 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
                     proxy_was_down = True
             else:
                 if fail_streak > 0 or proxy_was_down:
+                    # Network/proxy back: refresh policy + PAC even if server PAC body is empty.
+                    try:
+                        import agent_policy_sync
+
+                        agent_policy_sync.refresh_now()
+                    except Exception as sync_ex:
+                        print(f"[Gateway Guard WARNING] post-outage policy refresh: {sync_ex}")
                     pac = fetch_proxy_pac()
+                    if not pac:
+                        try:
+                            import agent_config as _cfg
+                            from agent_pac_content import build_pac_from_targets
+
+                            advertise = (_cfg.PAC_ADVERTISE_ADDR or _cfg.PROXY_ADDR or "").strip()
+                            pac = build_pac_from_targets(advertise or _cfg.PROXY_ADDR)
+                        except Exception as build_ex:
+                            print(f"[Gateway Guard WARNING] recovery PAC rebuild failed: {build_ex}")
                     if pac:
                         write_local_pac(pac)
                     apply_pac_with_bust(silent=True, force_new=True)

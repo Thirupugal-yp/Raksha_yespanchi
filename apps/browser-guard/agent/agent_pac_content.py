@@ -512,11 +512,13 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         *_internal_target_pac_lines(primary_hosts, proxy_addr),
         *_local_bypass_pac_lines(),
     ]
+    # Primary Targets fail-closed (Mac); companions soft. Search engines ALWAYS
+    # soft-PROXY so Windows/Mac Search Logs stay on even if route mode changes.
+    lines += _strict_target_pac_lines(primary_hosts, proxy_addr)
+    lines += _soft_companion_pac_lines(companion_hosts, proxy_addr)
+    lines += _search_engine_pac_lines(proxy_addr)
     if mode == "all":
-        # All browser traffic through EXE (fail-open DIRECT if proxy down) —
-        # except primary Target AI hosts, which are fail-closed on macOS.
-        lines += _strict_target_pac_lines(primary_hosts, proxy_addr)
-        lines += _soft_companion_pac_lines(companion_hosts, proxy_addr)
+        # All remaining browser traffic through EXE (fail-open DIRECT if proxy down).
         lines += [
             f'    return "PROXY {proxy_addr}; DIRECT";',
             "}",
@@ -524,10 +526,7 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         ]
         return "\n".join(lines)
 
-    # targets mode: primary Targets fail-closed (Mac); companions soft; else DIRECT.
-    lines += _strict_target_pac_lines(primary_hosts, proxy_addr)
-    lines += _soft_companion_pac_lines(companion_hosts, proxy_addr)
-    lines += _search_engine_pac_lines(proxy_addr)
+    # targets mode: everything else DIRECT (search engines already routed above).
     lines += [
         '    return "DIRECT";',
         "}",

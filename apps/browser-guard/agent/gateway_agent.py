@@ -201,6 +201,14 @@ def main() -> None:
             print("[Gateway Guard] Cleared stale authorized_uninstall.flag (live Guard = arm Tamper again).")
     except Exception:
         pass
+    # Autoupdate left this flag so orphan failsafe wouldn't strip PAC; clear once live.
+    try:
+        _upd_flag = os.path.join(data_dir(), "update_in_progress.flag")
+        if os.path.isfile(_upd_flag):
+            os.remove(_upd_flag)
+            print("[Gateway Guard] Cleared update_in_progress.flag (Guard running after update).")
+    except Exception:
+        pass
     if not ensure_single_instance():
         # macOS LaunchAgent copy (KeepAlive=true): exiting here just makes launchd
         # respawn us every ~25s forever (1400+ runs/day seen) while a Guard opened

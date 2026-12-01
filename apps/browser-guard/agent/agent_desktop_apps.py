@@ -867,6 +867,7 @@ _PLACEHOLDER_PROMPTS = {
     "work with chatgpt",
     "message chatgpt",
     "ask chatgpt",
+    "chat with chatgpt",  # ChatGPT desktop/web composer chrome (was logging as real prompts)
     "ask anything",
     "ask me anything",
     "send a message",
@@ -878,12 +879,128 @@ _PLACEHOLDER_PROMPTS = {
     "ask claude",
     "talk to claude",
     "message claude",
+    "chat with claude",
     "ask gemini",
     "ask google",
     "ask copilot",
+    "message copilot",
     "ask perplexity",
     "ask deepseek",
 }
+
+
+
+# UIA/AX often glues the composer accessible-name onto typed text with NO space:
+#   "Chat with ChatGPT613002" / "Chat with ChatGPThoe sre u"
+# Strip these prefixes before evaluate/log so Prompt Logs show only user text.
+_COMPOSER_UI_PREFIX_RE = re.compile(
+    r"(?is)^\s*(?:"
+    r"chat\s+with\s+chatgpt|"
+    r"talk\s+with\s+chatgpt|"
+    r"message\s+chatgpt|"
+    r"ask\s+chatgpt|"
+    r"work\s+with\s+chatgpt|"
+    r"chat\s+with\s+claude|"
+    r"talk\s+to\s+claude|"
+    r"message\s+claude|"
+    r"ask\s+claude|"
+    r"ask\s+gemini|"
+    r"ask\s+google|"
+    r"message\s+copilot|"
+    r"ask\s+copilot|"
+    r"ask\s+me\s+anything|"
+    r"ask\s+anything|"
+    r"send\s+a\s+message|"
+    r"type\s+a\s+message|"
+    r"write\s+a\s+message"
+    r")\s*"
+)
+
+
+def _strip_composer_ui_chrome(text: str) -> str:
+    """Remove leading composer UI labels glued onto typed text (ChatGPT desktop bug)."""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    # Repeat: NameProperty can appear twice in rare UIA scrapes.
+    for _ in range(3):
+        nxt = _COMPOSER_UI_PREFIX_RE.sub("", t, count=1).strip()
+        if nxt == t:
+            break
+        t = nxt
+    return t
+
+
+def _alias_hosts_for_prompt(host: str) -> list[str]:
+    """chatgpt.com / chat.openai.com share one last-sent memory for glue stripping."""
+    h = (host or "").strip().lower()
+    if not h:
+        return []
+    out = [h]
+    for group in _DESKTOP_HOST_ALIAS_GROUPS:
+        if h in group:
+            for g in group:
+                if g not in out:
+                    out.append(g)
+            break
+    return out
+
+
+def _latest_sent_for_host(host: str) -> tuple[str, float]:
+    """Newest (text, sent_at) across host aliases — glue strip must not miss chat.openai.com."""
+    best_text, best_at = "", 0.0
+    for h in _alias_hosts_for_prompt(host):
+        last, sent_at = _last_sent_prompt.get(h, ("", 0.0))
+        at = float(sent_at or 0.0)
+        if at >= best_at and (last or "").strip():
+            best_text, best_at = (last or "").strip(), at
+    return best_text, best_at
+
+
+def _strip_stale_sent_prefix(host: str, text: str) -> str:
+    """Drop a just-sent prompt still sitting in UIA/AX glued onto the NEXT typed text.
+
+    Prompt Logs showed: hiii + how are u → "hiiihow are u", DESKLIVE…+hiii → glued.
+    After Send the composer a11y tree often still contains the old string; never let it
+    merge into the next Send / Prompt Log row.
+    """
+    t = (text or "").strip()
+    if not t or not host:
+        return t
+    ls, sent_at = _latest_sent_for_host(host)
+    if not ls:
+        return t
+    now = time.monotonic()
+    # Keep stripping while the leftover is clearly the previous Send (UIA lag window).
+    if now - float(sent_at or 0.0) > 30.0:
+        return t
+    typed_after = False
+    for h in _alias_hosts_for_prompt(host):
+        if float(_mac_last_input_at.get(h) or 0.0) > float(sent_at or 0.0):
+            typed_after = True
+            break
+    # Exact resend of the same prompt after the user typed again → keep for predict.
+    # Only blank when UIA is still showing the leftover of the PREVIOUS send.
+    if t == ls:
+        return t if typed_after else ""
+    # Exact prefix glue (no separator): "hiii" + "how are u" → "hiiihow are u"
+    # Always strip inside the lag window — typed_after was too strict when UIA re-seeded
+    # the key buffer before the first new keystroke (okkok + nonle → okkoknonle).
+    if t.startswith(ls):
+        rest = t[len(ls) :].lstrip(" \t\r\n-–—:|")
+        if not rest:
+            return ""
+        return rest.strip()
+    # Suffix glue: "how are u" + leftover "okok" → "how are uokok"
+    if len(t) > len(ls) and t.endswith(ls) and (typed_after or now - float(sent_at or 0.0) < 20.0):
+        head = t[: -len(ls)].rstrip(" \t\r\n-–—:|")
+        if head and _usable_prompt(head) and head != ls:
+            return head
+    # Old prompt embedded at start with a separator the UI inserted.
+    for sep in ("\n", "\r\n", " — ", " - ", " | "):
+        if t.startswith(ls + sep):
+            return t[len(ls) + len(sep) :].strip()
+    return t
 
 
 def _looks_like_transcript(text: str) -> bool:
@@ -904,16 +1021,26 @@ def _looks_like_transcript(text: str) -> bool:
     return False
 
 
-def _reconcile_composer_texts(typed: str, live: str) -> str:
+def _letters_only(text: str) -> str:
+    """Compare prompts ignoring spaces/punct — key buffer often drops spaces on Windows."""
+    return "".join(c for c in (text or "").lower() if c.isalnum())
+
+
+def _reconcile_composer_texts(typed: str, live: str, host: str = "") -> str:
     """Merge key-buffer + UIA/AX without missing letters or joining two prompts.
 
     - Live extends typed (IME / missed hook keys) → prefer live (fills gaps).
     - Typed extends live (AX lag) → prefer typed.
     - Live looks like transcript / unrelated → keep typed only.
     - Never concatenate typed+live (that caused \"2 prompts as 1\").
+    - Never keep a just-sent prompt glued onto the next typed text (hiii+how are u).
+    - Prefer live when it is the same letters with spaces (howareu vs how are u).
     """
-    t = (typed or "").strip()
-    l = (live or "").strip()
+    t = _strip_composer_ui_chrome(typed or "")
+    l = _strip_composer_ui_chrome(live or "")
+    if host:
+        t = _strip_stale_sent_prefix(host, t)
+        l = _strip_stale_sent_prefix(host, l)
     if t and _is_placeholder_prompt(t):
         t = ""
     if l and (_is_placeholder_prompt(l) or _looks_like_transcript(l) or _is_symbol_or_json_junk(l)):
@@ -926,6 +1053,14 @@ def _reconcile_composer_texts(typed: str, live: str) -> str:
         return t if _usable_prompt(t) else ""
     if t == l:
         return t
+    # Same letters, different spacing: Windows LL-hook often drops Space → prefer field.
+    lt, ll = _letters_only(t), _letters_only(l)
+    if lt and lt == ll and l != t:
+        if l.count(" ") > t.count(" ") or (" " in l and " " not in t):
+            return l
+        if t.count(" ") > l.count(" ") or (" " in t and " " not in l):
+            return t
+        return l if len(l) >= len(t) else t
     # Live is typed + a few more chars (missed keystrokes / IME commit).
     if l.startswith(t) and len(l) - len(t) <= 120 and not _looks_like_transcript(l):
         return l
@@ -935,6 +1070,12 @@ def _reconcile_composer_texts(typed: str, live: str) -> str:
     # Live contains typed but is much longer → chat history scraped; keep typed.
     if t in l and len(l) > len(t) + 40:
         return t
+    # UIA still has OLD sent text + NEW typed glued (hiiihow are u). Prefer key buffer
+    # only when live actually starts with the last Send (real glue), not space diffs.
+    if host and t in l and not l.startswith(t) and len(l) >= len(t):
+        ls, _sent_at = _latest_sent_for_host(host)
+        if ls and (l.startswith(ls) or l.startswith(ls + t) or (ls + t) == l.replace(" ", "")):
+            return t
     # Both present but differ IN THE MIDDLE: the user clicked back and fixed a typo,
     # used Option+Delete / arrow keys, or autocorrect rewrote a word. The key buffer
     # can't replay those edits ("onlly" stayed while the field said "only"), so the
@@ -960,10 +1101,12 @@ def _same_message(a: str, b: str) -> bool:
 
 
 def _is_placeholder_prompt(text: str) -> bool:
-    cleaned = " ".join((text or "").strip().lower().split())
+    # After stripping composer chrome, empty ⇒ placeholder-only (e.g. "Chat with ChatGPT").
+    cleaned = " ".join(_strip_composer_ui_chrome(text or "").lower().split())
     if not cleaned:
         return True
-    if cleaned in _PLACEHOLDER_PROMPTS:
+    raw = " ".join((text or "").strip().lower().split())
+    if raw in _PLACEHOLDER_PROMPTS or cleaned in _PLACEHOLDER_PROMPTS:
         return True
     # Exact short UI chrome labels (not real user input).
     if cleaned.startswith("work with ") and len(cleaned) <= 28:
@@ -1002,7 +1145,7 @@ _NOISE_BARE_HOSTS = (
 
 def _looks_like_bare_url(text: str) -> bool:
     """Scheme-less address-bar text ("chatgpt.com/c/…", "raksha.yespanchi.com/x?y") is not a prompt."""
-    t = (text or "").strip()
+    t = _strip_composer_ui_chrome(text or "")
     if not t or len(t) > 2048 or any(c.isspace() for c in t):
         return False
     if _BARE_URL_RE.match(t):
@@ -1017,7 +1160,7 @@ def _looks_like_bare_url(text: str) -> bool:
 
 def _usable_prompt(text: str) -> bool:
     """True for composer text. Window URLs, placeholders, and chat transcripts are not prompts."""
-    cleaned = (text or "").strip()
+    cleaned = _strip_composer_ui_chrome(text or "")
     if not cleaned or len(cleaned) > 20000 or _looks_like_transcript(cleaned):
         return False
     if _is_placeholder_prompt(cleaned):
@@ -2167,16 +2310,21 @@ def _stage_app_file(host: str, record: dict, path: str = "") -> None:
     _pending_files_cache.pop(host, None)
 
 
-def _peek_staged_app_files(host: str) -> list[dict]:
-    """Wait for in-flight scans, return staged files WITHOUT clearing (Block stop can retry)."""
-    # Wait until extract/rules finish — no time ceiling.
+def _peek_staged_app_files(host: str, max_wait_s: float = 8.0) -> list[dict]:
+    """Wait briefly for in-flight scans, return staged files WITHOUT clearing.
+
+    Enter/Send must not hang forever on a stuck extract — cap the wait.
+    """
+    deadline = time.monotonic() + max(0.0, float(max_wait_s))
     while True:
         with _staged_lock:
             _prune_stale_staged_locked(host)
             staged = list(_staged_app_files.get(host) or [])
             if not any(f.get("scan_pending") for f in staged):
                 return [dict(f) for f in staged]
-        time.sleep(0.1)
+            if time.monotonic() >= deadline:
+                return [dict(f) for f in staged]
+        time.sleep(0.05)
 
 
 def _has_staged_app_files_nowait(host: str) -> bool:
@@ -2248,6 +2396,7 @@ def _clear_pending_decision(host: str) -> None:
 _replay_until = 0.0
 _suppress_enter = 0
 _VK_BACK = 0x08
+_VK_SPACE = 0x20
 _VK_CONTROL = 0x11
 _VK_A = 0x41
 _VK_C = 0x43
@@ -2274,13 +2423,31 @@ def typed_prompt(host: str) -> str:
 
 def clear_typed(host: str) -> None:
     with _typed_lock:
-        _typed[host] = ""
-        _typed_selected[host] = False
+        for h in _alias_hosts_for_prompt(host) or [host]:
+            _typed[h] = ""
+            _typed_selected[h] = False
+
+
+def _remember_sent_prompt(host: str, text: str) -> None:
+    """Record last Send on host + aliases so the next prompt cannot glue onto it."""
+    body = (text or "").strip()
+    if not body or not host:
+        return
+    now = time.monotonic()
+    for h in _alias_hosts_for_prompt(host) or [host]:
+        _last_sent_prompt[h] = (body, now)
 
 
 def _store_typed(host: str, current: str, selected: bool) -> None:
-    _typed[host] = current
-    _typed_selected[host] = selected
+    # Never let a just-sent prompt stay in the key buffer (next keys would append → glue).
+    cleaned = _strip_stale_sent_prefix(host, current or "")
+    # Block UIA re-seed of the exact leftover for a few seconds after Send.
+    if cleaned and host:
+        ls, sent_at = _latest_sent_for_host(host)
+        if ls and cleaned == ls and time.monotonic() - float(sent_at or 0.0) < 6.0:
+            cleaned = ""
+    _typed[host] = cleaned
+    _typed_selected[host] = selected if cleaned else False
 
 
 def _clipboard_text() -> str:
@@ -2334,7 +2501,13 @@ def note_composer_key(host: str, vk: int, scan: int) -> None:
     pasted = _clipboard_text() if ctrl and vk == _VK_V else ""
     chars = ""
     if not ctrl and not alt and vk not in (_VK_BACK, _VK_RETURN):
-        chars = _chars_for_key(vk, scan)
+        # LL-hook ToUnicode often returns empty for Space — pin it explicitly.
+        if vk == _VK_SPACE:
+            chars = " "
+        else:
+            chars = _chars_for_key(vk, scan)
+            if not chars and vk == _VK_SPACE:
+                chars = " "
     with _typed_lock:
         current = _typed.get(host, "")
         selected = _typed_selected.get(host, False)
@@ -2518,9 +2691,10 @@ def _host_has_pending_files(host: str) -> bool:
 def _send_zone_hit(hwnd: int, x: int, y: int, host: str) -> bool:
     """Treat a click as Send by position when the Send button can't be read by name.
 
-    ChatGPT desktop often hides the arrow Send from UI Automation — zone must catch
-    it the same way keyboard Enter is always caught. False positives (mic) are OK:
-    we check then replay the click if Allowed.
+    ChatGPT / Claude / Copilot / Gemini desktop often hide Send from UI Automation.
+    Zone must catch the click the same way keyboard Enter is always caught — even when
+    the key buffer is empty (ToUnicode miss). False positives (mic/Stop) are OK:
+    worker checks then replays if Allowed (Stop is a no-op empty send).
     """
     try:
         rc = wintypes.RECT()
@@ -2532,23 +2706,40 @@ def _send_zone_hit(hwnd: int, x: int, y: int, host: str) -> bool:
         if not (left <= x <= right and top <= y <= bottom):
             return False
         pending = _host_has_pending_files(host)
-        typed = _usable_prompt(typed_prompt(host))
-        if not typed:
-            try:
-                with _state_lock:
-                    typed = _usable_prompt(_composer_cache)
-            except Exception:
-                typed = False
-        # Wider band when files are pending — every AI desktop app puts Send on the
-        # composer row (ChatGPT / Claude / Gemini / Copilot / DeepSeek / Perplexity).
-        if typed or pending:
-            band = max(220, int(h * 0.34)) if pending else int(h * 0.28)
-            # Composer is centred; Send is on its right edge (not always window corner).
-            x_min = left + int(w * (0.42 if pending else 0.40))
-            return y >= bottom - band and x >= x_min
+        # Wide bottom-right band — Store ChatGPT / Claude / Copilot composer Send is a
+        # small blue circle; 30% band still missed on large maximized windows.
+        band = max(260, int(h * 0.42)) if pending else max(200, int(h * 0.38))
+        x_min = left + int(w * (0.45 if pending else 0.50))
+        return y >= bottom - band and x >= x_min
     except Exception:
         return False
     return False
+
+
+def _hwnd_at_point(x: int, y: int) -> int:
+    """Top-level window under the cursor (more reliable than foreground for Send clicks)."""
+    try:
+        pt = wintypes.POINT(int(x), int(y))
+        hwnd = int(windll.user32.WindowFromPoint(pt) or 0)
+        if not hwnd:
+            return 0
+        # Walk to root owner so Store/WebView2 child HWNDs resolve to ChatGPT/Claude/Copilot.
+        GA_ROOT = 2
+        root = int(windll.user32.GetAncestor(hwnd, GA_ROOT) or 0)
+        return root or hwnd
+    except Exception:
+        return 0
+
+
+def _process_basename_for_hwnd(hwnd: int) -> str:
+    if not hwnd:
+        return ""
+    try:
+        pid = wintypes.DWORD()
+        windll.user32.GetWindowThreadProcessId(hwnd, byref(pid))
+        return _process_basename(int(pid.value))
+    except Exception:
+        return ""
 
 
 def _mouse_proc(n_code, w_param, l_param):
@@ -2608,17 +2799,20 @@ def _mouse_proc(n_code, w_param, l_param):
                 except Exception:
                     pass
             if not injected and w_param == _WM_LBUTTONDOWN:
-                basename, hwnd = _foreground()
+                x, y = int(info.pt.x), int(info.pt.y)
+                # Prefer window under cursor (ChatGPT/Claude/Copilot Send), else foreground.
+                hwnd = _hwnd_at_point(x, y)
+                basename = _process_basename_for_hwnd(hwnd) if hwnd else ""
+                if not basename:
+                    basename, hwnd = _foreground()
                 app = None if _is_dialog_window(hwnd) else desktop_app_for_process(basename, hwnd)
                 if app:
                     _last_app_hwnd[app[0]] = hwnd
                     with _state_lock:
                         rects = list(_send_rects)
-                    x, y = int(info.pt.x), int(info.pt.y)
                     hit = _point_in_rects(x, y, rects)
                     # Fallback when the app hides its Send button from UI Automation
-                    # (ChatGPT desktop): judge by position — every AI app puts Send at the
-                    # bottom-right of the composer. Used for ALL desktop apps.
+                    # (ChatGPT / Claude / Copilot desktop): bottom-right composer zone.
                     if not hit and hwnd:
                         hit = _send_zone_hit(hwnd, x, y, app[0])
                     if hit:
@@ -2627,10 +2821,41 @@ def _mouse_proc(n_code, w_param, l_param):
                         _swallow_click_up = True
                         snap_prompt = typed_prompt(app[0])
                         clear_typed(app[0])
+                        print(
+                            f"[Gateway Guard] Desktop Send click intercepted | {app[0]} | "
+                            f"snap_chars={len((snap_prompt or '').strip())} xy=({x},{y})",
+                            flush=True,
+                        )
                         _jobs.put_nowait(("click", x, y, app[0], snap_prompt))
                         return 1
-        except Exception:
-            pass
+                # Mode B browser (extension OFF): Send click on Target chat = same as Enter.
+                elif not _extension_live() and hwnd and not _is_dialog_window(hwnd):
+                    bt = _browser_target_for(basename, hwnd) if _is_browser_exe(basename) else None
+                    if bt and _browser_prompt_target(bt[0]):
+                        hit_b = False
+                        try:
+                            with _state_lock:
+                                hit_b = _point_in_rects(x, y, list(_send_rects))
+                        except Exception:
+                            hit_b = False
+                        if not hit_b:
+                            hit_b = _send_zone_hit(hwnd, x, y, bt[0])
+                        if hit_b:
+                            if _send_busy:
+                                return 1
+                            _swallow_click_up = True
+                            snap_b = typed_prompt(bt[0])
+                            clear_typed(bt[0])
+                            _last_app_hwnd[bt[0]] = hwnd
+                            print(
+                                f"[Gateway Guard] Browser Send click intercepted (Mode B) | {bt[0]} | "
+                                f"snap_chars={len((snap_b or '').strip())}",
+                                flush=True,
+                            )
+                            _jobs.put_nowait(("click", x, y, bt[0], snap_b))
+                            return 1
+        except Exception as exc:
+            print(f"[Gateway Guard WARNING] Desktop mouse hook: {exc}", flush=True)
     return windll.user32.CallNextHookEx(None, n_code, w_param, l_param)
 
 
@@ -3012,7 +3237,7 @@ _PROMPT_PREDICT_ADMIN_TTL = 0.3
 def _publish_prompt_predict_log(host: str, url: str, text: str, action: str = "", rule: str = "") -> None:
     """Post desktop PROMPT PREDICT to Admin Prompt Logs (evaluation_only). Never raises."""
     try:
-        prompt = (text or "").strip()
+        prompt = _strip_composer_ui_chrome(text or "")
         if not prompt or not _usable_prompt(prompt) or _is_placeholder_prompt(prompt):
             return
         key = f"{(host or '').lower()}|{prompt[:160]}"
@@ -3360,7 +3585,8 @@ def _check_raw(
     from agent_config import GATEWAY_BACKEND_URL
 
     # Empty file Send must log filename only — never JSON crumbs like "]}," from UIA.
-    raw_prompt = (prompt or "").strip()
+    # Also strip ChatGPT "Chat with ChatGPT…" composer chrome glued onto typed text.
+    raw_prompt = _strip_composer_ui_chrome(prompt or "")
     if raw_prompt and (not _usable_prompt(raw_prompt) or _is_symbol_or_json_junk(raw_prompt)):
         prompt = ""
         raw_prompt = ""
@@ -5250,8 +5476,11 @@ def _replace_composer_text(uia: _UIAutomation | None, element, text: str) -> boo
     return False
 
 
-def _prompt_text(uia: _UIAutomation | None, host: str, hwnd: int = 0):
-    """Prefer the typed key buffer; reconcile with UIA to fill missed letters (never merge 2 prompts)."""
+def _prompt_text(uia: _UIAutomation | None, host: str, hwnd: int = 0, snap_typed: str = ""):
+    """Prefer the typed key buffer; reconcile with UIA to fill missed letters (never merge 2 prompts).
+
+    snap_typed: Enter/Send hook snapshot (typed buffer is cleared before the worker runs).
+    """
     element = None
     uia_text = ""
     if uia is not None:
@@ -5259,17 +5488,30 @@ def _prompt_text(uia: _UIAutomation | None, host: str, hwnd: int = 0):
         if _is_placeholder_prompt(uia_text) or not _usable_prompt(uia_text) or _looks_like_transcript(uia_text):
             # Keep element for later replace/focus, but ignore placeholder / junk / history.
             uia_text = ""
-    typed = (typed_prompt(host) or "").strip()
+    typed_raw = (snap_typed or typed_prompt(host) or "").strip()
+    typed = _strip_stale_sent_prefix(host, typed_raw)
     if _is_placeholder_prompt(typed):
         typed = ""
+    uia_text = _strip_stale_sent_prefix(host, uia_text or "")
 
-    merged = _reconcile_composer_texts(typed, uia_text)
+    merged = _reconcile_composer_texts(typed, uia_text, host=host)
+    merged = _strip_stale_sent_prefix(host, merged or "")
     if merged and _usable_prompt(merged):
         # Sync buffer forward when UIA filled missed keystrokes (prefix extend only).
+        # Never re-seed right after Send — that reintroduced "okkok" then appended "nonle".
         try:
             with _typed_lock:
                 cur = (_typed.get(host) or "").strip()
-                if merged != cur and (not cur or merged.startswith(cur)):
+                ls, sent_at = _latest_sent_for_host(host)
+                recent_send = bool(ls) and (time.monotonic() - float(sent_at or 0.0) < 4.0)
+                typed_after = False
+                for h in _alias_hosts_for_prompt(host):
+                    if float(_mac_last_input_at.get(h) or 0.0) > float(sent_at or 0.0):
+                        typed_after = True
+                        break
+                if recent_send and not typed_after and not cur:
+                    pass  # leave buffer empty until the user types again
+                elif merged != cur and (not cur or merged.startswith(cur)):
                     # Never seed a transcript or a totally different second prompt.
                     if not _looks_like_transcript(merged):
                         _store_typed(host, merged, False)
@@ -5480,70 +5722,92 @@ def _proxy_upload_stop(host: str, uia) -> tuple[list, list, list] | None:
 
 def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, int] | None, host: str, snap_prompt: str = "") -> None:
     global _send_busy
-    now_m = time.monotonic()
-    if now_m - _last_host_send_time.get(host, 0.0) < 0.2:
-        return
-    app = _host_app(host)
-    if not app:
-        return
-    # Check if this desktop app is blocked by Target Website policy
-    try:
-        from agent_extension import blocked_hosts, host_monitored
-        clean_h = _normalize_dom(host)
-        b_hosts = blocked_hosts()
-        if host_monitored(clean_h, b_hosts) or host_monitored(host, b_hosts):
-            _notify(
-                "YP-Raksha - Application Blocked",
-                f"Access to {clean_h} is blocked by your organization's security policy.",
-                modal=True,
-                timeout_ms=4000,
-                owner_hwnd=_app_notify_hwnd(host),
-            )
-            clear_typed(host)
-            _clear_pending_decision(host)
-            _clear_staged_app_files(host)
-            return
-    except Exception:
-        pass
-    text = (snap_prompt or "").strip()
-    if text and (not _usable_prompt(text) or _is_symbol_or_json_junk(text)):
-        # Empty file Send: drop UIA/JSON crumbs ("]},") so Prompt Log stays filename-only.
-        text = ""
     element = None
-    send_hwnd = int(_last_app_hwnd.get(host) or 0)
-    if not send_hwnd:
-        try:
-            _bn, send_hwnd = _foreground()
-            send_hwnd = int(send_hwnd or 0)
-        except Exception:
-            send_hwnd = 0
-    # Extension OFF browser tab → Prompt Log Monitor=Browser (not the sticky desktop App).
-    _send_mon = "app"
+    # ALWAYS clear _send_busy — early returns used to leave it True so later Enter
+    # was swallowed forever with zero predict / Prompt Log (ChatGPT/Claude/Copilot/Gemini).
     try:
-        _fg_bn, _fg_h = _foreground()
-        if _is_browser_exe(_fg_bn):
-            _send_mon = "browser"
-    except Exception:
+        now_m = time.monotonic()
+        if now_m - _last_host_send_time.get(host, 0.0) < 0.2:
+            return
+        app = _host_app(host)
+        if not app:
+            return
+        # Check if this desktop app is blocked by Target Website policy
+        try:
+            from agent_extension import blocked_hosts, host_monitored
+            clean_h = _normalize_dom(host)
+            b_hosts = blocked_hosts()
+            if host_monitored(clean_h, b_hosts) or host_monitored(host, b_hosts):
+                _notify(
+                    "YP-Raksha - Application Blocked",
+                    f"Access to {clean_h} is blocked by your organization's security policy.",
+                    modal=True,
+                    timeout_ms=4000,
+                    owner_hwnd=_app_notify_hwnd(host),
+                )
+                clear_typed(host)
+                _clear_pending_decision(host)
+                _clear_staged_app_files(host)
+                return
+        except Exception:
+            pass
+        raw_snap = _strip_composer_ui_chrome(snap_prompt or "")
+        text = _strip_stale_sent_prefix(host, raw_snap)
+        if text and (not _usable_prompt(text) or _is_symbol_or_json_junk(text)):
+            # Empty file Send: drop UIA/JSON crumbs ("]},") so Prompt Log stays filename-only.
+            text = ""
+        send_hwnd = int(_last_app_hwnd.get(host) or 0)
+        if not send_hwnd:
+            try:
+                _bn, send_hwnd = _foreground()
+                send_hwnd = int(send_hwnd or 0)
+            except Exception:
+                send_hwnd = 0
+        # Extension OFF browser tab → Prompt Log Monitor=Browser (not the sticky desktop App).
         _send_mon = "app"
-    if not text:
-        element, text = _prompt_text(uia, host, hwnd=send_hwnd)
+        try:
+            _fg_bn, _fg_h = _foreground()
+            if _is_browser_exe(_fg_bn):
+                _send_mon = "browser"
+        except Exception:
+            _send_mon = "app"
+        # Fast text Send: skip heavy UIA when snap already looks complete. Only reconcile
+        # when spaces may be missing (LL-hook drop) or when files may be attached.
+        files_likely = bool(
+            _has_staged_app_files_nowait(host)
+            or _host_has_pending_files(host)
+            or _in_hard_stop_hold(host)
+        )
+        live = ""
+        need_uia = (not text) or files_likely or (
+            bool(text) and (" " not in text) and len(_letters_only(text)) >= 6
+        ) or (bool(raw_snap.strip()) and not text)
+        if need_uia and uia is not None:
+            try:
+                element, live = _prompt_text(uia, host, hwnd=send_hwnd, snap_typed=snap_prompt)
+            except Exception:
+                element, live = None, ""
+        if live and (not _usable_prompt(live) or _is_symbol_or_json_junk(live)):
+            live = ""
+        if text and live:
+            text = _reconcile_composer_texts(text, live, host=host)
+        elif live:
+            text = live
         if text and (not _usable_prompt(text) or _is_symbol_or_json_junk(text)):
             text = ""
-    elif uia is not None:
-        try:
-            element, _ = read_composer(uia, hwnd=send_hwnd, host=host)
-        except Exception:
-            element = None
-    try:
         # Peek staged files (do not clear yet — Block/Redact full-stop must allow retry
-        # without re-predicting Allowed files).
-        staged = _peek_staged_app_files(host)
+        # without re-predicting Allowed files). Text-only Send: nowait / short wait.
+        if files_likely:
+            staged = _peek_staged_app_files(host, max_wait_s=1.5)
+        else:
+            staged = []
         # Drop leftovers no longer in the composer (old invoice after user attached mrd.pdf).
         if staged and _file_dlp_active(host):
             staged = _active_staged_for_send(host, uia, staged)
         # ChatGPT/Claude often attach via Open dialog without a readable filename box —
         # recover from UIA chips + Windows Recent so Prompt Log still gets FILE SEND.
-        if not staged and _file_dlp_active(host):
+        # Skip on pure text Send (keeps Enter→Send snappy).
+        if files_likely and not staged and _file_dlp_active(host):
             live_chips: list[str] = []
             try:
                 live_chips = list(_uia_attachment_names(uia, host) or [])
@@ -5666,12 +5930,13 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     pass
             staged = kept
 
-        # Live composer chips (for file-vs-text Send decision).
+        # Live composer chips (for file-vs-text Send decision). Skip on pure text Send.
         chips_live: list[str] = []
-        try:
-            chips_live = list(_uia_attachment_names(uia, host) or [])
-        except Exception:
-            chips_live = []
+        if files_likely or staged:
+            try:
+                chips_live = list(_uia_attachment_names(uia, host) or [])
+            except Exception:
+                chips_live = []
 
         # Pure typed Send (Apps Monitor): Allowed prompt must Enter/Send normally.
         # Stale proxy file Blocks must NOT freeze the keyboard after files were removed.
@@ -5750,11 +6015,12 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
 
         if not _usable_prompt(text) and not staged:
             # One more UIA/typed refresh — Electron often lags behind Enter.
+            # Pass snap_typed: hook already cleared the key buffer before the worker ran.
             time.sleep(0.04)
             if element:
                 _release(element)
                 element = None
-            element, text = _prompt_text(uia, host, hwnd=send_hwnd)
+            element, text = _prompt_text(uia, host, hwnd=send_hwnd, snap_typed=snap_prompt)
         if not _usable_prompt(text) and not staged:
             # All desktop apps (ChatGPT / Claude / Gemini / Copilot / DeepSeek / …):
             # never replay Enter/Send while a hard upload verdict remains (chips often empty).
@@ -5771,6 +6037,15 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     f"blocked={[f['name'] for f in p_blocked]!r}",
                     flush=True,
                 )
+                try:
+                    write_prompt_log(
+                        "PROMPT SEND",
+                        app[1] if app else host,
+                        (snap_prompt or text or "--file send [BLOCKED]").strip() or "--file send [BLOCKED]",
+                        action="Blocked",
+                    )
+                except Exception:
+                    pass
                 _notify(
                     "YP-Raksha - File check on send",
                     file_summary,
@@ -5778,6 +6053,26 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                     timeout_ms=12000,
                     owner_hwnd=_app_notify_hwnd(host),
                 )
+                clear_typed(host)
+                _clear_pending_decision(host)
+                return
+            # Sticky text Block from predict — never empty-replay past it (Enter looked like no log).
+            try:
+                _sticky_empty = _take_pending_decision(host, (snap_prompt or "").strip()) or {}
+            except Exception:
+                _sticky_empty = {}
+            if _is_block_decision(_sticky_empty) and not (_sticky_empty.get("violating_files") or []):
+                _url_e = app[1] if app else f"https://{host}/"
+                _txt_e = (snap_prompt or "").strip() or str(_sticky_empty.get("prompt") or "blocked")
+                try:
+                    write_prompt_log("PROMPT SEND", _url_e, _txt_e, action="Blocked")
+                    _check(
+                        host, _url_e, _txt_e, eval_only=False, is_blocked=True,
+                        rule=str(_sticky_empty.get("rule") or "Client Security Rule"),
+                        action="Blocked", monitor=_send_mon,
+                    )
+                except Exception:
+                    pass
                 clear_typed(host)
                 _clear_pending_decision(host)
                 return
@@ -5814,7 +6109,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 pass
             clear_typed(host)
             _clear_pending_decision(host)
-            _last_sent_prompt[host] = (text.strip(), time.monotonic())
+            _remember_sent_prompt(host, text)
             return
 
         write_prompt_log("PROMPT SEND", url, text)
@@ -5921,7 +6216,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
             _clear_composer(uia, element)
             clear_typed(host)
             _clear_pending_decision(host)
-            _last_sent_prompt[host] = (text.strip(), time.monotonic())
+            _remember_sent_prompt(host, text)
             return
 
         if action in ("redacted", "redact"):
@@ -5945,7 +6240,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 _clear_composer(uia, element)
                 clear_typed(host)
                 _clear_pending_decision(host)
-                _last_sent_prompt[host] = (text.strip(), time.monotonic())
+                _remember_sent_prompt(host, text)
                 return
             replaced = _wire_mask_ok(host, _send_mon) or _replace_composer_text(uia, element, masked)
             if not replaced:
@@ -5960,7 +6255,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 _clear_composer(uia, element)
                 clear_typed(host)
                 _clear_pending_decision(host)
-                _last_sent_prompt[host] = (text.strip(), time.monotonic())
+                _remember_sent_prompt(host, text)
                 return
             with _typed_lock:
                 _store_typed(host, masked, False)
@@ -6002,14 +6297,16 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
         # Last-chance file gate — only when files are still in play.
         # Allowed typed prompts must always reach _replay_enter() (Apps Monitor).
         _pre_chips: list[str] = []
-        try:
-            _pre_chips = list(_uia_attachment_names(uia, host) or [])
-        except Exception:
-            _pre_chips = []
-        try:
-            _final_staged = list(_peek_staged_app_files(host) or [])
-        except Exception:
-            _final_staged = []
+        _final_staged: list[dict] = []
+        if staged or files_likely:
+            try:
+                _pre_chips = list(_uia_attachment_names(uia, host) or [])
+            except Exception:
+                _pre_chips = []
+            try:
+                _final_staged = list(_peek_staged_app_files(host, max_wait_s=0.4) or [])
+            except Exception:
+                _final_staged = list(staged or [])
         _files_still_in_play = bool(_final_staged or _pre_chips)
         if _files_still_in_play:
             _final_hard = [
@@ -6067,7 +6364,7 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 _replay_click(point[0], point[1])
             sent = True
             _last_host_send_time[host] = time.monotonic()
-            _last_sent_prompt[host] = (text.strip(), time.monotonic())
+            _remember_sent_prompt(host, text)
         if file_summary and sent:
             # Same as extension: Allowed / Warn summary on Send (App monitor).
             _notify(
@@ -6546,6 +6843,19 @@ def enforce_desktop_proxy_path() -> None:
         return
     if not IS_WIN:
         return
+    # Non-elevated Guard cannot add firewall 443 blocks. System proxy still protects;
+    # never popup-scare the employee — log once and latch.
+    try:
+        if windll is not None and not bool(windll.shell32.IsUserAnAdmin()):
+            _firewall_denied = True
+            print(
+                "[Gateway Guard] Desktop 443 firewall skipped (Guard not elevated). "
+                "System proxy still applies for ChatGPT / Claude / Copilot.",
+                flush=True,
+            )
+            return
+    except Exception:
+        pass
     # Always drop IDE 443 rules first (fixes Antigravity Code Assist timeout from old builds).
     try:
         _strip_ide_firewall_rules()
@@ -6629,21 +6939,12 @@ def enforce_desktop_proxy_path() -> None:
             output = f"{result.stdout or ''} {result.stderr or ''}".lower()
             if result.returncode != 0 or "access is denied" in output or "requires elevation" in output:
                 _firewall_denied = True
+                # No employee popup — system proxy still applies without admin firewall rules.
                 print(
                     "[Gateway Guard] Desktop app direct-443 block needs an elevated Guard. "
-                    "System proxy still applies; restart ChatGPT and Claude so they use it."
+                    "System proxy still applies; restart ChatGPT and Claude so they use it.",
+                    flush=True,
                 )
-                # Latched (_firewall_denied): this alert fires once, not every tick.
-                try:
-                    _notify(
-                        "YP-Raksha - Desktop Protection Limited",
-                        "Desktop AI apps can bypass Guard without administrator rights. "
-                        "Run Guard as administrator, then restart ChatGPT / Claude.",
-                        modal=False,
-                        timeout_ms=10000,
-                    )
-                except Exception:
-                    pass
                 return
             _active_rule_names.add(name)
         _applied_paths[basename] = path
@@ -8676,11 +8977,47 @@ def _worker(stop_event: threading.Event) -> None:
                 last["fg_active"] = False
         active = bool(last.get("fg_active"))
         # Fast when AI app focused (predict ≤1s); idle → light CPU.
-        poll_timeout = 0.12 if active else 0.75
+        poll_timeout = 0.08 if active else 0.75
         try:
             job = _jobs.get(timeout=poll_timeout)
         except queue.Empty:
             job = None
+
+        # Enter/Send FIRST — never run file/clip/firewall work ahead of a queued Send.
+        if job is not None:
+            if _send_busy:
+                try:
+                    _jobs.put_nowait(job)
+                except Exception:
+                    pass
+                time.sleep(0.02)
+                continue
+            _send_busy = True
+            kind = job[0]
+            if kind == "click":
+                point = (int(job[1]), int(job[2]))
+                host = str(job[3])
+                snap_prompt = str(job[4]) if len(job) > 4 else ""
+            else:
+                point = None
+                host = str(job[1])
+                snap_prompt = str(job[2]) if len(job) > 2 else ""
+            try:
+                _decide_and_replay(uia, kind, point, host, snap_prompt)
+            except Exception as exc:
+                _send_busy = False
+                print(f"[Gateway Guard] Desktop send handling failed (fail-closed): {exc}")
+                # Fail-closed: do NOT replay Enter/click — sensitive prompt must not send.
+                try:
+                    _notify(
+                        "YP-Raksha",
+                        "Security check failed. Prompt was blocked before send.",
+                        modal=True,
+                    )
+                except Exception:
+                    pass
+            continue
+
         now = time.monotonic()
         # Faster while an Open dialog may be up — Electron closes it in <1s.
         if _open_dialogs or _dialog_recent_snap:
@@ -8723,42 +9060,13 @@ def _worker(stop_event: threading.Event) -> None:
                     _refresh_browser_tab(uia)
             except Exception as exc:
                 print(f"[Gateway Guard] Browser tab read: {exc}", flush=True)
-        if job is None:
-            # Idle desktop: skip UIA composer scan (biggest CPU saver).
-            if not active:
-                continue
-            try:
-                _predict_typing(uia, last)
-            except Exception as exc:
-                print(f"[Gateway Guard] Desktop predict loop: {exc}")
+        # Idle desktop: skip UIA composer scan (biggest CPU saver).
+        if not active:
             continue
-        if _send_busy:
-            time.sleep(0.05)
-            continue
-        _send_busy = True
-        kind = job[0]
-        if kind == "click":
-            point = (int(job[1]), int(job[2]))
-            host = str(job[3])
-            snap_prompt = str(job[4]) if len(job) > 4 else ""
-        else:
-            point = None
-            host = str(job[1])
-            snap_prompt = str(job[2]) if len(job) > 2 else ""
         try:
-            _decide_and_replay(uia, kind, point, host, snap_prompt)
+            _predict_typing(uia, last)
         except Exception as exc:
-            _send_busy = False
-            print(f"[Gateway Guard] Desktop send handling failed (fail-closed): {exc}")
-            # Fail-closed: do NOT replay Enter/click — sensitive prompt must not send.
-            try:
-                _notify(
-                    "YP-Raksha",
-                    "Security check failed. Prompt was blocked before send.",
-                    modal=True,
-                )
-            except Exception:
-                pass
+            print(f"[Gateway Guard] Desktop predict loop: {exc}")
 
 
 def _mac_frontmost_app() -> str:
@@ -9985,44 +10293,30 @@ def _mac_click_is_send_fast() -> bool:
             rects = list(_send_rects)
         if rects and _point_in_rects(x, y, rects):
             return True
-        # Zone fallback (Electron hides Send from AX) — only when typed/files/locked.
+        # Zone fallback (Electron hides Send from AX) — ALWAYS for monitored desktop AI
+        # apps (ChatGPT/Claude/Copilot/Gemini). Requiring typed/files let Send clicks
+        # bypass Guard when the key buffer was empty (same Win bug).
         host = ""
         try:
             an, bi, pid = _mac_frontmost_app_state()
             pair = _mac_app_for_name(an, bi, pid)
-            if pair:
+            if pair and _desktop_target_active(pair[0]):
                 host = pair[0]
         except Exception:
             host = ""
         if not host:
             return False
         pending = False
-        typed = False
-        locked = False
         try:
             pending = bool(_host_has_pending_files(host))
         except Exception:
             pending = False
-        try:
-            with _typed_lock:
-                typed = bool(_usable_prompt(_typed.get(host) or ""))
-        except Exception:
-            typed = False
-        try:
-            with _send_visual_lock_mu:
-                st = _send_visual_lock_state.get(_normalize_dom(host)) or {}
-                locked = bool(st.get("locked"))
-        except Exception:
-            locked = False
-        if not (typed or pending or locked):
-            return False
         main = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
         w = int(main.size.width)
         h = int(main.size.height)
-        band = max(220, int(h * 0.34)) if pending else int(h * 0.28)
-        # Send sits at the RIGHT end of the composer. 0.40 caught plain clicks into the
-        # text box (each logged a half-typed "Allowed" PROMPT SEND row).
-        x_min = int(w * (0.42 if pending else 0.62))
+        band = max(220, int(h * 0.34)) if pending else int(h * 0.30)
+        # Send sits at the RIGHT end of the composer (not the whole text box).
+        x_min = int(w * (0.42 if pending else 0.58))
         return y >= (h - band) and x >= x_min
     except Exception:
         return False
@@ -10121,7 +10415,7 @@ def _mac_block_mask_and_send(host: str, prompt: str, rule_name: str, kind: str, 
         if not wire:
             with _typed_lock:
                 _store_typed(host, masked, False)
-        _last_sent_prompt[host] = (masked, time.monotonic())
+        _remember_sent_prompt(host, masked)
         _last_host_send_time[host] = time.monotonic()
         _mac_just_sent[host] = ((prompt.strip() if wire else masked), time.monotonic())
     except Exception:
@@ -10265,10 +10559,12 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
     except Exception:
         field = ""
     _mac_send_t["read"] = time.monotonic()
-    raw = _reconcile_composer_texts(buf, field) if (buf and field) else (field or buf)
-    raw = (raw or "").strip()
+    raw = _reconcile_composer_texts(buf, field, host=host) if (buf and field) else (field or buf)
+    raw = _strip_stale_sent_prefix(host, (raw or "").strip())
     if not raw:
         raw, src_rescue = _mac_rescue_unread_prompt(host)
+        if raw:
+            raw = _strip_stale_sent_prefix(host, raw)
     else:
         src_rescue = ""
     if src_rescue:
@@ -10281,7 +10577,18 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
         src = "buffer=field"
     else:
         src = "field"
-    if raw and not field and _mac_recently_sent(host, raw):
+    # Only drop as stale-duplicate when composer is empty AND user has not typed again
+    # (same bug as Windows: ChatGPT/Claude/Copilot resend wiped predict).
+    typed_after_send = False
+    try:
+        _ls, _sent_at = _latest_sent_for_host(host)
+        for _h in _alias_hosts_for_prompt(host):
+            if float(_mac_last_input_at.get(_h) or 0.0) > float(_sent_at or 0.0):
+                typed_after_send = True
+                break
+    except Exception:
+        typed_after_send = False
+    if raw and not field and _mac_recently_sent(host, raw) and not typed_after_send:
         # Stale buffer + empty composer = a click after the real send, not a new prompt.
         try:
             clear_typed(host)
@@ -10443,9 +10750,9 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
     _mac_send_t["files"] = time.monotonic()
     if prompt:
         write_prompt_log("PROMPT SEND", url, prompt)
-    # Browser text with no files: the proxy is on the path and logs the Allowed row with the
-    # full text it really sent. Guard must not add a second (partial-buffer) row for it.
-    allowed_log = not (monitor == "browser" and not files_meta and _proxy_listening())
+    # Always persist Prompt Log on Enter/Send (Mac browser Mode B + desktop). Proxy may
+    # also log Allowed; skipping allowed_log made UI Enter look like "no log".
+    allowed_log = True
     try:
         if _is_block_decision(sticky) and not files_meta and not (sticky.get("violating_files") or []):
             decision = _check(
@@ -10592,7 +10899,7 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
             if not _wire_r:
                 with _typed_lock:
                     _store_typed(host, masked, False)
-            _last_sent_prompt[host] = (masked, time.monotonic())
+            _remember_sent_prompt(host, masked)
             _last_host_send_time[host] = time.monotonic()
             # Composer holds the masked text (or, wire mask, still the original) —
             # either way not a "changed" prompt for the pre-send re-check.
@@ -11377,8 +11684,10 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 if not _mac_click_is_send_fast():
                     return event
                 if not is_desktop:
-                    if _file_dlp_active(host) and (
-                        _host_has_pending_files(host) or _has_staged_app_files_nowait(host)
+                    # Mode B (extension OFF): text Send click same as Enter → Prompt Log.
+                    if _browser_prompt_target(host) or (
+                        _file_dlp_active(host)
+                        and (_host_has_pending_files(host) or _has_staged_app_files_nowait(host))
                     ):
                         _mac_queue_send("send-click", host, url, "")
                         return None

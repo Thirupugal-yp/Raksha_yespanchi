@@ -165,6 +165,30 @@ def build_inno_setup(iscc: Path) -> Path:
     if readme_src.is_file():
         shutil.copy2(readme_src, staging_dir / "EMPLOYEE_README.txt")
 
+    # Stage Chromium extension next to the EXE (same parity as macOS Resources/extension).
+    # Prefer live source tree, then release unpacked folder.
+    ext_dest = staging_dir / "extension"
+    if ext_dest.exists():
+        shutil.rmtree(ext_dest, ignore_errors=True)
+    ext_src = _first_existing(
+        BG_DIR / "extension",
+        RELEASE_EXT / "yp-raksha",
+        RELEASE_DIR / "extension" / "yp-raksha",
+    )
+    if ext_src and ext_src.is_dir() and (ext_src / "manifest.json").is_file():
+        shutil.copytree(ext_src, ext_dest, dirs_exist_ok=True)
+        print(f"  [OK] Staged extension for Setup: {ext_src}")
+    else:
+        print("  [WARNING] No extension folder to stage; Setup will omit {app}\\extension")
+
+    run_hidden = _first_existing(
+        INSTALLER_DIR / "run_hidden.vbs",
+        RELEASE_WIN / "run_hidden.vbs",
+        RELEASE_DIR / "run_hidden.vbs",
+    )
+    if run_hidden and run_hidden.is_file():
+        shutil.copy2(run_hidden, staging_dir / "run_hidden.vbs")
+
     # Run ISCC
     print(f"Running Inno Setup compiler: {iscc}")
     out_setup = output_dir / "YP_Raksha_Setup.exe"
@@ -221,6 +245,15 @@ def package_windows_zip() -> Path:
         if src and src.is_file():
             shutil.copy2(src, stage_dir / name)
 
+    # Include Chromium extension folder for load-unpacked / force-install parity with macOS.
+    ext_src = _first_existing(
+        BG_DIR / "extension",
+        RELEASE_EXT / "yp-raksha",
+        RELEASE_WIN / "extension",
+    )
+    if ext_src and ext_src.is_dir() and (ext_src / "manifest.json").is_file():
+        shutil.copytree(ext_src, stage_dir / "extension", dirs_exist_ok=True)
+
     tmp_zip = out_zip.with_suffix(".tmp")
     if tmp_zip.is_file():
         tmp_zip.unlink()
@@ -229,6 +262,11 @@ def package_windows_zip() -> Path:
         for f in stage_dir.iterdir():
             if f.is_file():
                 zf.write(f, f.name)
+            elif f.is_dir():
+                for root, _dirs, files in os.walk(f):
+                    for name in files:
+                        full = Path(root) / name
+                        zf.write(full, str(full.relative_to(stage_dir)).replace("\\", "/"))
 
     shutil.rmtree(stage_dir, ignore_errors=True)
     if out_zip.is_file():

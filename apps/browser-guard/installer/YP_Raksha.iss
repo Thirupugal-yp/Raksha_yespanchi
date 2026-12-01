@@ -104,14 +104,14 @@ begin
     deny-delete rule it puts on its own folder, or replacing YP_Raksha.exe fails. }
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM YP_Raksha.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM Gateway_Guard.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(800);
+  Sleep(350);
   { Turn On starts the Guard elevated (RunAs). This Setup runs without admin, so the plain
     taskkill above gets "Access is denied" and replacing YP_Raksha.exe then fails with
     DeleteFile code 5. Only in that case, stop it once with admin rights (one UAC prompt). }
   if GuardStillRunning() then
   begin
     ShellExec('runas', ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM YP_Raksha.exe /IM Gateway_Guard.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(800);
+    Sleep(350);
   end;
   if GuardStillRunning() then
   begin

@@ -323,20 +323,12 @@ def _serp_unwrap_href(href: str, serp_url: str) -> str:
     return current if urlparse(current).scheme in ("http", "https") else ""
 
 
-def _serp_index_store(
-    client_ip: str,
-    engine: str,
-    browser: str,
-    query: str,
-    is_incognito: bool,
-    html: bytes,
-    serp_url: str = "",
-) -> int:
-    """Remember external result URLs of a SERP. Returns how many links were indexed."""
-    from html.parser import HTMLParser
-
-    urls: dict = {}
+def _serp_extract_hrefs(html_bytes: bytes) -> list[str]:
+    """Pull <a href> values from SERP HTML. Prefer stdlib HTMLParser; regex fallback for frozen EXE."""
+    text = html_bytes[:2_000_000].decode("utf-8", "ignore")
     try:
+        from html.parser import HTMLParser
+
         class _Links(HTMLParser):
             def __init__(self):
                 super().__init__(convert_charrefs=True)
@@ -350,13 +342,32 @@ def _serp_index_store(
                             break
 
         parser = _Links()
-        parser.feed(html[:2_000_000].decode("utf-8", "ignore"))
-        for href in parser.hrefs:
+        parser.feed(text)
+        return parser.hrefs
+    except Exception:
+        import re
+
+        return re.findall(r'''(?is)<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']''', text)
+
+
+def _serp_index_store(
+    client_ip: str,
+    engine: str,
+    browser: str,
+    query: str,
+    is_incognito: bool,
+    html: bytes,
+    serp_url: str = "",
+) -> int:
+    """Remember external result URLs of a SERP. Returns how many links were indexed."""
+    urls: dict = {}
+    try:
+        from urllib.parse import urlparse
+
+        for href in _serp_extract_hrefs(html):
             url = _serp_unwrap_href(href, serp_url)
             if not url:
                 continue
-            from urllib.parse import urlparse
-
             host = _serp_norm_host(urlparse(url).netloc)
             if not host or "." not in host or any(part in host + "." for part in _SERP_NOISE_HOST_PARTS):
                 continue
@@ -2562,25 +2573,18 @@ class BrowserAIInterceptor:
 
                 cookie = (flow.request.headers.get("cookie", "") or "").strip()
                 is_incognito = False
-                # 1. Explicit inprivate / incognito headers
+                # Only trust *explicit* private-mode signals. Cookie heuristics (no SID / short
+                # Cookie header) falsely marked normal Windows Chrome as INCOGNITO whenever the
+                # user was logged out of Google/Bing — Admin Search Logs then looked empty vs Mac.
                 if any(
                     flow.request.headers.get(h, "")
                     for h in ("x-edge-inprivate", "ms-inprivate", "x-inprivate", "x-incognito")
                 ):
                     is_incognito = True
-                # 2. Complete absence of cookies on search engines indicates Incognito / Private session
-                #    (Safari excluded: a signed-out / cookie-less normal Safari window looks identical
-                #    to a Private window, so only explicit signals may label it INCOGNITO.)
-                elif browser != "Safari" and (not cookie or len(cookie) < 10):
+                elif sess_valid and recent_sess.get("is_incognito"):
                     is_incognito = True
-                # 3. Active Incognito session state from recent search queries in this window
-                elif browser != "Safari" and sess_valid and recent_sess.get("is_incognito"):
-                    is_incognito = True
-                elif browser == "Safari":
-                    pass
-                # Cookie names vary by engine and signed-out normal profiles may not have
-                # account cookies. Do not relabel a request with cookies as private just
-                # because a particular engine's preferred cookie is absent.
+                # Unused but keep cookie in scope for downstream click/session helpers.
+                _ = cookie
 
                 path = flow.request.path or ""
                 path_l = path.lower().split("?", 1)[0]
