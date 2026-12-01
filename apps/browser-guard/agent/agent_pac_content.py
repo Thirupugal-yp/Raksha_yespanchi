@@ -64,13 +64,13 @@ def _normalize_domain(raw: str) -> str:
 def _pac_route_mode() -> str:
     """Env-based PAC mode — never product-hardcoded.
 
-    targets = only admin Target Websites through EXE (default safe)
+    targets = only admin Target Websites + search engines through EXE
     all     = all browser traffic through EXE; DLP still Target-only in proxy
     """
     raw = (
         os.environ.get("GATEWAY_PAC_ROUTE_MODE")
         or os.environ.get("PAC_ROUTE_MODE")
-        or "targets"  # default safe: only Target Websites via EXE; other sites stay DIRECT
+        or "all"  # proxy destination sites too, so clicks work when extensions are disabled
     ).strip().lower()
     return "targets" if raw in ("targets", "target", "monitored") else "all"
 

@@ -357,19 +357,22 @@ export function SettingsPanel() {
 		if (!hasLoadedAllKeys) {
 			return [];
 		}
-		// A provider is only configured/connected if it has at least one valid API key in allKeys
+		// Only live Model Providers (never resurrect deleted/orphan key leftovers).
+		const liveProviders = (providers ?? []).filter((p) => p.provider_status !== "deleted");
+		const liveNames = new Set(liveProviders.map((p) => (p.name || "").trim().toLowerCase()).filter(Boolean));
+
+		// Connected = has a key under a live provider, or an active VK that references a live provider.
 		const keyedProviders = new Set(
 			(allKeys ?? [])
 				.map((k) => (k.provider || "").trim().toLowerCase())
-				.filter(Boolean)
+				.filter((name) => name && liveNames.has(name)),
 		);
-		// Or if an active Virtual Key specifically configures this provider
 		const activeVirtualKeys = virtualKeysData?.virtual_keys?.filter((vk) => vk.is_active) ?? [];
 		const vkConfiguredProviders = new Set<string>();
 		for (const vk of activeVirtualKeys) {
 			for (const pc of vk.provider_configs ?? []) {
 				const prov = (pc.provider || "").trim().toLowerCase();
-				if (prov && prov !== "*") {
+				if (prov && prov !== "*" && liveNames.has(prov)) {
 					vkConfiguredProviders.add(prov);
 				}
 			}
@@ -380,38 +383,30 @@ export function SettingsPanel() {
 			return keyedProviders.has(lower) || vkConfiguredProviders.has(lower);
 		};
 
-		const list = (providers ?? []).filter((p) => {
-			if (p.provider_status === "deleted") return false;
-			return isConnected(p.name);
-		});
+		return liveProviders.filter((p) => isConnected(p.name)).sort((a, b) => a.name.localeCompare(b.name));
+	}, [providers, virtualKeysData, allKeys, hasLoadedAllKeys]);
 
-		// Also ensure any provider present in allKeys is included even if omitted from providers array
-		const existingNames = new Set(list.map((p) => (p.name || "").toLowerCase()));
-		for (const pName of keyedProviders) {
-			if (!existingNames.has(pName)) {
-				list.push({
-					name: pName as ModelProviderName,
-					provider_status: "active" as any,
-				});
-				existingNames.add(pName);
+	// Clean up stale/deleted providers from selection (saved prompts, orphan keys, old VK refs).
+	useEffect(() => {
+		if (isMemberOnly || !hasLoadedAllKeys) return;
+		const validNames = new Set(configuredProviders.map((p) => p.name.toLowerCase()));
+
+		if (allowedProviders && allowedProviders.length > 0) {
+			const validList = allowedProviders.filter((p) => p !== "*" && validNames.has(p.toLowerCase()));
+			if (validList.length !== allowedProviders.length) {
+				const next = validList.length > 0 ? validList : configuredProviders[0] ? [configuredProviders[0].name] : [];
+				setAllowedProviders(next);
+				if (next.length === 0) {
+					if (provider) onProviderChange("");
+				} else if (!next.some((p) => p.toLowerCase() === (provider || "").toLowerCase())) {
+					onProviderChange(next[0]);
+				}
+				return;
 			}
 		}
 
-		return list.sort((a, b) => a.name.localeCompare(b.name));
-	}, [providers, virtualKeysData, allKeys, hasLoadedAllKeys]);
-
-	// Clean up any stale or unconfigured providers from allowedProviders (e.g. from previously selecting all 93)
-	useEffect(() => {
-		if (isMemberOnly || !hasLoadedAllKeys || configuredProviders.length === 0) return;
-		if (!allowedProviders || allowedProviders.length === 0) return;
-		const validNames = new Set(configuredProviders.map((p) => p.name.toLowerCase()));
-		const validList = allowedProviders.filter((p) => p !== "*" && validNames.has(p.toLowerCase()));
-		if (validList.length !== allowedProviders.length) {
-			const next = validList.length > 0 ? validList : [configuredProviders[0].name];
-			setAllowedProviders(next);
-			if (!next.includes(provider)) {
-				onProviderChange(next[0]);
-			}
+		if (provider && !validNames.has(provider.toLowerCase())) {
+			onProviderChange(configuredProviders[0]?.name || "");
 		}
 	}, [isMemberOnly, hasLoadedAllKeys, configuredProviders, allowedProviders, setAllowedProviders, provider, onProviderChange]);
 
@@ -570,29 +565,37 @@ export function SettingsPanel() {
 		return list.filter((p) => allowedSet.has(p.value.toLowerCase()));
 	}, [configuredProviders, isMemberOnly, allowedProviders, allowedApiKeys, apiKeyId, allKeys, activeVkList, providerVirtualKeys, provider]);
 
-	// Auto-select single/first provider when options change or when current provider is invalid
+	// Auto-select / drop invalid providers when options change (deleted providers never stay selected).
 	useEffect(() => {
-		if (providerOptions.length > 0) {
-			if (isMemberOnly || isVkSelected) {
-				if (!provider || !providerOptions.some((p) => p.value.toLowerCase() === (provider || "").toLowerCase())) {
-					onProviderChange(providerOptions[0].value);
-				}
-			}
+		if (providerOptions.length === 0) {
+			if (provider) onProviderChange("");
+			return;
+		}
+		const stillValid = Boolean(provider) && providerOptions.some((p) => p.value.toLowerCase() === provider.toLowerCase());
+		if (provider && !stillValid) {
+			onProviderChange(providerOptions[0].value);
+			return;
+		}
+		if (!provider && (isMemberOnly || isVkSelected)) {
+			onProviderChange(providerOptions[0].value);
 		}
 	}, [isMemberOnly, isVkSelected, providerOptions, provider, onProviderChange]);
 
-	// Auto-select connected provider whenever a Virtual Key is active (User or Admin login)
+	// Auto-select connected live provider whenever a Virtual Key is active (User or Admin login)
 	useEffect(() => {
 		if (!isVkSelected || activeVkList.length === 0) {
 			return;
 		}
 		const { providers: allowed, wildcardProviders } = providersFromVirtualKeys(activeVkList);
-		if (!wildcardProviders && allowed.length > 0) {
-			if (!provider || !allowed.some((p) => p.toLowerCase() === (provider || "").toLowerCase())) {
-				onProviderChange(allowed[0]);
+		const liveAllowed = allowed.filter((name) =>
+			configuredProviders.some((p) => p.name.toLowerCase() === name.toLowerCase()),
+		);
+		if (!wildcardProviders && liveAllowed.length > 0) {
+			if (!provider || !liveAllowed.some((p) => p.toLowerCase() === (provider || "").toLowerCase())) {
+				onProviderChange(liveAllowed[0]);
 			}
 		}
-	}, [isVkSelected, activeVkList, provider, onProviderChange]);
+	}, [isVkSelected, activeVkList, provider, onProviderChange, configuredProviders]);
 
 	// When an admin opens an unconfigured prompt for a scoped audience, seed it
 	// from every active VK inherited by that user/team/customer. Saved empty arrays

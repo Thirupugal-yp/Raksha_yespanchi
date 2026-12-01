@@ -248,22 +248,121 @@ def _serp_norm_host(netloc: str) -> str:
     return h[4:] if h.startswith("www.") else h
 
 
-def _serp_index_store(client_ip: str, engine: str, browser: str, query: str, is_incognito: bool, html: bytes) -> int:
-    """Remember external result hosts of a SERP. Returns how many hosts were indexed."""
-    import re
+def _serp_result_key(url: str) -> str:
+    """Canonical host + path for matching a clicked result across query/fragment changes."""
+    try:
+        from urllib.parse import unquote, urlparse
+
+        parsed = urlparse((url or "").strip())
+        host = _serp_norm_host(parsed.netloc)
+        if not host:
+            return ""
+        path = unquote(parsed.path or "/")
+        if len(path) > 1:
+            path = path.rstrip("/") or "/"
+        # Ignore scheme, query and fragment: result links commonly redirect HTTP→HTTPS
+        # and append tracking parameters before loading the destination page.
+        return f"{host}{path}"
+    except Exception:
+        return ""
+
+
+def _serp_unwrap_href(href: str, serp_url: str) -> str:
+    """Resolve absolute, relative, and common search-engine redirect result links."""
+    import base64
     import html as _html
+    from urllib.parse import parse_qs, unquote, urljoin, urlparse
+
+    current = urljoin(serp_url, _html.unescape((href or "").strip()))
+    for _ in range(3):
+        try:
+            parsed = urlparse(current)
+            host = _serp_norm_host(parsed.netloc)
+            path = (parsed.path or "").lower()
+            if not host or not any(part in host + "." for part in _SERP_NOISE_HOST_PARTS):
+                break
+            wrapped = (
+                path.startswith(
+                    ("/url", "/go", "/redirect", "/out", "/click", "/ck/", "/l/", "/aclick")
+                )
+                or "/alink.aspx" in path
+                or "/news/apiclick" in path
+            )
+            if not wrapped:
+                break
+            params = parse_qs(parsed.query or "")
+            candidate = ""
+            for key in ("url", "uddg", "target", "to", "dest", "qurl", "r", "u", "q"):
+                values = params.get(key) or []
+                if not values:
+                    continue
+                value = (values[0] or "").strip()
+                if key == "u" and value and not value.startswith(("http://", "https://", "//")):
+                    payload = value[2:] if len(value) > 2 and value[0].isalpha() and value[1].isdigit() else value
+                    payload += "=" * ((4 - len(payload) % 4) % 4)
+                    try:
+                        decoded = base64.urlsafe_b64decode(payload.encode("ascii", "ignore")).decode(
+                            "utf-8", "ignore"
+                        )
+                        if decoded.startswith(("http://", "https://", "//")):
+                            value = decoded
+                    except Exception:
+                        pass
+                for _decode in range(2):
+                    if value.startswith(("http://", "https://", "//")):
+                        break
+                    value = unquote(value)
+                if value.startswith(("http://", "https://", "//")):
+                    candidate = value
+                    break
+            if not candidate:
+                break
+            current = urljoin(current, candidate)
+        except Exception:
+            break
+    return current if urlparse(current).scheme in ("http", "https") else ""
+
+
+def _serp_index_store(
+    client_ip: str,
+    engine: str,
+    browser: str,
+    query: str,
+    is_incognito: bool,
+    html: bytes,
+    serp_url: str = "",
+) -> int:
+    """Remember external result URLs of a SERP. Returns how many links were indexed."""
+    from html.parser import HTMLParser
+
     urls: dict = {}
     try:
-        for m in re.finditer(rb'href\s*=\s*["\'](https?://[^"\'\s<>]{8,800})["\']', html[:2_000_000]):
-            url = _html.unescape(m.group(1).decode("utf-8", "ignore"))
-            try:
-                from urllib.parse import urlparse
-                host = _serp_norm_host(urlparse(url).netloc)
-            except Exception:
+        class _Links(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.hrefs: list[str] = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag.lower() == "a":
+                    for name, value in attrs:
+                        if name.lower() == "href" and value:
+                            self.hrefs.append(value)
+                            break
+
+        parser = _Links()
+        parser.feed(html[:2_000_000].decode("utf-8", "ignore"))
+        for href in parser.hrefs:
+            url = _serp_unwrap_href(href, serp_url)
+            if not url:
                 continue
+            from urllib.parse import urlparse
+
+            host = _serp_norm_host(urlparse(url).netloc)
             if not host or "." not in host or any(part in host + "." for part in _SERP_NOISE_HOST_PARTS):
                 continue
-            urls.setdefault(host, url)
+            key = _serp_result_key(url)
+            if key:
+                urls.setdefault(key, url)
     except Exception:
         return 0
     if not urls:
@@ -283,14 +382,10 @@ def _serp_index_store(client_ip: str, engine: str, browser: str, query: str, is_
     return len(urls)
 
 
-def _serp_index_lookup(client_ip: str, clicked_url: str) -> dict | None:
-    """Query of the newest recent SERP (same client) that listed this destination host."""
-    try:
-        from urllib.parse import urlparse
-        host = _serp_norm_host(urlparse(clicked_url or "").netloc)
-    except Exception:
-        return None
-    if not host:
+def _serp_index_lookup(client_ip: str, clicked_url: str, browser: str = "") -> dict | None:
+    """Find the newest recent SERP (same client/browser) that listed this destination URL."""
+    key = _serp_result_key(clicked_url)
+    if not key:
         return None
     now = _search_time.time()
     with _serp_index_lock:
@@ -298,7 +393,16 @@ def _serp_index_lookup(client_ip: str, clicked_url: str) -> dict | None:
     for e in reversed(entries):
         if e.get("client_ip") != client_ip or (now - float(e.get("ts") or 0)) > _SERP_INDEX_TTL_SEC:
             continue
-        if host in (e.get("urls") or {}):
+        indexed_browser = str(e.get("browser") or "").strip().lower()
+        requested_browser = (browser or "").strip().lower()
+        if (
+            requested_browser
+            and requested_browser != "browser"
+            and indexed_browser
+            and indexed_browser != requested_browser
+        ):
+            continue
+        if key in (e.get("urls") or {}):
             return {
                 "query": e["query"],
                 "engine": e["engine"],
@@ -2286,7 +2390,7 @@ class BrowserAIInterceptor:
             if sec_site in ("same-origin", "same-site"):
                 return
             # Proxy-side evidence: this destination was listed on a recent results page of this client.
-            index_hint = _serp_index_lookup(client_ip, flow.request.url or "")
+            index_hint = _serp_index_lookup(client_ip, flow.request.url or "", browser)
             if sec_site and sec_site != "cross-site" and not hint_waiting and not index_hint:
                 return
             if not sec_site and not hint_waiting and not index_hint:
@@ -2474,38 +2578,9 @@ class BrowserAIInterceptor:
                     is_incognito = True
                 elif browser == "Safari":
                     pass
-                # 4. Engine-specific cookie inspection: persistent user account cookies mean normal mode; absence means incognito
-                elif engine == "Google":
-                    has_persistent = any(
-                        k in cookie
-                        for k in (
-                            "SID=", "SAPISID=", "SSID=", "HSID=",
-                            "APISID=", "OGPC=", "1P_JAR=", "ANID="
-                        )
-                    )
-                    if not has_persistent:
-                        is_incognito = True
-                elif engine == "Bing":
-                    has_persistent = any(
-                        k in cookie
-                        for k in ("MUID=", "_EDGE_S=", "USRLOC=", "SRCHD=", "SRCHUID=", "SNRH=")
-                    )
-                    if not has_persistent:
-                        is_incognito = True
-                elif engine == "Yahoo":
-                    has_persistent = any(
-                        k in cookie
-                        for k in ("B=", "A1=", "A3=", "GUCS=", "Y=", "T=")
-                    )
-                    if not has_persistent:
-                        is_incognito = True
-                elif engine == "Brave Search":
-                    has_persistent = any(
-                        k in cookie
-                        for k in ("brave_session=", "safesearch=", "country=", "theme=")
-                    )
-                    if not has_persistent:
-                        is_incognito = True
+                # Cookie names vary by engine and signed-out normal profiles may not have
+                # account cookies. Do not relabel a request with cookies as private just
+                # because a particular engine's preferred cookie is absent.
 
                 path = flow.request.path or ""
                 path_l = path.lower().split("?", 1)[0]
@@ -3967,7 +4042,7 @@ class BrowserAIInterceptor:
         is_incognito = bool(sess and sess.get("is_incognito") and sess.get("query") == query)
         engine = _engine_label_for_search_host(host)
         flow.metadata["yp_serp_indexed"] = True
-        n = _serp_index_store(client_ip, engine, browser, query, is_incognito, raw)
+        n = _serp_index_store(client_ip, engine, browser, query, is_incognito, raw, flow.request.url or "")
         print(f"[Gateway Proxy] SERP INDEXED | {engine} ({browser}) | Query={query!r} result-links={n}")
 
     def response(self, flow: http.HTTPFlow) -> None:

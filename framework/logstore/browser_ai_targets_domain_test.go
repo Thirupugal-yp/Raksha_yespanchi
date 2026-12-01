@@ -82,6 +82,11 @@ func newTargetsDomainManager(t *testing.T) *BrowserAIManager {
 func TestTargets_AnyDomainAndSubdomainReachPAC(t *testing.T) {
 	ctx := context.Background()
 	m := newTargetsDomainManager(t)
+	t.Setenv("GATEWAY_PAC_ROUTE_MODE", "")
+	t.Setenv("PAC_ROUTE_MODE", "")
+	if got := pacRouteModeFromEnv(); got != "all" {
+		t.Fatalf("unset PAC route mode = %q, want all for extension-off click attribution", got)
+	}
 
 	parents := map[string]string{
 		"ChatGPT":  "https://chatgpt.com/",

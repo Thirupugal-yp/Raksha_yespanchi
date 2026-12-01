@@ -199,6 +199,7 @@ SERP_HTML = b"""<html><body>
 <a href="https://www.python.org/downloads/">Python downloads</a>
 <a href="https://docs.python.org/3/tutorial/">Tutorial</a>
 <a href="https://en.wikipedia.org/wiki/Python?a=1&amp;b=2">Wiki</a>
+<a href="/go/v1?url=https%3A%2F%2Fwww.rust-lang.org%2Flearn">Rust</a>
 <a href="https://www.google.com/policies/privacy/">policy</a>
 <a href="https://brave.com/privacy/">brave</a>
 <script src="https://www.gstatic.com/x.js"></script>
@@ -249,6 +250,39 @@ check(len(r) == 1 and r[0].get("engine") == "Brave Search" and r[0].get("browser
       and r[0].get("clicked_url", "").startswith("https://www.python.org/downloads"),
       "Brave normal window: Referer-less click logged with query (no extension)",
       f"rows={[(x.get('query'), x.get('browser'), x.get('is_incognito'), x.get('clicked_url')) for x in rows]}")
+
+# A relative Brave /go result is unwrapped to the external URL, then matched by path.
+clear_state()
+serp("search.brave.com", "/search?q=brave+wrapped+probe&source=web",
+     hdrs("search.brave.com", ua=CHROME_UA, sec_ch=SEC_BRAVE, site="none", cookie=True))
+drain(wait=0.3)
+click("www.rust-lang.org", "/learn", hdrs("www.rust-lang.org", ua=CHROME_UA, sec_ch=SEC_BRAVE, site="cross-site"))
+rows = drain(wait=2.6)
+check(len(row_for(rows, "brave wrapped probe")) == 1,
+      "Brave relative /go result URL is unwrapped and attributed",
+      f"rows={[(x.get('query'), x.get('clicked_url')) for x in rows]}")
+
+# Host-only matching caused unrelated pages on a listed domain to be attributed.
+clear_state()
+serp("search.brave.com", "/search?q=brave+path+probe&source=web",
+     hdrs("search.brave.com", ua=CHROME_UA, sec_ch=SEC_BRAVE, site="none", cookie=True))
+drain(wait=0.3)
+click("www.python.org", "/community/", hdrs("www.python.org", ua=CHROME_UA, sec_ch=SEC_BRAVE, site="cross-site"))
+rows = drain(wait=2.6)
+check(not row_for(rows, "brave path probe"),
+      "Same host but unlisted path is not attributed to the SERP",
+      f"rows={[(x.get('query'), x.get('clicked_url')) for x in rows]}")
+
+# A browser's result list must not be used to attribute another browser's navigation.
+clear_state()
+serp("www.google.com", "/search?q=chrome+isolation+probe",
+     hdrs("www.google.com", ua=CHROME_UA, sec_ch=SEC_CHROME, site="none", cookie=True))
+drain(wait=0.3)
+click("www.python.org", "/downloads/", hdrs("www.python.org", ua=CHROME_UA, sec_ch=SEC_BRAVE, site="cross-site"))
+rows = drain(wait=2.6)
+check(not row_for(rows, "chrome isolation probe"),
+      "SERP attribution is isolated by browser",
+      f"rows={[(x.get('query'), x.get('browser'), x.get('clicked_url')) for x in rows]}")
 
 # B. Brave INCOGNITO (no cookies, extension not allowed there) -> click logged with query, flagged incognito
 clear_state()

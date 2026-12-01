@@ -312,10 +312,10 @@ def load_runtime_config() -> dict:
         pac_url = f"{backend}/api/browser-ai/pac"
     else:
         pac_url = pick("GATEWAY_PAC_URL", "pac_url", f"{backend}/api/browser-ai/pac")
-    # targets = only Target Websites + search engines (fast). all = every site via MitM (heavy).
-    # DLP always Target-only inside proxy — this flag only changes PAC routing.
-    # Default targets so normal browsing stays DIRECT and the laptop stays responsive.
-    pac_route_mode = pick("GATEWAY_PAC_ROUTE_MODE", "pac_route_mode", "targets").strip().lower()
+    # targets = only Target Websites + search engines. all = every site via MitM.
+    # All-site routing is needed to attribute arbitrary result clicks when the extension is off.
+    # DLP always stays Target-only inside the proxy — this flag changes PAC routing only.
+    pac_route_mode = pick("GATEWAY_PAC_ROUTE_MODE", "pac_route_mode", "all").strip().lower()
     if pac_route_mode in ("all", "everything", "full"):
         pac_route_mode = "all"
     else:

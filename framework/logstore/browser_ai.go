@@ -3946,7 +3946,7 @@ func sanitizeProxyAddr(raw string) string {
 }
 
 // pacRouteModeFromEnv: all = every host via Guard EXE; targets = admin Target Websites only.
-// Default is targets so non-target sites/apps are never MITM'd when env is unset.
+// Default is all so result clicks still reach Guard when the browser extension is disabled.
 // DLP/monitor/block/warn/redact stay Target-only inside the proxy regardless of PAC mode.
 // No product domain hardcoding — controlled by GATEWAY_PAC_ROUTE_MODE / PAC_ROUTE_MODE.
 func pacRouteModeFromEnv() string {
@@ -3955,6 +3955,9 @@ func pacRouteModeFromEnv() string {
 		raw = strings.ToLower(strings.TrimSpace(os.Getenv("PAC_ROUTE_MODE")))
 	}
 	if raw == "all" || raw == "everything" || raw == "global" {
+		return "all"
+	}
+	if raw == "" {
 		return "all"
 	}
 	return "targets"

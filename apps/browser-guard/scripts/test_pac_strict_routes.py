@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PAC route tests: target hosts must never fall back DIRECT; allowlist + non-targets stay DIRECT.
+"""PAC route tests: targets stay strict; all mode proxies result destinations; local bypasses stay DIRECT.
 
 Builds the PAC from the same helpers agent_pac_content uses, then evaluates it with Node
 (real JS semantics) when Node is installed. Without Node the evaluation part is skipped.
@@ -42,10 +42,25 @@ os.environ.pop("GATEWAY_PAC_TARGETS_FAIL_CLOSED", None)
 import agent_pac_content as pc  # noqa: E402
 
 print("\n" + "=" * 70)
-print(" PAC 1. Strict target routing is the default")
+print(" PAC 1. Default route mode captures extension-off result clicks")
 print("=" * 70)
 
+os.environ.pop("GATEWAY_PAC_ROUTE_MODE", None)
+os.environ.pop("PAC_ROUTE_MODE", None)
+test("all-site routing is the default", pc._pac_route_mode() == "all", pc._pac_route_mode())
 test("targets fail-closed is ON by default (all OS)", pc._targets_fail_closed() is True)
+
+_old_get_text = pc._http_get_text
+_old_backend = pc.GATEWAY_BACKEND_URL
+pc._http_get_text = lambda *args, **kwargs: '{"targets": []}'
+pc.GATEWAY_BACKEND_URL = "https://guard.test"
+os.environ["GATEWAY_PAC_ROUTE_MODE"] = "all"
+all_pac = pc.build_pac_from_targets(PROXY)
+test("all mode PAC routes arbitrary destination sites through Guard", f'return "PROXY {PROXY}; DIRECT";' in (all_pac or ""))
+test("all mode PAC keeps local loopback direct", 'host === "localhost"' in (all_pac or ""))
+pc._http_get_text = _old_get_text
+pc.GATEWAY_BACKEND_URL = _old_backend
+os.environ.pop("GATEWAY_PAC_ROUTE_MODE", None)
 
 strict_lines = pc._strict_target_pac_lines(TARGETS, PROXY)
 route_line = next((l for l in strict_lines if "guardTargetRoute =" in l), "")
