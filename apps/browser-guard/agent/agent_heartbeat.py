@@ -18,10 +18,10 @@ from agent_identity import collect_agent_info
 from agent_lifecycle import launch_windows_uninstaller, schedule_install_removal
 from agent_pac_orchestration import clear_guard_runtime, ensure_pac_still_on, pac_restore_strict_proxy
 from agent_proxy_bundle import confirm_bundle_healthy, maybe_apply_bundle_async
-from agent_proxy_engine import stop_proxy_worker
 from guard_platform import IS_MAC, data_dir  # IS_MAC: wake grace for Protection Degraded
 
 _guard_paused = False
+_license_expired_standby = False
 
 
 def is_guard_paused() -> bool:
@@ -48,6 +48,78 @@ def resume_guard(agent_id: str) -> None:
     set_browser_quic(enable_quic=False)
 
 
+def _license_inactive_message(data: dict | None, code: int) -> str:
+    """Extract server license-expiry / inactive reason, or '' if not a license block."""
+    if code not in (401, 403, 402):
+        return ""
+    chunks: list[str] = []
+    if isinstance(data, dict):
+        for key in ("error", "message", "detail", "status_message", "reason"):
+            val = data.get(key)
+            if val:
+                chunks.append(str(val))
+        chunks.append(json.dumps(data, ensure_ascii=False)[:500])
+    elif data is not None:
+        chunks.append(str(data))
+    blob = " ".join(chunks).upper()
+    needles = (
+        "LICENSE_EXPIRED",
+        "LICENSE_INACTIVE",
+        "LICENSE EXPIRED",
+        "LICENSE IS EXPIRED",
+        "EXPIRED OR INVALID",
+        "ENTERPRISE LICENSE",
+    )
+    if any(n in blob for n in needles):
+        return " ".join(chunks)[:240]
+    return ""
+
+
+def _enter_license_expired_standby(agent_id: str, reason: str) -> dict:
+    """License validity ended → Guard OFF cleanly (PAC cleared, no crash / no site break)."""
+    global _license_expired_standby
+    first = not _license_expired_standby
+    _license_expired_standby = True
+    try:
+        pause_guard(agent_id)
+    except Exception as exc:
+        print(f"[Gateway Guard] License standby pause note: {exc}", flush=True)
+    if first:
+        print(
+            "[Gateway Guard] License validity ended — Guard OFF (standby). "
+            "Browsing stays direct; no crash. Renew/activate license to turn Guard on again.",
+            flush=True,
+        )
+        if reason:
+            print(f"[Gateway Guard] License status: {reason[:180]}", flush=True)
+        try:
+            flag = os.path.join(data_dir(), "license_expired.flag")
+            with open(flag, "w", encoding="utf-8") as f:
+                f.write(reason or "LICENSE_EXPIRED")
+        except Exception:
+            pass
+    return {"command": "pause", "license_expired": True, "status": "license_standby"}
+
+
+def _clear_license_expired_standby(agent_id: str) -> None:
+    """License valid again → leave standby and restore Guard if we paused for expiry."""
+    global _license_expired_standby
+    if not _license_expired_standby:
+        return
+    _license_expired_standby = False
+    try:
+        flag = os.path.join(data_dir(), "license_expired.flag")
+        if os.path.isfile(flag):
+            os.remove(flag)
+    except Exception:
+        pass
+    try:
+        resume_guard(agent_id)
+    except Exception as exc:
+        print(f"[Gateway Guard] License resume note: {exc}", flush=True)
+    print("[Gateway Guard] License valid again — Guard ON.", flush=True)
+
+
 def send_heartbeat(agent_id: str, status: str = "active", *, reconnect: bool = False) -> dict | None:
     info = collect_agent_info(agent_id, status=status)
     # Always short timeout — long hangs flip website Agents → Offline even when Guard is up.
@@ -60,6 +132,7 @@ def send_heartbeat(agent_id: str, status: str = "active", *, reconnect: bool = F
         max_attempts=2,
     )
     if code == 200:
+        _clear_license_expired_standby(agent_id)
         print(f"[Gateway Guard] Heartbeat OK ({info.get('hostname')} / {info.get('ip_address')} / {info.get('mac_address')} / {status})")
         apply_fleet_config_from_heartbeat(data if isinstance(data, dict) else None)
         apply_release_hints_from_heartbeat(data if isinstance(data, dict) else None)
@@ -75,6 +148,12 @@ def send_heartbeat(agent_id: str, status: str = "active", *, reconnect: bool = F
                     except Exception:
                         pass
         return data if isinstance(data, dict) else {}
+    lic_reason = _license_inactive_message(data if isinstance(data, dict) else None, int(code or 0))
+    if lic_reason:
+        return _enter_license_expired_standby(agent_id, lic_reason)
+    # License standby: do not spam warnings every tick while server keeps rejecting.
+    if _license_expired_standby:
+        return {"command": "pause", "license_expired": True, "status": "license_standby"}
     print(f"[Gateway Guard WARNING] Heartbeat failed status={code} body={data}")
     return None
 
@@ -376,10 +455,13 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
             agent_obj = (data or {}).get("agent") if isinstance((data or {}).get("agent"), dict) else {}
             server_status = str(agent_obj.get("status") or "").strip().lower()
 
-            if cmd == "pause" or server_status == "paused":
+            # License ended → stay OFF; never auto-resume from a stale "active" echo.
+            if (data or {}).get("license_expired"):
+                pause_guard(agent_id)
+            elif cmd == "pause" or server_status == "paused":
                 pause_guard(agent_id)
             elif cmd in ("resume", "active") or server_status == "active":
-                if is_guard_paused():
+                if is_guard_paused() and not _license_expired_standby:
                     resume_guard(agent_id)
 
             ticks += 1
