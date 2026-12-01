@@ -2185,8 +2185,18 @@ def _is_telemetry_payload(prompt: str, url: str = "") -> bool:
         "subscribe",
     ):
         return True
-    # Copilot GraphQL background queries mistaken for prompts.
-    if re.match(r"^(query|mutation|subscription)\s+\w+", t, re.I) or "filepromptsquery" in low_t or "$fileid" in low_t:
+    # Copilot GraphQL background queries mistaken for prompts (PLG = Product Led Growth).
+    if (
+        re.match(r"^(query|mutation|subscription)\s+\w+", t, re.I)
+        or "filepromptsquery" in low_t
+        or "$fileid" in low_t
+        or "plgenvironmentquery" in low_t
+        or "plsenvironmentquery" in low_t
+        or "productledgrowth" in low_t
+        or "plgsurfacenova" in low_t
+        or ("loki.delve.office.com" in low_u)
+        or ("operationname=plg" in low_u)
+    ):
         return True
     if low_t.startswith("{") and (
         "app_name" in low_t

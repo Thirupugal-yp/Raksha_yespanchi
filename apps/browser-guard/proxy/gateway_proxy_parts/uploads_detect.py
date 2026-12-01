@@ -423,7 +423,21 @@ def _is_real_user_upload_name(name: str) -> bool:
     if not has_ext:
         if re.search(r"\d+\.\d+", n):
             return False
-        if any(term in low for term in ("microsoft 365", "copilot", "assign copilot", "office 365", "admin center", "plsenvironmentquery", "query pls")):
+        if any(
+            term in low
+            for term in (
+                "microsoft 365",
+                "copilot",
+                "assign copilot",
+                "office 365",
+                "admin center",
+                "plgenvironmentquery",
+                "plsenvironmentquery",
+                "productledgrowth",
+                "query plg",
+                "query pls",
+            )
+        ):
             return False
         if " -- " in n:
             return False

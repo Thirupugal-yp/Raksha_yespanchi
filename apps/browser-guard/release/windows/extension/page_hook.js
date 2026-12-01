@@ -12979,7 +12979,9 @@
     if ((ptRaw.match(/(^|\n)\s*at\s+[^\n(]*\(https?:\/\/[^\s)]+:\d+:\d+\)/g) || []).length >= 2) return true;
     // Scheme-less address-bar text ("chatgpt.com/c/<id>", "host.tld/path?x") — a page URL, not a prompt.
     if (/^(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d{2,5})?[\/?#]\S*$/i.test(ptRaw)) return true;
-    if (ptClean.indexOf("plsenvironmentquery") >= 0) return true;
+    // PLG = Product Led Growth (was typo'd as "pls" and leaked into Prompt Logs).
+    if (ptClean.indexOf("plgenvironmentquery") >= 0 || ptClean.indexOf("plsenvironmentquery") >= 0) return true;
+    if (ptClean.indexOf("productledgrowth") >= 0 || ptClean.indexOf("plgsurfacenova") >= 0) return true;
     if (ptClean.indexOf("assign copilot license") >= 0) return true;
     if (ptClean === "@ upload_attachment" || ptClean === "@upload_attachment" || ptClean === "upload_attachment") return true;
     if (ptClean.indexOf("contrib_service") >= 0 || ptClean.indexOf("/contrib") === 0) return true;
@@ -14690,7 +14692,7 @@
 
             else if (typeof parsed.query_str === "string") promptText = parsed.query_str;
 
-            else if (typeof parsed.query === "string" && !parsed.query.toLowerCase().startsWith("plsenvironmentquery") && !parsed.query.toLowerCase().startsWith("query pls") && parsed.query.indexOf("subscription") < 0 && parsed.query.indexOf("mutation") < 0) promptText = parsed.query;
+            else if (typeof parsed.query === "string" && (function(q){ var ql=q.toLowerCase(); return !ql.startsWith("plgenvironmentquery") && !ql.startsWith("plsenvironmentquery") && !ql.startsWith("query plg") && !ql.startsWith("query pls") && ql.indexOf("productledgrowth") < 0 && ql.indexOf("subscription") < 0 && ql.indexOf("mutation") < 0 && !/^(query|mutation|subscription)\s+\w+/i.test(q); })(parsed.query)) promptText = parsed.query;
 
             else if (parsed.variables && typeof parsed.variables.query_str === "string") promptText = parsed.variables.query_str;
 
@@ -16348,7 +16350,7 @@
       if (!s0 || s0.startsWith("{") || s0.startsWith("[")) return "";
       if (s0.length > 20000) return "";
       var low0 = s0.toLowerCase();
-      if (low0.startsWith("plsenvironmentquery") || low0.startsWith("query pls")) return "";
+      if (low0.startsWith("plgenvironmentquery") || low0.startsWith("plsenvironmentquery") || low0.startsWith("query plg") || low0.startsWith("query pls") || low0.indexOf("productledgrowth") >= 0 || /^(query|mutation|subscription)\s+\w+/i.test(s0 || "")) return "";
       // GraphQL document, not the user ask
       if (s0.indexOf("subscription") >= 0 || s0.indexOf("mutation") >= 0 || /^query[\s({]/.test(s0)) return "";
       return s0;

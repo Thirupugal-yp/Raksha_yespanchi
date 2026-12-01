@@ -2195,6 +2195,51 @@ def mark_desktop_monitor_active(domain: str = "", ttl_sec: float = _DESKTOP_MONI
         pass
 
 
+def clear_desktop_monitor_active(domain: str = "") -> None:
+    """Drop sticky Monitor=App for a domain (and family aliases).
+
+    Call when a real browser is frontmost on that Target site so website chats
+    stay Monitor=Browser and are not poisoned by an earlier desktop session.
+    """
+    import time as _time
+
+    dom = (domain or "").strip().lower()
+    if dom.startswith("www."):
+        dom = dom[4:]
+    if not dom:
+        return
+    aliases = set(_desktop_sticky_aliases(dom) or {dom})
+    aliases.add(dom)
+    for key in list(_desktop_monitor_mem.keys()):
+        k = str(key or "").strip().lower()
+        if k in aliases or k == "*":
+            _desktop_monitor_mem.pop(key, None)
+    path = os.path.join(data_dir(), "desktop_monitor_active.json")
+    try:
+        if not os.path.isfile(path):
+            return
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return
+        domains = dict(data.get("domains") or {})
+        now = _time.time()
+        kept = {}
+        for d, t in domains.items():
+            dk = str(d or "").strip().lower()
+            if dk == "*" or dk in aliases:
+                continue
+            if float(t or 0) < now:
+                continue
+            kept[dk] = float(t)
+        data["domains"] = kept
+        data["expires_at"] = max([0.0] + [float(v) for v in kept.values()]) if kept else 0.0
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except Exception:
+        pass
+
+
 # Desktop app sticky covers product API siblings (Gemini Ask → googleapis, Copilot → Midgard).
 # Without this, Mac ChatGPT/Claude/Gemini traffic to companions is mistagged Monitor=Browser.
 _DESKTOP_STICKY_FAMILIES: tuple[frozenset[str], ...] = (

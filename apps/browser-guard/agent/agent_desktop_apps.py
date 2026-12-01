@@ -1000,13 +1000,34 @@ def _strip_stale_sent_prefix(host: str, text: str) -> str:
     if t == ls:
         return t if typed_after else ""
     # Exact prefix glue (no separator): "hiii" + "how are u" → "hiiihow are u"
-    # Always strip inside the lag window — typed_after was too strict when UIA re-seeded
-    # the key buffer before the first new keystroke (okkok + nonle → okkoknonle).
+    # BUT: a short/partial last-send must NEVER eat the next prompt's leading letters.
+    # That was the "hiiii" → Prompt Log "iiii" / "613002" → "3002" / "hope" → "e" bug:
+    # Mode B often logged a truncated first SEND, then strip treated that stump as glue.
     if t.startswith(ls):
         rest = t[len(ls) :].lstrip(" \t\r\n-–—:|")
         if not rest:
-            return ""
-        return rest.strip()
+            return "" if not typed_after else t
+        # Clear two-prompt glue: previous send is substantial AND remainder looks like a
+        # new phrase (space, or new sentence capital), or user has not typed again yet
+        # (UIA still showing leftover+new with no fresh key evidence).
+        clear_glue = (
+            (not typed_after)
+            or (" " in rest)
+            or (len(ls) >= 4 and (rest[:1].isupper() and ls[-1:].islower()))
+            or (len(ls) >= 6 and len(rest) >= 3)
+        )
+        # Ambiguous short overlap after fresh typing: keep the FULL composer text.
+        # (Never treat a longer retype of the same stem as glue — that ate leading letters.)
+        if typed_after and len(ls) < 4:
+            return t
+        if typed_after and len(rest) <= 2 and " " not in t and " " not in ls:
+            return t
+        if typed_after and _letters_only(t).startswith(_letters_only(ls)) and len(t) > len(ls) and " " not in rest:
+            # Retype/extension of the previous prompt stem (e.g. longer same word) — keep full.
+            return t
+        if clear_glue:
+            return rest.strip()
+        return t
     # Suffix glue: "how are u" + leftover "okok" → "how are uokok"
     if len(t) > len(ls) and t.endswith(ls) and (typed_after or now - float(sent_at or 0.0) < 20.0):
         head = t[: -len(ls)].rstrip(" \t\r\n-–—:|")
@@ -1077,6 +1098,12 @@ def _reconcile_composer_texts(typed: str, live: str, host: str = "") -> str:
         if t.count(" ") > l.count(" ") or (" " in t and " " not in l):
             return t
         return l if len(l) >= len(t) else t
+    # Missing leading keystroke(s) in one side (hiiiii vs iiiii) — prefer the longer.
+    if lt and ll and ll.endswith(lt) and len(ll) > len(lt) and (len(ll) - len(lt)) <= 8:
+        if not _looks_like_transcript(l):
+            return l
+    if lt and ll and lt.endswith(ll) and len(lt) > len(ll) and (len(lt) - len(ll)) <= 8:
+        return t
     # Live is typed + a few more chars (missed keystrokes / IME commit).
     if l.startswith(t) and len(l) - len(t) <= 120 and not _looks_like_transcript(l):
         return l
@@ -2717,6 +2744,10 @@ def _keyboard_proc(n_code, w_param, l_param):
                 bt = _browser_target_for(basename, _hwnd)
                 if bt:
                     b_host, b_url = bt
+                    try:
+                        _mac_browser_pending_flush(b_host)
+                    except Exception:
+                        pass
                     if vk in _GOV_KEYS and _try_block_desktop_governance(
                         b_host, b_url, vk, policy=_browser_policy, where="website"
                     ):
@@ -2729,6 +2760,12 @@ def _keyboard_proc(n_code, w_param, l_param):
                                 args=(b_host, b_url),
                                 daemon=True,
                             ).start()
+                    # Mac parity: buffer typed keys on AI Target sites (Mode B). Without this
+                    # the first letter(s) were often missing in Prompt Logs (UIA-only read).
+                    if _browser_prompt_target(b_host) and not (
+                        _key_down(_VK_CONTROL) or _key_down(_VK_MENU)
+                    ):
+                        note_composer_key(b_host, vk, int(info.scanCode))
                     # Enter/Send with staged files → Guard enforces verdicts (extension OFF).
                     if (
                         vk == _VK_RETURN
@@ -2753,6 +2790,17 @@ def _keyboard_proc(n_code, w_param, l_param):
                         clear_typed(b_host)
                         _jobs.put_nowait(("key", b_host, snap_prompt))
                         return 1
+                else:
+                    # Tab host not resolved yet — keep first keystrokes (Mac pending parity).
+                    if (
+                        not _extension_live()
+                        and not (_key_down(_VK_CONTROL) or _key_down(_VK_MENU))
+                        and vk != _VK_RETURN
+                    ):
+                        try:
+                            note_composer_key("__browser_pending__", vk, int(info.scanCode))
+                        except Exception:
+                            pass
         except Exception:
             pass
     return windll.user32.CallNextHookEx(None, n_code, w_param, l_param)
@@ -5902,17 +5950,33 @@ def _decide_and_replay(uia: _UIAutomation | None, kind: str, point: tuple[int, i
                 send_hwnd = int(send_hwnd or 0)
             except Exception:
                 send_hwnd = 0
-        # Extension OFF browser tab → Prompt Log Monitor=Browser (not the sticky desktop App).
-        # ChatGPT / Claude / Copilot desktop must stay monitor=app so redact never "wire-only"
-        # skips in-composer mask (desktop traffic is outside the browser proxy).
+        # Monitor from FOREGROUND process — never from host alone.
+        # chatgpt.com is both the website AND the desktop app; host-based
+        # "_is_primary_desktop_chat_host → app" mistagged Chrome ChatGPT as App.
+        # Browser exe → Browser; desktop AI exe → App (redact stays in-composer).
         _send_mon = "app"
         try:
-            if not _is_primary_desktop_chat_host(host):
-                _fg_bn, _fg_h = _foreground()
-                if _is_browser_exe(_fg_bn):
-                    _send_mon = "browser"
+            _fg_bn, _fg_h = _foreground()
+            if _is_browser_exe(_fg_bn):
+                _send_mon = "browser"
+                try:
+                    from guard_platform import clear_desktop_monitor_active
+
+                    clear_desktop_monitor_active(host)
+                except Exception:
+                    pass
+            elif _is_primary_desktop_chat_host(host):
+                _send_mon = "app"
+                try:
+                    from guard_platform import mark_desktop_monitor_active
+
+                    mark_desktop_monitor_active(host)
+                except Exception:
+                    pass
+            elif _browser_site_in_targets(host):
+                _send_mon = "browser"
         except Exception:
-            _send_mon = "app"
+            _send_mon = "browser" if _browser_site_in_targets(host) else "app"
         # Fast text Send: skip heavy UIA when snap already looks complete. Only reconcile
         # when spaces may be missing (LL-hook drop) or when files may be attached.
         files_likely = bool(
@@ -9962,14 +10026,37 @@ def _mac_composer_text(host: str) -> str:
             ax = (_mac_tree_composer(pid, host) or "").strip()
         if ax and (_looks_like_transcript(ax) or _is_placeholder_prompt(ax) or not _usable_prompt(ax)):
             ax = ""
-        merged = _reconcile_composer_texts(typed, ax)
+        merged = _reconcile_composer_texts(typed, ax, host=host)
+        try:
+            repaired = _repair_truncated_with_key_ring(merged, host=host)
+            if repaired and len(repaired) > len(merged or ""):
+                merged = repaired
+        except Exception:
+            pass
         if merged and _mac_recently_sent(host, merged):
             return ""  # composer not cleared by the app yet — not a new prompt
         if merged and _usable_prompt(merged):
             try:
                 with _typed_lock:
                     cur = (_typed.get(host) or "").strip()
-                    if merged != cur and (not cur or merged.startswith(cur)):
+                    # Seed / extend buffer from AX when it clearly has the fuller prompt
+                    # (fills missed first keys + spaces). Never shrink a longer typed buffer.
+                    if merged != cur and (
+                        not cur
+                        or merged.startswith(cur)
+                        or (
+                            _letters_only(merged) == _letters_only(cur)
+                            and (
+                                len(merged) >= len(cur)
+                                or merged.count(" ") > cur.count(" ")
+                            )
+                        )
+                        or (
+                            _letters_only(cur)
+                            and _letters_only(merged).endswith(_letters_only(cur))
+                            and len(merged) > len(cur)
+                        )
+                    ):
                         if not _looks_like_transcript(merged):
                             _store_typed(host, merged, False)
             except Exception:
@@ -9992,9 +10079,15 @@ def _mac_note_key(host: str, keycode: int, flags: int, chars: str) -> None:
         except Exception:
             cmd = alt = shift = False
 
-        if (cmd and keycode == 9) or keycode == 51 or (
-            not cmd and not alt and chars and keycode not in (36, 76)
-            and all(ch.isprintable() for ch in chars)
+        # keycode 49 = Space. CGEventKeyboardGetUnicodeString often returns "" for Space
+        # (same class of bug as Windows LL-hook ToUnicode) → prompts logged without spaces.
+        payload = chars or ""
+        if not cmd and not alt and keycode == 49 and not payload:
+            payload = " "
+
+        if (cmd and keycode == 9) or keycode == 51 or keycode == 49 or (
+            not cmd and not alt and payload and keycode not in (36, 76)
+            and all(ch.isprintable() for ch in payload)
         ):
             _mac_last_text_input_at[host] = time.monotonic()
         # keycode 51 = delete/backspace, 36/76 = return/enter
@@ -10023,7 +10116,6 @@ def _mac_note_key(host: str, keycode: int, flags: int, chars: str) -> None:
                 return
             if keycode in (36, 76):
                 return
-            payload = chars or ""
             if not payload or any(not (ch.isprintable() or ch in "\n\t") for ch in payload):
                 return
             _store_typed(host, *apply_edit(current, selected, "insert", payload))
@@ -10813,7 +10905,9 @@ def _mac_rescue_unread_prompt(host: str) -> tuple[str, str]:
     return "", ""
 
 
-def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
+def _mac_evaluate_send(
+    host: str, url: str, text: str, *, kind: str = "enter", monitor: str | None = None
+) -> bool:
     """Run prompt (+ best-effort file) policy on Send/Enter. Return True to allow native send.
 
     A NOT-sent (Blocked) prompt must never be remembered as "just sent": the next Enter
@@ -10821,7 +10915,7 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     the blocked message then went out on the 2nd/3rd Enter.
     """
     t0 = time.monotonic()
-    allow = _mac_evaluate_send_inner(host, url, text, kind=kind)
+    allow = _mac_evaluate_send_inner(host, url, text, kind=kind, monitor=monitor)
     if not allow:
         _mac_just_sent.pop(host, None)
     _t = dict(_mac_send_t)
@@ -10838,8 +10932,53 @@ def _mac_evaluate_send(host: str, url: str, text: str, *, kind: str = "enter") -
     return allow
 
 
-def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "enter") -> bool:
-    monitor = "app"
+def _mac_resolve_monitor_label(host: str, hinted: str | None = None) -> str:
+    """Browser vs App from the FOREGROUND process — never from host alone.
+
+    chatgpt.com / claude.ai / copilot hosts are shared by the website AND the desktop
+    app. Forcing monitor=app for those hosts made Chrome ChatGPT rows show as App.
+    Desktop ChatGPT/Claude/Copilot still stay app (in-composer redact, never wire-only).
+    """
+    hint = (hinted or "").strip().lower()
+    if hint in ("browser", "app"):
+        mon = hint
+    else:
+        mon = "app"
+        try:
+            fan, fbi, fpid = _mac_focused_app_via_ax()
+            if not (fan or fbi):
+                fan, fbi, fpid = _mac_frontmost_app_state()
+            if (fan or fbi) and _mac_browser_kind(fbi, fan):
+                mon = "browser"
+            elif fan or fbi:
+                pair_f = _mac_app_for_name(fan, fbi, fpid)
+                if pair_f:
+                    mon = "app"
+                else:
+                    mon = "browser" if _browser_site_in_targets(host) else "app"
+            else:
+                mon = "browser" if _browser_site_in_targets(host) else "app"
+        except Exception:
+            mon = "browser" if _browser_site_in_targets(host) else "app"
+    try:
+        if mon == "browser":
+            from guard_platform import clear_desktop_monitor_active
+
+            clear_desktop_monitor_active(host)
+        else:
+            from guard_platform import mark_desktop_monitor_active
+
+            mark_desktop_monitor_active(host)
+    except Exception:
+        pass
+    return mon
+
+
+def _mac_evaluate_send_inner(
+    host: str, url: str, text: str, *, kind: str = "enter", monitor: str | None = None
+) -> bool:
+    # Decide Browser vs App from frontmost process (tap hint wins when present).
+    monitor = _mac_resolve_monitor_label(host, monitor)
     # The composer field (AX) reconciled with the key buffer — NOT the raw buffer.
     # The raw buffer can't replay mid-text edits / autocorrect, so Prompt Logs showed
     # "onlly" for a sent "only" and dropped whole corrected chunks.
@@ -10860,13 +10999,55 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
     _mac_send_t["read"] = time.monotonic()
     raw = _reconcile_composer_texts(buf, field, host=host) if (buf and field) else (field or buf)
     raw = _strip_stale_sent_prefix(host, (raw or "").strip())
+    # Prefer recent polled composer when the key buffer is a truncated / spaceless slice
+    # of the same message (e.g. "iii" vs "hiii", "howareu" vs "how are u").
+    try:
+        polled_t, polled_at = _mac_polled_text.get(host, ("", 0.0))
+        polled_t = _strip_stale_sent_prefix(host, (polled_t or "").strip())
+        if (
+            polled_t
+            and _usable_prompt(polled_t)
+            and time.monotonic() - float(polled_at or 0.0) < 8.0
+        ):
+            if not raw:
+                raw = polled_t
+            else:
+                lr, lp = _letters_only(raw), _letters_only(polled_t)
+                if lp and (
+                    lr == lp
+                    or (lr and lp.endswith(lr) and len(polled_t) >= len(raw))
+                    or (lr and lr in lp and len(polled_t) > len(raw) + 1)
+                ):
+                    if (
+                        len(polled_t) > len(raw)
+                        or polled_t.count(" ") > raw.count(" ")
+                        or (" " in polled_t and " " not in raw)
+                    ):
+                        raw = polled_t
+    except Exception:
+        pass
+    # Global key ring: restore leading letters both AX and per-host buffer missed
+    # (Prompt Log "iiiii" / "u" while the site actually sent "hiiiii" / "w are u").
+    try:
+        repaired = _repair_truncated_with_key_ring(raw, host=host)
+        if repaired and len(repaired) > len(raw or ""):
+            raw = repaired
+            src_rescue = "key-ring"
+        elif not raw and repaired:
+            raw = repaired
+            src_rescue = "key-ring"
+        else:
+            src_rescue = ""
+    except Exception:
+        src_rescue = ""
     if not raw:
-        raw, src_rescue = _mac_rescue_unread_prompt(host)
+        raw, src_rescue2 = _mac_rescue_unread_prompt(host)
         if raw:
             raw = _strip_stale_sent_prefix(host, raw)
-    else:
-        src_rescue = ""
-    if src_rescue:
+            src_rescue = src_rescue or src_rescue2
+    if src_rescue == "key-ring":
+        src = "key-ring"
+    elif src_rescue:
         src = src_rescue
     elif not raw:
         src = "none"
@@ -11003,43 +11184,47 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
         except Exception:
             pass
 
-    # App monitor only when a desktop AI app is frontmost (Mode B browser stays Browser).
-    # monitor="browser" lets Redact/Block-mask go "on the wire" (composer untouched) —
-    # safe ONLY if the prompt really travels through the proxy. Desktop ChatGPT (Codex)
-    # sends via its own codex binary, outside the proxy, so a wrong "browser" leaks the
-    # raw prompt. Decide that from AX keyboard focus alone: the top-window fallback in
-    # _mac_frontmost_app_state() returned Chrome (window on another display/Space)
-    # while ChatGPT held the keyboard → "redacted (wire)" → PIN sent unmasked.
-    # Browser focus → "browser"; desktop app focus → "app" and only THAT app's host is marked.
-    # The browser host is never marked desktop (it made every later browser row read "App").
-    # ChatGPT / Claude / Copilot desktop hosts ALWAYS stay monitor=app (never wire-only).
-    if _is_primary_desktop_chat_host(host):
-        monitor = "app"
-        try:
-            from guard_platform import mark_desktop_monitor_active
-
-            mark_desktop_monitor_active(host)
-        except Exception:
-            pass
-    else:
-        try:
-            fan, fbi, fpid = _mac_focused_app_via_ax()
-            if (fan or fbi) and _mac_browser_kind(fbi, fan):
-                monitor = "browser"
-            elif fan or fbi:
-                pair_f = _mac_app_for_name(fan, fbi, fpid)
-                if pair_f:
-                    from guard_platform import mark_desktop_monitor_active
-
-                    mark_desktop_monitor_active(pair_f[0])
-                monitor = "app"
-            else:
-                monitor = "browser" if _browser_site_in_targets(host) else "app"
-        except Exception:
-            monitor = "browser" if _browser_site_in_targets(host) else "app"
-
+    # monitor already resolved in _mac_resolve_monitor_label (frontmost process).
     if not prompt and not files_meta:
-        if src == "none" and _mac_typed_since_last_send(host):
+        # Copilot/ChatGPT/Claude desktop first Send often races AX (msg1 "huuu" went out
+        # with only a wire PROMPT, zero PROMPT SEND/PREDICT). Hold when we have ANY
+        # evidence of typing OR a recent polled composer value.
+        recent_type = False
+        try:
+            recent_type = bool(_mac_typed_since_last_send(host))
+        except Exception:
+            recent_type = False
+        if not recent_type:
+            try:
+                for _h in _alias_hosts_for_prompt(host):
+                    if time.monotonic() - float(_mac_last_text_input_at.get(_h) or 0.0) < 6.0:
+                        recent_type = True
+                        break
+            except Exception:
+                pass
+        polled_keep = ""
+        try:
+            _pt, _pa = _mac_polled_text.get(host, ("", 0.0))
+            if (
+                _pt
+                and _usable_prompt(_pt)
+                and time.monotonic() - float(_pa or 0.0) < 8.0
+                and not _mac_recently_sent(host, _pt)
+            ):
+                polled_keep = _pt
+        except Exception:
+            polled_keep = ""
+        if polled_keep and not prompt:
+            prompt = polled_keep
+            src = "polled-rescue"
+            print(
+                f"[Gateway Guard] macOS {kind} rescued unread via polled | {host} | chars={len(prompt)}",
+                flush=True,
+            )
+        if not prompt and not files_meta and (
+            (src == "none" and recent_type)
+            or (_is_primary_desktop_chat_host(host) and recent_type)
+        ):
             # Text was typed/pasted but neither AX nor the key buffer could read it. Never let it
             # leave unchecked (that was the "first prompt missing from Prompt Logs" leak):
             # hold the Send; the next Enter reads the now-warm AX tree.
@@ -11054,7 +11239,8 @@ def _mac_evaluate_send_inner(host: str, url: str, text: str, *, kind: str = "ent
                     timeout_ms=4000,
                 )
             return False
-        return True
+        if not prompt and not files_meta:
+            return True
 
     _mac_send_t["files"] = time.monotonic()
     # Single PROMPT SEND row after the decision (below) — avoid a pre-check row without action.
@@ -11604,6 +11790,202 @@ def _mac_browser_note_url(key: str, url: str, host: str) -> None:
 
 _mac_warm_lock = threading.Lock()
 _mac_warm_at = 0.0
+# Keys typed in Chrome/Safari before the active-tab host cache is warm. Without this the
+# first letter(s) of a ChatGPT/Claude prompt never enter the typed buffer → Prompt Log
+# showed "iiii" while the site actually sent "hiiii".
+_mac_browser_pending_typed: str = ""
+_mac_browser_pending_at: float = 0.0
+_mac_browser_pending_lock = threading.Lock()
+# Host-agnostic keystroke ring (Mode B). First letters often land before the active-tab
+# host cache is warm, so per-host `_typed` / AX miss them ("hiiiii"→"iiiii", "how are u"→"u").
+# Record every printable key here with almost no work; repair truncated Send text from it.
+_mac_key_ring: list[tuple[float, str]] = []
+_mac_key_ring_lock = threading.Lock()
+_MAC_KEY_RING_TTL = 8.0
+_MAC_KEY_RING_MAX = 500
+_MAC_KEY_RING_GAP = 0.85
+
+
+def _mac_key_ring_clear() -> None:
+    try:
+        with _mac_key_ring_lock:
+            _mac_key_ring.clear()
+    except Exception:
+        pass
+
+
+def _mac_key_ring_push(payload: str) -> None:
+    """Append printable keystroke(s) to the global ring. Must stay CGEventTap-safe (no I/O)."""
+    if not payload:
+        return
+    try:
+        now = time.monotonic()
+        with _mac_key_ring_lock:
+            for ch in payload:
+                if ch == "\b":
+                    if _mac_key_ring:
+                        _mac_key_ring.pop()
+                    continue
+                if ch.isprintable() or ch in "\n\t":
+                    _mac_key_ring.append((now, ch))
+            if len(_mac_key_ring) > _MAC_KEY_RING_MAX:
+                del _mac_key_ring[: len(_mac_key_ring) - _MAC_KEY_RING_MAX]
+            # Drop stale entries opportunistically.
+            cutoff = now - _MAC_KEY_RING_TTL
+            while _mac_key_ring and _mac_key_ring[0][0] < cutoff:
+                _mac_key_ring.pop(0)
+    except Exception:
+        pass
+
+
+def _mac_key_ring_note_event(keycode: int, flags: int, chars: str) -> None:
+    """Tap-fast: record Space / backspace / printable unicode into the global ring."""
+    try:
+        try:
+            import Quartz  # type: ignore
+
+            cmd = bool(flags & Quartz.kCGEventFlagMaskCommand)
+            alt = bool(flags & Quartz.kCGEventFlagMaskAlternate)
+        except Exception:
+            cmd = alt = False
+        if cmd or alt:
+            return
+        if keycode == 51:  # delete/backspace
+            _mac_key_ring_push("\b")
+            return
+        payload = chars or ""
+        if keycode == 49 and not payload:  # Space — unicode often blank on macOS
+            payload = " "
+        if not payload or any(not (ch.isprintable() or ch in "\n\t") for ch in payload):
+            return
+        if keycode in (36, 76):  # Return — end of prompt; keep ring until Send clears it
+            return
+        _mac_key_ring_push(payload)
+    except Exception:
+        pass
+
+
+def _mac_key_ring_prompt_slice() -> str:
+    """Recent keystrokes after the last typing pause (one composer prompt)."""
+    try:
+        now = time.monotonic()
+        with _mac_key_ring_lock:
+            items = [(t, c) for t, c in _mac_key_ring if now - t <= _MAC_KEY_RING_TTL]
+        if not items:
+            return ""
+        start = 0
+        for i in range(1, len(items)):
+            if items[i][0] - items[i - 1][0] > _MAC_KEY_RING_GAP:
+                start = i
+        return "".join(c for _, c in items[start:]).strip()
+    except Exception:
+        return ""
+
+
+def _repair_truncated_with_key_ring(text: str, host: str = "") -> str:
+    """Restore leading letters AX/buffer dropped (iiiii←hiiiii, u←w are u). Never raises."""
+    t = (text or "").strip()
+    ring = _mac_key_ring_prompt_slice()
+    if not ring:
+        return t
+    if host:
+        try:
+            ring = _strip_stale_sent_prefix(host, ring) or ring
+        except Exception:
+            pass
+    ring = (ring or "").strip()
+    if not ring:
+        return t
+    if not t:
+        return ring if _usable_prompt(ring) and len(ring) <= 500 else t
+    if t == ring:
+        return t
+    lt, lr = _letters_only(t), _letters_only(ring)
+    # Truncated buffer/AX is a suffix of what was actually typed.
+    if lt and lr.endswith(lt) and len(lr) > len(lt) and (len(lr) - len(lt)) <= 48:
+        if ring.endswith(t) or _letters_only(ring).endswith(lt):
+            if _usable_prompt(ring) and len(ring) <= 500:
+                return ring
+    # Spaceless buffer vs spaced ring (howareu vs how are u) — same letters.
+    if lt and lt == lr and (" " in ring and " " not in t) and len(ring) >= len(t):
+        return ring
+    # Ring is only slightly longer and same message — prefer ring.
+    if lt and lr and _same_message(t, ring) and len(ring) > len(t) and len(ring) - len(t) <= 24:
+        if lr.endswith(lt) or lt in lr:
+            return ring
+    return t
+
+
+def _mac_browser_pending_note(keycode: int, flags: int, chars: str) -> None:
+    """Buffer Mode B keystrokes when the tab host is not known yet. Never raises."""
+    global _mac_browser_pending_typed, _mac_browser_pending_at
+    try:
+        # Always land in the global ring first (first-letter rescue).
+        _mac_key_ring_note_event(keycode, flags, chars)
+        # Reuse the same edit rules as the per-host buffer via a synthetic host key.
+        host = "__browser_pending__"
+        _mac_note_key(host, keycode, flags, chars)
+        with _typed_lock:
+            snap = (_typed.get(host) or "") or ""
+        with _mac_browser_pending_lock:
+            _mac_browser_pending_typed = snap
+            _mac_browser_pending_at = time.monotonic()
+    except Exception:
+        pass
+
+
+def _mac_browser_pending_flush(host: str) -> None:
+    """Move pending browser keys onto the real Target host once the tab is known."""
+    global _mac_browser_pending_typed, _mac_browser_pending_at
+    if not host:
+        return
+    try:
+        # Cheap empty check — was running clear_typed on EVERY keystroke (tap lag → dropped keys).
+        with _mac_browser_pending_lock:
+            if not (_mac_browser_pending_typed or "").strip():
+                return
+            pending = (_mac_browser_pending_typed or "").strip()
+            at = float(_mac_browser_pending_at or 0.0)
+            _mac_browser_pending_typed = ""
+            _mac_browser_pending_at = 0.0
+        try:
+            clear_typed("__browser_pending__")
+        except Exception:
+            pass
+        if not pending or time.monotonic() - at > 8.0:
+            return
+        with _typed_lock:
+            cur = (_typed.get(host) or "") or ""
+        # Prefer the longer / fuller text; never wipe a longer host buffer.
+        if not cur:
+            _store_typed(host, pending, False)
+        elif pending.startswith(cur) and len(pending) > len(cur):
+            _store_typed(host, pending, False)
+        elif cur.startswith(pending):
+            pass
+        elif _letters_only(pending) and _letters_only(cur).endswith(_letters_only(pending)):
+            # Host buffer already has leading letters pending missed — keep host.
+            pass
+        elif _letters_only(cur) and _letters_only(pending).endswith(_letters_only(cur)):
+            _store_typed(host, pending, False)
+        # Key ring often has the true leading letter(s) pending/host both missed.
+        try:
+            ring = _mac_key_ring_prompt_slice()
+            if ring:
+                with _typed_lock:
+                    cur2 = (_typed.get(host) or "") or ""
+                fixed = _repair_truncated_with_key_ring(cur2 or pending, host=host)
+                if fixed and len(fixed) > len(cur2 or ""):
+                    _store_typed(host, fixed, False)
+        except Exception:
+            pass
+        try:
+            _mac_last_text_input_at[host] = time.monotonic()
+            _mac_note_input(host)
+        except Exception:
+            pass
+    except Exception:
+        pass
 
 
 def _mac_warm_browser_host(app_name: str, bundle_id: str) -> None:
@@ -11719,7 +12101,7 @@ def _mac_post_click(x: int, y: int) -> None:
         print(f"[Gateway Guard] macOS click inject failed: {exc}", flush=True)
 
 
-def _mac_queue_send(kind: str, host: str, url: str, text: str = "") -> None:
+def _mac_queue_send(kind: str, host: str, url: str, text: str = "", monitor: str = "") -> None:
     """Swallow Enter/Send in the tap; worker runs policy + optional Return/click inject."""
     try:
         snap = (text or "").strip()
@@ -11735,7 +12117,8 @@ def _mac_queue_send(kind: str, host: str, url: str, text: str = "") -> None:
                 point = (int(loc.x), int(loc.y))
             except Exception:
                 point = None
-        _mac_jobs.put_nowait((kind, host, url, snap, point))
+        mon = (monitor or "").strip().lower()
+        _mac_jobs.put_nowait((kind, host, url, snap, point, mon))
     except Exception:
         pass
 
@@ -11834,10 +12217,37 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 _mac_warm_browser_host(app_name, bundle_id)
                 bt = _mac_browser_target_for(app_name, bundle_id, allow_osascript=False)
                 if not bt:
+                    # Tab host not warm yet — still capture keys so the first letter is
+                    # not lost when chatgpt.com resolves a moment later.
+                    if type_ == kCGEventKeyDown:
+                        try:
+                            keycode = int(CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode))
+                            flags = int(CGEventGetFlags(event))
+                            chars = ""
+                            try:
+                                uni = CGEventKeyboardGetUnicodeString(event, 8, None, None)
+                                if isinstance(uni, tuple):
+                                    for part in reversed(uni):
+                                        if isinstance(part, str) and part:
+                                            chars = part
+                                            break
+                                elif isinstance(uni, str):
+                                    chars = uni
+                            except Exception:
+                                chars = ""
+                            cmd = bool(flags & Quartz.kCGEventFlagMaskCommand)
+                            if not cmd and keycode not in _RETURN_KEYS:
+                                _mac_browser_pending_note(keycode, flags, chars)
+                        except Exception:
+                            pass
                     return event
                 host, url = bt
                 where = "website"
                 monitor = "browser"
+                try:
+                    _mac_browser_pending_flush(host)
+                except Exception:
+                    pass
 
                 def _pol(kind: str, h: str = "") -> bool:
                     return _browser_policy(kind, h or host)
@@ -11860,6 +12270,12 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                     chars = ""
                 cmd = bool(flags & Quartz.kCGEventFlagMaskCommand)
                 shift = bool(flags & Quartz.kCGEventFlagMaskShift)
+                # Global ring FIRST (before host buffer) — recovers leading letters when
+                # AX/per-host typed lag ("hiiiii"→"iiiii"). Must stay cheaper than note_key.
+                try:
+                    _mac_key_ring_note_event(keycode, flags, chars)
+                except Exception:
+                    pass
                 # Any key except a plain Enter = the composer may hold a NEW prompt now.
                 if keycode not in _RETURN_KEYS or shift:
                     _mac_note_input(host)
@@ -11972,7 +12388,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                             _file_dlp_active(host)
                             and (_host_has_pending_files(host) or _has_staged_app_files_nowait(host))
                         ):
-                            _mac_queue_send("enter", host, url, "")
+                            _mac_queue_send("enter", host, url, "", monitor=monitor)
                             return None  # swallow — worker may re-inject Return
                     return event
                 try:
@@ -11984,7 +12400,7 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                 # Shift+Enter = newline — allow (already buffered as \n)
                 if flags & Quartz.kCGEventFlagMaskShift:
                     return event
-                _mac_queue_send("enter", host, url, "")
+                _mac_queue_send("enter", host, url, "", monitor=monitor)
                 return None
 
             if type_ == kCGEventLeftMouseDown:
@@ -11997,10 +12413,10 @@ def _mac_event_tap_loop(stop_event: threading.Event) -> None:
                         _file_dlp_active(host)
                         and (_host_has_pending_files(host) or _has_staged_app_files_nowait(host))
                     ):
-                        _mac_queue_send("send-click", host, url, "")
+                        _mac_queue_send("send-click", host, url, "", monitor=monitor)
                         return None
                     return event
-                _mac_queue_send("send-click", host, url, "")
+                _mac_queue_send("send-click", host, url, "", monitor=monitor)
                 return None
         except Exception as exc:
             print(f"[Gateway Guard] macOS event tap error: {exc}", flush=True)
@@ -12299,6 +12715,7 @@ def _mac_worker(stop_event: threading.Event) -> None:
                     url = str(job[2] or "")
                     snap = str(job[3] or "") if len(job) > 3 else ""
                     point = job[4] if len(job) > 4 else None
+                    job_mon = str(job[5] or "") if len(job) > 5 else ""
                     if not host:
                         continue
                     if kind == "send-click" and point and _mac_point_is_stop_control(int(point[0]), int(point[1])):
@@ -12313,7 +12730,9 @@ def _mac_worker(stop_event: threading.Event) -> None:
                         _mac_send_target_pid = 0
                     allow = False
                     try:
-                        allow = bool(_mac_evaluate_send(host, url, snap, kind=kind))
+                        allow = bool(
+                            _mac_evaluate_send(host, url, snap, kind=kind, monitor=job_mon or None)
+                        )
                     except Exception as exc:
                         print(
                             f"[Gateway Guard] macOS send handling failed (fail-closed): {exc}",
@@ -12344,12 +12763,20 @@ def _mac_worker(stop_event: threading.Event) -> None:
                             flush=True,
                         )
                         try:
-                            allow = bool(_mac_evaluate_send(host, url, live_now, kind=kind))
+                            allow = bool(
+                                _mac_evaluate_send(
+                                    host, url, live_now, kind=kind, monitor=job_mon or None
+                                )
+                            )
                         except Exception:
                             allow = False
                     if allow and not _mac_target_still_focused("send replay"):
                         allow = False  # fail-closed: never press Send/Return in another app
                     if allow:
+                        try:
+                            _mac_key_ring_clear()
+                        except Exception:
+                            pass
                         if kind == "send-click":
                             if point and len(point) >= 2:
                                 _mac_post_click(int(point[0]), int(point[1]))
@@ -12421,6 +12848,14 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 text = _mac_composer_text(host) or ""
             except Exception:
                 text = ""
+            # Prefer live typed buffer when AX is still empty (Copilot/ChatGPT first focus).
+            if not text:
+                try:
+                    typed_only = (typed_prompt(host) or "").strip()
+                    if typed_only and _usable_prompt(typed_only) and not _is_placeholder_prompt(typed_only):
+                        text = typed_only
+                except Exception:
+                    pass
             if text:
                 _mac_polled_text[host] = (text, time.monotonic())
             try:
@@ -12440,10 +12875,11 @@ def _mac_worker(stop_event: threading.Event) -> None:
                 except Exception:
                     pass
                 # App just focused / opened: snapshot composer. Do NOT predict leftover draft.
+                # Empty baseline must NOT block msg1 — user typing after open is a new prompt.
                 last["focus_key"] = focus_key
-                last["open_baseline"] = text
+                last["open_baseline"] = text if text else ""
                 last["text"] = text
-                last["predicted"] = text
+                last["predicted"] = text if text else ""
                 last["since"] = now
                 last["app"] = app_name
             elif text and text != last.get("text"):
@@ -12453,8 +12889,10 @@ def _mac_worker(stop_event: threading.Event) -> None:
             # Predict after a real typing pause. 0.12s ran a backend check (and an Admin
             # Prompt Log row) on nearly every keystroke: one message became 10–20 partial
             # "Allowed" rows ("1.ipa nadha", "1.ipa anda", …). ~0.9s still warns within ~1s.
+            # Primary desktop (Copilot/ChatGPT/Claude): faster settle so msg1 still predicts
+            # before a quick Enter/Send.
             # Skip text that was already in the composer when the app gained focus.
-            predict_settle = 0.9
+            predict_settle = 0.28 if _is_primary_desktop_chat_host(host) else 0.9
             # Text Guard itself just masked/sent (XXXXXX) is not a new user prompt — no
             # predict row / popup for it (was logging "XXXXXX Allowed" noise).
             if text and _mac_recently_sent(host, text):

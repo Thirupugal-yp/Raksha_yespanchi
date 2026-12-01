@@ -792,6 +792,18 @@ def looks_like_user_prompt(text: str) -> bool:
     # Scheme-less address-bar text ("chatgpt.com/c/<id>", "host.tld/path?x") — a page URL, not a prompt.
     if _BARE_URL_RE.match(t):
         return False
+    # Copilot / Office GraphQL documents (PLGEnvironmentQuery, etc.) — never a typed chat prompt.
+    if re.match(r"^(query|mutation|subscription)\s+\w+", t, re.I):
+        return False
+    _graphql_noise = t[:500].lower()
+    if (
+        "plgenvironmentquery" in _graphql_noise
+        or "plsenvironmentquery" in _graphql_noise
+        or "productledgrowth" in _graphql_noise
+        or "plgsurfacenova" in _graphql_noise
+        or ("fragment " in _graphql_noise and "__typename" in _graphql_noise)
+    ):
+        return False
 
     # ── Non-Latin / Unicode scripts → ALWAYS a user prompt ──────────────────
     # Tamil, Arabic, Chinese, Hindi, Japanese, Korean, Russian, Greek, Hebrew,
@@ -1453,12 +1465,26 @@ def _should_intercept_extracted_prompt(
     if (text.lower() in _CONTROL_PLANE_PROMPT_TOKENS or _is_transport_ping(text)) and not _chat_early:
         return False
 
-    # Never intercept internal background queries or telemetry as user prompts
+    # Never intercept internal background queries or telemetry as user prompts.
+    # Copilot PLG (Product Led Growth) GraphQL on loki.delve.office.com was logged as
+    # fake "user prompts" because filters typo'd PLG as "PLS".
+    path_q = ((path or "") + " " + (host or "")).lower()
+    if (
+        "loki.delve.office.com" in path_q
+        or "delve.office.com" in path_q and "/graphql" in path_q
+        or "operationname=plgenvironment" in path_q
+        or "operationname=plg" in path_q
+    ):
+        return False
     t_clean = re.sub(r'[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]', '', text).replace('\u00A0', ' ')
     t_low = " ".join(t_clean.lower().split())
     if (
-        "plsenvironmentquery" in t_low
+        "plgenvironmentquery" in t_low
+        or "plsenvironmentquery" in t_low  # legacy typo alias
+        or "productledgrowth" in t_low
+        or "plgsurfacenova" in t_low
         or "assign copilot license" in t_low
+        or re.match(r"^(query|mutation|subscription)\s+\w+", t_clean, re.I)
         or t_low.startswith('{"arguments":')
         or t_low.startswith('{"timestamps":')
         or t_low.startswith('{"model":')
@@ -1574,7 +1600,15 @@ def _should_intercept_extracted_prompt(
 
 def is_noise(path: str, content: str = "") -> bool:
     """Filter telemetry, analytics, static assets and background noise."""
-    path_lower = path.lower().split("?", 1)[0]
+    path_full = (path or "").lower()
+    path_lower = path_full.split("?", 1)[0]
+    # Copilot Product-Led-Growth GraphQL (loki.delve) — upsell/layout RPC, never chat.
+    if "loki.delve.office.com" in path_full or (
+        "delve.office.com" in path_full and ("/graphql" in path_full or "operationname=plg" in path_full)
+    ):
+        return True
+    if "operationname=plgenvironment" in path_full or "operationname=plgsurface" in path_full:
+        return True
 
     if NOISE_EXTENSIONS.search(path_lower):
         return True
