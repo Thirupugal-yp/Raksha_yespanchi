@@ -1101,7 +1101,7 @@ def _strip_ide_firewall_rules() -> None:
 def enforce_desktop_proxy_path() -> None:
     """Block direct port-443 egress for Apps-Monitor-ON AI chat apps only.
 
-    Connections to the local Guard proxy use port 18103, so they stay open.
+    Connections to the local Guard proxy (GATEWAY_PROXY_ADDR, e.g. 18104) stay open.
     The proxy process itself is a different program and can still reach the sites.
 
     Rule: Target domain added + Apps Monitor ON → EXE forced through Guard PROXY
