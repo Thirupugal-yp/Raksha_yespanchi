@@ -238,11 +238,10 @@ func (m *BrowserAIManager) ShouldSkipInternalTraffic(ctx context.Context, hosts 
 }
 
 func defaultProxyAddrFromEnv() string {
+	// Only GATEWAY_PROXY_ADDR. PROXY_PORT is the docker gateway port (e.g. 18183),
+	// not the laptop Guard MitM bind — using it advertised a dead proxy in PAC.
 	if v := envutil.Get("PROXY_ADDR"); v != "" {
 		return v
-	}
-	if p := strings.TrimSpace(os.Getenv("PROXY_PORT")); p != "" {
-		return "127.0.0.1:" + p
 	}
 	// No stale hardcoded port — set GATEWAY_PROXY_ADDR (or legacy GATEWAY_PROXY_ADDR) in .env.
 	return ""
@@ -5752,6 +5751,15 @@ func (m *BrowserAIManager) GetFleetConfig(ctx context.Context) (*BrowserGuardFle
 		seed := defaultFleetConfig()
 		_ = db.WithContext(ctx).Create(seed).Error
 		return seed, nil
+	}
+	// .env is the source of truth: a row seeded under an older GATEWAY_PROXY_ADDR
+	// (e.g. 18103) must not keep advertising that dead port after .env changes.
+	if envAddr := defaultProxyAddrFromEnv(); envAddr != "" &&
+		(row.DefaultProxyAddr != envAddr || row.PacAdvertiseAddr != envAddr) {
+		row.DefaultProxyAddr = envAddr
+		row.PacAdvertiseAddr = envAddr
+		row.UpdatedAt = time.Now()
+		_ = db.WithContext(ctx).Save(&row).Error
 	}
 	return &row, nil
 }

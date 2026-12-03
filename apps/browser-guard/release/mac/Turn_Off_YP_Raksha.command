@@ -29,7 +29,7 @@ resolve_guard_base() {
       fi
     fi
   done
-  echo "http://127.0.0.1:${PAC_HTTP_PORT_FALLBACK:-18195}"
+  echo "http://127.0.0.1:${PAC_HTTP_PORT_FALLBACK:-18196}"
 }
 
 GUARD_BASE="$(resolve_guard_base)"

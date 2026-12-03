@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 
@@ -38,10 +37,9 @@ func (h *BrowserAIHandler) getProxyPAC(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	if strings.TrimSpace(proxyAddr) == "" {
+		// GATEWAY_PROXY_ADDR only — PROXY_PORT is the docker gateway port, not Guard MitM.
 		if v := strings.TrimSpace(gatewayEnv("PROXY_ADDR")); v != "" {
 			proxyAddr = v
-		} else if port := strings.TrimSpace(os.Getenv("PROXY_PORT")); port != "" {
-			proxyAddr = "127.0.0.1:" + port
 		}
 	}
 	pac, _ := h.manager.BuildProxyPAC(context.Background(), proxyAddr)

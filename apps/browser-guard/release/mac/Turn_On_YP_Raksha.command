@@ -59,7 +59,7 @@ resolve_pac_url() {
     fi
   done
   # Last-resort fallback — prefer values from gateway_guard_config.json above
-  echo "http://127.0.0.1:${PAC_HTTP_PORT_FALLBACK:-18195}/proxy.pac"
+  echo "http://127.0.0.1:${PAC_HTTP_PORT_FALLBACK:-18196}/proxy.pac"
 }
 
 APP="$(find_app || true)"

@@ -218,8 +218,8 @@ YP-Raksha — Safari Extension (macOS)
 6. Turn OFF iCloud Private Relay (System Settings → Apple ID → iCloud → Private Relay).
 7. Fully quit Safari (Cmd+Q) and reopen. Visit a monitored AI site.
 
-Handshake: extension talks to Guard at http://127.0.0.1:18195/
-Health:    http://127.0.0.1:18195/extension/status  → connected
+Handshake: extension talks to Guard at http://127.0.0.1:18196/
+Health:    http://127.0.0.1:18196/extension/status  → connected
 EOF
 cp -f "$ROOT/release/mac/Safari_Extension_README.txt" "$ROOT/installer/Safari_Extension_README.txt"
 cp -f "$ROOT/release/mac/Safari_Extension_README.txt" "$ROOT/release/extension/Safari_Extension_README.txt" 2>/dev/null || mkdir -p "$ROOT/release/extension" && cp -f "$ROOT/release/mac/Safari_Extension_README.txt" "$ROOT/release/extension/Safari_Extension_README.txt"
