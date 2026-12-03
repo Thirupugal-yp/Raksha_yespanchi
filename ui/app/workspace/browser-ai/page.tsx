@@ -3583,7 +3583,7 @@ export default function BrowserAiPage() {
 				refetchRebuildHistory();
 				const e = errJson?.error;
 				throw new Error(
-					(typeof e === "object" && e?.message) || (typeof e === "string" ? e : "") || errJson?.message || "Failed to rebuild packages",
+					(typeof e === "object" && e?.message) || (typeof e === "string" ? e : "") || errJson?.message || "Failed to configure from .env",
 				);
 			}
 			const data = await res.json();
@@ -3601,12 +3601,12 @@ export default function BrowserAiPage() {
 				title:
 					data?.mode === "prebuilt"
 						? bundleSha
-							? `Guard Code Published (${bundleSha.slice(0, 8)})`
-							: `Guard Packages Ready${ver}`
-						: `Guard Fleet Published${ver}`,
+							? `Configured · Guard code ${bundleSha.slice(0, 8)}`
+							: `Configured from .env${ver}`
+						: `Configured & published${ver}`,
 				description:
 					(data?.message ||
-						"Packages rebuilt. Installed Guards with matching guard_secret will silent-update on next check.") +
+						"Synced every Guard config from .env and published. Installed Guards with matching guard_secret silent-update on next check.") +
 					hint,
 				variant: platformHints.length > 0 ? "destructive" : "default",
 			});
@@ -3615,8 +3615,8 @@ export default function BrowserAiPage() {
 			refetchRebuildHistory();
 		} catch (error) {
 			toast({
-				title: "Rebuild Failed",
-				description: error instanceof Error ? error.message : "Failed to rebuild Guard packages",
+				title: "Configure Failed",
+				description: error instanceof Error ? error.message : "Failed to sync .env / rebuild Guard packages",
 				variant: "destructive",
 			});
 		} finally {
@@ -8697,6 +8697,76 @@ export default function BrowserAiPage() {
 								{uninstallKeyError ? <p className="text-sm text-red-400">{uninstallKeyError}</p> : null}
 							</div>
 						</CardContent>
+					</Card>
+
+					<Card className="bg-card border-border">
+						<CardHeader>
+							<div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+								<div className="flex min-w-0 flex-1 items-start gap-3">
+									<SlidersHorizontal className="mt-0.5 h-5 w-5 text-sky-400 shrink-0" />
+									<div className="min-w-0">
+										<CardTitle className="text-lg">Configure from .env &amp; Rebuild</CardTitle>
+										<CardDescription>
+											Edit root <code className="font-mono text-[11px]">.env</code> (ports, domain, secret), then press
+											Configure once — syncs every Guard config / extension endpoint and publishes the fleet update.
+											Ports are never hardcoded; they must come from .env.
+										</CardDescription>
+									</div>
+								</div>
+								<div className="flex shrink-0 flex-col items-end gap-2">
+									<Button
+										onClick={() => void handleRebuildPackages()}
+										disabled={rebuildingPackages}
+										size="default"
+										className="h-10 px-5 gap-2 font-medium bg-sky-600 hover:bg-sky-500 text-white shadow-md transition-all"
+									>
+										{rebuildingPackages ? (
+											<RefreshCw className="h-4 w-4 animate-spin text-white" />
+										) : (
+											<SlidersHorizontal className="h-4 w-4" />
+										)}
+										{rebuildingPackages ? "Configuring..." : "Configure"}
+									</Button>
+									<p className="max-w-xs text-right text-[11px] text-muted-foreground font-mono">
+										{setupInfo?.version ? `v${setupInfo.version}` : "—"}
+										{setupInfo?.proxy_bundle?.sha256
+											? ` · code ${String(setupInfo.proxy_bundle.sha256).slice(0, 8)}`
+											: ""}
+									</p>
+								</div>
+							</div>
+						</CardHeader>
+						{rebuildHistory.length > 0 ? (
+							<CardContent className="pt-0">
+								<div className="rounded-md border border-border bg-muted/20 p-3 space-y-2">
+									<p className="text-xs font-semibold text-foreground">Recent configure / rebuild</p>
+									<ul className="space-y-1.5">
+										{rebuildHistory.slice(0, 5).map((row) => (
+											<li
+												key={row.id || `${row.created_at}-${row.status}`}
+												className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+											>
+												<span className="text-muted-foreground">
+													{row.created_at ? new Date(row.created_at).toLocaleString() : "—"}
+													{row.version ? ` · v${row.version}` : ""}
+													{row.mode ? ` · ${row.mode}` : ""}
+												</span>
+												<Badge
+													variant="outline"
+													className={
+														row.status === "success"
+															? "border-emerald-500/40 text-emerald-400"
+															: "border-rose-500/40 text-rose-400"
+													}
+												>
+													{row.status || "—"}
+												</Badge>
+											</li>
+										))}
+									</ul>
+								</div>
+							</CardContent>
+						) : null}
 					</Card>
 
 					<Card className="bg-card border-border">

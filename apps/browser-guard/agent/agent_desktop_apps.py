@@ -836,8 +836,8 @@ def _proxy_listening() -> bool:
     try:
         import socket
 
-        # Must match GATEWAY_PROXY_ADDR (e.g. 18104). Never hardcode 18103 —
-        # a wrong port makes policy refresh think MitM is down and PAC fail-opens
+        # Must match GATEWAY_PROXY_ADDR from .env / synced config — never a baked-in default port.
+        # A wrong port makes policy refresh think MitM is down and PAC fail-opens
         # forever (Prompt Logs + Search Logs stay empty).
         try:
             from agent_config import proxy_listen_port
@@ -849,7 +849,11 @@ def _proxy_listening() -> bool:
 
                 port = int(str(PROXY_ADDR or "").rsplit(":", 1)[-1])
             except Exception:
-                port = 18104
+                port = 0
+        if not (1 <= int(port or 0) <= 65535):
+            _proxy_listen_cache["at"] = now
+            _proxy_listen_cache["ok"] = False
+            return False
         with socket.create_connection(("127.0.0.1", port), timeout=0.35):
             ok = True
     except Exception:

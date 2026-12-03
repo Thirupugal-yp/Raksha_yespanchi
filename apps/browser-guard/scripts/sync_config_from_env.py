@@ -242,7 +242,9 @@ def update_doc_file(
             )
 
         if pac_http_port:
-            pac_host = (os.environ.get("PAC_HTTP_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+            pac_host = (os.environ.get("PAC_HTTP_HOST") or "").strip()
+            if not pac_host:
+                pac_host = "127.0.0.1"
             # Never rewrite MitM / app ports that share 127.0.0.1
             protected = set()
             for env_key in ("GATEWAY_PROXY_ADDR", "PROXY_PORT", "MITM_WEB_PORT", "APP_PORT"):
@@ -412,6 +414,27 @@ def main() -> int:
         config_files.append(os.path.join(local_app_data, "YP Raksha", "gateway_guard_config.json"))
         config_files.append(os.path.join(local_app_data, "Programs", "Gateway", "Guard", "gateway_guard_config.json"))
         config_files.append(os.path.join(local_app_data, "Gateway", "Guard", "gateway_guard_config.json"))
+    # macOS / Linux installed Guard data dirs (dev machine + employee install)
+    home = os.path.expanduser("~")
+    if home and home != "~":
+        config_files.extend(
+            [
+                os.path.join(home, "Library", "Application Support", "Gateway", "Guard", "gateway_guard_config.json"),
+                os.path.join(home, "Library", "Application Support", "YP Raksha", "gateway_guard_config.json"),
+                os.path.join(home, ".local", "share", "Gateway", "Guard", "gateway_guard_config.json"),
+                os.path.join(home, ".config", "Gateway", "Guard", "gateway_guard_config.json"),
+            ]
+        )
+    # User-owned Applications copies only (never /Applications — needs sudo; rebuild installs instead)
+    if home and home != "~":
+        for app_name in ("YP_Raksha.app", "Gateway_Guard.app"):
+            base = os.path.join(home, "Applications", app_name)
+            config_files.append(
+                os.path.join(base, "Contents", "Resources", "gateway_guard_config.json")
+            )
+            config_files.append(
+                os.path.join(base, "Contents", "Frameworks", "gateway_guard_config.json")
+            )
 
     doc_files = [
         os.path.join(bg, "release", "windows", "EMPLOYEE_README.txt"),

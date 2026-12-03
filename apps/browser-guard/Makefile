@@ -15,20 +15,24 @@ REPO_ROOT := $(abspath $(ROOT)/../..)
 PYTHON ?= python3
 UNAME_S := $(shell uname -s 2>/dev/null || echo unknown)
 
-.PHONY: help sync-guard-config build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent
+.PHONY: help sync-guard-config configure build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent
 
 help: ## Show Guard build targets
 	@echo "Gateway Guard build"
 	@echo ""
 	@echo "  make sync-guard-config       Sync configs/docs from repo .env"
+	@echo "  make configure               Same as sync-guard-config (after editing .env)"
 	@echo "  make build-guard-windows     Windows: sync + EXE + Setup + ZIP (run on Windows)"
 	@echo "  make build-guard-mac         macOS: sync + .app + Safari ext + ZIP (run on a Mac)"
 	@echo "  make build-guard-mac-pkg     macOS: .pkg (run after build-guard-mac)"
 	@echo "  make build-guard-agent       PyInstaller only for current OS"
 	@echo ""
-	@echo "Requires: SERVER_DOMAIN (and Guard secret) in $(REPO_ROOT)/.env"
+	@echo "Requires: SERVER_DOMAIN / GATEWAY_PROXY_ADDR / PAC_HTTP_* / Guard secret in $(REPO_ROOT)/.env"
+	@echo "  (no hardcoded default ports — set them in .env)"
 	@echo "Windows also needs: Inno Setup 6 (ISCC.exe)"
 	@echo "Artifacts land in: $(ROOT)/release/"
+
+configure: sync-guard-config ## Alias: sync everything from .env after you edit ports/domain
 
 sync-guard-config: ## Sync Guard JSON/docs/ISS from repo .env
 	@echo "==> sync_config_from_env.py"

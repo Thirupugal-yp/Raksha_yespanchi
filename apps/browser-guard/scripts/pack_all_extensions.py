@@ -190,8 +190,11 @@ def pack_all():
     # 3. Signed Chromium CRX3 (yp-raksha.crx & legacy guard_extension.crx)
     try:
         from agent_extension import pack_extension, _crx_path, get_extension_id
-        pac_p = getattr(agent_config, "PAC_HTTP_PORT", 18195)
-        crx_file = pack_extension(f"http://127.0.0.1:{pac_p}")
+        pac_p = getattr(agent_config, "PAC_HTTP_PORT", None)
+        if pac_p is None or str(pac_p).strip() == "":
+            raise RuntimeError("PAC_HTTP_PORT missing — set it in .env and run sync_config_from_env.py")
+        pac_h = (getattr(agent_config, "PAC_HTTP_HOST", None) or os.environ.get("PAC_HTTP_HOST") or "").strip() or "127.0.0.1"
+        crx_file = pack_extension(f"http://{pac_h}:{pac_p}")
         if crx_file and os.path.isfile(crx_file):
             release_crx = os.path.join(rel_dir, "yp-raksha.crx")
             for attempt in range(5):
@@ -208,7 +211,7 @@ def pack_all():
                 '<?xml version=\'1.0\' encoding=\'UTF-8\'?>\n'
                 '<gupdate xmlns=\'http://www.google.com/update2/response\' protocol=\'2.0\'>\n'
                 f'  <app appid=\'{ext_id}\'>\n'
-                f'    <updatecheck codebase=\'http://127.0.0.1:{pac_p}/extension/yp-raksha.crx\' version=\'{packed_version}\' />\n'
+                f'    <updatecheck codebase=\'http://{pac_h}:{pac_p}/extension/yp-raksha.crx\' version=\'{packed_version}\' />\n'
                 '  </app>\n'
                 '</gupdate>\n'
             )

@@ -975,6 +975,81 @@ func pythonFileOK(path string) bool {
 	return true
 }
 
+// applyFreshGuardConfigsFromEnv rewrites existing gateway_guard_config.json files from
+// the running process environment (.env). Used when Python sync is unavailable (Docker image).
+func applyFreshGuardConfigsFromEnv() (int, error) {
+	cfg, err := freshGuardConfig()
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	seen := map[string]struct{}{}
+	for _, path := range browserAISetupCandidates()[guardConfigFileName] {
+		if path == "" {
+			continue
+		}
+		if _, dup := seen[path]; dup {
+			continue
+		}
+		seen[path] = struct{}{}
+		if _, err := os.Stat(path); err != nil {
+			// Only refresh configs that already exist — never create empty release stubs.
+			continue
+		}
+		if err := os.WriteFile(path, cfg, 0o644); err != nil {
+			continue
+		}
+		updated++
+		// Drop stale encrypted sibling so Guard re-reads the fresh JSON values.
+		_ = os.Remove(filepath.Join(filepath.Dir(path), "gateway_guard_config.enc"))
+	}
+	return updated, nil
+}
+
+// syncGuardConfigsFromEnv prefers the Python sync script (full docs/endpoint/config sweep).
+// Falls back to Go freshGuardConfig writes when Python is not on the host.
+func syncGuardConfigsFromEnv(workDir string) (string, error) {
+	pythonBin := findGuardPython()
+	syncScript, ok := findFirstExisting([]string{
+		filepath.Join("apps", "browser-guard", "scripts", "sync_config_from_env.py"),
+		filepath.Join(workDir, "apps", "browser-guard", "scripts", "sync_config_from_env.py"),
+		filepath.Join("scripts", "sync_config_from_env.py"),
+	})
+	if ok && pythonBin != "" {
+		abs := syncScript
+		if a, err := filepath.Abs(syncScript); err == nil {
+			abs = a
+		}
+		dir := workDir
+		if dir == "" || dir == "." {
+			// Prefer product root above apps/browser-guard/scripts
+			scriptsDir := filepath.Dir(abs)
+			bgDir := filepath.Dir(scriptsDir)
+			appsDir := filepath.Dir(bgDir)
+			candidate := filepath.Dir(appsDir)
+			if info, err := os.Stat(filepath.Join(candidate, "apps", "browser-guard")); err == nil && info.IsDir() {
+				dir = candidate
+			}
+		}
+		cmd := exec.Command(pythonBin, abs)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		tail := strings.TrimSpace(string(out))
+		if len(tail) > 2000 {
+			tail = tail[len(tail)-2000:]
+		}
+		if err != nil {
+			return tail, err
+		}
+		return "python sync_config_from_env.py\n" + tail, nil
+	}
+	n, err := applyFreshGuardConfigsFromEnv()
+	if err != nil {
+		return "", err
+	}
+	return "go freshGuardConfig updated " + strconv.Itoa(n) + " config file(s)", nil
+}
+
 func (h *BrowserAIHandler) rebuildSetupPackages(ctx *fasthttp.RequestCtx) {
 	if !h.requireGuardAdmin(ctx, "Admin role required to rebuild Guard packages") {
 		return
@@ -987,6 +1062,16 @@ func (h *BrowserAIHandler) rebuildSetupPackages(ctx *fasthttp.RequestCtx) {
 	))
 	_, macOK := findFirstExisting(browserAISetupCandidates()["Gateway_Guard_macOS.zip"])
 
+	syncLog, syncErr := syncGuardConfigsFromEnv(".")
+	if syncErr != nil {
+		h.recordRebuild(ctx, started, "failed", map[string]any{
+			"mode":    "configure",
+			"message": "Configure from .env failed: " + syncErr.Error(),
+		}, syncLog)
+		SendError(ctx, fasthttp.StatusBadRequest, "Configure from .env failed: "+syncErr.Error())
+		return
+	}
+
 	publishScript, scriptOK := findFirstExisting([]string{
 		filepath.Join("apps", "browser-guard", "scripts", "publish_fleet_packages.py"),
 		filepath.Join("scripts", "publish_fleet_packages.py"),
@@ -994,7 +1079,7 @@ func (h *BrowserAIHandler) rebuildSetupPackages(ctx *fasthttp.RequestCtx) {
 	pythonBin := findGuardPython()
 	if !scriptOK || pythonBin == "" {
 		// Docker runtime image ships prebuilt Guard binaries only (no Python / build tools):
-		// publish the proxy code hot-update and report the installers being served.
+		// configs already synced above; publish the proxy code hot-update and report installers.
 		bundle, bundleMsg := publishProxyBundleSummary()
 		resp := map[string]any{
 			"status":        "success",
@@ -1004,15 +1089,16 @@ func (h *BrowserAIHandler) rebuildSetupPackages(ctx *fasthttp.RequestCtx) {
 			"windows_ready": winOK,
 			"macos_ready":   macOK,
 			"proxy_bundle":  bundle,
+			"sync_log":      syncLog,
 			"rebuilt_at":    time.Now().UTC().Format(time.RFC3339),
-			"message": bundleMsg + " Installers served: v" + readGuardReleaseVersion() + ". " +
+			"message": "Configured from .env. " + bundleMsg + " Installers served: v" + readGuardReleaseVersion() + ". " +
 				"Only new Python packages or installer changes need a new version built on the build machine (Windows: scripts/publish_fleet_packages.py, macOS: make build-guard-mac).",
 		}
 		status := "success"
 		if _, failed := bundle["error"]; failed {
 			status = "failed"
 		}
-		resp["history_id"] = h.recordRebuild(ctx, started, status, resp, "")
+		resp["history_id"] = h.recordRebuild(ctx, started, status, resp, syncLog)
 		SendJSON(ctx, resp)
 		return
 	}
@@ -1083,9 +1169,10 @@ func (h *BrowserAIHandler) rebuildSetupPackages(ctx *fasthttp.RequestCtx) {
 		"macos_ready":   macOK,
 		"proxy_bundle":  bundle,
 		"server_domain": serverDomain,
+		"sync_log":      syncLog,
 		"rebuilt_at":    time.Now().UTC().Format(time.RFC3339),
 		"log":           logTail,
-		"message": "Guard packages published for version " + releaseVer +
+		"message": "Configured from .env and published Guard packages for version " + releaseVer +
 			". The proxy engine in the update is the encrypted bundle only. " +
 			"Windows and macOS employees with Guard installed (matching guard_secret) silent-update on the next auto-update check. " +
 			bundleMsg,

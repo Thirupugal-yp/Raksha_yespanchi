@@ -89,13 +89,17 @@ python3 -c "from pathlib import Path; p=Path(r'''$SCRIPTS/postinstall'''); p.wri
 chmod +x "$SCRIPTS/postinstall"
 
 # Health URL from env / synced config (never hardcode PAC port)
-PAC_HOST="${PAC_HTTP_HOST:-127.0.0.1}"
+PAC_HOST="${PAC_HTTP_HOST:-}"
 PAC_PORT="${PAC_HTTP_PORT:-}"
 if [[ -z "$PAC_PORT" && -f config/gateway_guard_config.json ]]; then
   PAC_PORT="$(python3 -c "import json; j=json.load(open('config/gateway_guard_config.json')); print(j.get('pac_http_port') or '')" 2>/dev/null || true)"
-  PAC_HOST="$(python3 -c "import json; j=json.load(open('config/gateway_guard_config.json')); print((j.get('pac_http_host') or j.get('listen_host') or '127.0.0.1').strip())" 2>/dev/null || true)"
+  PAC_HOST="$(python3 -c "import json; j=json.load(open('config/gateway_guard_config.json')); print((j.get('pac_http_host') or j.get('listen_host') or '').strip())" 2>/dev/null || true)"
 fi
-PAC_PORT="${PAC_PORT:-18195}"
+if [[ -z "$PAC_PORT" ]]; then
+  echo "ERROR: PAC_HTTP_PORT is not set in .env (and config/gateway_guard_config.json has no pac_http_port)." >&2
+  echo "  Set PAC_HTTP_PORT in repo .env, then: make sync-guard-config" >&2
+  exit 1
+fi
 PAC_HOST="${PAC_HOST:-127.0.0.1}"
 HEALTH_URL="http://${PAC_HOST}:${PAC_PORT}/"
 

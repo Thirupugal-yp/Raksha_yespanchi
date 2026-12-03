@@ -62,8 +62,14 @@ def _read_env(key: str, default: str = "") -> str:
     return default
 
 
-PAC_HOST = _read_env("PAC_HTTP_HOST", "127.0.0.1") or "127.0.0.1"
-PAC_PORT = _read_env("PAC_HTTP_PORT", "18195") or "18195"
+PAC_HOST = _read_env("PAC_HTTP_HOST", "") or ""
+PAC_PORT = _read_env("PAC_HTTP_PORT", "") or ""
+if not PAC_PORT:
+    raise SystemExit(
+        "PAC_HTTP_PORT is not set in .env — refuse to build suite with a hardcoded default port"
+    )
+if not PAC_HOST:
+    PAC_HOST = "127.0.0.1"
 GUARD_LOCAL = f"{PAC_HOST}:{PAC_PORT}"
 
 
