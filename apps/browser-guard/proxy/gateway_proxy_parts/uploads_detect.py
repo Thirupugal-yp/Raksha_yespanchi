@@ -1021,7 +1021,9 @@ def _drop_partial_names(names: list[str]) -> list[str]:
         partial = any(
             # only cuts the space-less regex makes (space / bracket), never "_"/"-":
             # "report.pdf" and "md_report.pdf" are two real files.
-            j != i and len(lj) > len(ni) and lj.endswith(ni) and lj[-len(ni) - 1] in " ([)]"
+            # isspace(): macOS screenshot names use U+202F before "AM"/"PM" ("… 10.53.24\u202fAM.png").
+            j != i and len(lj) > len(ni) and lj.endswith(ni)
+            and (lj[-len(ni) - 1] in "([)]" or lj[-len(ni) - 1].isspace())
             for j, lj in enumerate(low)
         )
         if not partial:
@@ -3022,6 +3024,7 @@ def upload_domain_aliases(domain: str) -> list[str]:
 
     Built from /api/browser-ai/targets (platform_name + parent_id + subdomain).
     Upload may hit host A; chat Send hits host B — cache is shared across the family.
+    Companion MitM hosts (substrate ↔ copilot.microsoft.com) share via same platform_name.
     """
     get_target_domains()
     d = _normalize_domain(domain or "")
@@ -3039,6 +3042,27 @@ def upload_domain_aliases(domain: str) -> list[str]:
         sfam = _cached_families.get(".".join(labels[i:]))
         if sfam:
             fam_set.update(sfam)
+
+    # Companion hosts (Copilot substrate/sydney, Gemini APIs, …) share platform_name on
+    # the MitM map but are not always in _cached_families (admin Target list only).
+    try:
+        plat = (_cached_domains.get(d) or "").strip().lower()
+        if not plat:
+            for h, p in list(_cached_domains.items()):
+                hn = _normalize_domain(h)
+                if hn and (d == hn or d.endswith("." + hn) or hn.endswith("." + d)):
+                    plat = (p or "").strip().lower()
+                    if plat:
+                        fam_set.add(hn)
+                        break
+        if plat:
+            for h, p in list(_cached_domains.items()):
+                if (p or "").strip().lower() == plat:
+                    hn = _normalize_domain(h)
+                    if hn:
+                        fam_set.add(hn)
+    except Exception:
+        pass
 
     # Families come only from Target Websites cache (_cached_families) — no built-in sibling hardcode.
     fam_set.add(d)
@@ -4385,6 +4409,9 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
     No product hostname hardcoding — uses Referer/Origin (chat page) or parent
     Target Website that covers this host as a subdomain. Falls back to sticky
     last-monitored domain for this client (CDN uploads often omit Referer).
+
+    MitM map includes Browser Monitor, site Block, AND Apps Monitor domains
+    (ChatGPT/Claude/Gemini/Copilot desktop via Guard PROXY) — detect_target hits all.
     """
     # Prefer the page the employee is chatting on.
     for hdr in ("Referer", "Origin", "referer", "origin"):
@@ -4398,6 +4425,23 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
             except Exception:
                 pass
             return domain
+
+    # Copilot desktop: files go to OneDrive (graph createUploadSession → PUT on
+    # my.microsoftpersonalcontent.com / <tenant>-my.sharepoint.com) — no Copilot Referer.
+    # Bind to the Copilot Chathub Send domain so Send finds the bytes (was "cache miss").
+    try:
+        _h = _normalize_domain(upload_host or "")
+        if _h and (
+            _h == "microsoftpersonalcontent.com" or _h.endswith(".microsoftpersonalcontent.com")
+            or _h.endswith("-my.sharepoint.com")
+        ):
+            for _cand in ("substrate.office.com", "copilot.microsoft.com", "copilot.cloud.microsoft"):
+                ok_c, dom_c, _p = detect_target(_cand)
+                if ok_c and dom_c:
+                    remember_client_target_domain(get_client_ip(flow), dom_c)
+                    return dom_c
+    except Exception:
+        pass
 
     # Upload host itself might be a monitored target or child of one.
     ok, domain, _plat = detect_target(upload_host)
@@ -4859,6 +4903,269 @@ def clear_domain_upload_caches(domain: str) -> None:
         pass
 
 
+# Desktop apps (esp. Copilot) upload via OneDrive/Graph that often bypass MitM.
+# Agent writes path seeds here; Send hydrate reads them so FILE SEND is not VF.
+_DESKTOP_UPLOAD_SEED_FILE = "desktop_upload_seeds.json"
+_DESKTOP_UPLOAD_SEED_TTL = 2 * 60 * 60.0
+_DESKTOP_UPLOAD_SEED_LOCK = threading.Lock()
+_DESKTOP_UPLOAD_SEED_MAX = 200
+
+
+def _desktop_upload_seed_path() -> str:
+    try:
+        from guard_platform import data_dir
+
+        return os.path.join(data_dir(), _DESKTOP_UPLOAD_SEED_FILE)
+    except Exception:
+        return ""
+
+
+def remember_desktop_upload_seed(domain: str, file_name: str, path: str) -> None:
+    """Record a desktop-staged file path so MitM Send can load bytes on cache miss."""
+    host = _normalize_domain(domain or "")
+    name = (file_name or "").strip() or os.path.basename(path or "")
+    path = (path or "").strip()
+    if not host or not name or not path or not os.path.isfile(path):
+        return
+    if not _is_real_user_upload_name(name):
+        return
+    fp = _desktop_upload_seed_path()
+    if not fp:
+        return
+    now = time.time()
+    entry = {"host": host, "name": name, "path": path, "ts": now}
+    with _DESKTOP_UPLOAD_SEED_LOCK:
+        rows: list = []
+        try:
+            with open(fp, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            rows = list(raw.get("entries") or []) if isinstance(raw, dict) else []
+        except Exception:
+            rows = []
+        name_l = name.lower()
+        path_l = path.lower()
+        rows = [
+            r for r in rows
+            if isinstance(r, dict)
+            and (now - float(r.get("ts") or 0)) <= _DESKTOP_UPLOAD_SEED_TTL
+            and not (
+                str(r.get("name") or "").strip().lower() == name_l
+                and _normalize_domain(str(r.get("host") or "")) == host
+            )
+            and str(r.get("path") or "").strip().lower() != path_l
+        ]
+        rows.append(entry)
+        if len(rows) > _DESKTOP_UPLOAD_SEED_MAX:
+            rows = sorted(rows, key=lambda r: float(r.get("ts") or 0))[-_DESKTOP_UPLOAD_SEED_MAX:]
+        try:
+            with open(fp, "w", encoding="utf-8") as fh:
+                json.dump({"entries": rows}, fh)
+        except Exception as exc:
+            print(f"[Gateway Proxy WARNING] desktop upload seed write failed: {exc}")
+
+
+def _seed_host_matches(seed_host: str, domain: str) -> bool:
+    """True when a desktop seed host belongs to the Send domain's upload family."""
+    sh = _normalize_domain(seed_host or "")
+    dh = _normalize_domain(domain or "")
+    if not sh or not dh:
+        return True
+    if sh == dh or sh.endswith("." + dh) or dh.endswith("." + sh):
+        return True
+    aliases = set(upload_domain_aliases(dh) or [])
+    if sh in aliases:
+        return True
+    if any(sh == a or sh.endswith("." + a) or a.endswith("." + sh) for a in aliases):
+        return True
+    try:
+        from guard_platform import _desktop_sticky_aliases
+
+        sticky = set(_desktop_sticky_aliases(dh) or ()) | set(_desktop_sticky_aliases(sh) or ())
+        if sh in sticky or dh in sticky:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _seed_rows_for_name(name: str, domain: str = "") -> list[dict]:
+    name_l = (name or "").strip().lower()
+    if not name_l:
+        return []
+    fp = _desktop_upload_seed_path()
+    if not fp or not os.path.isfile(fp):
+        return []
+    now = time.time()
+    out: list[dict] = []
+    with _DESKTOP_UPLOAD_SEED_LOCK:
+        try:
+            with open(fp, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            rows = list(raw.get("entries") or []) if isinstance(raw, dict) else []
+        except Exception:
+            rows = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        if (now - float(r.get("ts") or 0)) > _DESKTOP_UPLOAD_SEED_TTL:
+            continue
+        if str(r.get("name") or "").strip().lower() != name_l:
+            continue
+        path = str(r.get("path") or "").strip()
+        if not path or not os.path.isfile(path):
+            continue
+        host = _normalize_domain(str(r.get("host") or ""))
+        if domain and host and not _seed_host_matches(host, domain):
+            continue
+        out.append(r)
+    out.sort(key=lambda r: float(r.get("ts") or 0), reverse=True)
+    return out
+
+
+def _resolve_local_file_for_upload(name: str, domain: str = "") -> str:
+    """Find a readable path for an attached filename (desktop seed → common folders)."""
+    base = os.path.basename((name or "").strip().strip('"').strip("'"))
+    if not base or not _is_real_user_upload_name(base):
+        return ""
+    for row in _seed_rows_for_name(base, domain):
+        path = str(row.get("path") or "").strip()
+        if path and os.path.isfile(path):
+            return path
+    if os.path.isabs(base) and os.path.isfile(base):
+        return base
+    home = os.path.expanduser("~")
+    roots = [
+        os.path.join(home, "Downloads"),
+        os.path.join(home, "Desktop"),
+        os.path.join(home, "Documents"),
+        home,
+        "/tmp",
+    ]
+    matches: list[tuple[float, str]] = []
+    needle = base.lower()
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        try:
+            direct = os.path.join(root, base)
+            if os.path.isfile(direct):
+                try:
+                    matches.append((os.path.getmtime(direct), direct))
+                except Exception:
+                    matches.append((0.0, direct))
+                continue
+            # One level deep (Downloads/foo/3.pdf)
+            for entry in os.listdir(root):
+                sub = os.path.join(root, entry)
+                if not os.path.isdir(sub):
+                    continue
+                cand = os.path.join(sub, base)
+                if os.path.isfile(cand):
+                    try:
+                        matches.append((os.path.getmtime(cand), cand))
+                    except Exception:
+                        matches.append((0.0, cand))
+        except Exception:
+            continue
+    if not matches:
+        return ""
+    # Prefer newest mtime so a short name like 3.pdf is the file just attached.
+    matches.sort(key=lambda x: x[0], reverse=True)
+    return matches[0][1]
+
+
+def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
+    """On Send cache miss, load attachment bytes from desktop seeds / local disk.
+
+    Copilot (and similar) upload via Graph/SharePoint outside MitM; chat Send still
+    names the file on substrate. Seeding here turns VF into a real extract+rules check.
+    """
+    host = _normalize_domain(domain or "")
+    if not host:
+        return 0
+    seeded = 0
+    seen_paths: set[str] = set()
+    for raw_name in names or []:
+        name = (raw_name or "").strip()
+        if " -- $" in name:
+            name = name.split(" -- $", 1)[0].strip()
+        if not _is_real_user_upload_name(name):
+            continue
+        # Already have bytes for this name in the family cache — skip.
+        if _domain_has_pending_upload_cache(host):
+            try:
+                aliases = upload_domain_aliases(host) or [host]
+                have = False
+                name_l = name.lower()
+                with _UPLOAD_FILE_CACHE_LOCK:
+                    for alias in aliases:
+                        ent = _UPLOAD_FILE_CACHE.get(f"{alias}|name|{name_l}")
+                        if ent and len(ent.get("raw_bytes") or b"") >= 32:
+                            have = True
+                            break
+                        for e in _UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias), []) or []:
+                            if (e.get("file_name") or "").strip().lower() == name_l and len(e.get("raw_bytes") or b"") >= 32:
+                                have = True
+                                break
+                        if have:
+                            break
+                if have:
+                    continue
+            except Exception:
+                pass
+        path = _resolve_local_file_for_upload(name, host)
+        if not path:
+            continue
+        path_key = path.lower()
+        if path_key in seen_paths:
+            continue
+        seen_paths.add(path_key)
+        try:
+            size = int(os.path.getsize(path) or 0)
+        except Exception:
+            size = 0
+        if size <= 0:
+            continue
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read(min(size, 512 * 1024 * 1024))
+        except Exception as exc:
+            print(f"[Gateway Proxy] local hydrate read failed | {name} | {exc}")
+            continue
+        if len(raw) < 32:
+            continue
+        ct = ""
+        try:
+            ct = _sniff_upload_content_type(raw, name, "") or ""
+        except Exception:
+            ct = ""
+        if not ct:
+            low = name.lower()
+            if low.endswith(".pdf"):
+                ct = "application/pdf"
+            elif low.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
+                ct = "image/" + low.rsplit(".", 1)[-1].replace("jpg", "jpeg")
+            else:
+                ct = "application/octet-stream"
+        try:
+            cache_upload_file(
+                host,
+                file_name=name,
+                raw_bytes=raw,
+                content_type=ct,
+                upload_reason="desktop_local_hydrate",
+                extracted_text="",
+            )
+            seeded += 1
+            print(
+                f"[Gateway Proxy] FILE CACHE hydrated from local disk | {host} | {name} | "
+                f"{len(raw)} bytes | path={path}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"[Gateway Proxy] local hydrate cache failed | {name} | {exc}")
+    return seeded
+
 
 def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> list[dict]:
     """Bind recent real uploads on Send when attachment markers are weak.
@@ -5020,17 +5327,48 @@ def _scan_upload_for_rules(
     try:
         _bg = cached.get("_extract_evt") if cached else None
         if _bg is not None and not _bg.is_set():
-            _bg.wait()  # background extract of this upload still running: wait, no time limit
+            # Wait for bg extract (upload already started it). Size-scaled so multi-MB
+            # PDF/OCR finish once — avoid 12s cut then expensive re-extract.
+            _sz = len((cached.get("raw_bytes") if cached else None) or raw_bytes or b"")
+            _wait = max(30.0, min(180.0, 20.0 + (_sz / (128 * 1024.0))))
+            _bg.wait(timeout=_wait)
         if cached and cached.get("extracted_text"):
             scanned = cached["extracted_text"]
         elif raw_bytes:
             try:
                 scanned = extract_upload_text_for_rules(raw_bytes, content_type, raw_text or "", file_label) or ""
+                if cached is not None and scanned:
+                    cached["extracted_text"] = scanned
             except Exception as e:
-                print(f"[Gateway Proxy] extract_upload_text_for_rules failed (allowed): {e}")
+                print(f"[Gateway Proxy] extract_upload_text_for_rules failed: {e}")
                 scanned = ""
+                scan_eval_error = f"extract failed: {str(e)[:200]}"
+        # Document/office/PDF with bytes but empty extract → fail-closed (not Allowed).
+        if raw_bytes and not (scanned or "").strip() and not scan_eval_error:
+            try:
+                from extract_office_backend import _classify_upload_kind
+                _kind = _classify_upload_kind(raw_bytes, content_type, file_label or "")
+            except Exception:
+                _kind = ""
+            if _kind in (
+                "pdf", "docx", "xlsx", "pptx", "ole", "odf", "rtf", "html",
+                "plain", "zip", "tar", "iwork",
+            ):
+                scan_eval_error = "file extract returned empty - not checked"
+                scanned = f"[EXTRACT FAILED] {file_label or 'attachment'}"
         try:
-            upload_images = _upload_images_for_vision(raw_bytes or b"", content_type, file_label) if raw_bytes else []
+            # Vision payloads only when Layer-2 Ollama / AI bot will actually consume them.
+            _want_vision = False
+            try:
+                from config_caches_rules import is_ollama_inspection_enabled, has_ai_bot_rules as _has_bot
+                _want_vision = bool(_has_bot() or is_ollama_inspection_enabled(domain or ""))
+            except Exception:
+                _want_vision = False
+            upload_images = (
+                _upload_images_for_vision(raw_bytes or b"", content_type, file_label)
+                if raw_bytes and _want_vision
+                else []
+            )
         except Exception as e:
             print(f"[Gateway Proxy] upload vision images failed (allowed): {e}")
             upload_images = []
@@ -5071,15 +5409,22 @@ def _scan_upload_for_rules(
 
         if not excerpt and file_label and not _is_fake_upload_name(file_label):
             excerpt = file_label.strip()[:180]
-        # Backend regex/bot on extract or vision images.
+        # Backend Layer-2 only (Ollama / legacy AI bot). Local regex already ran above —
+        # posting every file extract to /intercept made file predict feel multi-second slow.
         has_regex = bool(get_guard_rules())
         plat = (platform or domain or "Browser AI").strip()
         dom = (domain or "").strip()
+        _ollama_on = False
+        try:
+            from config_caches_rules import is_ollama_inspection_enabled
+            _ollama_on = bool(is_ollama_inspection_enabled(dom))
+        except Exception:
+            _ollama_on = False
         run_backend = bool(
             (not skip_backend)
             and dom
             and (eval_blob or upload_images)
-            and (has_ai_bot_rules() or has_regex)
+            and (has_ai_bot_rules() or _ollama_on)
             and not (rule_hit and rule_action == "BLOCK")
         )
         # Local BLOCK already decided — no backend call needed (gated above via run_backend).
@@ -5112,7 +5457,7 @@ def _scan_upload_for_rules(
                 scan_eval_error = str(e).strip()[:300] or "backend file scan failed"
                 print(f"[Gateway Proxy] AI bot file scan failed (allowed): {e}")
     except Exception as e:
-        print(f"[Gateway Proxy] file rule scan failed (allowed): {e}")
+        print(f"[Gateway Proxy] file rule scan failed: {e}")
         # Keep any partial extract/local regex already computed — do not wipe on late errors.
         if not scanned:
             rule_hit = False
@@ -5121,5 +5466,6 @@ def _scan_upload_for_rules(
             excerpt = ""
             upload_images = []
             scan_evaluated = False
-            scan_eval_error = ""
+            if not scan_eval_error:
+                scan_eval_error = f"file rule scan failed: {str(e)[:200]}"
     return scanned, rule_hit, rule_name, rule_action, excerpt, upload_images, scan_evaluated, scan_eval_error

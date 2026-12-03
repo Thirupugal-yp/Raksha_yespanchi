@@ -185,6 +185,7 @@ import {
 	AuthorizeAISessionResponse,
 	useGetBrowserAiInsightStatsQuery,
 	useUpdateBrowserAiAgentContactEmailMutation,
+	useGetBrowserAiAgentEmailsQuery,
 	BrowserAILogEntry,
 	BrowserAISearchLogEntry,
 	BrowserGuardRule,
@@ -229,8 +230,8 @@ const EXT_BROWSER_LABELS: Record<string, string> = {
 	vivaldi: "Vivaldi", firefox: "Firefox", safari: "Safari",
 };
 
-/** Extension keepalive is ~1s; Guard marks silence ~3.5s. Allow small heartbeat lag. */
-const EXT_LIVE_CONNECTED_SEC = 8;
+/** Extension keepalive ~1s when Connected; Guard silence Off ~2.5s. Allow heartbeat lag. */
+const EXT_LIVE_CONNECTED_SEC = 3;
 
 function isLiveConnectedCopy(c: BrowserAIAgentExtensionInstance, nowMs: number): boolean {
 	if ((c.status || "").toLowerCase() !== "connected") return false;
@@ -324,6 +325,134 @@ function extensionStatusLabel(status?: string): string {
 		case "uninstalled": return "Uninstalled";
 		default: return status || "Unknown";
 	}
+}
+
+function agentEmailSourceLabel(source?: string): string {
+	switch ((source || "").toLowerCase()) {
+		case "contact": return "Contact (warning mail)";
+		case "directory": return "Directory / AD";
+		case "browser_profile": return "Chrome / Google account (extension profile)";
+		case "ai_session": return "AI account (ChatGPT / Claude / …)";
+		case "prompt": return "Prompt log";
+		default: return source || "Email";
+	}
+}
+
+function AgentEmailsDialog({
+	agent,
+	open,
+	onOpenChange,
+}: {
+	agent: BrowserAIAgent | null;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}) {
+	const agentId = agent?.id || "";
+	const { data, isLoading, isFetching, isError, refetch } = useGetBrowserAiAgentEmailsQuery(agentId, {
+		skip: !open || !agentId,
+		pollingInterval: open ? 10000 : undefined,
+	});
+	const emails = data?.emails || [];
+	const primary = emails.find((e) => e.primary) || (data?.primary_email
+		? { email: data.primary_email, primary: true, source: "contact" as const }
+		: null);
+	const secondary = emails.filter((e) => !e.primary && (!primary || e.email !== primary.email));
+	const host = agent?.hostname || data?.hostname || "Guard";
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="max-w-lg bg-card border-border text-foreground">
+				<DialogHeader>
+					<DialogTitle className="text-base font-semibold">Email IDs — {host}</DialogTitle>
+					<DialogDescription className="text-xs text-muted-foreground">
+						Primary is the Guard user email. Secondary includes the Chrome/Google account where the extension is installed, plus AI login emails (ChatGPT, Claude, …).
+					</DialogDescription>
+				</DialogHeader>
+				<div className="max-h-[400px] space-y-3 overflow-y-auto">
+					{isLoading || isFetching ? (
+						<div className="rounded-md border border-border px-3 py-6 text-center text-xs text-muted-foreground">
+							Loading email IDs…
+						</div>
+					) : isError ? (
+						<div className="rounded-md border border-border px-3 py-6 text-center text-xs text-muted-foreground">
+							Could not load emails.{" "}
+							<button type="button" className="underline" onClick={() => refetch()}>
+								Retry
+							</button>
+						</div>
+					) : !primary && secondary.length === 0 ? (
+						<div className="rounded-md border border-border px-3 py-6 text-center text-xs text-muted-foreground">
+							No email IDs recorded yet.
+						</div>
+					) : (
+						<>
+							<section className="rounded-md border border-border">
+								<div className="border-b border-border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+									Primary
+								</div>
+								{primary ? (
+									<div className="px-3 py-2.5">
+										<div className="flex items-start justify-between gap-2">
+											<div className="font-mono text-xs break-all">{primary.email}</div>
+											<span className="shrink-0 rounded border border-foreground/30 px-1.5 py-0.5 text-[10px] font-medium">
+												Primary
+											</span>
+										</div>
+										<div className="mt-0.5 text-[10px] text-muted-foreground">
+											{agentEmailSourceLabel(primary.source)} · Guard user / warning-mail recipient
+										</div>
+									</div>
+								) : (
+									<div className="px-3 py-3 text-xs text-muted-foreground">No primary email selected.</div>
+								)}
+							</section>
+							<section className="rounded-md border border-border">
+								<div className="border-b border-border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+									Secondary {secondary.length > 0 ? `(${secondary.length})` : ""}
+								</div>
+								{secondary.length === 0 ? (
+									<div className="px-3 py-3 text-xs text-muted-foreground">No other emails seen yet.</div>
+								) : (
+									<ul className="divide-y divide-border">
+										{secondary.map((row) => (
+											<li key={`sec-${row.email}`} className="px-3 py-2.5">
+												<div className="flex items-start justify-between gap-2">
+													<div className="font-mono text-xs break-all">{row.email}</div>
+													<span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+														Secondary
+													</span>
+												</div>
+												<div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+													<span>{agentEmailSourceLabel(row.source)}</span>
+													{row.platform ? <span>· {row.platform}</span> : null}
+													{row.last_seen_at ? (
+														<span>· {new Date(row.last_seen_at).toLocaleString()}</span>
+													) : null}
+												</div>
+											</li>
+										))}
+									</ul>
+								)}
+							</section>
+						</>
+					)}
+				</div>
+				<DialogFooter className="sm:justify-between">
+					<span className="text-[11px] text-muted-foreground">
+						{emails.length} {emails.length === 1 ? "email" : "emails"}
+						{typeof data?.secondary_count === "number" ? ` · ${data.secondary_count} secondary` : ""}
+					</span>
+					<button
+						type="button"
+						className="text-xs underline text-muted-foreground hover:text-foreground"
+						onClick={() => onOpenChange(false)}
+					>
+						Close
+					</button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
 }
 
 function extensionStatusClass(_status?: string): string {
@@ -2392,6 +2521,7 @@ export default function BrowserAiPage() {
 
 
 	const [selectedAgentDetails, setSelectedAgentDetails] = useState<BrowserAIAgent | null>(null);
+	const [agentEmailsDialogAgent, setAgentEmailsDialogAgent] = useState<BrowserAIAgent | null>(null);
 	const [agentDetailsKey, setAgentDetailsKey] = useState<string>("");
 	const [showAgentDetailsKey, setShowAgentDetailsKey] = useState<boolean>(false);
 	const [agentDetailsKeyCopied, setAgentDetailsKeyCopied] = useState<boolean>(false);
@@ -7859,14 +7989,27 @@ export default function BrowserAiPage() {
 													return mail ? (
 														<button
 															type="button"
-															onClick={() => handleOpenAgentDetails(agent)}
-															className="truncate text-left text-xs font-mono hover:underline hover:text-primary transition-colors block w-full"
-															title={`Warning-mail recipient: ${mail}. Click to edit.`}
+															onClick={(e) => {
+																e.stopPropagation();
+																setAgentEmailsDialogAgent(agent);
+															}}
+															className="truncate text-left text-xs font-mono text-primary underline-offset-2 hover:underline transition-colors block w-full"
+															title={`Email IDs for ${agent.hostname || "this Guard"}. Click to view list.`}
 														>
 															{mail}
 														</button>
 													) : (
-														<span className="text-xs text-muted-foreground">—</span>
+														<button
+															type="button"
+															onClick={(e) => {
+																e.stopPropagation();
+																setAgentEmailsDialogAgent(agent);
+															}}
+															className="text-xs text-muted-foreground hover:underline hover:text-foreground"
+															title="View email IDs for this Guard"
+														>
+															View emails
+														</button>
 													);
 												})()}
 											</TableCell>
@@ -10055,6 +10198,14 @@ export default function BrowserAiPage() {
 			</Dialog>
 
 
+
+			<AgentEmailsDialog
+				agent={agentEmailsDialogAgent}
+				open={agentEmailsDialogAgent !== null}
+				onOpenChange={(open) => {
+					if (!open) setAgentEmailsDialogAgent(null);
+				}}
+			/>
 
 			{/* GUARD AGENT DETAILS & DAILY UNINSTALL KEY DIALOG */}
 			<Dialog

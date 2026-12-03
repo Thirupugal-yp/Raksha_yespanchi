@@ -140,6 +140,48 @@ func (h *BrowserAIHandler) listAgents(ctx *fasthttp.RequestCtx) {
 	})
 }
 
+func (h *BrowserAIHandler) getAgentEmails(ctx *fasthttp.RequestCtx) {
+	h.ensureDB(ctx)
+	id, ok := ctx.UserValue("id").(string)
+	if !ok || strings.TrimSpace(id) == "" {
+		SendError(ctx, fasthttp.StatusBadRequest, "Missing agent ID")
+		return
+	}
+	agent, err := h.manager.GetAgent(ctx, id)
+	if err != nil {
+		SendError(ctx, fasthttp.StatusNotFound, "Agent not found")
+		return
+	}
+	emails, err := h.manager.GetAgentEmails(ctx, id)
+	if err != nil {
+		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
+		return
+	}
+	display := logstore.AgentDisplayEmail(*agent)
+	primary := ""
+	secondary := 0
+	for _, e := range emails {
+		if e.Primary {
+			primary = e.Email
+		} else {
+			secondary++
+		}
+	}
+	if primary == "" {
+		primary = display
+	}
+	SendJSON(ctx, map[string]any{
+		"agent_id":         agent.ID,
+		"hostname":         agent.Hostname,
+		"display_email":    display,
+		"primary_email":    primary,
+		"contact_email":    agent.ContactEmail,
+		"emails":           emails,
+		"total":            len(emails),
+		"secondary_count":  secondary,
+	})
+}
+
 func (h *BrowserAIHandler) agentExtensionStatusHistory(ctx *fasthttp.RequestCtx) {
 	h.ensureDB(ctx)
 	id, ok := ctx.UserValue("id").(string)

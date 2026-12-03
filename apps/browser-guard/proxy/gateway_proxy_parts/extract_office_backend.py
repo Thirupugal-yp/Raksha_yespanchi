@@ -117,7 +117,8 @@ def _run_async(coro):
 
     t = threading.Thread(target=runner, daemon=True)
     t.start()
-    t.join(timeout=35)
+    # Keep OCR bounded — long hangs made file predict feel stuck on Send.
+    t.join(timeout=12)
     if t.is_alive():
         raise TimeoutError("ocr timed out")
     if "e" in exc:
@@ -135,7 +136,7 @@ async def _windows_ocr_pil(img) -> str:
     if img.mode != "RGBA":
         img = img.convert("RGBA")
     # Cap size for OCR latency / memory
-    max_side = 2000
+    max_side = 1600
     w, h = img.size
     if w < 8 or h < 8:
         return ""
@@ -221,7 +222,7 @@ def _extract_image_vision_ocr(data: bytes) -> str:
         if getattr(img, "n_frames", 1) > 1:
             img.seek(0)
         img = img.convert("RGB")
-        max_side = 3000
+        max_side = 1600
         w, h = img.size
         if w < 8 or h < 8:
             return ""
@@ -738,7 +739,8 @@ def _extract_plain_text_bytes(data: bytes) -> str:
         return ""
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         return ""
-    sample = data[: 4 * 1024 * 1024]
+    # Full file — multi-MB txt/csv/code must reach rules/predict (no 4MB cut).
+    sample = data
     text = ""
     try:
         if sample.startswith(b"\xff\xfe") or sample.startswith(b"\xfe\xff"):
@@ -772,7 +774,8 @@ def _extract_binary_strings(data: bytes, min_len: int = 4, max_chars: int = 1 <<
     """
     if not data:
         return ""
-    runs = re.findall(rb"[\x20-\x7E\t\r\n]{%d,}" % min_len, data[: 8 * 1024 * 1024])
+    # Scan full payload for large binaries (speed: regex over bytes is linear; keep all runs).
+    runs = re.findall(rb"[\x20-\x7E\t\r\n]{%d,}" % min_len, data)
     if not runs:
         return ""
     extracted: list[str] = []
@@ -987,21 +990,25 @@ def _classify_upload_kind(data: bytes, content_type: str = "", file_name: str = 
     # Prefer last extension; avoid treating ".docx" as ending with ".doc"
     ext = ("." + base.rsplit(".", 1)[-1]) if "." in base else ""
 
-    # Fast check for standalone text config / project files
-    if base in _STANDALONE_FILENAMES:
-        return "plain"
-    if ext in _PLAIN_TEXT_EXTS:
-        return "plain"
-    if ext in (".csv", ".tsv", ".tab"):
-        return "plain"
-
     # Legacy OLE extensions (exact — never match .docx via endswith(".doc"))
     _ole_exts = (".doc", ".xls", ".ppt", ".msg", ".dot", ".xlt", ".pot", ".vsd", ".pub")
     _ooxml_word = (".docx", ".docm", ".dotx", ".dotm")
     _ooxml_excel = (".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm")
     _ooxml_ppt = (".pptx", ".pptm", ".potx", ".potm", ".ppsx", ".ppsm", ".key")
 
+    def _plain_by_name() -> bool:
+        return (
+            base in _STANDALONE_FILENAMES
+            or ext in _PLAIN_TEXT_EXTS
+            or ext in (".csv", ".tsv", ".tab")
+        )
+
+    # Extension-only when bytes missing. With bytes, magic/layout wins so a
+    # misnamed .txt/.csv that is really PDF/OOXML still extracts correctly.
     if not data:
+        if _plain_by_name():
+            return "plain"
+
         if "pdf" in ct or ext == ".pdf":
             return "pdf"
         if "image/" in ct or ext in (
@@ -1053,7 +1060,25 @@ def _classify_upload_kind(data: bytes, content_type: str = "", file_name: str = 
             return "binary"
         return "unknown"
 
-    if "pdf" in ct or ext == ".pdf" or data[:5] == b"%PDF-" or b"%PDF-" in data[:4096]:
+    # ZIP/OOXML/iWork first when payload starts with PK — an inner stored PDF's
+    # "%PDF-" bytes must NOT reclassify the outer archive as pdf (ZIP upload miss).
+    if data[:2] == b"PK" or b"PK\x03\x04" in data[:8192]:
+        if _looks_like_iwork(data, file_name):
+            return "iwork"
+        if _looks_like_opendocument(data, content_type, file_name) or ext in (".odt", ".ods", ".odp"):
+            return "odf"
+        if _looks_like_docx(data, content_type, file_name) or ext in _ooxml_word:
+            return "docx"
+        if _looks_like_xlsx(data, content_type, file_name) or ext in _ooxml_excel:
+            return "xlsx"
+        if _looks_like_pptx(data, content_type, file_name) or ext in _ooxml_ppt:
+            return "pptx"
+        kind = _sniff_zip_ooxml_kind(data)
+        return kind or "zip"
+
+    # Real PDF only: leading magic (or .pdf name / pdf content-type). Do NOT scan
+    # the first 4KB for "%PDF-" — that false-hits ZIP members stored uncompressed.
+    if data[:5] == b"%PDF-" or ((ext == ".pdf" or "pdf" in ct) and data[:2] != b"PK"):
         return "pdf"
     if _looks_like_image(data, content_type, file_name):
         return "image"
@@ -1077,11 +1102,11 @@ def _classify_upload_kind(data: bytes, content_type: str = "", file_name: str = 
         return "ole"
 
     # OOXML by magic / ZIP layout / exact modern extensions (not .doc)
-    if ext in _ooxml_word or _looks_like_docx(data, content_type, file_name):
+    if _looks_like_docx(data, content_type, file_name) or ext in _ooxml_word:
         return "docx"
-    if ext in _ooxml_excel or _looks_like_xlsx(data, content_type, file_name):
+    if _looks_like_xlsx(data, content_type, file_name) or ext in _ooxml_excel:
         return "xlsx"
-    if ext in _ooxml_ppt or _looks_like_pptx(data, content_type, file_name):
+    if _looks_like_pptx(data, content_type, file_name) or ext in _ooxml_ppt:
         return "pptx"
     if _looks_like_opendocument(data, content_type, file_name) or ext in (".odt", ".ods", ".odp"):
         return "odf"
@@ -1089,11 +1114,11 @@ def _classify_upload_kind(data: bytes, content_type: str = "", file_name: str = 
         ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".gz", ".gzip", ".bz2", ".xz", ".zst",
     ) or data[:2] == b"\x1f\x8b" or (len(data) >= 262 and data[257:262] == b"ustar") or data[:3] == b"BZh" or data[:6] == b"\xfd7zXZ\x00":
         return "tar"
-    if any(x in ct for x in ("text/", "csv", "json", "xml", "yaml", "javascript", "typescript", "x-python", "x-sh")):
+    # Plain last among content-bearing types (after magic) so misnamed binaries aren't "plain".
+    if _plain_by_name() or any(
+        x in ct for x in ("text/", "csv", "json", "xml", "yaml", "javascript", "typescript", "x-python", "x-sh")
+    ):
         return "plain"
-    if data[:2] == b"PK" or b"PK\x03\x04" in data[:8192]:
-        kind = _sniff_zip_ooxml_kind(data)
-        return kind or "zip"
     if ext in _BINARY_DATA_EXTS:
         return "binary"
     return "unknown"
@@ -1226,16 +1251,25 @@ def _extract_zip_archive_members_text(
                     continue
 
                 def _member_job(inner=inner, base=base, kind=inner_kind):
+                    # Every member: type detect (above) → extract → rules see [FILE:…] text.
+                    # Never silently drop a member (empty extract still marked).
                     try:
                         t = _extract_text_from_file_bytes(inner, "", base)
                     except Exception as exc:
-                        t = ""
                         return f"[UNSCANNED:{base}] extract error: {str(exc)[:120]}"
-                    if kind in ("unknown", "binary", "plain") and not _is_plain_text_payload(inner):
+                    if kind in ("unknown", "binary") and not _is_plain_text_payload(inner) and not (t or "").strip():
                         return f"[UNSCANNED:{base}] unsupported file type inside archive"
                     if t and t.strip():
-                        return f"[FILE:{base}]\n{t.strip()}"
-                    return ""
+                        # Encrypted / labeled extracts still count as checked.
+                        return f"[FILE:{base}|type:{kind or 'unknown'}]\n{t.strip()}"
+                    if kind in ("image", "audio", "video"):
+                        return f"[FILE:{base}|type:{kind}] (no extractable text)"
+                    if kind in (
+                        "pdf", "docx", "xlsx", "pptx", "ole", "odf", "rtf", "html",
+                        "plain", "zip", "tar", "iwork",
+                    ):
+                        return f"[UNSCANNED:{base}|type:{kind}] extract returned empty"
+                    return f"[UNSCANNED:{base}|type:{kind or 'unknown'}] no extractable text"
 
                 jobs.append(_member_job)
         # Members are independent: extract them in parallel (OCR / PDF / Office members overlap).
@@ -2983,6 +3017,11 @@ def classify_client_monitor(domain: str = "") -> str:
                     "copilot.microsoft.com",
                     "copilot.cloud.microsoft",
                     "copilot.com",
+                    "sydney.bing.com",
+                    "edgeservices.bing.com",
+                    "substrate.office.com",
+                    "cr.m365copilotapp.svc.cloud.microsoft",
+                    "m365copilotapp.svc.cloud.microsoft",
                     "gemini.google.com",
                     "bard.google.com",
                     "chatgpt.com",
@@ -2999,6 +3038,22 @@ def classify_client_monitor(domain: str = "") -> str:
             # Desktop UA / sticky → App; Safari UA → Browser.
             if pnorm.startswith("com.apple.webkit"):
                 if _ua_desktop():
+                    return "app"
+                # Copilot.app WKWebView chats hit substrate/sydney with a browser-like UA.
+                # Prefer sticky App on those chat backends so MitM Redact toasts fire.
+                d_wk = (domain or "").strip().lower()
+                if d_wk.startswith("www."):
+                    d_wk = d_wk[4:]
+                _copilot_wire = (
+                    "substrate.office.com",
+                    "sydney.bing.com",
+                    "edgeservices.bing.com",
+                    "cr.m365copilotapp.svc.cloud.microsoft",
+                    "m365copilotapp.svc.cloud.microsoft",
+                )
+                if _sticky_app() and d_wk and any(
+                    d_wk == h or d_wk.endswith("." + h) for h in _copilot_wire
+                ):
                     return "app"
                 if _ua_browser_tab():
                     return "browser"
@@ -3105,11 +3160,11 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
                     method="POST"
                 )
                 try:
-                    default_to = "45" if is_ollama_inspection_enabled(domain) else "8"
+                    default_to = "20" if is_ollama_inspection_enabled(domain) else "5"
                     eval_timeout = float(os.getenv("GATEWAY_EVAL_TIMEOUT", default_to))
                 except Exception:
-                    eval_timeout = 45.0 if is_ollama_inspection_enabled(domain) else 8.0
-                eval_timeout = max(2.0, min(eval_timeout, 60.0))
+                    eval_timeout = 20.0 if is_ollama_inspection_enabled(domain) else 5.0
+                eval_timeout = max(2.0, min(eval_timeout, 30.0))
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 with opener.open(req, timeout=eval_timeout) as response:
                     if response.status == 200:

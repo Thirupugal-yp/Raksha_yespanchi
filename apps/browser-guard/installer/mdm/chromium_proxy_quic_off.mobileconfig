@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  YP Raksha — Chromium PAC + QUIC/DoH off (template).
+  Guard also generates a live profile with the current PAC URL at:
+    ~/Library/Application Support/Gateway/Guard/yp_raksha_chromium_proxy.mobileconfig
+  Deploy via Jamf / Intune / Kandji, or: profiles install -path=... -type=configuration
+  Replace PAC URL below if installing this static template by hand.
+-->
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.google.Chrome</string>
+      <key>PayloadIdentifier</key>
+      <string>com.yespanchi.raksha.chromium.com.google.Chrome</string>
+      <key>PayloadUUID</key>
+      <string>C1D2E3F4-A5B6-7890-CDEF-1234567890AB</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadEnabled</key>
+      <true/>
+      <key>PayloadDisplayName</key>
+      <string>YP Raksha Chrome</string>
+      <key>ProxyMode</key>
+      <string>pac_script</string>
+      <key>ProxyPacUrl</key>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
+      <key>QuicAllowed</key>
+      <false/>
+      <key>DnsOverHttpsMode</key>
+      <string>off</string>
+    </dict>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.microsoft.Edge</string>
+      <key>PayloadIdentifier</key>
+      <string>com.yespanchi.raksha.chromium.com.microsoft.Edge</string>
+      <key>PayloadUUID</key>
+      <string>D2E3F4A5-B6C7-8901-DEF0-234567890ABC</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadEnabled</key>
+      <true/>
+      <key>PayloadDisplayName</key>
+      <string>YP Raksha Edge</string>
+      <key>ProxyMode</key>
+      <string>pac_script</string>
+      <key>ProxyPacUrl</key>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
+      <key>QuicAllowed</key>
+      <false/>
+      <key>DnsOverHttpsMode</key>
+      <string>off</string>
+    </dict>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.brave.Browser</string>
+      <key>PayloadIdentifier</key>
+      <string>com.yespanchi.raksha.chromium.com.brave.Browser</string>
+      <key>PayloadUUID</key>
+      <string>E3F4A5B6-C7D8-9012-EF01-34567890ABCD</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadEnabled</key>
+      <true/>
+      <key>PayloadDisplayName</key>
+      <string>YP Raksha Brave</string>
+      <key>ProxyMode</key>
+      <string>pac_script</string>
+      <key>ProxyPacUrl</key>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
+      <key>QuicAllowed</key>
+      <false/>
+      <key>DnsOverHttpsMode</key>
+      <string>off</string>
+    </dict>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.operasoftware.Opera</string>
+      <key>PayloadIdentifier</key>
+      <string>com.yespanchi.raksha.chromium.com.operasoftware.Opera</string>
+      <key>PayloadUUID</key>
+      <string>F4A5B6C7-D8E9-0123-F012-4567890ABCDE</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadEnabled</key>
+      <true/>
+      <key>PayloadDisplayName</key>
+      <string>YP Raksha Opera</string>
+      <key>ProxyMode</key>
+      <string>pac_script</string>
+      <key>ProxyPacUrl</key>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
+      <key>QuicAllowed</key>
+      <false/>
+      <key>DnsOverHttpsMode</key>
+      <string>off</string>
+    </dict>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.applicationaccess</string>
+      <key>PayloadIdentifier</key>
+      <string>com.yespanchi.raksha.restrictions.privaterelay</string>
+      <key>PayloadUUID</key>
+      <string>A5B6C7D8-E9F0-1234-0123-567890ABCDEF</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadDisplayName</key>
+      <string>YP Raksha Private Relay Off</string>
+      <key>allowCloudPrivateRelay</key>
+      <false/>
+    </dict>
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>YP Raksha — Browser Proxy + QUIC Off</string>
+  <key>PayloadIdentifier</key>
+  <string>com.yespanchi.raksha.chromium.proxy</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>B6C7D8E9-F0A1-2345-1234-67890ABCDEF0</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>

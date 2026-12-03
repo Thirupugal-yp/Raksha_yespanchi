@@ -350,6 +350,7 @@ cp config/gateway_guard_config.json "$STAGE/YP_Raksha.app/Contents/Resources/gat
 printf '%s\n' "$VERSION" > "$STAGE/YP_Raksha.app/Contents/Resources/VERSION.txt"
 printf '%s\n' "$VERSION" > "$STAGE/VERSION.txt"
 resign_bundle "$STAGE/YP_Raksha.app"
+raksha_notarize_app "$STAGE/YP_Raksha.app"
 
 echo ""
 echo "6) ZIP for Download Setup package"

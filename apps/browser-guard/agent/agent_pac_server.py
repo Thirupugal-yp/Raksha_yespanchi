@@ -11,7 +11,7 @@ import time
 
 import agent_state
 from agent_config import AGENT_VERSION, PAC_HTTP_HOST, PAC_HTTP_PORT, GATEWAY_BACKEND_URL
-from agent_pac_content import local_pac_path
+from agent_pac_content import inject_live_serp_soft_hosts_into_pac, local_pac_path
 
 
 def pac_http_url() -> str:
@@ -147,11 +147,26 @@ def _check_and_record_extension_activity(handler: object, path: str) -> None:
             )
         except Exception:
             pass
+        # Google / Chrome profile email where THIS extension copy is installed.
+        try:
+            profile_em = str(
+                get_hdr("X-Browser-Guard-Profile-Email")
+                or get_hdr("X-Browser-Guard-Google-Email")
+                or ""
+            ).strip().lower()
+            if profile_em and "@" in profile_em:
+                from agent_seen_ai_emails import remember_ai_session_email
+
+                remember_ai_session_email(profile_em, "browser_profile")
+        except Exception:
+            pass
     except Exception:
         pass
 
 
-_SERP_CLICK_FALLBACK_SEC = 2.5
+# Secondary safety net only — primary click path is MitM (search-host redirects +
+# SERP soft-proxy destinations). Keep short so extension-OFF clicks are not delayed.
+_SERP_CLICK_FALLBACK_SEC = 1.0
 _BROWSER_LABELS = {
     "brave": "Brave", "chrome": "Chrome", "edge": "Edge", "opera": "Opera",
     "vivaldi": "Vivaldi", "firefox": "Firefox", "safari": "Safari",
@@ -194,12 +209,11 @@ def _pop_unconsumed_serp_click(query: str, clicked_url: str, since: float) -> bo
 
 
 def _schedule_serp_click_fallback(query: str, clicked_url: str, engine: str, browser_key: str, incognito: bool) -> None:
-    """Log the result click from the extension hint when the proxy never saw it.
+    """Secondary: log a result click from the extension hint if MitM never saw it.
 
-    In targets PAC mode only search engines go through the proxy. Brave Search
-    (and any engine without a redirect hop) links straight to the result site,
-    which is DIRECT — so the proxy cannot log that click. If the proxy has not
-    consumed the hint after a short wait, Guard posts the Search Log row itself.
+    Primary path is proxy-only: search-host redirects + short-TTL SERP soft-proxy
+    hosts. Extension ON/OFF must not be required for Search Logs; this fallback
+    only fills rare gaps (PAC not yet re-fetched for a Brave direct nav).
     """
     import time as _t
     since = _t.time()
@@ -320,13 +334,16 @@ def _notify_block_masked_async(host: str, result: dict) -> None:
     def _run() -> None:
         try:
             from agent_desktop_apps import _notify
+            from guard_platform import guard_popup_parts
 
+            title, body = guard_popup_parts("block_masked", host, rule)
             _notify(
-                f"YP-Raksha - Blocked: {rule}",
-                "This message contained blocked data. It was hidden (masked) and only the masked text was sent.",
+                title,
+                body,
                 modal=False,
                 timeout_ms=5000,
                 send_dialog=True,
+                host=host or "",
             )
         except Exception as exc:
             print(f"[Gateway Guard WARNING] Blocked notice failed: {exc}", flush=True)
@@ -421,8 +438,16 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path in ("/extension/disconnected", "/extension/disabled"):
-            from agent_extension import mark_extension_disconnected
-            mark_extension_disconnected()
+            from agent_extension import extension_browser_key, mark_extension_disconnected
+
+            _origin = str(self.headers.get("Origin") or "")
+            mark_extension_disconnected(
+                extension_browser_key(
+                    str(self.headers.get("X-Browser-Guard-Browser") or ""),
+                    _origin,
+                    str(self.headers.get("User-Agent") or ""),
+                )
+            )
             print("[Gateway Guard] Browser extension disconnected notification received.")
             self._json(200, {"status": "ok", "message": "extension disconnect recorded"})
             return
@@ -544,6 +569,7 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             eval_only=bool(data.get("eval_only")),
             monitor=str(data.get("monitor") or data.get("source") or "browser"),
             send_log=bool(data.get("send_log")),
+            user_email=str(data.get("user_email") or data.get("ai_email") or ""),
         )
         if (
             (isinstance(result, dict) and result.get("block_masked")) or data.get("block_masked")
@@ -556,8 +582,17 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
         _check_and_record_extension_activity(self, path)
         if path in ("/extension/disconnected", "/extension/disabled"):
             # Status → admin website via heartbeat only. Employee laptop: blank tab, no message.
-            from agent_extension import mark_extension_disconnected
-            mark_extension_disconnected()
+            # Browser-scoped confirm — Chrome quit must not Off when another browser is open.
+            from agent_extension import extension_browser_key, mark_extension_disconnected
+
+            _origin = str(self.headers.get("Origin") or "")
+            mark_extension_disconnected(
+                extension_browser_key(
+                    str(self.headers.get("X-Browser-Guard-Browser") or ""),
+                    _origin,
+                    str(self.headers.get("User-Agent") or ""),
+                )
+            )
             print("[Gateway Guard] Browser extension disconnected notification received.")
             accept = str(self.headers.get("Accept") or "").lower()
             if "text/html" in accept or "application/xhtml" in accept:
@@ -688,12 +723,11 @@ table{{width:100%;border-collapse:collapse;margin-top:12px}} td,th{{border-botto
                     self, agent_policy_sync, since, timeout
                 )
                 if closed:
-                    try:
-                        from agent_extension import mark_extension_disconnected
-
-                        mark_extension_disconnected()
-                    except Exception:
-                        pass
+                    # Per-copy only. Do NOT call mark_extension_disconnected() here —
+                    # Chrome/Safari quit also kills this socket while the process is
+                    # still dying (~1–3s), which falsely wrote laptop-wide Off.
+                    # Off = this copy silent while THAT browser stays open (on_wait_closed)
+                    # or prefs/silence watcher. Remove = uninstall URL / pluginkit.
                     try:
                         import agent_ext_instances as _inst
                         from agent_extension import extension_browser_key
@@ -953,12 +987,19 @@ code{{background:#1e293b;color:#93c5fd;padding:3px 8px;border-radius:5px;font-si
         )
         try:
             with open(local_pac_path(), "rb") as f:
-                body = f.read() or body
+                raw = f.read() or body
+            try:
+                text = raw.decode("utf-8", errors="replace")
+                text = inject_live_serp_soft_hosts_into_pac(text)
+                body = text.encode("utf-8")
+            except Exception:
+                body = raw
         except Exception:
             pass
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ns-proxy-autoconfig")
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Pragma", "no-cache")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

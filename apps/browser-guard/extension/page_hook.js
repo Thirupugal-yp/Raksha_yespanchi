@@ -422,8 +422,8 @@
   var _ASK_CACHE_FILE_MS = 0;       // never reuse file ask decisions (composition can change)
   var _WARN_DEDUPE_MS = 1200;       // toast spam only
   var _POLICY_HOST_CHECK_MS = 500;
-  var _ASK_SILENT_TIMEOUT_MS = 1500;
-  var _ASK_TEXT_TIMEOUT_MS = 1500;  // /extension/check text (non-Ollama)
+  var _ASK_SILENT_TIMEOUT_MS = 2500;
+  var _ASK_TEXT_TIMEOUT_MS = 2500;  // /extension/check text (non-Ollama)
   var _BUBBLE_DISMISS_MS = 3000;    // alert card auto-dismiss
   var _FILE_SUMMARY_MS = 4000;
   var _CHIP_GRACE_MS = 4000;        // brief wait for chip render after attach (not 60s ghost keep)
@@ -686,7 +686,9 @@
     item.verdict_rule = rule || "";
     item.verdict_message = message || "";
     item.scan_pending = false;
-    var notSent = (item.verdict === "blocked" || item.verdict === "redacted");
+    // Maskable Redact is soft (masked copy will be sent) — not a hard composer lock.
+    var notSent = (item.verdict === "blocked")
+      || (item.verdict === "redacted" && !_fileIsMaskableRedacted(item));
     item.is_blocked = notSent;
     item.is_warned = (item.verdict === "warned");
     if (notSent) {
@@ -778,6 +780,15 @@
     }
   }
 
+  function _fileIsMaskableRedacted(st) {
+    if (!st) return false;
+    var v = String(st.verdict || "").toLowerCase();
+    if (v !== "redacted") return false;
+    if (st.masked_b64 && String(st.masked_b64).length > 8) return true;
+    if (st.masked_text && String(st.masked_text).trim()) return true;
+    return false;
+  }
+
   function hasHardBlockedStagedFiles() {
     try { pruneDetachedBlockedStaged(); } catch (_) {}
     try {
@@ -785,6 +796,8 @@
         var sf = stagedFiles[i];
         if (!sf || !sf.name) continue;
         var v = String(sf.verdict || "").toLowerCase();
+        // Maskable Redact files are swapped for a masked copy on Send — not a hard stop.
+        if (v === "redacted" && _fileIsMaskableRedacted(sf)) continue;
         if (v === "blocked" || v === "redacted" || sf.is_blocked) return sf;
       }
     } catch (_) {}
@@ -1019,8 +1032,20 @@
     if (old) old.remove();
     var hard = b.length > 0 || r.length > 0;
     var warnOnly = !hard && w.length > 0;
-    var accent = hard ? "#ef4444" : (warnOnly ? "#f59e0b" : "#22c55e");
-    var titleColor = hard ? "#f87171" : (warnOnly ? "#fbbf24" : "#86efac");
+    // Maskable Redact (masked copy sent) = same blue Redacted toast as text mask-and-send.
+    var maskedOnly = !hard && mk.length > 0;
+    var redactHardOnly = !b.length && r.length > 0;
+    var maskRule = "";
+    try {
+      var _mrSrc = (mk[0] || r[0] || {});
+      maskRule = String((_mrSrc && _mrSrc.rule) || (_mrSrc.staged && _mrSrc.staged.verdict_rule) || "").trim();
+    } catch (_) { maskRule = ""; }
+    var accent = hard
+      ? (redactHardOnly ? "#38bdf8" : "#ef4444")
+      : (maskedOnly ? "#38bdf8" : (warnOnly ? "#f59e0b" : "#22c55e"));
+    var titleColor = hard
+      ? (redactHardOnly ? "#38bdf8" : "#f87171")
+      : (maskedOnly ? "#38bdf8" : (warnOnly ? "#fbbf24" : "#86efac"));
     var card = document.createElement("div");
     card.id = modalId;
     card.setAttribute("role", "alertdialog");
@@ -1031,15 +1056,35 @@
     var header = document.createElement("div");
     header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;";
     var title = document.createElement("strong");
-    title.textContent = "🛡️ YP-Raksha · File check on send";
+    if (maskedOnly) {
+      title.textContent = "YP-Raksha - Redacted" + (maskRule ? ": " + maskRule : "");
+    } else if (redactHardOnly) {
+      title.textContent = "YP-Raksha - Redacted" + (maskRule ? ": " + maskRule : "");
+    } else {
+      title.textContent = "🛡️ YP-Raksha - File check on send";
+    }
     title.style.cssText = "font-size:11px;font-weight:700;letter-spacing:0.03em;text-transform:uppercase;color:" + titleColor + ";";
     var closeBtn = document.createElement("button");
     closeBtn.textContent = "✕";
     closeBtn.style.cssText = "background:none;border:none;color:#9ca3af;font-size:12px;cursor:pointer;padding:0 2px;line-height:1;";
     closeBtn.onclick = function () { _fileSummaryUntil = 0; dismissAlertCard(); };
+    var okBtn = document.createElement("button");
+    okBtn.textContent = "OK";
+    okBtn.style.cssText = "background:" + accent + ";border:none;color:#fff;font-size:11px;font-weight:700;cursor:pointer;padding:3px 10px;border-radius:6px;line-height:1.2;";
+    okBtn.onclick = function () { _fileSummaryUntil = 0; dismissAlertCard(); };
+    var hdrRight = document.createElement("div");
+    hdrRight.style.cssText = "display:flex;align-items:center;gap:8px;";
+    hdrRight.appendChild(okBtn);
+    hdrRight.appendChild(closeBtn);
     header.appendChild(title);
-    header.appendChild(closeBtn);
+    header.appendChild(hdrRight);
     card.appendChild(header);
+    if (maskedOnly) {
+      var lead = document.createElement("div");
+      lead.style.cssText = "color:#e2e8f0;margin-bottom:4px;";
+      lead.textContent = "Sensitive data hidden - only the masked file was sent.";
+      card.appendChild(lead);
+    }
     function extractTag(item) {
       // Format: — 4.2s (100%)  (always show on Send for every file row including Allowed)
       if (!item || typeof item !== "object") return "";
@@ -1118,7 +1163,9 @@
     }
     (document.body || document.documentElement).appendChild(card);
     if (_bubbleDismissTimer) clearTimeout(_bubbleDismissTimer);
-    _bubbleDismissTimer = setTimeout(function () { dismissAlertCard(); }, _BUBBLE_DISMISS_MS);
+    // Maskable file Redact matches text toast timing (4s); hard file-check stays slightly longer.
+    var dismissMs = (maskedOnly || redactHardOnly) ? 4000 : Math.max(_BUBBLE_DISMISS_MS, _FILE_SUMMARY_MS);
+    _bubbleDismissTimer = setTimeout(function () { dismissAlertCard(); }, dismissMs);
   }
 
   // Per-file extract % on the file chip name only — NO big Processing popup card.
@@ -1457,9 +1504,9 @@
         host: location.hostname,
         url: location.href,
         is_blocked: true,
-        // eval_only: audit the Send-stop only — do NOT re-run full check_prompt→backend
-        // which used to overwrite site Blocked/VF with Prompt Log "Allowed".
+        // Persist Prompt Log for Blocked/Redacted/VF Send-stop (file check must not miss).
         eval_only: true,
+        send_log: true,
         action: actOut,
         rule: isVf ? "File Verification Failed" : ruleTxt,
         excluded_files: list.map(function (f) { return f.name; }).concat(
@@ -2818,6 +2865,15 @@
       }
     } catch (_) {}
 
+    // Split Redact: maskable → swap to masked copy + send; unmaskable → hard stop.
+    var maskableRedacted = [];
+    var hardRedacted = [];
+    for (var ri = 0; ri < groups.redacted.length; ri++) {
+      var re = groups.redacted[ri];
+      if (_fileIsMaskableRedacted(re && re.staged)) maskableRedacted.push(re);
+      else hardRedacted.push(re);
+    }
+
     var sendable = groups.allowed.map(function (a) { return a.file || a; }).concat(
       groups.warned.map(function (w) { return w.file; })
     ).filter(Boolean);
@@ -2825,31 +2881,87 @@
       var n = e && e.name;
       return n && !/^upload_attachment$/i.test(String(n));
     });
-    var hardStop = groups.blocked.length > 0 || groups.redacted.length > 0;
+    var hardStop = groups.blocked.length > 0 || hardRedacted.length > 0;
 
-    // 2. ANY Blocked or Redacted file → FULL STOP. Nothing sent (prompt + other files).
-    //    User removes those chips, then Send again. Composition change re-predicts remaining.
+    // 2a. Blocked / unmaskable Redact → FULL STOP. Nothing sent until user removes them.
     if (hardStop) {
       stopEvent();
       res.handled = true;
       res.files = [];
-      // Same format as blocked prompt: keep Send button OFF while hard files remain.
       try {
         var lockRule = (groups.blocked[0] && (groups.blocked[0].rule || (groups.blocked[0].staged && groups.blocked[0].staged.verdict_rule)))
-          || (groups.redacted[0] && (groups.redacted[0].rule || (groups.redacted[0].staged && groups.redacted[0].staged.verdict_rule)))
+          || (hardRedacted[0] && (hardRedacted[0].rule || (hardRedacted[0].staged && hardRedacted[0].staged.verdict_rule)))
           || "File Security Policy";
         setComposerSendLocked(true, lockRule);
       } catch (_) {}
       postExcludedFilesLog(groups.blocked, "blocked", text || "");
-      postExcludedFilesLog(groups.redacted, "redacted", text || "");
+      postExcludedFilesLog(hardRedacted, "redacted", text || "");
       showFileSendSummary({
         blocked: groups.blocked,
-        redacted: groups.redacted,
+        redacted: hardRedacted,
         warned: groups.warned,
-        // Keep extract_ms / pct on Allowed held rows.
         allowed: groups.allowed.slice(),
         masked: [],
         sent: []
+      });
+      return res;
+    }
+
+    // 2b. Maskable Redact only → drop originals, attach masked copies, toast, then re-Send
+    //     (same idea as text Block→mask: sensitive values hidden, message still goes out).
+    if (maskableRedacted.length) {
+      stopEvent();
+      res.handled = true;
+      res.files = [];
+      if (_sendGuardSwapping) return res;
+      _sendGuardSwapping = true;
+      try { setComposerSendLocked(false, ""); } catch (_) {}
+      var maskRule = (maskableRedacted[0] && (maskableRedacted[0].rule || (maskableRedacted[0].staged && maskableRedacted[0].staged.verdict_rule))) || "Data Redaction";
+      try {
+        for (var mx = 0; mx < maskableRedacted.length; mx++) {
+          var mn = (maskableRedacted[mx] && maskableRedacted[mx].name) || "";
+          if (mn) excludeStagedFile(mn, "redacted");
+        }
+      } catch (_) {}
+      try { recordExcludedOnly(maskableRedacted.map(function (e) { return e.name; }).filter(Boolean), "Redacted"); } catch (_) {}
+      attachMaskedFiles(maskableRedacted, function (ok) {
+        _sendGuardSwapping = false;
+        if (ok) {
+          // Same OK+✕ blue Redacted toast as text mask-and-send (title + body in showFileSendSummary).
+          try {
+            showFileSendSummary({
+              blocked: [],
+              redacted: [],
+              warned: groups.warned,
+              allowed: groups.allowed.slice(),
+              masked: maskableRedacted.map(function (e) {
+                return {
+                  name: e.maskedName || _maskedFileName(e.name),
+                  rule: e.rule || maskRule,
+                  extract_ms: e.extract_ms,
+                  extract_ok: e.extract_ok,
+                  extract_pct: e.extract_pct,
+                  staged: e.staged
+                };
+              }),
+              sent: sentEntries
+            });
+          } catch (_) {}
+          try { resendFn(); } catch (_) {}
+        } else {
+          // Could not attach masked copy → fail-closed (same as hard Redact).
+          try {
+            setComposerSendLocked(true, maskRule);
+            showFileSendSummary({
+              blocked: [],
+              redacted: maskableRedacted,
+              warned: groups.warned,
+              allowed: groups.allowed.slice(),
+              masked: [],
+              sent: []
+            });
+          } catch (_) {}
+        }
       });
       return res;
     }
@@ -6885,17 +6997,81 @@
 
 
 
+  // ChatGPT / OpenAI — session email is rarely in the visible DOM until the account
+  // menu opens. Probe the same-origin session APIs (like Claude) so Agents Secondary
+  // and corporate domain checks get the real login address.
+  var _lastChatGptProbeAt = 0;
+  var _probedChatGptEndpoints = {};
+
+  function probeChatGPTApi(endpoint) {
+    if (!endpoint || _probedChatGptEndpoints[endpoint]) return;
+    _probedChatGptEndpoints[endpoint] = true;
+    try {
+      var fn = typeof window.fetch === "function" ? window.fetch : origFetch;
+      if (typeof fn !== "function") return;
+      fn(endpoint, {
+        method: "GET",
+        credentials: "include",
+        headers: { "Accept": "application/json, text/plain, */*" }
+      }).then(function (r) {
+        if (!r || !r.ok || typeof r.clone !== "function") return;
+        r.clone().json().then(function (data) {
+          if (data && typeof data === "object") scanObjectForSession(data, 0);
+        }).catch(function () {
+          try {
+            r.clone().text().then(function (txt) {
+              if (txt && txt.indexOf("@") >= 0) scanTextForEmail(txt);
+            }).catch(function () {});
+          } catch (_) {}
+        });
+      }).catch(function () {});
+    } catch (_) {}
+  }
+
+  function detectChatGPTSession() {
+    var h = (location.hostname || "").toLowerCase();
+    if (!(h.indexOf("chatgpt.com") >= 0 || h.indexOf("chat.openai.com") >= 0 || h === "openai.com" || h.endsWith(".openai.com"))) return;
+    if (sessionBlocked) return;
+    var now = Date.now();
+    if (now - _lastChatGptProbeAt < 4000) return;
+    _lastChatGptProbeAt = now;
+    var origin = (typeof location !== "undefined" && location.origin) ? location.origin : "";
+    if (!origin) return;
+    [
+      origin + "/api/auth/session",
+      origin + "/backend-api/me",
+      origin + "/backend-api/accounts/check",
+      origin + "/public-api/accounts/check"
+    ].forEach(probeChatGPTApi);
+    // Visible account chrome (profile button / menu once opened).
+    try {
+      var els = querySelectorAllDeep(
+        "[data-testid*='profile'], [data-testid*='account'], [data-testid*='user-menu'], " +
+        "button[aria-label*='@'], [aria-label*='@'], [title*='@'], [data-email*='@']"
+      );
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (!el) continue;
+        var txt = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "") + " " +
+          (el.getAttribute("data-email") || "") + " " + (el.innerText || "") + " " + (el.textContent || "");
+        if (txt.indexOf("@") < 0) continue;
+        var m = txt.match(emailRegex);
+        if (m && isValidSessionEmail(m[0])) {
+          triggerSessionAuth(m[0], "");
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
   // Scan DOM for visible user email across ChatGPT, Claude, Gemini, DeepSeek, Perplexity, Mistral, Lovable
 
   function scanDOMForSession() {
 
     try {
 
-      if (!govEnforceCorporateDomains || !govCorporateEmailDomains || !isControlActiveForSite(getEffectiveCorporateTargets())) {
-
-        return;
-
-      }
+      // Always capture AI login email (Agents Secondary + domain check).
+      // Corporate *block* UX stays gated inside triggerSessionAuth / handleSessionAuthDecision.
 
       var p = (location.pathname || "").toLowerCase();
 
@@ -6906,6 +7082,8 @@
       }
 
       // 1. Dedicated Proactive Platform Scanners
+
+      detectChatGPTSession();
 
       detectClaudeSession();
 
@@ -7654,6 +7832,17 @@
 
     function askSilently(prompt, files, images) {
     if (!armed) {
+      // Target file Send must never skip predict while SW/arm is cold.
+      var _hf0 = (files && files.length > 0) || (images && images.length > 0);
+      if (_hf0) {
+        return Promise.resolve({
+          blocked: true,
+          action: "Verification Failed",
+          message: "Security check not ready for attached file(s). Not allowed.",
+          rule: "File Verification Failed",
+          passthrough: false
+        });
+      }
       return Promise.resolve({ blocked: false, passthrough: true });
     }
     var hasFilesSilent = (files && files.length > 0) || (images && images.length > 0);
@@ -7674,25 +7863,65 @@
       var timer = null;
       var silentTimeout = hasFilesSilent ? (GW_FILE_CHECK_SAFETY_MS || _FILE_PREDICT_WAIT_MS) : _ASK_SILENT_TIMEOUT_MS;
       var silentSettled = false;
-      timer = setTimeout(function () {
-        // Keep store[id] briefly so a late Guard success can still land via decision
-        // handler (fixes false VF while Prompt Log already Allowed).
-        if (silentSettled) return;
-        silentSettled = true;
+      var silentRetried = false;
+      function _postSilentAsk() {
+        window.postMessage({
+          source: "gateway-guard-page",
+          nonce: guardNonce,
+          id: id,
+          prompt: prompt || "",
+          files: files || [],
+          upload_images: images || [],
+          host: location.hostname,
+          url: location.href,
+          eval_only: true,
+          user_email: detectedEmail || ""
+        }, "*");
+      }
+      function _failClosedSilent() {
         if (hasFilesSilent) {
-          resolve({
+          return {
             blocked: true,
             action: "Verification Failed",
             message: "Security checking failed for attached file(s). Not allowed.",
             rule: "File Verification Failed",
             violating_files: (files || []).map(function (f) { return (f && f.name) || ""; }).filter(Boolean),
             passthrough: false
-          });
+          };
+        }
+        // Never fail-open Target text on Guard timeout (wake / SW cold miss).
+        return clientDecision || {
+          blocked: true,
+          action: "Verification Failed",
+          message: "Security check timed out. Not allowed.",
+          rule: "Verification Failed",
+          passthrough: false
+        };
+      }
+      timer = setTimeout(function () {
+        // Keep store[id] briefly so a late Guard success can still land via decision
+        // handler (fixes false VF while Prompt Log already Allowed).
+        if (silentSettled) return;
+        // One automatic retry covers wake / MV3 SW cold start before fail-closed.
+        if (!hasFilesSilent && !silentRetried) {
+          silentRetried = true;
+          try { _postSilentAsk(); } catch (_) {}
+          timer = setTimeout(function () {
+            if (silentSettled) return;
+            silentSettled = true;
+            try { if (store && store[id]) delete store[id]; } catch (_) {}
+            resolve(_failClosedSilent());
+          }, silentTimeout);
+          return;
+        }
+        silentSettled = true;
+        if (hasFilesSilent) {
+          resolve(_failClosedSilent());
           setTimeout(function () { try { if (store && store[id]) delete store[id]; } catch (_) {} }, 15000);
           return;
         }
         try { if (store && store[id]) delete store[id]; } catch (_) {}
-        resolve(clientDecision || { blocked: false, passthrough: true });
+        resolve(_failClosedSilent());
       }, silentTimeout);
       store[id] = function (res) {
         if (timer) clearTimeout(timer);
@@ -7701,24 +7930,23 @@
         silentSettled = true;
         resolve(res || { blocked: false });
       };
-      window.postMessage({
-        source: "gateway-guard-page",
-        nonce: guardNonce,
-        id: id,
-        prompt: prompt || "",
-        files: files || [],
-        upload_images: images || [],
-        host: location.hostname,
-        url: location.href,
-        eval_only: true
-      }, "*");
+      _postSilentAsk();
     });
   }
 
   function ask(prompt, files, images) {
 
     if (!armed) {
-
+      var _hfAsk = (files && files.length > 0) || (images && images.length > 0);
+      if (_hfAsk) {
+        return Promise.resolve({
+          blocked: true,
+          action: "Verification Failed",
+          message: "Security check not ready for attached file(s). Not allowed.",
+          rule: "File Verification Failed",
+          passthrough: false
+        });
+      }
       return Promise.resolve({ blocked: false, passthrough: true });
 
     }
@@ -7813,7 +8041,9 @@
       var isOllama = isOllamaActiveForCurrentSite();
       var clientDecision = evaluateClientRules(prompt, files);
 
-      if (!isOllama) {
+      // Files attached: never short-circuit on client-only rules — Guard must extract + rule-check + Prompt Log.
+      var hasFilesAsk = (files && files.length > 0) || (images && images.length > 0);
+      if (!isOllama && !hasFilesAsk) {
         if (clientDecision && clientDecision.blocked) {
 
         _lastAskSig = sig;
@@ -7942,25 +8172,63 @@
         ? (GW_FILE_CHECK_SAFETY_MS || _FILE_PREDICT_WAIT_MS)
         : (isOllama ? 35000 : _ASK_TEXT_TIMEOUT_MS);
       var askSettled = false;
-      var timer = setTimeout(function () {
-        if (askSettled) return;
-        askSettled = true;
-        var pStore = (typeof window !== "undefined" && window.pending) || (typeof pending !== "undefined" ? pending : {});
-        // Never fail-open Send when files are attached (EXE extract + Guard Rules required).
+      var askRetried = false;
+      function _postAsk() {
+        window.postMessage({
+          source: "gateway-guard-page",
+          nonce: guardNonce,
+          id: id,
+          prompt: prompt || "",
+          files: files || [],
+          upload_images: images || [],
+          host: location.hostname,
+          url: location.href,
+          rule: clientDecision ? clientDecision.rule : ""
+        }, "*");
+      }
+      function _failClosedAsk() {
         if (hasFiles) {
-          resolve({
+          return {
             blocked: true,
             action: "Verification Failed",
             message: "Security checking failed for attached file(s). Not allowed.",
             rule: "File Verification Failed",
             violating_files: (files || []).map(function (f) { return (f && f.name) || ""; }).filter(Boolean),
             passthrough: false
-          });
+          };
+        }
+        return clientDecision || {
+          blocked: true,
+          action: "Verification Failed",
+          message: "Security check timed out. Not allowed.",
+          rule: "Verification Failed",
+          passthrough: false
+        };
+      }
+      var timer = setTimeout(function () {
+        if (askSettled) return;
+        var pStore = (typeof window !== "undefined" && window.pending) || (typeof pending !== "undefined" ? pending : {});
+        // One retry for wake / SW cold before fail-closed (text). Files stay VF.
+        if (!hasFiles && !askRetried) {
+          askRetried = true;
+          try { _postAsk(); } catch (_) {}
+          timer = setTimeout(function () {
+            if (askSettled) return;
+            askSettled = true;
+            try { if (pStore && pStore[id]) delete pStore[id]; } catch (_) {}
+            resolve(_failClosedAsk());
+          }, askTimeout);
+          return;
+        }
+        askSettled = true;
+        // Never fail-open Send when files are attached (EXE extract + Guard Rules required).
+        if (hasFiles) {
+          resolve(_failClosedAsk());
           setTimeout(function () { try { if (pStore && pStore[id]) delete pStore[id]; } catch (_) {} }, 15000);
           return;
         }
         try { if (pStore && pStore[id]) delete pStore[id]; } catch (_) {}
-        resolve(clientDecision || { blocked: false, passthrough: true });
+        resolve(_failClosedAsk());
       }, askTimeout);
 
       pending[id] = function (decision) {
@@ -8005,29 +8273,7 @@
 
       };
 
-
-
-      window.postMessage({
-
-        source: "gateway-guard-page",
-
-        nonce: guardNonce,
-
-        id: id,
-
-        prompt: prompt,
-
-        files: files || [],
-
-        upload_images: images || [],
-
-        host: location.hostname,
-
-        url: location.href,
-
-        rule: clientDecision ? clientDecision.rule : ""
-
-      }, "*");
+      _postAsk();
 
     });
 
@@ -8808,24 +9054,67 @@
     if (!isAiChatPageForPurge()) return;
     if (!_aiPageOpenPurgeInstalled) {
       _aiPageOpenPurgeInstalled = true;
-      var markTyped = function () { _aiUserTypedThisPage = true; };
+      // Only REAL user actions count. Guard's own wipe dispatches a synthetic "input"
+      // (isTrusted=false) — it used to mark the page as "typed", so the later passes stopped
+      // and a draft the site restored a second later stayed in the composer.
+      var markTyped = function (e) {
+        if (!e || e.isTrusted !== true) return;
+        if (e.type === "keydown") {
+          var k = String(e.key || "");
+          if (e.metaKey || e.ctrlKey || e.altKey) {
+            if (!/^[vVxX]$/.test(k)) return; // shortcuts (Cmd+L/T/R…) are not typing; paste/cut is
+          } else if (k.length !== 1 && k !== "Backspace" && k !== "Delete" && k !== "Enter") {
+            return; // Tab / arrows / Escape / F-keys
+          }
+        }
+        _aiUserTypedThisPage = true;
+      };
       try {
         document.addEventListener("keydown", markTyped, true);
-        document.addEventListener("input", markTyped, true);
         document.addEventListener("paste", markTyped, true);
+        document.addEventListener("drop", markTyped, true);
+        document.addEventListener("compositionend", markTyped, true);
+      } catch (_) {}
+      // SPA chat switch (new chat / other conversation): site restores that chat's draft.
+      try {
+        var _purgeUrl = String(location.href || "");
+        var onRoute = function () {
+          var u = String(location.href || "");
+          if (u === _purgeUrl) return;
+          _purgeUrl = u;
+          _aiUserTypedThisPage = false;
+          schedulePurgePasses();
+        };
+        ["pushState", "replaceState"].forEach(function (fn) {
+          var orig = history[fn];
+          if (typeof orig !== "function") return;
+          history[fn] = function () {
+            var r = orig.apply(this, arguments);
+            try { setTimeout(onRoute, 0); } catch (_) {}
+            return r;
+          };
+        });
+        window.addEventListener("popstate", function () { setTimeout(onRoute, 0); });
       } catch (_) {}
       // Leaving the page: drop unsent drafts so the next open starts empty.
       try {
         window.addEventListener("pagehide", function () { purgeAiComposerDraftStorage(); });
       } catch (_) {}
     }
+    schedulePurgePasses();
+  }
+
+  // Sites hydrate late (slow network / heavy SPA) — keep wiping restored drafts for ~10 s,
+  // stopping the moment the user really types.
+  function schedulePurgePasses() {
     purgeAiComposerDraftStorage();
-    var openDelays = [0, 400, 1200, 2500];
+    var openDelays = [0, 400, 1200, 2500, 4000, 6500, 10000];
     for (var oi = 0; oi < openDelays.length; oi++) {
       setTimeout(function () {
         try {
+          if (_aiUserTypedThisPage) return;
           purgeAiComposerDraftStorage();
-          if (!_aiUserTypedThisPage) clearComposerEmpty();
+          clearComposerEmpty();
         } catch (_) {}
       }, openDelays[oi]);
     }
@@ -9491,6 +9780,14 @@
     var now = Date.now();
 
     var tone = kind === "warn" ? "warn" : (kind === "redact" ? "redact" : "block");
+
+    // Only when this Target tab is visible + focused (no toast for background tabs).
+    try {
+      if (typeof document !== "undefined") {
+        if (document.hidden || (document.visibilityState && document.visibilityState !== "visible")) return;
+        if (typeof document.hasFocus === "function" && !document.hasFocus()) return;
+      }
+    } catch (_visErr) {}
 
     // Never replace the per-file Send summary (Blocked/Redacted/Allowed/Warning) with a generic one-liner.
     if (now < _fileSummaryUntil) return;
@@ -10189,9 +10486,8 @@
       return;
     }
     var verdict = verdictFromDecision(dec, stagedItem.name);
-    setFileVerdict(stagedItem, verdict, dec.rule || "", dec.message || "");
     if (verdict === "redacted") {
-      // Maskable → the masked copy is sent on Send; not maskable → the file is not sent.
+      // Prefill mask payloads BEFORE setFileVerdict so Send-lock treats maskable Redact as soft.
       stagedItem.masked_b64 = _pickByName(dec.redacted_files_b64, stagedItem.name) || "";
       var mt = _pickByName(dec.redacted_files, stagedItem.name);
       stagedItem.masked_text = (!stagedItem.masked_b64 && typeof mt === "string" && mt.trim()) ? mt : "";
@@ -10201,6 +10497,11 @@
           if (cm && cm !== stagedItem.text) stagedItem.masked_text = cm;
         } catch (_) {}
       }
+    }
+    setFileVerdict(stagedItem, verdict, dec.rule || "", dec.message || "");
+    if (verdict === "redacted" && _fileIsMaskableRedacted(stagedItem)) {
+      // Soft: Send will swap to masked copy (same idea as text Block→mask).
+      stagedItem.is_blocked = false;
     }
     pushStagedFile(stagedItem);
     try {
@@ -10795,7 +11096,32 @@
             }
             for (var hi = 0; hi < handles.length; hi++) {
               try {
-                handles[hi].getFile().then(function (f) { inspectAndStageFile(f); }).catch(function () { });
+                (function (h) {
+                  var nm = (h && h.name) || ("attachment_" + Date.now());
+                  h.getFile().then(function (f) {
+                    inspectAndStageFile(f);
+                  }).catch(function () {
+                    // Read failed — still stage + VF so file is never missing from predict.
+                    try {
+                      var bad = {
+                        name: nm,
+                        size: 0,
+                        type: "",
+                        text: "",
+                        base64: "",
+                        timestamp: Date.now(),
+                        scan_pending: false,
+                        _read_failed: true,
+                        extract_ok: false,
+                        verdict: "blocked",
+                        verdict_rule: "File Verification Failed",
+                        verdict_message: "Could not read this file. Not allowed."
+                      };
+                      pushStagedFile(bad);
+                      setFileVerdict(bad, "blocked", "File Verification Failed", "Could not read this file. Not allowed.");
+                    } catch (_) {}
+                  });
+                })(handles[hi]);
               } catch (_) { }
             }
           }
@@ -16768,6 +17094,8 @@
 
       if (armed) {
 
+        detectChatGPTSession();
+
         detectClaudeSession();
 
         detectGeminiSession();
@@ -16786,6 +17114,8 @@
 
     if (armed) {
 
+      detectChatGPTSession();
+
       detectClaudeSession();
 
       detectGeminiSession();
@@ -16801,6 +17131,8 @@
   document.addEventListener("visibilitychange", function () {
 
     if (document.visibilityState === "visible" && armed) {
+
+      detectChatGPTSession();
 
       detectClaudeSession();
 
@@ -16818,6 +17150,8 @@
 
     if (armed) {
 
+      detectChatGPTSession();
+
       detectClaudeSession();
 
       detectGeminiSession();
@@ -16834,6 +17168,8 @@
 
     if (armed) {
 
+      detectChatGPTSession();
+
       detectClaudeSession();
 
       detectGeminiSession();
@@ -16849,6 +17185,8 @@
   setInterval(function () {
 
     if (armed) {
+
+      detectChatGPTSession();
 
       detectClaudeSession();
 

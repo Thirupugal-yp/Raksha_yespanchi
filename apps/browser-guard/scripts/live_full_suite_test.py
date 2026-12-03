@@ -815,11 +815,15 @@ def main() -> int:
     try:
         import agent_desktop_apps as da
 
-        for fn in ("_check", "_predict_typing", "_predict_imported_file", "write_prompt_log"):
+        for fn in ("_check", "_predict_imported_file", "write_prompt_log", "_file_dlp_active"):
             if hasattr(da, fn):
                 _ok(f"apps has {fn}")
             else:
                 _fail(f"apps has {fn}")
+        if hasattr(da, "note_composer_key") or hasattr(da, "_predict_typing"):
+            _fail("apps still has keypad prompt predict helpers (must be proxy-only)")
+        else:
+            _ok("apps keypad prompt predict removed (proxy-only)")
         if hasattr(da, "_is_block_decision"):
             assert da._is_block_decision({"blocked": True, "action": "Blocked"}) is True
             assert da._is_block_decision({"blocked": False, "action": "Allowed"}) is False

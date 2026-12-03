@@ -59,7 +59,10 @@ if [[ -f "$PLIST" ]]; then
   launchctl bootout "gui/${uid}/com.yespanchi.raksha" 2>/dev/null || true
   launchctl unload "$PLIST" 2>/dev/null || true
 fi
-pkill -f "YP_Raksha" 2>/dev/null || true
+# Exact Guard binaries only — a bare "YP_Raksha" pattern also killed builds (PyInstaller
+# YP_Raksha.macos.spec, notarytool), editors and Terminal sessions with the name in argv.
+pkill -f "YP_Raksha.app/Contents/MacOS/YP_Raksha" 2>/dev/null || true
+pkill -f "/MacOS/YP_Raksha --" 2>/dev/null || true
 sleep 1
 
 # Try /Applications first; if permission denied, fallback to ~/Applications
@@ -102,14 +105,8 @@ mkdir -p "$DEST/Contents/Resources"
 # Writing into the signed .app breaks its code seal ("a sealed resource is missing or
 # invalid"). Only touch the bundle when it lacks the file or holds different text;
 # the per-user copy is always refreshed (config is read from USER_DATA before Resources).
-_bundle_put() {  # _bundle_put <src> <name> [enc] — enc: skip if bundle already has one
-  local src="$1" dst="$DEST/Contents/Resources/$2"
-  if [[ -f "$dst" ]]; then
-    [[ "${3:-}" == "enc" ]] && return 0      # same-build ciphertext (random nonce, never cmp-equal)
-    cmp -s "$src" "$dst" && return 0
-  fi
-  cp -f "$src" "$dst" 2>/dev/null || true
-  echo "NOTE: wrote $2 into the app bundle (seal changed)"
+_bundle_put() {  # kept for call sites: NEVER write into the signed .app (keeps Gatekeeper seal)
+  return 0
 }
 if [[ -f "$DIR/gateway_guard_config.json" ]]; then
   _bundle_put "$DIR/gateway_guard_config.json" gateway_guard_config.json
@@ -189,12 +186,14 @@ fi
 if [[ -n "$SAFARI_SRC" ]]; then
   SAFARI_DEST="/Applications/YP-Raksha Safari.app"
   chflags -R nouchg "$SAFARI_DEST" 2>/dev/null || true
-  if ! cp -R "$SAFARI_SRC" "$SAFARI_DEST" 2>/dev/null; then
+  # Replace, never nest: `cp -R src existing.app` copied INTO the old app, so updates never landed.
+  rm -rf "$SAFARI_DEST" 2>/dev/null || true
+  if ! ditto "$SAFARI_SRC" "$SAFARI_DEST" 2>/dev/null; then
     SAFARI_DEST="$HOME/Applications/YP-Raksha Safari.app"
     mkdir -p "$HOME/Applications"
     chflags -R nouchg "$SAFARI_DEST" 2>/dev/null || true
     rm -rf "$SAFARI_DEST" 2>/dev/null || true
-    cp -R "$SAFARI_SRC" "$SAFARI_DEST"
+    ditto "$SAFARI_SRC" "$SAFARI_DEST"
   fi
   xattr -dr com.apple.quarantine "$SAFARI_DEST" 2>/dev/null || true
   echo "Safari extension app installed at $SAFARI_DEST (silent — not opened)"
@@ -276,6 +275,23 @@ else
   echo "FAILED: mitmproxy CA missing after install" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
   osascript -e 'display dialog "YP Raksha install STOPPED: CA file was not created.\nOpen YP_Raksha.app once, run Trust_Certificate.command, then re-run Install." with title "YP Raksha — Certificate FAILED" buttons {"OK"} default button 1 with icon stop' || true
   exit 1
+fi
+
+# Chromium QUIC/DoH/PAC configuration profile (Search Logs must hit MitM on Mac).
+# Live PAC URL is applied again by Guard at runtime; this seeds QuicAllowed=false.
+MDM_PROFILE=""
+for _p in \
+  "$DIR/mdm/chromium_proxy_quic_off.mobileconfig" \
+  "$DIR/chromium_proxy_quic_off.mobileconfig" \
+  "$USER_DATA/yp_raksha_chromium_proxy.mobileconfig"
+do
+  if [[ -f "$_p" ]]; then MDM_PROFILE="$_p"; break; fi
+done
+if [[ -n "$MDM_PROFILE" ]]; then
+  echo "Installing Chromium proxy/QUIC-off profile (Search Logs)..."
+  profiles install -path="$MDM_PROFILE" -type=configuration >/dev/null 2>&1 \
+    || echo "NOTE: open $MDM_PROFILE once (or deploy via MDM) so Chrome/Edge/Brave/Opera disable QUIC."
+  echo "Safari: keep iCloud Private Relay OFF so searches follow system PAC."
 fi
 
 # Silent start: LaunchAgent KeepAlive only — no dialogs, no Safari/open mid-update

@@ -63,20 +63,32 @@ def main() -> int:
         home / "Library" / "Application Support" / "Gateway" / "Guard",
         ROOT / "release",
         ROOT / "release" / "mac",
+        ROOT / "release" / "mac-intel",
         ROOT / "release" / "macos",  # legacy
         ROOT / "release" / "windows",
     ]
+    def _unlock_and_copy(src: Path, dst: Path) -> None:
+        if sys.platform == "darwin" and dst.is_file():
+            import subprocess
+            subprocess.run(["chflags", "nouchg", str(dst)], capture_output=True, check=False)
+        shutil.copy2(src, dst)
+
     for installed_guard_dir in deploy_dirs:
         if not installed_guard_dir.is_dir():
             continue
         try:
-            shutil.copy2(code_enc, installed_guard_dir / "gateway_guard_code.enc")
+            _unlock_and_copy(code_enc, installed_guard_dir / "gateway_guard_code.enc")
             print(f"  -> Deployed to {installed_guard_dir / 'gateway_guard_code.enc'}")
         except Exception as e:
             print(f"  -> Deploy to {installed_guard_dir} failed: {e}")
         try:
-            shutil.copy2(OUTPUT_ENC, installed_guard_dir / "gateway_proxy_parts.enc")
+            _unlock_and_copy(OUTPUT_ENC, installed_guard_dir / "gateway_proxy_parts.enc")
             print(f"  -> Deployed to {installed_guard_dir / 'gateway_proxy_parts.enc'}")
+            # Same nested path mitm loads (Mac Resources/…/gateway_proxy_parts + Windows release).
+            nested = installed_guard_dir / "gateway_proxy_parts"
+            if nested.is_dir() or installed_guard_dir.name in ("Guard", "windows", "mac", "release"):
+                nested.mkdir(parents=True, exist_ok=True)
+                _unlock_and_copy(OUTPUT_ENC, nested / "gateway_proxy_parts.enc")
         except Exception:
             pass
         # Hot-update the active proxy_bundle so a running Guard picks up the new .enc
@@ -123,17 +135,20 @@ def main() -> int:
         ):
             if app_res.is_dir():
                 try:
-                    shutil.copy2(code_enc, app_res / "gateway_guard_code.enc")
-                    shutil.copy2(OUTPUT_ENC, app_res / "gateway_proxy_parts.enc")
+                    import subprocess
+
+                    # uchg on live .app Resources blocks hot-deploy mid-run.
+                    _unlock_and_copy(code_enc, app_res / "gateway_guard_code.enc")
+                    _unlock_and_copy(OUTPUT_ENC, app_res / "gateway_proxy_parts.enc")
                     # browser_ai_proxy._load_parts() reads parts/gateway_proxy_parts.enc
                     # FIRST — refreshing only the Resources root left the old engine live.
-                    if (app_res / "gateway_proxy_parts").is_dir():
-                        shutil.copy2(OUTPUT_ENC, app_res / "gateway_proxy_parts" / "gateway_proxy_parts.enc")
+                    nested_parts = app_res / "gateway_proxy_parts"
+                    if nested_parts.is_dir():
+                        _unlock_and_copy(OUTPUT_ENC, nested_parts / "gateway_proxy_parts.enc")
                     print(f"  -> Deployed into {app_res}")
                     # Changing files inside a signed .app breaks its seal ("a sealed
                     # resource is missing or invalid") → re-sign it (macOS only).
                     if sys.platform == "darwin":
-                        import subprocess
                         app_bundle = app_res.parent.parent
                         ident = os.environ.get("RAKSHA_CODESIGN_ID", "").strip()
                         if not ident:

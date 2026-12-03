@@ -87,6 +87,78 @@ function withGuardInstanceId(done) {
 function guardExtVersion() {
   try { return String(chrome.runtime.getManifest().version || ""); } catch (_) { return ""; }
 }
+// Google / Chrome profile email for THIS browser profile (where the extension is added).
+var _browserProfileEmail = "";
+var _browserProfileEmailAt = 0;
+
+function looksLikeEmail(em) {
+  em = String(em || "").trim().toLowerCase();
+  return em.length >= 5 && em.indexOf("@") > 0 && /\.[a-z]{2,}$/i.test(em);
+}
+
+function refreshBrowserProfileEmail(done) {
+  var finish = function (em) {
+    em = String(em || "").trim().toLowerCase();
+    if (looksLikeEmail(em)) {
+      _browserProfileEmail = em;
+      _browserProfileEmailAt = Date.now();
+      try {
+        chrome.storage.local.set({ browser_profile_email: em, browser_profile_email_at: _browserProfileEmailAt });
+      } catch (_) {}
+    }
+    if (done) done(_browserProfileEmail || "");
+  };
+  // 1) Chrome signed-in profile (identity.email) — exact "which Google account has this extension".
+  try {
+    if (chrome.identity && typeof chrome.identity.getProfileUserInfo === "function") {
+      var opts = {};
+      try { opts = { accountStatus: "ANY" }; } catch (_) { opts = {}; }
+      chrome.identity.getProfileUserInfo(opts, function (info) {
+        var em = info && info.email ? String(info.email) : "";
+        if (looksLikeEmail(em)) {
+          finish(em);
+          return;
+        }
+        // 2) Fallback: cached value
+        try {
+          chrome.storage.local.get(["browser_profile_email"], function (st) {
+            if (st && looksLikeEmail(st.browser_profile_email)) {
+              finish(st.browser_profile_email);
+              return;
+            }
+            finish("");
+          });
+        } catch (_) {
+          finish("");
+        }
+      });
+      return;
+    }
+  } catch (_) {}
+  try {
+    chrome.storage.local.get(["browser_profile_email"], function (st) {
+      finish((st && st.browser_profile_email) || "");
+    });
+  } catch (_) {
+    finish("");
+  }
+}
+
+// Warm cache on SW start + every few minutes.
+try {
+  chrome.storage.local.get(["browser_profile_email"], function (st) {
+    if (st && looksLikeEmail(st.browser_profile_email)) {
+      _browserProfileEmail = String(st.browser_profile_email).trim().toLowerCase();
+    }
+    refreshBrowserProfileEmail();
+  });
+} catch (_) {
+  try { refreshBrowserProfileEmail(); } catch (__) {}
+}
+setInterval(function () {
+  try { refreshBrowserProfileEmail(); } catch (_) {}
+}, 120000);
+
 function guardIdentityHeaders(extra) {
   var h = {
     "X-Browser-Guard-Extension": "1",
@@ -94,6 +166,9 @@ function guardIdentityHeaders(extra) {
     "X-Browser-Guard-Instance": _guardInstanceId || "",
     "X-Browser-Guard-Version": guardExtVersion()
   };
+  if (_browserProfileEmail) {
+    h["X-Browser-Guard-Profile-Email"] = _browserProfileEmail;
+  }
   if (extra) for (var k in extra) h[k] = extra[k];
   return h;
 }
@@ -156,11 +231,20 @@ function pingGuardAlive() {
   resolveGuardBase(function (base) {
     if (!base) return;
     withGuardInstanceId(function () {
-      fetch(base + "/extension/ping", {
-        method: "GET",
-        cache: "no-store",
-        headers: guardIdentityHeaders()
-      }).catch(function () {});
+      // Refresh Google/Chrome profile email occasionally before ping.
+      var needRefresh = !_browserProfileEmail || (Date.now() - _browserProfileEmailAt > 60000);
+      var sendPing = function () {
+        fetch(base + "/extension/ping", {
+          method: "GET",
+          cache: "no-store",
+          headers: guardIdentityHeaders()
+        }).catch(function () {});
+      };
+      if (needRefresh) {
+        refreshBrowserProfileEmail(function () { sendPing(); });
+      } else {
+        sendPing();
+      }
     });
   });
 }
@@ -569,9 +653,11 @@ function toInterceptPayload(p) {
 // Direct backend log when the EXE is unreachable; guard_key comes from the EXE's
 // /extension/rules (extension Origin only) so the Guard-key route does not 401.
 function postDirectIntercept(p) {
-  // Predict / attach (eval_only, no send_log) never become Prompt Log rows.
-  // Enter/Send echo (send_log=true) must still reach Prompt Logs when EXE is down.
-  if (!p || (p.eval_only && !p.send_log)) return;
+  // Predict / attach (eval_only, no send_log) skip Prompt Log — unless files attached
+  // (file check→extract→rules must never miss). send_log=true always logs.
+  if (!p) return;
+  var hasFiles = (p.files && p.files.length) || (p.upload_images && p.upload_images.length);
+  if (p.eval_only && !p.send_log && !hasFiles) return;
   chrome.storage.local.get(["server_host", "guard_key"], function (st) {
     var sHost = gatewayHost(st && st.server_host) ||
       gatewayHost(typeof GATEWAY_SERVER_HOST === "string" ? GATEWAY_SERVER_HOST : "");
@@ -777,6 +863,7 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       return true;
     }
     if (msg.type === "guard_sync_now") {
+      try { pingGuardAlive(); } catch (_) {}
       watchAgent();
       syncBackgroundRules(function () {
         try { sendResponse({ ok: true }); } catch (_) {}
@@ -1004,11 +1091,16 @@ withGuardInstanceId(function () {
 
   if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onSuspendCanceled) {
     chrome.runtime.onSuspendCanceled.addListener(function () {
-      try {
-        pingGuardAlive();
-      } catch (_) {}
+      try { pingGuardAlive(); } catch (_) {}
+      try { watchAgent(); } catch (_) {}
+      try { syncBackgroundRules(); } catch (_) {}
     });
   }
+
+  // Immediate keepalive on SW start (before 1s schedulePing) so wake/cold-start
+  // does not lose the race against Guard silence Off.
+  try { pingGuardAlive(); } catch (_) {}
+  try { syncBackgroundRules(); } catch (_) {}
 
   // Adaptive keepalive (Win+Mac Chrome/Edge/Brave/Safari builds share this logic):
   // Connected → slower ping/sync (less laptop CPU). Searching/Off path → fast so
@@ -1030,7 +1122,8 @@ withGuardInstanceId(function () {
     if (_pingTimer) clearTimeout(_pingTimer);
     pingGuardAlive();
     _linkStatus(function (st) {
-      var ms = st === "connected" ? 3000 : 1000;
+      // Always ~1s: website On/Off must update in that second (Off = pings stop).
+      var ms = st === "connected" ? 1000 : 1000;
       _pingTimer = setTimeout(schedulePing, ms);
     });
   }
@@ -1038,9 +1131,9 @@ withGuardInstanceId(function () {
     if (_syncTimer) clearTimeout(_syncTimer);
     try { syncBackgroundRules(); } catch (_) {}
     _linkStatus(function (st) {
-      // Connected: 5s is enough for admin Target updates without burning CPU.
-      // Not connected: 2s so policy is ready the moment Guard Mode B takes over.
-      var ms = st === "connected" ? 5000 : 2000;
+      // Connected: 3s is enough for admin Target updates.
+      // Not connected: 1s so policy is ready the moment Guard Mode B takes over.
+      var ms = st === "connected" ? 3000 : 1000;
       _syncTimer = setTimeout(scheduleSync, ms);
     });
   }

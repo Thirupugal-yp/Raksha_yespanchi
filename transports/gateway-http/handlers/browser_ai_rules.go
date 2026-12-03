@@ -12,7 +12,8 @@ import (
 
 func (h *BrowserAIHandler) getRules(ctx *fasthttp.RequestCtx) {
 	h.ensureDB(ctx)
-	rules, err := h.manager.GetRules(ctx)
+	// Hot path for Guard polls — use short TTL cache (same as intercept).
+	rules, err := h.getRulesCached(safeCtx(ctx))
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return

@@ -105,6 +105,7 @@ apps/browser-guard/installer/staging-*/
 # Large packaged binaries (keep unpackaged app directory ignored)
 apps/browser-guard/release/Raksha_Guard.app/
 apps/browser-guard/release/mac/*.app/
+apps/browser-guard/release/mac-intel/*.app/
 apps/browser-guard/installer/pkg-root/
 
 # Guard release binaries are uploaded to the server (tools/upload_guard_release.ps1), not committed.
@@ -114,11 +115,16 @@ apps/browser-guard/release/*.pkg
 apps/browser-guard/release/*.exe
 apps/browser-guard/release/mac/*.zip
 apps/browser-guard/release/mac/*.pkg
+apps/browser-guard/release/mac-intel/*.zip
+apps/browser-guard/release/mac-intel/*.pkg
 apps/browser-guard/release/windows/*.zip
 apps/browser-guard/release/windows/*.exe
 apps/browser-guard/release/extension/*.crx
 apps/browser-guard/release/extension/*.zip
 apps/browser-guard/release/extension/*.xpi
+# Codesign / Finder / debug junk
+*.cstemp
+copilot_netlog.json
 # Generated from apps/browser-guard/extension/ on every build (single source = extension/).
 apps/browser-guard/extension-safari/
 apps/browser-guard/release/extension/yp-raksha/

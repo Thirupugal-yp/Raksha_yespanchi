@@ -289,7 +289,14 @@ threading.Thread(target=_network_proxy_heartbeat_loop, daemon=True).start()
 
 # Admin Monitor/Block toggles must feel instant.
 # Background refresh uses a fixed 1s poll; rules refresh is coarser in the loop.
-_BACKEND_FETCH_TIMEOUT = 45
+# Keep Target/rules pulls short — backend must not stall MitM. Stale cache stays valid.
+_BACKEND_FETCH_TIMEOUT = 8
+_targets_refresh_lock = threading.Lock()
+_targets_refresh_inflight = False
+_rules_refresh_lock = threading.Lock()
+_rules_refresh_inflight = False
+_controls_refresh_lock = threading.Lock()
+_controls_refresh_inflight = False
 
 # No seeded domains — only admin Targets.
 DEFAULT_TARGET_DOMAINS: dict = {}
@@ -362,6 +369,8 @@ IGNORE_PATH_PATTERNS = [
     "/sentinel/", "/conversation/init", "/generate_autocompletions",
     "/conversation/prepare", "/f/conversation/prepare",
     "/backend-api/conversation/prepare", "/backend-api/f/conversation/prepare",
+    # Reply/stream poll — NOT a user Send. Mis-evaluating rewrites the stream → blank UI.
+    "/conversation/updates", "/unauth-mweb/conversation/updates",
     "/generate_autocompletions", "/conversation/implicit",
     "/connectors/", "/files/library",
     "/domainreliability/", "/service/update2",
@@ -558,14 +567,13 @@ _UNIVERSAL_PROMPT_KEYS = (
 )
 
 # Deduplicate identical events per domain within this window (seconds).
-# 1.2s: collapses near-simultaneous browser double-submits (~50–200ms apart)
-DEDUPE_TTL = 0.8
+# Collapses near-simultaneous browser double-submits (~50–200ms apart) only.
+DEDUPE_TTL = 1.0
 # 3 seconds debounce for duplicate packet retransmissions only (never suppresses repeat user tests)
 BLOCK_DEDUPE_TTL = 3.0
-# A decision / Guard-or-extension eval record covers ONE send. The same prompt arriving again
-# later than this is a NEW user send (re-typed after ~1 s) and must be evaluated + logged on
-# its own — never swallowed as a "duplicate" of the previous one.
-REPEAT_SEND_GAP = 0.8
+# Same prompt text again AFTER this gap = NEW user send → fresh evaluate + Prompt Log.
+# Within 1s = same burst / retry → reuse decision (no duplicate skip of a real re-send).
+REPEAT_SEND_GAP = 1.0
 # Typing bursts: observe each keystroke, commit once.
 # Same rule for ALL admin Target Websites — not per-domain hardcode.
 # Keep holds SHORT — long sleeps on the mitm request thread caused intermittent
@@ -745,11 +753,17 @@ def _apply_targets_from_data(data: dict) -> None:
     new_apps: set[str] = set()
     for t in targets:
         domain = _normalize_domain(t.get("domain", ""))
-        monitored = bool(t.get("monitored")) or str(t.get("status") or "").upper() in ("MONITORED", "BLOCKED") or str(t.get("action") or "").lower() in ("monitor", "monitored", "block")
-        if "block_site" in t and t["block_site"] is False:
-            block_site = False
+        # Never treat DLP/rule action strings ("block"/"monitor") as Target toggles —
+        # that falsely SITE-BLOCKed chatgpt.com when action meant a Guard rule.
+        monitored = bool(t.get("monitored")) or str(t.get("status") or "").upper() in (
+            "MONITORED",
+            "ACTIVE",
+        )
+        if "block_site" in t:
+            block_site = bool(t.get("block_site"))
         else:
-            block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED" or str(t.get("action") or "").lower() == "block"
+            # Legacy disk cache: status BLOCKED = full-site lock only.
+            block_site = str(t.get("status") or "").upper() == "BLOCKED"
         # Apps Monitor ON → domain must be on MitM map (desktop apps via Guard PROXY).
         apps_on = bool(t.get("apps_monitor_enabled")) if "apps_monitor_enabled" in t else False
         platform = t.get("platform_name") or domain or "AI Platform"
@@ -796,6 +810,20 @@ def _apply_targets_from_data(data: dict) -> None:
         for h in _COPILOT_COMPANIONS:
             new_map.setdefault(h, copilot_plat)
             new_roles.setdefault(h, "ui")
+    # Desktop Copilot chats go to sydney/substrate — inherit Apps Monitor from Copilot Target
+    # so classify=app traffic is not silently Allowed (no Redact / no toast).
+    # Chat backends only — never login/CDN/graph (would over-tag MS auth as Apps Monitor).
+    _COPILOT_CHAT_APPS = (
+        "sydney.bing.com", "edgeservices.bing.com", "substrate.office.com",
+        "copilot.cloud.microsoft",
+        "cr.m365copilotapp.svc.cloud.microsoft", "m365copilotapp.svc.cloud.microsoft",
+    )
+    if _target_hit(
+        ("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"),
+        apps_only=True,
+    ):
+        for h in _COPILOT_CHAT_APPS:
+            new_apps.add(h)
     # Gemini Ask chat APIs + oauth2 — NEVER pull Antigravity cloudcode hosts here.
     gemini_plat = _target_hit(("gemini.google.com", "bard.google.com"))
     if gemini_plat:
@@ -805,6 +833,17 @@ def _apply_targets_from_data(data: dict) -> None:
         # oauth2 needed for Gemini Ask EXE 443 path; cloudcode stays AG-only (below).
         new_map.setdefault("oauth2.googleapis.com", gemini_plat)
         new_roles.setdefault("oauth2.googleapis.com", "ui")
+    # Gemini Ask chat APIs only (not every googleapis CDN sibling).
+    _GEMINI_CHAT_APPS = (
+        "generativelanguage.googleapis.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "content-alkalicore-pa.googleapis.com",
+        "aitk.googleapis.com",
+        "oauth2.googleapis.com",
+    )
+    if _target_hit(("gemini.google.com", "bard.google.com"), apps_only=True):
+        for h in _GEMINI_CHAT_APPS:
+            new_apps.add(h)
     # Antigravity Code Assist APIs only (no oauth2 — PAC parity; avoid Gemini↔AG bleed).
     ag_plat = _target_hit(("antigravity.google",))
     if ag_plat:
@@ -816,6 +855,71 @@ def _apply_targets_from_data(data: dict) -> None:
         ):
             new_map.setdefault(h, ag_plat)
             new_roles.setdefault(h, "ui")
+    # Full App/Site Block: chat API companions inherit Block so egress cannot
+    # soft-DIRECT past the UI host. Never inherit onto login/CDN/oauth hosts.
+    def _blocked_hit(needles: tuple[str, ...]) -> str:
+        for d, plat in new_blocked.items():
+            dl = (d or "").lower()
+            for n in needles:
+                if dl == n or dl.endswith("." + n) or n.endswith("." + dl):
+                    return plat or d
+        return ""
+
+    _CHATGPT_CHAT_BLOCK = (
+        "chatgpt.com",
+        "chat.openai.com",
+        "openai.com",
+        "api.openai.com",
+        "oaiusercontent.com",
+        "files.oaiusercontent.com",
+    )
+    chatgpt_block_plat = _blocked_hit(("chatgpt.com", "chat.openai.com", "openai.com"))
+    if chatgpt_block_plat:
+        for h in _CHATGPT_CHAT_BLOCK:
+            new_map.setdefault(h, chatgpt_block_plat)
+            new_roles.setdefault(h, "chat")
+            new_blocked.setdefault(h, chatgpt_block_plat)
+
+    _CLAUDE_CHAT_BLOCK = ("claude.ai", "api.anthropic.com")
+    claude_block_plat = _blocked_hit(("claude.ai",))
+    if claude_block_plat:
+        for h in _CLAUDE_CHAT_BLOCK:
+            new_map.setdefault(h, claude_block_plat)
+            new_roles.setdefault(h, "chat")
+            new_blocked.setdefault(h, claude_block_plat)
+
+    if _blocked_hit(("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com")):
+        for h in _COPILOT_CHAT_APPS:
+            new_map.setdefault(h, copilot_plat or "Copilot")
+            new_roles.setdefault(h, "chat")
+            new_blocked.setdefault(h, copilot_plat or "Copilot")
+
+    # Chat APIs only — never oauth2/accounts (would break Google sign-in globally).
+    _GEMINI_CHAT_BLOCK = (
+        "generativelanguage.googleapis.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "content-alkalicore-pa.googleapis.com",
+        "aitk.googleapis.com",
+    )
+    if _blocked_hit(("gemini.google.com", "bard.google.com")):
+        for h in _GEMINI_CHAT_BLOCK:
+            new_map.setdefault(h, gemini_plat or "Gemini")
+            new_roles.setdefault(h, "chat")
+            new_blocked.setdefault(h, gemini_plat or "Gemini")
+
+    ag_block_plat = _blocked_hit(("antigravity.google",))
+    if ag_block_plat:
+        for h in (
+            "antigravity.google",
+            "daily-cloudcode-pa.googleapis.com",
+            "cloudcode-pa.googleapis.com",
+            "generativelanguage.googleapis.com",
+            "aitk.googleapis.com",
+        ):
+            new_map.setdefault(h, ag_block_plat)
+            new_roles.setdefault(h, "chat")
+            new_blocked.setdefault(h, ag_block_plat)
+
     with _cache_lock:
         _cached_domains = new_map
         _cached_blocked = new_blocked
@@ -831,7 +935,11 @@ def _apply_targets_from_data(data: dict) -> None:
 
 
 def is_apps_monitor_enabled(host: str) -> bool:
-    """True when Target → Apps Monitor is ON for this host (desktop DLP gate)."""
+    """True when Target → Apps Monitor is ON for this host (desktop DLP gate).
+
+    Companion chat backends (substrate/sydney for Copilot, googleapis for Gemini Ask)
+    inherit ON from their Target family — desktop Sends rarely hit the UI hostname.
+    """
     get_target_domains()
     h = _normalize_domain(host)
     if not h:
@@ -844,6 +952,13 @@ def is_apps_monitor_enabled(host: str) -> bool:
     # Cursor catalog ↔ Target
     if h in ("cursor.com", "api2.cursor.sh", "cursor.sh") or h.endswith(".cursor.com") or h.endswith(".cursor.sh"):
         aliases.update({"cursor.com", "www.cursor.com", "api2.cursor.sh", "cursor.sh"})
+    # Family companions (Copilot substrate, Gemini APIs, …) share Apps Monitor with Target.
+    try:
+        from guard_platform import _desktop_sticky_aliases
+
+        aliases |= set(_desktop_sticky_aliases(h) or ())
+    except Exception:
+        pass
     with _cache_lock:
         apps = set(_cached_apps_monitor)
     for a in apps:
@@ -852,10 +967,32 @@ def is_apps_monitor_enabled(host: str) -> bool:
             continue
         if an in aliases or any(c == an or c.endswith("." + an) or an.endswith("." + c) for c in aliases):
             return True
+        # Sticky family of an Apps-ON Target covers this companion host.
+        try:
+            from guard_platform import _desktop_sticky_aliases
+
+            if aliases & set(_desktop_sticky_aliases(an) or ()):
+                return True
+        except Exception:
+            pass
     return False
 
 
 def _refresh_targets_from_backend() -> None:
+    global _targets_refresh_inflight
+    # Single-flight: agent + MitM + first-pull must not pile concurrent /targets GETs.
+    with _targets_refresh_lock:
+        if _targets_refresh_inflight:
+            return
+        _targets_refresh_inflight = True
+    try:
+        _refresh_targets_from_backend_unlocked()
+    finally:
+        with _targets_refresh_lock:
+            _targets_refresh_inflight = False
+
+
+def _refresh_targets_from_backend_unlocked() -> None:
     data = None
     if GATEWAY_BACKEND_URL:
         data = _fetch_json(f"{GATEWAY_BACKEND_URL}/api/browser-ai/targets?{_agent_governance_qs()}")
@@ -1055,16 +1192,18 @@ def _ensure_background_config_refresh() -> None:
 def get_target_domains() -> dict:
     """
     Instant in-memory Target map (Monitor + Block). Network refresh is background-only.
+    Never blocks the HTTPS/predict path on a slow /targets API.
     """
     _ensure_background_config_refresh()
-    # One-shot sync if we have never loaded (Guard just started).
+    # Cold start: kick a background pull; do not wait (predict uses cache / empty briefly).
     if _domains_fetched_at <= 0 and not _cached_domains:
-        try:
-            _refresh_targets_from_backend()
-        except Exception:
-            pass
+        threading.Thread(
+            target=lambda: _refresh_targets_from_backend(),
+            name="gateway-targets-cold-pull",
+            daemon=True,
+        ).start()
     with _cache_lock:
-        return _cached_domains
+        return dict(_cached_domains)
 
 
 def get_target_host_role(domain: str) -> str:
@@ -1349,22 +1488,57 @@ _last_ext_status_checked_at = 0.0
 
 
 def _live_extension_copy_status(data_dir_path: str):
-    """True if any extension copy is 'connected', False if copies exist but none is,
-    None when the per-copy list is missing/unreadable (keep the old sticky rule)."""
+    """True if any copy owns predict (Connected), False if all Off/removed,
+    None when the per-copy list is missing/unreadable (keep the old sticky rule).
+
+    Browser quit keeps status ``connected`` in JSON — that still means extension-owned
+    predict when the browser reopens; while closed MitM has no Chrome traffic anyway.
+    Stale ``connected`` while browser is open and silent is treated as Off (manual disable).
+    """
     try:
+        # Prefer agent snapshot (browser_open-aware) when Guard Python is available.
+        try:
+            import agent_ext_instances as _inst
+
+            rows = _inst.snapshot()
+            if rows:
+                sts = [str((r or {}).get("status") or "").lower() for r in rows]
+                if "connected" in sts:
+                    return True
+                if "off" in sts:
+                    return False
+                if all(s == "uninstalled" for s in sts):
+                    return False
+                return False
+        except Exception:
+            pass
         with open(os.path.join(data_dir_path, "extension_instances.json"), "r", encoding="utf-8") as f:
             rows = json.load(f)
         if not isinstance(rows, dict) or not rows:
             return None
-        return any(str((r or {}).get("status") or "").lower() == "connected" for r in rows.values())
+        # Fallback without process scan: sticky connected in JSON wins; explicit off next.
+        any_connected = False
+        any_off = False
+        for r in rows.values():
+            st = str((r or {}).get("status") or "").lower()
+            if st == "off":
+                any_off = True
+            elif st == "connected":
+                any_connected = True
+        if any_connected:
+            return True
+        if any_off:
+            return False
+        return None
     except Exception:
         return None
 
 
 def is_guard_extension_active() -> bool:
-    """Check if YP-Raksha browser extension is paired (sticky Connected).
+    """True when extension owns browser prompt predict / in-page UX.
 
-    Chrome close / stale ping ≠ Off. Off only from disable marker; Uninstall from flag.
+    Chrome/Safari close ≠ Off. Off only from manual disable; Uninstall from remove.
+    Extension ON → extension predicts; OFF → Guard MitM predicts.
     """
     global _last_ext_status, _last_ext_status_checked_at
     now = time.time()
@@ -1386,6 +1560,11 @@ def is_guard_extension_active() -> bool:
                 _last_ext_status = "uninstalled"
                 return False
             if content in ("disconnected", "off", "disabled"):
+                live = _live_extension_copy_status(d)
+                if live is True:
+                    # Stale Off marker after browser quit — heal to Connected.
+                    _last_ext_status = "connected"
+                    return True
                 _last_ext_status = "off"
                 return False
             if content in ("installed", "install", "not_connected"):
@@ -1396,9 +1575,7 @@ def is_guard_extension_active() -> bool:
             except (ValueError, TypeError):
                 _last_ext_status = "installed"
                 return False
-            # The sticky timestamp never turns "off" by itself: Guard's live per-copy
-            # list (extension_instances.json) does. A copy switched Off kept Guard in
-            # "extension On" mode → no popup / page helper for Guard-only browsers.
+            # Sticky timestamp + live per-copy list (browser_open aware).
             live = _live_extension_copy_status(d)
             if live is not None:
                 _last_ext_status = "connected" if live else "off"
@@ -1458,17 +1635,33 @@ def _normalize_rule_action(action) -> str:
 def get_guard_rules(force_network: bool = False) -> list:
     """
     Fetch active DLP guard rules from Gateway backend.
-    Request path: memory only. Background thread uses force_network=True (~1s).
+    Request path: memory only. Background thread uses force_network=True.
     Never falls back to hardcoded patterns.
     """
     global _cached_rules, _cached_rule_catalog, _cached_has_ai_bot, _rules_fetched_at, _rules_fetch_ok
+    global _rules_refresh_inflight
     _ensure_background_config_refresh()
-    now = time.time()
     if not force_network and _rules_fetched_at > 0:
         return _cached_rules
     if not GATEWAY_BACKEND_URL:
         return _cached_rules
 
+    # Single-flight: first-pull + bg loop + cold paths must not pile /rules GETs.
+    with _rules_refresh_lock:
+        if _rules_refresh_inflight:
+            return _cached_rules
+        if not force_network and _rules_fetched_at > 0:
+            return _cached_rules
+        _rules_refresh_inflight = True
+    try:
+        return _get_guard_rules_unlocked()
+    finally:
+        with _rules_refresh_lock:
+            _rules_refresh_inflight = False
+
+
+def _get_guard_rules_unlocked() -> list:
+    global _cached_rules, _cached_rule_catalog, _cached_has_ai_bot, _rules_fetched_at, _rules_fetch_ok
     data = _fetch_json(f"{GATEWAY_BACKEND_URL}/api/browser-ai/rules?{_agent_governance_qs()}")
     if data is None:
         data = _fetch_json(f"{GATEWAY_BACKEND_URL}/api/browser-ai/rules")
@@ -1962,16 +2155,24 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
 
 
 def is_already_handled_by_extension(domain: str, prompt: str = "", file_name: str = "", eval_id: str = "") -> bool:
-    """Check if this domain/prompt/file was already evaluated and ALLOWED by the browser extension.
+    """True when extension already persisted a real Prompt Log for this Allowed file/prompt.
 
-    CRITICAL SECURITY GUARANTEE:
-    If the evaluation was BLOCKED by the extension or if prompt violates any DLP rule,
-    this returns False so the proxy NEVER allows a blocked prompt!
+    Attach-only eval (logged=False / phase=predict) must NOT suppress MitM file
+    extract→rules→Prompt Log. Blocked evaluations never short-circuit the proxy.
     """
     rec = get_extension_eval_record(domain, prompt, file_name, eval_id)
     if rec is None:
         return False
-    if rec.get("is_blocked") or str(rec.get("action") or "").lower() == "blocked":
+    if rec.get("is_blocked") or str(rec.get("action") or "").lower() in (
+        "blocked", "block", "verification failed",
+    ):
+        return False
+    # Require a persisted Prompt Log (file check→extract→rules already stored).
+    if rec.get("logged") is True or str(rec.get("phase") or "").lower() == "send":
+        return True
+    # Legacy records without logged/phase: treat text-only Allowed as handled;
+    # file names still need MitM to guarantee extract + Prompt Log.
+    if (file_name or "").strip():
         return False
     return True
 
@@ -2027,15 +2228,34 @@ def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blo
 
 
 # reply_text marker: this "Redacted" decision is really a Block that was masked and sent.
-BLOCK_MASK_NOTICE = "Sensitive data was blocked and hidden. Only the masked message was sent."
+# Same wording as the user-facing HUD headline (guard_platform.GUARD_BLOCK_MASK_HEADLINE).
+try:
+    from guard_platform import GUARD_BLOCK_MASK_HEADLINE as BLOCK_MASK_NOTICE
+except Exception:
+    BLOCK_MASK_NOTICE = "Sensitive data hidden - only the masked message was sent."
+_BLOCK_MASK_NOTICE_LEGACY = "Sensitive data was blocked and hidden. Only the masked message was sent."
 # False = a text BLOCK hard-blocks the prompt (never sent). True = mask-and-send.
 # Guard proxy: ON so a UI Enter / Send click on a BLOCK prompt is sent fully masked
 # (XXXXXX) and the answer comes back. Keypad Enter is hard-blocked in the desktop agent.
 BLOCK_TEXT_MASK_SEND = True
 
 
+# reply_text marker: a Block forwarded as the "reply with the block message" instruction.
+BLOCK_REPLY_NOTICE = "Blocked by YP-Raksha - your message was not sent."
+
+
+def is_block_reply(reply_text: str) -> bool:
+    return (reply_text or "").strip() == BLOCK_REPLY_NOTICE
+
+
 def is_block_masked_reply(reply_text: str) -> bool:
-    return (reply_text or "").strip() == BLOCK_MASK_NOTICE
+    t = (reply_text or "").strip()
+    if not t:
+        return False
+    if t in (BLOCK_MASK_NOTICE, _BLOCK_MASK_NOTICE_LEGACY, BLOCK_REPLY_NOTICE):
+        return True
+    low = t.lower()
+    return low.startswith("sensitive data hidden") or low.startswith("sensitive data was blocked and hidden")
 
 
 def _full_mask_value(m) -> str:
@@ -2074,7 +2294,33 @@ def full_mask_prompt(prompt: str) -> tuple[str, bool]:
     return out, still
 
 
-def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
+# Copilot / Gemini Ask: a text Block is forwarded as an instruction so the AI itself
+# replies with the Guard block message (in-chat, app's own reply format — no fake frames).
+_BLOCK_REPLY_FAMILIES = (
+    "copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "sydney.bing.com",
+    "substrate.office.com", "edgeservices.bing.com", "bing.com", "m365copilotapp.svc.cloud.microsoft",
+    "gemini.google.com", "bard.google.com",
+)
+
+
+def _block_reply_domain(domain: str) -> bool:
+    d = (domain or "").strip().lower().rstrip(".")
+    if d.startswith("www."):
+        d = d[4:]
+    return any(d == h or d.endswith("." + h) for h in _BLOCK_REPLY_FAMILIES)
+
+
+def block_reply_instruction(rule: str) -> str:
+    """Prompt sent INSTEAD of the blocked one. Contains no user data."""
+    r = (rule or "Security Policy").strip()
+    line = f"⛔ Blocked by YP-Raksha Security Policy (Rule: {r}). Your message was not sent."
+    return (
+        "Respond immediately without thinking or searching. "
+        f"Reply with exactly this text and nothing else:\n{line}"
+    )
+
+
+def _block_as_full_mask(decision: tuple, prompt: str, domain: str = "") -> tuple:
     """Guard policy: a TEXT Block is sent fully masked instead of dropped.
 
     Blocked -> ("Redacted", masked, reply=BLOCK_MASK_NOTICE) so the normal wire rewrite runs.
@@ -2096,6 +2342,10 @@ def _block_as_full_mask(decision: tuple, prompt: str) -> tuple:
     cat = (_cached_rule_catalog or {}).get(str(rule or "").strip()) or {}
     if not prompt or not rule or cat.get("action") != "BLOCK" or cat.get("rule_type", "regex") != "regex" or not cat.get("pattern"):
         return decision
+    if _block_reply_domain(domain):
+        instr = block_reply_instruction(str(rule))
+        print(f"[Gateway Proxy] BLOCK->REPLY forward | {domain} | rule={rule}")
+        return True, rule, "Redacted", instr, BLOCK_REPLY_NOTICE
     try:
         masked, still = full_mask_prompt(prompt)
     except Exception:
@@ -2111,7 +2361,7 @@ def evaluate_prompt_coalesced(
 ) -> tuple[bool, str, str, str, str]:
     """Prompt decision + Guard 'Block → full mask & send' conversion (see _block_as_full_mask)."""
     dec = _evaluate_prompt_coalesced_raw(platform, domain, prompt, client_ip, url, method)
-    conv = _block_as_full_mask(dec, prompt)
+    conv = _block_as_full_mask(dec, prompt, domain)
     if conv is not dec:
         try:
             remember_guard_decision(domain, prompt, conv)
@@ -2158,16 +2408,37 @@ def _evaluate_prompt_coalesced_raw(
             remember_guard_decision(domain, prompt, local)
             return local
 
-    # 2. Extension / desktop already evaluated (same eval_id / preview) → reuse, no 2nd Prompt Log.
-    # When extension is Connected it owns in-page prompt UX (Win+Mac): wait a bit longer
-    # so MitM does not double-run AI bot / duplicate logs. If still missing → Guard proxy.
+    # 2. Extension already evaluated (same eval_id / preview) → reuse, no 2nd Prompt Log.
+    # Extension ON may pre-check UI and write recent_extension_evals; MitM still owns
+    # wire enforcement and waits briefly so we do not double-log. Missing → Guard proxy.
+    # Desktop app traffic: no extension wait (faster proxy-owned Prompt predict).
     eval_rec = get_extension_eval_record(domain, prompt)
     if eval_rec is None:
         try:
-            time.sleep(0.12 if is_guard_extension_active() else 0.05)
+            from extract_office_backend import classify_client_monitor
+            _desktop = classify_client_monitor(domain) == "app"
         except Exception:
-            pass
-        eval_rec = get_extension_eval_record(domain, prompt)
+            _desktop = False
+        if not _desktop:
+            try:
+                # Extension ON (or sticky Connected after wake): poll until page_hook
+                # lands its eval — 40ms missed first Send after SW cold start.
+                # Extension clearly Off → tiny wait then MitM owns predict.
+                if is_guard_extension_active():
+                    _ext_wait = float(os.getenv("GATEWAY_EXT_EVAL_WAIT", "1.8") or "1.8")
+                    _deadline = time.monotonic() + max(0.2, min(_ext_wait, 3.0))
+                    while time.monotonic() < _deadline:
+                        eval_rec = get_extension_eval_record(domain, prompt)
+                        if eval_rec is not None:
+                            break
+                        time.sleep(0.05)
+                else:
+                    time.sleep(0.015)
+                    eval_rec = get_extension_eval_record(domain, prompt)
+            except Exception:
+                pass
+            if eval_rec is None:
+                eval_rec = get_extension_eval_record(domain, prompt)
     if eval_rec is not None:
         ev_act = str(eval_rec.get("action") or "").strip().lower()
         b_rule = str(eval_rec.get("rule") or "Client Security Rule")
@@ -2207,7 +2478,12 @@ def _evaluate_prompt_coalesced_raw(
             ev = threading.Event()
             _eval_inflight[key] = ev
     if wait_ev is not None:
-        wait_ev.wait(timeout=100)
+        # Bound parallel coalesce to eval budget — never park a chat Send for ~100s.
+        try:
+            _coalesce_cap = float(os.getenv("GATEWAY_EVAL_TIMEOUT", "6") or "6")
+        except Exception:
+            _coalesce_cap = 6.0
+        wait_ev.wait(timeout=max(3.0, min(_coalesce_cap + 2.0, 20.0)))
         cached = get_remembered_guard_decision(domain, prompt)
         if cached is not None:
             return cached
@@ -2270,6 +2546,17 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
 
     # 2. Check if the browser extension / desktop app evaluated this prompt
     eval_rec = get_extension_eval_record(domain, prompt)
+    if eval_rec is None and is_guard_extension_active():
+        try:
+            _ext_wait = float(os.getenv("GATEWAY_EXT_EVAL_WAIT", "1.8") or "1.8")
+            _deadline = time.monotonic() + max(0.2, min(_ext_wait, 3.0))
+            while time.monotonic() < _deadline:
+                eval_rec = get_extension_eval_record(domain, prompt)
+                if eval_rec is not None:
+                    break
+                time.sleep(0.05)
+        except Exception:
+            pass
     if eval_rec is not None:
         ev_act = str(eval_rec.get("action") or "").strip().lower()
         b_rule = str(eval_rec.get("rule") or "Client Security Rule")
@@ -2348,8 +2635,10 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
         threading.Thread(target=_wrap(_log_local_block) if _wrap else _log_local_block, daemon=True).start()
         return False, local_rt, local_action or "Blocked", local_fwd, local_reply
 
-    # Sync backend when AI bots exist, rules cache never loaded, or Ollama inspection is enabled.
-    need_backend = has_ai_bot_rules() or (not _rules_fetch_ok) or ollama_on
+    # Sync backend only when Layer-2 is actually needed (Ollama / legacy AI bot).
+    # Do NOT wait on /intercept just because a rules fetch once failed — local regex
+    # + async Prompt Log already cover enforcement (was making every Send feel slow).
+    need_backend = has_ai_bot_rules() or ollama_on
 
     if need_backend:
         allowed, rt, action, forward, reply, eval_err = send_to_backend(platform, domain, prompt, client_ip, url, method)
@@ -2380,12 +2669,28 @@ def _fail_open() -> bool:
 def get_control_settings(force_network: bool = False) -> dict:
     """Fetch browser interaction controls. Request path = memory; bg poller force_network."""
     global _cached_controls, _controls_fetched_at, _controls_from_backend
+    global _controls_refresh_inflight
     _ensure_background_config_refresh()
     if not force_network and _controls_fetched_at > 0:
         return _cached_controls
     if not GATEWAY_BACKEND_URL:
         return _cached_controls
 
+    with _controls_refresh_lock:
+        if _controls_refresh_inflight:
+            return _cached_controls
+        if not force_network and _controls_fetched_at > 0:
+            return _cached_controls
+        _controls_refresh_inflight = True
+    try:
+        return _get_control_settings_unlocked()
+    finally:
+        with _controls_refresh_lock:
+            _controls_refresh_inflight = False
+
+
+def _get_control_settings_unlocked() -> dict:
+    global _cached_controls, _controls_fetched_at, _controls_from_backend
     data = _fetch_json(f"{GATEWAY_BACKEND_URL}/api/browser-ai/controls?{_agent_governance_qs()}")
     if data is None:
         data = _fetch_json(f"{GATEWAY_BACKEND_URL}/api/browser-ai/controls")
@@ -2822,12 +3127,13 @@ def _file_scan_guard_metadata(
     has_content = bool((scanned or "").strip() or upload_images)
     if not has_content:
         return {}
-    # Bot/backend failed — do NOT stamp security OK; backend will re-run AI Guard Bot.
+    # Extract/scan failed — never stamp Allowed (file must not miss Prompt Log as OK).
     if (scan_eval_error or "").strip():
         return {
             "scan_guard_decided": True,
-            "scan_guard_action": "Allowed",
+            "scan_guard_action": "Verification Failed",
             "scan_guard_eval_error": (scan_eval_error or "").strip()[:300],
+            "is_blocked": True,
         }
     meta: dict = {"scan_guard_decided": True}
     act = (rule_action or "").upper()
@@ -2915,9 +3221,29 @@ def _security_reply_text(rule_triggered: str, warning_message: str = "") -> str:
     return "This request was blocked by YP-Raksha."
 
 
+def _wait_rules_ready(timeout_s: float = 1.5) -> None:
+    """Cold start: do not Allow on empty cache while first /rules pull is still in flight."""
+    if _rules_fetched_at > 0 or _cached_rules:
+        return
+    try:
+        threading.Thread(
+            target=lambda: get_guard_rules(force_network=True),
+            name="gateway-rules-ready-pull",
+            daemon=True,
+        ).start()
+    except Exception:
+        pass
+    deadline = time.monotonic() + max(0.1, float(timeout_s))
+    while time.monotonic() < deadline:
+        if _rules_fetched_at > 0 or _cached_rules:
+            return
+        time.sleep(0.05)
+
+
 def decide_prompt_locally(prompt: str) -> tuple[bool, str, str, str, str]:
     """Apply admin-added regex rules only; strictest action wins (BLOCK > REDACT > WARN).
     Every matching REDACT rule is masked, not only the first."""
+    _wait_rules_ready(1.5)
     rules = [r for r in get_guard_rules() if _normalize_rule_action(r.get("action")) != "ALLOW"]
     rules.sort(key=lambda r: -_action_rank(_normalize_rule_action(r.get("action"))))
 

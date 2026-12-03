@@ -53,6 +53,8 @@ def runtime_version() -> str:
         candidates = [os.path.join(d, "VERSION.txt")]
         if d.replace("\\", "/").endswith("/Contents/MacOS"):
             candidates.insert(0, os.path.join(d, "..", "Resources", "VERSION.txt"))
+            # Per-user copy wins: install / auto-update never write into the signed .app.
+            candidates.insert(0, os.path.join(data_dir(), "VERSION.txt"))
     else:
         candidates = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "release", "VERSION.txt")]
     for p in candidates:

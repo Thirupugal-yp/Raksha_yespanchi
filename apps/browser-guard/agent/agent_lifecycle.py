@@ -401,17 +401,30 @@ def schedule_install_removal() -> None:
 
                 _fw = desktop_ai_firewall_basenames()
             except Exception:
+                # Current catalog + legacy names so uninstall clears orphan *443 rules.
                 _fw = (
                     "chatgpt.exe",
                     "codex.exe",
                     "claude.exe",
+                    "claude-code.exe",
+                    "claudecode.exe",
                     "gemini.exe",
                     "googlegemini.exe",
-                    "google.exe",
+                    "geminiapplauncher.exe",
                     "copilot.exe",
+                    "copilotapp.exe",
+                    "copilotapphost.exe",
+                    "microsoftcopilot.exe",
+                    "windowscopilot.exe",
+                    # legacy (removed from catalog)
+                    "google.exe",
                     "deepseek.exe",
+                    "deepseek harness.exe",
+                    "deepseek-harness.exe",
                     "perplexity.exe",
                     "cursor.exe",
+                    "antigravity.exe",
+                    "antigravity ide.exe",
                     "chatbox.exe",
                     "jan.exe",
                 )
@@ -531,7 +544,7 @@ def schedule_install_removal() -> None:
                 f'rm -rf {app_paths} "{guard_data}" "{mitm_dir}"; '
                 f'for cn in mitmproxy "Gateway Guard" "YP Raksha"; do '
                 f'security delete-certificate -c "$cn" 2>/dev/null; done; '
-                f'pkill -f "YP_Raksha" 2>/dev/null; '
+                f'pkill -f "YP_Raksha.app/Contents/MacOS/YP_Raksha" 2>/dev/null; '
                 f'pkill -f "YP-Raksha Safari" 2>/dev/null; '
                 f'pkill -f "Gateway_Guard" 2>/dev/null) >/dev/null 2>&1 &'
             )

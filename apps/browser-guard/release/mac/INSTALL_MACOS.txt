@@ -28,16 +28,18 @@ ZIP path
    Extensions → Developer mode → Load unpacked →
    ~/Library/Application Support/Gateway/Guard/extension
    (or the "extension" folder in this ZIP). See Chromium_Extension_README.txt.
-7. Safari: System Settings → iCloud → Private Relay → Off (required for corp intercept).
-8. Fully quit Safari / Chrome / Edge / Firefox / Brave (Cmd+Q), then reopen.
-9. Desktop AI apps (ChatGPT / Claude / Gemini Ask / Copilot / DeepSeek / Cursor /
-   Antigravity / Perplexity):
+7. Safari: System Settings → iCloud → Private Relay → Off (required for corp intercept /
+   Search Logs). Install also tries to load mdm/chromium_proxy_quic_off.mobileconfig so
+   Chrome/Edge/Brave/Opera disable QUIC/DoH and follow Guard PAC (Search Logs).
+8. Fully quit Safari / Chrome / Edge / Firefox / Brave / Opera (Cmd+Q), then reopen.
+9. Desktop AI apps (ChatGPT / Claude / Gemini / Copilot):
    System Settings → Privacy & Security → Accessibility → enable YP Raksha
-   (and Input Monitoring) — required for Enter/Send, clipboard, screenshot blocks.
+   (AX / clipboard helpers). Prompt Enter/Send DLP is MitM-only — do NOT add
+   YP Raksha under Input Monitoring.
 10. Certificate trust is done during Install / .pkg (System keychain).
     Only if a site / Claude Code still shows an SSL / certificate warning:
       run Trust_Certificate.command once (admin password), then
-      FULLY QUIT Claude Code, Claude.app, Cursor, ChatGPT (Cmd+Q) and reopen.
+      FULLY QUIT Claude Code, Claude.app, ChatGPT (Cmd+Q) and reopen.
       (Node/Electron apps ignore the new CA until relaunched — otherwise you see
        UNABLE_TO_VERIFY_LEAF_SIGNATURE / "couldn't verify the API certificate".)
 11. Open a monitored AI site / desktop app and send a test prompt.

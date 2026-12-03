@@ -44,20 +44,20 @@ def data_dir() -> str:
 # Used by the agent (desktop apps + extension-OFF browser hook) AND the proxy
 # (all target sites), so a Send never shows different / stacked warnings.
 # Floating, all Spaces, non-activating (never steals the chat app's focus),
-# ✕ close button, closes itself after GUARD_POPUP_SECONDS.
+# ✕ + OK, closes itself after GUARD_POPUP_SECONDS (or on click).
 # ---------------------------------------------------------------------------
-GUARD_POPUP_SECONDS = 1.5
+GUARD_POPUP_SECONDS = 4.0
 
 _MAC_HUD_JS = r"""
 ObjC.import('Cocoa');
 function run(argv) {
   var title = argv[0] || 'YP-Raksha', body = argv[1] || '', kind = argv[2] || 'block';
-  var secs = parseFloat(argv[3] || '6');
+  var secs = parseFloat(argv[3] || '4');
   $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
   var colors = {block: [0.90, 0.22, 0.22], redact: [0.22, 0.62, 0.92], warn: [0.96, 0.66, 0.10]};
   var c = colors[kind] || colors.block;
   var scr = $.NSScreen.mainScreen.visibleFrame;
-  var w = 460, h = 150;
+  var w = 460, h = 178, btnH = 28, btnY = 14;
   var rect = $.NSMakeRect(scr.origin.x + scr.size.width - w - 18, scr.origin.y + scr.size.height - h - 14, w, h);
   var p = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(rect, 128, $.NSBackingStoreBuffered, false);
   p.setLevel(1000);
@@ -75,7 +75,7 @@ function run(argv) {
   bar.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0], c[1], c[2], 1).CGColor);
   v.addSubview(bar);
   function label(text, y, hgt, size, bold, rgb) {
-    var t = $.NSTextField.alloc.initWithFrame($.NSMakeRect(20, y, w - 34, hgt));
+    var t = $.NSTextField.alloc.initWithFrame($.NSMakeRect(20, y, w - 48, hgt));
     t.setStringValue(text);
     t.setBezeled(false); t.setDrawsBackground(false); t.setEditable(false); t.setSelectable(false);
     t.setFont(bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
@@ -85,9 +85,8 @@ function run(argv) {
     v.addSubview(t);
   }
   label(title, h - 40, 24, 15, true, c);
-  label(body, 10, h - 52, 12.5, false, [0.92, 0.92, 0.94]);
-  // ✕ close button (top-right). Non-activating panel: clicking it never steals focus
-  // from the chat app. Clicks are caught in the event loop below.
+  label(body, btnY + btnH + 8, h - 52 - (btnY + btnH), 12.5, false, [0.92, 0.92, 0.94]);
+  // ✕ close (top-right). Non-activating panel: clicks never steal chat-app focus.
   var cx = w - 30, cy = h - 30, cs = 22;
   var xb = $.NSTextField.alloc.initWithFrame($.NSMakeRect(cx, cy, cs, cs));
   xb.setStringValue('✕');
@@ -96,17 +95,42 @@ function run(argv) {
   xb.setFont($.NSFont.boldSystemFontOfSize(14));
   xb.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.75, 0.75, 0.78, 1));
   v.addSubview(xb);
+  // Hit targets: [x0, y0, x1, y1] — dismiss on click (OK / ✕).
+  var hits = [[cx - 6, cy - 6, cx + cs + 6, cy + cs + 6]];
+  var okW = 72, okX = w - 18 - okW;
+  var okBg = $.NSView.alloc.initWithFrame($.NSMakeRect(okX, btnY, okW, btnH));
+  okBg.setWantsLayer(true);
+  okBg.layer.setCornerRadius(6);
+  okBg.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0], c[1], c[2], 0.95).CGColor);
+  v.addSubview(okBg);
+  var ok = $.NSTextField.alloc.initWithFrame($.NSMakeRect(okX, btnY, okW, btnH));
+  ok.setStringValue('OK');
+  ok.setBezeled(false); ok.setDrawsBackground(false); ok.setEditable(false); ok.setSelectable(false);
+  ok.setAlignment(1);
+  ok.setFont($.NSFont.boldSystemFontOfSize(12.5));
+  ok.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.98, 0.98, 0.99, 1));
+  v.addSubview(ok);
+  hits.push([okX - 2, btnY - 2, okX + okW + 2, btnY + btnH + 2]);
   var app = $.NSApplication.sharedApplication;
   app.finishLaunching;
   p.orderFrontRegardless;
+  // NOT $.NSEventMaskAny: in JXA it is 2^63-1 → rounds to 2^63 as a JS double → the mask
+  // matched NO event, so OK / ✕ clicks were never dequeued and the toast only timed out.
+  var ANY_EVENT_MASK = 9007199254740991;  // 2^53-1: exact in a double, covers every event type
   var end = $.NSDate.dateWithTimeIntervalSinceNow(secs);
   while ($.NSDate.date.compare(end) < 0) {
     var ev = app.nextEventMatchingMaskUntilDateInModeDequeue(
-      $.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(0.05), $.NSDefaultRunLoopMode, true);
+      ANY_EVENT_MASK, $.NSDate.dateWithTimeIntervalSinceNow(0.05), $.NSDefaultRunLoopMode, true);
     if (ev && !ev.isNil()) {
       if (ev.type == $.NSEventTypeLeftMouseDown && ev.window && !ev.window.isNil() && ev.window.isEqual(p)) {
         var pt = ev.locationInWindow;
-        if (pt.x >= cx - 6 && pt.x <= cx + cs + 6 && pt.y >= cy - 6 && pt.y <= cy + cs + 6) break;
+        for (var i = 0; i < hits.length; i++) {
+          var box = hits[i];
+          if (pt.x >= box[0] && pt.x <= box[2] && pt.y >= box[1] && pt.y <= box[3]) {
+            p.orderOut(null);
+            return;
+          }
+        }
       }
       app.sendEvent(ev);
     }
@@ -122,9 +146,18 @@ GUARD_APP_NAMES = {
     "gemini.google.com": "Gemini", "bard.google.com": "Gemini",
     "www.google.com": "Google Ask", "google.com": "Google Ask",
     "copilot.microsoft.com": "Microsoft Copilot", "copilot.cloud.microsoft": "Microsoft Copilot",
+    "copilot.com": "Microsoft Copilot",
+    "sydney.bing.com": "Microsoft Copilot", "edgeservices.bing.com": "Microsoft Copilot",
+    "substrate.office.com": "Microsoft Copilot",
+    "cr.m365copilotapp.svc.cloud.microsoft": "Microsoft Copilot",
+    "m365copilotapp.svc.cloud.microsoft": "Microsoft Copilot",
     "chat.deepseek.com": "DeepSeek", "deepseek.com": "DeepSeek",
     "perplexity.ai": "Perplexity", "www.perplexity.ai": "Perplexity",
 }
+
+
+# One user-facing Block→mask headline (toast + internal marker).
+GUARD_BLOCK_MASK_HEADLINE = "Sensitive data hidden - only the masked message was sent."
 
 
 def guard_app_name(host: str) -> str:
@@ -141,15 +174,78 @@ def guard_app_name(host: str) -> str:
     return dom.split(".")[0].capitalize()
 
 
+def guard_popup_color_kind(title: str = "", message: str = "", hint: str = "") -> str:
+    """HUD accent color: redact=blue, warn=yellow, block=red.
+
+    Title always wins (Redacted / Warning). Body words like "restricted" never flip colour.
+    """
+    t = (title or "").lower()
+    # Title labels first — never let body / hint flip Redacted→red or Warning→red.
+    if "warning" in t or t.startswith("yp-raksha - warn"):
+        return "warn"
+    if "redact" in t and "fail" not in t:
+        return "redact"
+    if "warn" in t:
+        return "warn"
+    if "blocked" in t or t.startswith("yp-raksha - block"):
+        return "block"
+    h = (hint or "").strip().lower()
+    if h in ("warn", "warning", "alert", "warned"):
+        return "warn"
+    if h in ("redact", "redacted"):
+        return "redact"
+    if h in ("block", "blocked", "block_masked", "file", "site"):
+        return "block"
+    return "block"
+
+
+def guard_popup_title(kind: str, rule: str = "") -> str:
+    """Canonical toast title: 'YP-Raksha - Blocked: Pin' (no middle-dot / paren variants)."""
+    k = (kind or "block").strip().lower()
+    if k in ("alert", "warned"):
+        k = "warn"
+    if k == "redacted":
+        k = "redact"
+    labels = {
+        "block": "Blocked",
+        "block_masked": "Blocked",
+        "warn": "Warning",
+        "redact": "Redacted",
+        "file": "Blocked",
+        "site": "Blocked",
+        "governance": "Blocked",
+        "redact_fail": "Redaction Failed",
+        "corporate": "Corporate Account Required",
+        "application": "Application Blocked",
+        "degraded": "Protection Degraded",
+        "file_check": "File check on send",
+    }
+    label = labels.get(k, "Blocked")
+    r = (rule or "").strip()
+    # Special titles stay without a rule suffix (desktop legacy names).
+    if k in ("corporate", "application", "degraded", "file_check"):
+        return f"YP-Raksha - {label}"
+    if k == "redact_fail":
+        return f"YP-Raksha - {label}"
+    if r:
+        return f"YP-Raksha - {label}: {r}"
+    return f"YP-Raksha - {label}"
+
+
 def guard_notice_text(kind: str, host: str = "", rule: str = "", reason: str = "", files: str = "") -> str:
     """Popup body shared by desktop apps (agent) and browser sites (proxy).
 
     kind: block | block_masked | warn | redact | file | site | corporate | governance | redact_fail
     """
+    k = (kind or "block").strip().lower()
+    if k in ("alert", "warned"):
+        k = "warn"
+    if k == "redacted":
+        k = "redact"
     app = guard_app_name(host)
     headline = {
         "block": "Message blocked - not sent.",
-        "block_masked": "Sensitive data hidden - only the masked message was sent.",
+        "block_masked": GUARD_BLOCK_MASK_HEADLINE,
         "file": "File blocked - not sent.",
         "site": f"{app} is blocked by company policy.",
         "corporate": "Please use your company account.",
@@ -157,7 +253,7 @@ def guard_notice_text(kind: str, host: str = "", rule: str = "", reason: str = "
         "redact_fail": "Message not sent - sensitive data could not be hidden.",
         "warn": "Warning: this message may contain restricted content.",
         "redact": "Sensitive details were hidden before sending.",
-    }.get(kind, "Blocked by company policy.")
+    }.get(k, "Blocked by company policy.")
     tip = {
         "block": "Remove the sensitive details and try again.",
         "file": "Remove the restricted file and try again.",
@@ -166,19 +262,26 @@ def guard_notice_text(kind: str, host: str = "", rule: str = "", reason: str = "
         "governance": "Contact IT if you need this for work.",
         "redact_fail": "Remove the sensitive details and try again.",
         "warn": "Make sure this is allowed before you share it.",
-    }.get(kind, "")
+    }.get(k, "")
     meta = app
     if rule:
-        meta += f"  |  Rule: {rule}"
+        meta += f" | Rule: {rule}"
     lines = [headline, "", meta]
     r = (reason or "").strip()
-    if kind != "site" and r and r.lower() not in (rule or "").lower() and r.lower() != headline.lower() and len(r) < 160:
+    if k != "site" and r and r.lower() not in (rule or "").lower() and r.lower() != headline.lower() and len(r) < 160:
         lines.append(f"Reason: {r}")
     if files:
         lines.append(f"File: {files[:80]}")
     if tip:
         lines += ["", tip]
     return "\n".join(lines)
+
+
+def guard_popup_parts(
+    kind: str, host: str = "", rule: str = "", reason: str = "", files: str = ""
+) -> tuple[str, str]:
+    """Canonical (title, body) for every Guard toast — agent + MitM."""
+    return guard_popup_title(kind, rule), guard_notice_text(kind, host, rule, reason, files)
 
 
 def _hud_files() -> tuple[str, str]:
@@ -196,39 +299,175 @@ def mark_guard_popup_shown() -> None:
         pass
 
 
-def show_guard_popup(title: str, message: str, kind: str = "block", secs: float = 0) -> bool:
-    """Show the YP-Raksha popup (macOS). Replaces any popup still on screen, from ANY
-    Guard process (agent or proxy) — never a stack. True when shown. Never raises.
+# Windows WinForms toast — same layout as Mac HUD (accent bar, OK + ✕, auto-close).
+# Placeholders __TITLE_B64__ / __BODY_B64__ / __KIND__ / __SECS__ are filled at launch.
+_WIN_HUD_PS = r"""
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$ErrorActionPreference = 'Stop'
+function Dec([string]$b) {
+  if (-not $b) { return '' }
+  return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b))
+}
+$title = Dec '__TITLE_B64__'
+$body  = Dec '__BODY_B64__'
+$kind  = '__KIND__'
+$secs  = [double]'__SECS__'
+if ($secs -lt 1) { $secs = 4 }
+$map = @{
+  block  = [Drawing.Color]::FromArgb(230, 56, 56)
+  redact = [Drawing.Color]::FromArgb(56, 158, 235)
+  warn   = [Drawing.Color]::FromArgb(245, 168, 26)
+}
+$accent = $map[$kind]; if (-not $accent) { $accent = $map['block'] }
+$form = New-Object Windows.Forms.Form
+$form.FormBorderStyle = 'None'
+$form.StartPosition = 'Manual'
+$form.ShowInTaskbar = $false
+$form.TopMost = $true
+$form.BackColor = [Drawing.Color]::FromArgb(28, 28, 33)
+$form.Size = New-Object Drawing.Size(460, 178)
+$wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$form.Location = New-Object Drawing.Point(($wa.Right - 478), ($wa.Top + 14))
+$bar = New-Object Windows.Forms.Panel
+$bar.BackColor = $accent
+$bar.Location = New-Object Drawing.Point(0, 0)
+$bar.Size = New-Object Drawing.Size(6, 178)
+$form.Controls.Add($bar)
+$ttl = New-Object Windows.Forms.Label
+$ttl.Text = $title
+$ttl.ForeColor = $accent
+$ttl.Font = New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)
+$ttl.Location = New-Object Drawing.Point(18, 12)
+$ttl.Size = New-Object Drawing.Size(390, 24)
+$form.Controls.Add($ttl)
+$xb = New-Object Windows.Forms.Button
+$xb.Text = [char]0x2715
+$xb.FlatStyle = 'Flat'
+$xb.FlatAppearance.BorderSize = 0
+$xb.BackColor = [Drawing.Color]::FromArgb(28, 28, 33)
+$xb.ForeColor = [Drawing.Color]::FromArgb(190, 190, 198)
+$xb.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
+$xb.Location = New-Object Drawing.Point(420, 8)
+$xb.Size = New-Object Drawing.Size(28, 28)
+$xb.Add_Click({ $form.Close() })
+$form.Controls.Add($xb)
+$msg = New-Object Windows.Forms.Label
+$msg.Text = $body
+$msg.ForeColor = [Drawing.Color]::FromArgb(235, 235, 240)
+$msg.Font = New-Object Drawing.Font('Segoe UI', 9.5)
+$msg.Location = New-Object Drawing.Point(18, 44)
+$msg.Size = New-Object Drawing.Size(420, 88)
+$form.Controls.Add($msg)
+$ok = New-Object Windows.Forms.Button
+$ok.Text = 'OK'
+$ok.FlatStyle = 'Flat'
+$ok.FlatAppearance.BorderSize = 0
+$ok.BackColor = $accent
+$ok.ForeColor = [Drawing.Color]::White
+$ok.Font = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
+$ok.Location = New-Object Drawing.Point(370, 136)
+$ok.Size = New-Object Drawing.Size(72, 28)
+$ok.Add_Click({ $form.Close() })
+$form.Controls.Add($ok)
+$timer = New-Object Windows.Forms.Timer
+$timer.Interval = [Math]::Max(1000, [int]($secs * 1000))
+$timer.Add_Tick({ $timer.Stop(); $form.Close() })
+$form.Add_Shown({ $timer.Start() })
+[void]$form.ShowDialog()
+"""
 
-    Windows uses MessageBoxTimeout from agent/proxy; both call mark_guard_popup_shown()
-    + guard_popup_recent() so they do not stack either.
+
+def should_show_guard_notice(host: str = "") -> bool:
+    """True only when Target site tab or matching desktop AI app is frontmost.
+
+    Thin wrapper so MitM/proxy can gate toasts without importing agent_desktop_apps
+    at module load. Fail-closed (no toast) if focus check is unavailable.
     """
-    if not IS_MAC:
+    try:
+        from agent_desktop_apps import should_show_guard_notice as _fn
+
+        return bool(_fn(host or ""))
+    except Exception:
+        return False
+
+
+def show_guard_popup(title: str, message: str, kind: str = "block", secs: float = 0) -> bool:
+    """Show the YP-Raksha toast (Mac + Windows). Same format/colours/OK+✕/4s.
+
+    Replaces any popup still on screen from ANY Guard process — never a stack.
+    True when shown. Never raises.
+    """
+    if not (IS_MAC or IS_WIN):
         return False
     try:
         dur = float(secs or GUARD_POPUP_SECONDS)
         dur = max(1.0, min(15.0, dur))
-        pid_file, stamp_file = _hud_files()
+        pid_file, _stamp_file = _hud_files()
+        color = guard_popup_color_kind(title, message, kind)
+        if color not in ("block", "redact", "warn"):
+            color = "block"
+        ttl = (title or "YP-Raksha")[:120]
+        body = (message or "").strip()[:600]
+
+        # Replace any prior Guard toast (agent + MitM must not stack).
         try:
             with open(pid_file, "r", encoding="utf-8") as f:
                 old = int((f.read() or "0").strip() or 0)
             if old > 0:
-                # Only kill it if that pid is still our osascript popup (pid reuse guard).
-                r = subprocess.run(["/bin/ps", "-p", str(old), "-o", "command="],
-                                   capture_output=True, text=True, timeout=2, check=False)
-                if "osascript" in (r.stdout or ""):
-                    os.kill(old, 15)
+                if IS_MAC:
+                    r = subprocess.run(
+                        ["/bin/ps", "-p", str(old), "-o", "command="],
+                        capture_output=True, text=True, timeout=2, check=False,
+                    )
+                    if "osascript" in (r.stdout or ""):
+                        os.kill(old, 15)
+                elif IS_WIN:
+                    # powershell HUD child — best-effort close
+                    subprocess.run(
+                        ["taskkill", "/PID", str(old), "/F", "/T"],
+                        capture_output=True, timeout=3, check=False,
+                        creationflags=int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)),
+                    )
         except Exception:
             pass
-        proc = subprocess.Popen(
-            ["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_HUD_JS,
-             (title or "YP-Raksha")[:120], (message or "").strip()[:600],
-             kind if kind in ("block", "redact", "warn") else "block", f"{dur:.1f}"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+
+        if IS_MAC:
+            proc = subprocess.Popen(
+                ["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_HUD_JS,
+                 ttl, body, color, f"{dur:.1f}"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        else:
+            import base64
+
+            def _b64(s: str) -> str:
+                return base64.b64encode((s or "").encode("utf-8")).decode("ascii")
+
+            ps = (
+                _WIN_HUD_PS
+                .replace("__TITLE_B64__", _b64(ttl))
+                .replace("__BODY_B64__", _b64(body))
+                .replace("__KIND__", color)
+                .replace("__SECS__", f"{dur:.1f}")
+            )
+            # -EncodedCommand (UTF-16LE) avoids quoting/newline breakage on Windows.
+            enc = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
+            flags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+            proc = subprocess.Popen(
+                [
+                    "powershell.exe", "-NoProfile", "-NonInteractive", "-STA",
+                    "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc,
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+                start_new_session=True,
+            )
         try:
             with open(pid_file, "w", encoding="utf-8") as f:
                 f.write(str(proc.pid))
@@ -2102,11 +2341,247 @@ def os_label() -> str:
 
 
 _mac_policy_denied_roots: set[str] = set()
+_mac_profile_install_logged = False
+
+# Chromium preference domains that honor QuicAllowed / ProxyPacUrl / DnsOverHttpsMode.
+_MAC_CHROMIUM_POLICY_DOMAINS = (
+    "com.google.Chrome",
+    "com.google.Chrome.beta",
+    "com.google.Chrome.canary",
+    "com.microsoft.Edge",
+    "com.microsoft.Edge.Beta",
+    "com.brave.Browser",
+    "com.brave.Browser.beta",
+    "com.operasoftware.Opera",
+    "com.operasoftware.OperaGX",
+    "org.chromium.Chromium",
+)
+
+
+def _mac_chromium_policy_dict(pac_url: str) -> dict:
+    return {
+        "ProxyMode": "pac_script",
+        "ProxyPacUrl": pac_url,
+        "QuicAllowed": False,
+        "DnsOverHttpsMode": "off",
+    }
+
+
+def _write_mac_managed_preference_plists(enable: bool, pac_url: str) -> int:
+    """Best-effort write of Managed Preferences plists Chrome actually reads.
+
+    Prefers /Library/Managed Preferences (needs admin). Falls back to the user's
+    Library/Managed Preferences. Returns how many domains were written.
+    """
+    if not IS_MAC:
+        return 0
+    import plistlib
+    import uuid as _uuid
+
+    roots = [
+        "/Library/Managed Preferences",
+        os.path.join(os.path.expanduser("~"), "Library", "Managed Preferences"),
+    ]
+    policy = _mac_chromium_policy_dict(pac_url)
+    written = 0
+    for root in roots:
+        if not os.path.isdir(root) and root.startswith("/Library"):
+            # Cannot create system Managed Preferences without admin.
+            continue
+        for domain in _MAC_CHROMIUM_POLICY_DOMAINS:
+            path = os.path.join(root, f"{domain}.plist")
+            try:
+                if not enable:
+                    if os.path.isfile(path):
+                        # Only remove Guard-owned keys — leave other MDM keys alone.
+                        try:
+                            with open(path, "rb") as f:
+                                existing = plistlib.load(f)
+                            if isinstance(existing, dict):
+                                changed = False
+                                for k in ("ProxyMode", "ProxyPacUrl", "QuicAllowed", "DnsOverHttpsMode"):
+                                    if k in existing:
+                                        del existing[k]
+                                        changed = True
+                                if changed:
+                                    if existing:
+                                        with open(path, "wb") as f:
+                                            plistlib.dump(existing, f)
+                                    else:
+                                        os.remove(path)
+                        except Exception:
+                            pass
+                    continue
+                os.makedirs(root, exist_ok=True)
+                existing: dict = {}
+                if os.path.isfile(path):
+                    try:
+                        with open(path, "rb") as f:
+                            loaded = plistlib.load(f)
+                        if isinstance(loaded, dict):
+                            existing = loaded
+                    except Exception:
+                        existing = {}
+                existing.update(policy)
+                # PayloadUUID helps some profile tooling; harmless in a prefs plist.
+                existing.setdefault("PayloadUUID", str(_uuid.uuid4()).upper())
+                tmp = path + ".tmp"
+                with open(tmp, "wb") as f:
+                    plistlib.dump(existing, f)
+                os.replace(tmp, path)
+                written += 1
+            except PermissionError:
+                continue
+            except Exception as e:
+                print(f"[Gateway Guard WARNING] Mac managed prefs ({domain}): {e}")
+        if written:
+            break
+    return written
+
+
+def _install_mac_chromium_config_profile(enable: bool, pac_url: str) -> bool:
+    """Install a user configuration profile that sticks QuicAllowed/DoH/PAC for Chromium.
+
+    ``profiles install`` is the supported path (App Support JSON is ignored by Chrome).
+    """
+    global _mac_profile_install_logged
+    if not IS_MAC:
+        return False
+    import uuid as _uuid
+
+    profile_path = os.path.join(data_dir(), "yp_raksha_chromium_proxy.mobileconfig")
+    if not enable:
+        try:
+            # Best-effort remove; ignore failure when profile was never installed.
+            subprocess.run(
+                ["profiles", "remove", "-identifier", "com.yespanchi.raksha.chromium.proxy"],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+        except Exception:
+            pass
+        try:
+            if os.path.isfile(profile_path):
+                os.remove(profile_path)
+        except Exception:
+            pass
+        return True
+
+    # Build a multi-payload mobileconfig for Chrome / Edge / Brave / Opera.
+    payloads = []
+    for domain in (
+        "com.google.Chrome",
+        "com.microsoft.Edge",
+        "com.brave.Browser",
+        "com.operasoftware.Opera",
+    ):
+        payloads.append(
+            f"""    <dict>
+      <key>PayloadType</key>
+      <string>{domain}</string>
+      <key>PayloadIdentifier</key>
+      <string>com.yespanchi.raksha.chromium.{domain}</string>
+      <key>PayloadUUID</key>
+      <string>{str(_uuid.uuid4()).upper()}</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadEnabled</key>
+      <true/>
+      <key>PayloadDisplayName</key>
+      <string>YP Raksha {domain}</string>
+      <key>ProxyMode</key>
+      <string>pac_script</string>
+      <key>ProxyPacUrl</key>
+      <string>{pac_url}</string>
+      <key>QuicAllowed</key>
+      <false/>
+      <key>DnsOverHttpsMode</key>
+      <string>off</string>
+    </dict>"""
+        )
+    relay_payload = f"""    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.applicationaccess</string>
+      <key>PayloadIdentifier</key>
+      <string>com.yespanchi.raksha.restrictions.privaterelay</string>
+      <key>PayloadUUID</key>
+      <string>{str(_uuid.uuid4()).upper()}</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadDisplayName</key>
+      <string>YP Raksha Private Relay Off</string>
+      <key>allowCloudPrivateRelay</key>
+      <false/>
+    </dict>"""
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+{chr(10).join(payloads)}
+{relay_payload}
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>YP Raksha — Browser Proxy + QUIC Off</string>
+  <key>PayloadIdentifier</key>
+  <string>com.yespanchi.raksha.chromium.proxy</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>{str(_uuid.uuid4()).upper()}</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>
+"""
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        with open(profile_path, "w", encoding="utf-8") as f:
+            f.write(xml)
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] Could not write Mac Chromium profile: {e}")
+        return False
+
+    # User-scoped install (no admin UI in some macOS versions; may still prompt once).
+    try:
+        r = subprocess.run(
+            ["profiles", "install", f"-path={profile_path}", "-type=configuration"],
+            capture_output=True,
+            timeout=30,
+            check=False,
+            text=True,
+        )
+        if r.returncode == 0:
+            if not _mac_profile_install_logged:
+                _mac_profile_install_logged = True
+                print("[Gateway Guard] Mac Chromium config profile installed (QUIC/DoH off + PAC).")
+            return True
+        # Older macOS / permission: keep the .mobileconfig for the installer / IT.
+        if not _mac_profile_install_logged:
+            _mac_profile_install_logged = True
+            err = ((r.stderr or r.stdout or "")[:180]).strip()
+            print(
+                "[Gateway Guard] Mac Chromium profile not auto-installed"
+                + (f" ({err})" if err else "")
+                + f" — double-click {profile_path} once, or deploy via MDM."
+            )
+    except Exception as e:
+        if not _mac_profile_install_logged:
+            _mac_profile_install_logged = True
+            print(f"[Gateway Guard] Mac profiles install unavailable ({e}) — use {profile_path}")
+    return False
 
 
 def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
-    """Write Chromium managed policies on macOS (PAC + disable QUIC/DoH) so Chrome/Edge/Brave
-    do not bypass Guard via HTTP/3. Also keep a support note."""
+    """macOS Chromium: Managed Preferences + config profile (PAC + QUIC/DoH off).
+
+    App Support JSON folders are ignored by Chrome — kept as a harmless best-effort
+    fallback only. Safari follows system PAC; Private Relay must stay off.
+    """
     if not IS_MAC:
         return
     import json
@@ -2116,8 +2591,8 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
         with open(note, "w", encoding="utf-8") as f:
             f.write(
                 "Gateway Guard on macOS uses system Auto Proxy URL (networksetup).\n"
-                "Chrome / Edge / Brave / Firefox typically follow system proxy.\n"
-                "Managed policies also disable QUIC (HTTP/3) where Chrome supports it.\n"
+                "Chrome / Edge / Brave / Opera / Firefox: QuicAllowed=false + DoH off via\n"
+                "Managed Preferences / configuration profile so Search Logs never skip MitM.\n"
                 "Fully quit & reopen browsers after install.\n"
                 "Safari: disable iCloud Private Relay for reliable intercept.\n"
                 f"PAC: {pac_url if enable else '(cleared)'}\n"
@@ -2125,25 +2600,30 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
     except Exception:
         pass
 
-    # Chrome 90+ user managed policies (no admin / MDM required).
-    policy = {
-        "ProxyMode": "pac_script",
-        "ProxyPacUrl": pac_url,
-        "QuicAllowed": False,
-        "DnsOverHttpsMode": "off",
-    }
+    # 1) Real policy path — Managed Preferences plists + configuration profile.
+    try:
+        n = _write_mac_managed_preference_plists(enable=enable, pac_url=pac_url)
+        if enable and n:
+            print(f"[Gateway Guard] Mac Managed Preferences written for {n} Chromium domain(s).")
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] Mac Managed Preferences failed: {e}")
+    try:
+        _install_mac_chromium_config_profile(enable=enable, pac_url=pac_url)
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] Mac Chromium profile install failed: {e}")
+
+    # 2) Legacy JSON folders (usually ignored / EPERM) — try once per root.
+    policy = _mac_chromium_policy_dict(pac_url)
     app_support = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
     managed_roots = [
         os.path.join(app_support, "Google", "Chrome", "policies", "managed"),
         os.path.join(app_support, "Google", "Chrome Canary", "policies", "managed"),
         os.path.join(app_support, "Microsoft Edge", "policies", "managed"),
         os.path.join(app_support, "BraveSoftware", "Brave-Browser", "policies", "managed"),
+        os.path.join(app_support, "com.operasoftware.Opera", "policies", "managed"),
+        os.path.join(app_support, "Opera Software", "Opera", "policies", "managed"),
         os.path.join(app_support, "Chromium", "policies", "managed"),
     ]
-    # NOTE: macOS Chrome/Edge/Brave read policy from managed *preferences* (MDM /
-    # /Library/Managed Preferences), not these JSON folders — best effort only.
-    # macOS also denies writing here (EPERM). Retrying every ~12s produced 192
-    # warnings per 13 min per device: remember the failure and stop.
     for root in managed_roots:
         if root in _mac_policy_denied_roots:
             continue
@@ -2155,11 +2635,10 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
                     json.dump(policy, f, indent=2)
             elif os.path.isfile(path):
                 os.remove(path)
-        except PermissionError as e:
+        except PermissionError:
             _mac_policy_denied_roots.add(root)
-            print(f"[Gateway Guard] Mac Chromium JSON policy skipped ({os.path.basename(os.path.dirname(os.path.dirname(root)))}): macOS reads policy from MDM profiles, not this folder.")
         except Exception as e:
-            print(f"[Gateway Guard WARNING] Mac Chromium policy write failed ({root}): {e}")
+            print(f"[Gateway Guard WARNING] Mac Chromium JSON policy write failed ({root}): {e}")
 
 # ── Monitor column: Browser (extension) vs App (desktop EXE) ─────────────────
 _DESKTOP_MONITOR_TTL_SEC = 600.0
@@ -2310,9 +2789,6 @@ _DESKTOP_STICKY_FAMILIES: tuple[frozenset[str], ...] = (
             "graph.microsoft.com",
         }
     ),
-    frozenset({"chat.deepseek.com", "deepseek.com"}),
-    frozenset({"perplexity.ai", "www.perplexity.ai"}),
-    frozenset({"antigravity.google", "daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"}),
 )
 
 
@@ -2400,17 +2876,13 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
             "codex/",
             "claude/",
             "anthropic/",
-            "perplexity/",
-            "deepseek/",
             "gemini/",
             "googlegemini/",
             "google gemini",
-            "google app",
             "googleask",
             "google ask",
             "copilot/",
             "microsoft copilot",
-            "antigravity",
             "yp-raksha",
         )
     ):
@@ -2422,12 +2894,8 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
         "claude",
         "gemini",
         "copilot",
-        "deepseek",
-        "perplexity",
         "codex",
-        "google app",
         "google ask",
-        "antigravity",
     )
     if any(b in u for b in brand_tokens) and "mozilla" in u and "edg/" not in u and "firefox/" not in u:
         if "chrome/" in u:

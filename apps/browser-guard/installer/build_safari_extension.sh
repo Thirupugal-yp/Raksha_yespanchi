@@ -140,7 +140,10 @@ xcodebuild \
   -scheme "$SCHEME" \
   -configuration Release \
   -derivedDataPath "$DERIVED" \
-  -destination 'platform=macOS' \
+  -destination 'generic/platform=macOS' \
+  MACOSX_DEPLOYMENT_TARGET="${SAFARI_MIN_MACOS:-12.0}" \
+  ARCHS="arm64 x86_64" \
+  ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_IDENTITY="-" \
   CODE_SIGNING_ALLOWED=YES \
   CODE_SIGNING_REQUIRED=NO \
@@ -164,6 +167,34 @@ STAGE_APP="$OUT/$(basename "$APP_BUILT")"
 mkdir -p "$ROOT/release/mac"
 rm -rf "$ROOT/release/mac/${APP_NAME}.app"
 cp -R "$STAGE_APP" "$ROOT/release/mac/${APP_NAME}.app"
+
+# Developer ID + hardened runtime + notarize (Xcode built it ad-hoc → Gatekeeper rejects
+# it on other Macs). Keeps the sandbox entitlements, drops get-task-allow (notary refuses it).
+# shellcheck source=installer/codesign_identity.sh
+source "$ROOT/installer/codesign_identity.sh"
+SAF_APP="$ROOT/release/mac/${APP_NAME}.app"
+SAF_ID="$(raksha_codesign_identity)"
+if security find-identity -v -p codesigning 2>/dev/null | grep -F "$SAF_ID" | grep -q 'Developer ID Application'; then
+  _ent_dir="$(mktemp -d)"
+  _resign() {  # _resign <bundle> <name>
+    local b="$1" e="$_ent_dir/$2.plist"
+    codesign -d --entitlements - --xml "$b" > "$e" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Delete :com.apple.security.get-task-allow" "$e" >/dev/null 2>&1 || true
+    if [[ -s "$e" ]]; then
+      codesign --force --options runtime --timestamp --entitlements "$e" --sign "$SAF_ID" "$b"
+    else
+      codesign --force --options runtime --timestamp --sign "$SAF_ID" "$b"
+    fi
+  }
+  for _appex in "$SAF_APP"/Contents/PlugIns/*.appex; do
+    [[ -d "$_appex" ]] && _resign "$_appex" appex
+  done
+  _resign "$SAF_APP" app
+  echo "Signed ${APP_NAME}.app with Developer ID $SAF_ID"
+  raksha_notarize_app "$SAF_APP"
+else
+  echo "NOTE: no Developer ID Application cert — ${APP_NAME}.app stays ad-hoc (Gatekeeper warns on other Macs)."
+fi
 
 # Critical: never edit Resources inside this .app after this point.
 # Post-sign changes to manifest.json / page_hook.js / endpoint.js invalidate the seal.

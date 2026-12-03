@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 import subprocess
@@ -12,7 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 RELEASE = ROOT / "release"
-RELEASE_MAC = RELEASE / "mac"
+# Intel builds set GATEWAY_RELEASE_MAC_DIR=release/mac-intel so arm64 release/mac is preserved.
+_release_mac_override = (os.environ.get("GATEWAY_RELEASE_MAC_DIR") or "").strip()
+RELEASE_MAC = Path(_release_mac_override) if _release_mac_override else (RELEASE / "mac")
+if not RELEASE_MAC.is_absolute():
+    RELEASE_MAC = (ROOT / RELEASE_MAC).resolve()
 RELEASE_WIN = RELEASE / "windows"
 RELEASE_EXT = RELEASE / "extension"
 CONFIG = ROOT / "config" / "gateway_guard_config.json"

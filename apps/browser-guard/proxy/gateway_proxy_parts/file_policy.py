@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 
 _FILE_LOG_COALESCE: dict = {}
 _FILE_LOG_COALESCE_LOCK = threading.Lock()
-_FILE_LOG_COALESCE_SEC = 0.6
+_FILE_LOG_COALESCE_SEC = 0.25
 
 
 _RECENT_FILE_LOGS: dict[str, float] = {}
@@ -672,9 +672,9 @@ def enforce_file_send_policy(
                 }]
 
     # Cache miss but Send clearly carries file/voice — never fail-open for Block Upload.
+    all_hints: list[str] = []
     if not cached_list and has_attach:
         get_control_settings()
-        all_hints: list[str] = []
         for n in extract_all_attachment_filenames_from_send(raw_text or ""):
             n_clean = (n or "").strip()
             if " -- $" in n_clean:
@@ -701,15 +701,62 @@ def enforce_file_send_policy(
         if not all_hints:
             all_hints = ["attachment"]
 
+        # Copilot / Graph / SharePoint often upload outside MitM. Hydrate bytes from
+        # desktop-staged paths or local disk before fail-closed Verification Failed.
+        try:
+            from uploads_detect import hydrate_upload_cache_from_local_files
+
+            real_hints = [h for h in all_hints if _is_real_user_upload_name(h)]
+            if real_hints and hydrate_upload_cache_from_local_files(domain or host or "", real_hints):
+                cached_list = take_all_cached_uploads_for_send(
+                    domain, raw_text or "", allow_latest=True
+                )
+                if not cached_list:
+                    cached_list = take_recent_confident_caches_for_send(
+                        domain, max_files=max(1, len(real_hints))
+                    )
+        except Exception as _hyd_exc:
+            print(f"[Gateway Proxy WARNING] local file hydrate failed: {_hyd_exc}", flush=True)
+
+    if not cached_list and has_attach:
+        if not all_hints:
+            all_hints = ["attachment"]
         n_files = len(all_hints)
         hint = all_hints[0]
 
+        # has_attach is already True here — generic "attachment" with no ids still must
+        # fail-closed (never silent Allow without extract/rules/Prompt Log).
         if (
             hint == "attachment"
             and not _extract_file_ids_from_chat(raw_text or "")
             and not _extract_transcript_fields_from_json(raw_text or "")
         ):
-            return False, "", "", 0, False
+            vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
+            prompt_log = _user_prompt_log_text(voice=False, file_label="attachment", caption="", index=1, total=1)
+            post_upload_intercept(
+                platform=platform,
+                prompt=prompt_log,
+                client_ip=client_ip,
+                domain=domain,
+                url=url,
+                method=method,
+                file_name="attachment",
+                is_blocked=True,
+                blocked_reason="File Verification Failed",
+                scan_guard={
+                    "cache_miss": True,
+                    "scan_guard_decided": True,
+                    "scan_guard_action": "Verification Failed",
+                    "is_blocked": True,
+                },
+            )
+            remember_file_send_block(
+                domain,
+                names=["attachment"],
+                ids=[],
+                message=vf_msg,
+            )
+            return True, vf_msg, "", 1, False
         is_voice = bool((
             chat_carries_attachment(raw_text) and _extract_transcript_fields_from_json(raw_text or "")
         ) or _looks_like_audio(b"", content_type, hint))
@@ -761,7 +808,18 @@ def enforce_file_send_policy(
                 rule_action = "WARN"
             plat = (platform or domain or "Browser AI").strip()
             dom = (domain or host or "").strip()
-            if dom and (has_ai_bot_rules() or get_guard_rules()):
+            _ollama_on = False
+            try:
+                from config_caches_rules import is_ollama_inspection_enabled
+                _ollama_on = bool(is_ollama_inspection_enabled(dom))
+            except Exception:
+                _ollama_on = False
+            # Local regex already decided above — only Layer-2 (Ollama / AI bot) needs HTTP.
+            if (
+                dom
+                and (has_ai_bot_rules() or _ollama_on)
+                and not (rule_hit and rule_action == "BLOCK")
+            ):
                 try:
                     allowed, rt, action, _, _, eval_err = send_to_backend(
                         plat, dom, scan_text[:50_000], client_ip, url, method or "POST",
@@ -848,6 +906,49 @@ def enforce_file_send_policy(
             except Exception:
                 pass
 
+            # Voice/transcript: caption/transcript scan is the content — Allowed log OK.
+            # Real file attach without bytes: fail-closed VF (must not miss extract→rules).
+            if not is_voice:
+                vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
+                for idx, h_item in enumerate(all_hints):
+                    print(f"[Gateway Proxy] FILE SEND VF (cache miss + caption) | {h_item} | {client_ip} -> {host} ({idx + 1}/{n_files})")
+                    prompt_log = _user_prompt_log_text(
+                        voice=False, file_label=h_item, caption=(caption or "")[:500], index=idx + 1, total=n_files
+                    )
+                    def _make_post_vf(_prompt=prompt_log, _hint=h_item, _i=idx):
+                        def _post_vf() -> None:
+                            if not _claim_file_row_post(_hint, True):
+                                return
+                            post_upload_intercept(
+                                platform=platform,
+                                prompt=_prompt,
+                                client_ip=client_ip,
+                                domain=domain,
+                                url=url,
+                                method=method,
+                                file_name=_hint,
+                                is_blocked=True,
+                                blocked_reason="File Verification Failed",
+                                extracted_text=scan_text[:50_000],
+                                scan_guard={
+                                    "cache_miss": True,
+                                    "scan_guard_decided": True,
+                                    "scan_guard_action": "Verification Failed",
+                                    "is_blocked": True,
+                                    "multi_file_count": n_files,
+                                    "multi_file_index": _i + 1,
+                                },
+                            )
+                        return _post_vf
+                    _coalesce_file_log(domain, h_item, has_caption=True, post=_make_post_vf())
+                remember_file_send_block(
+                    domain,
+                    names=all_hints,
+                    ids=_extract_file_ids_from_chat(raw_text or ""),
+                    message=vf_msg,
+                )
+                return True, vf_msg, "", 1, cap_done
+
             log_caption = (caption or "")[:500]
             for idx, h_item in enumerate(all_hints):
                 prompt_log = _user_prompt_log_text(voice=is_voice, file_label=h_item, caption=log_caption, index=idx + 1, total=n_files)
@@ -878,10 +979,8 @@ def enforce_file_send_policy(
                 _coalesce_file_log(domain, h_item, has_caption=bool(log_caption), post=_make_post_nocache())
             return False, "", "", 1, cap_done
 
-        # Cache miss + real attachment markers, but no caption/transcript text
-        # (Claude/Gemini often attach-then-auto-read with empty user text).
-        # Still log the file so Prompt Logs + rules are not silent.
-        # A second wire for the same file must not add another row.
+        # Cache miss + real attachment markers, but bytes were never captured:
+        # NEVER Allow / never skip extract+rules. Fail-closed Verification Failed + Prompt Log.
         try:
             from config_caches_rules import is_already_handled_by_extension
             if is_already_handled_by_extension(domain, "", (all_hints[0] if all_hints else "")):
@@ -890,8 +989,9 @@ def enforce_file_send_policy(
         except Exception:
             pass
 
+        vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
         for idx, h_item in enumerate(all_hints):
-            print(f"[Gateway Proxy] FILE/VOICE SEND (cache miss, no caption) | {h_item} | {client_ip} -> {host} ({idx + 1}/{n_files})")
+            print(f"[Gateway Proxy] FILE SEND VF (cache miss, no bytes) | {h_item} | {client_ip} -> {host} ({idx + 1}/{n_files})")
             prompt_log = _user_prompt_log_text(voice=is_voice, file_label=h_item, caption="", index=idx + 1, total=n_files)
 
             def _make_post_empty(_prompt=prompt_log, _hint=h_item, _i=idx):
@@ -906,11 +1006,14 @@ def enforce_file_send_policy(
                         url=url,
                         method=method,
                         file_name=_hint,
+                        is_blocked=True,
+                        blocked_reason="File Verification Failed",
                         scan_guard={
                             "cache_miss": True,
                             "scan_guard_decided": True,
-                            "scan_guard_action": "Allowed",
+                            "scan_guard_action": "Verification Failed",
                             "empty_caption": True,
+                            "is_blocked": True,
                             "multi_file_count": n_files,
                             "multi_file_index": _i + 1,
                         },
@@ -918,7 +1021,13 @@ def enforce_file_send_policy(
                 return _post_empty
 
             _coalesce_file_log(domain, h_item, has_caption=False, post=_make_post_empty())
-        return False, "", "", 1, False
+        remember_file_send_block(
+            domain,
+            names=all_hints,
+            ids=_extract_file_ids_from_chat(raw_text or ""),
+            message=vf_msg,
+        )
+        return True, vf_msg, "", 1, False
 
     # Dedup by cache_uid ONLY — many ChatGPT/Claude images share name "attachment".
     deduped: list[dict] = []
@@ -1500,6 +1609,16 @@ def enforce_file_send_policy(
             pre = True
             if key:
                 excluded_names[key] = excluded_hashes[row_sha]
+        scan_err = str(r.get("scan_eval_error") or "").strip()
+        no_bytes = not r.get("cached_bytes")
+        # Unchecked / unextracted file must never ride as Allowed — fail-closed VF.
+        if scan_err or no_bytes:
+            r["_drop"] = True
+            r["_drop_pre_logged"] = False
+            r["_drop_verdict"] = "Verification Failed"
+            r["rule_name"] = r.get("rule_name") or "File Verification Failed"
+            dropped_rows.append(r)
+            continue
         if pre or (r.get("rule_hit") and act_r in ("BLOCK", "REDACT")):
             r["_drop"] = True
             r["_drop_pre_logged"] = pre
@@ -1541,8 +1660,14 @@ def enforce_file_send_policy(
             for r in dropped_rows
             if (r.get("_drop_verdict") or "").lower().startswith("redact")
         ]
+        vf_n = [
+            (r.get("file_label") or r.get("store_name") or "").strip()
+            for r in dropped_rows
+            if (r.get("_drop_verdict") or "").lower().startswith("verification")
+        ]
         blocked_n = [n for n in blocked_n if n]
         redacted_n = [n for n in redacted_n if n]
+        vf_n = [n for n in vf_n if n]
         held_n = [
             (r.get("file_label") or r.get("store_name") or "").strip()
             for r in kept_rows
@@ -1553,12 +1678,14 @@ def enforce_file_send_policy(
             parts.append("Blocked: " + ", ".join(f"'{n}'" for n in blocked_n))
         if redacted_n:
             parts.append("Redacted: " + ", ".join(f"'{n}'" for n in redacted_n))
+        if vf_n:
+            parts.append("Verification Failed: " + ", ".join(f"'{n}'" for n in vf_n))
         if held_n:
             parts.append("Allowed (held): " + ", ".join(f"'{n}'" for n in held_n))
         detail = "; ".join(parts) if parts else (", ".join(f"'{fn}'" for fn in dropped_names) or "attachment")
         block_msg = (
             f"{detail}. "
-            "Nothing was sent. Remove Blocked/Redacted files, then send again."
+            "Nothing was sent. Remove Blocked/Redacted/unchecked files, then send again."
         )
         print(f"[Gateway Proxy] FILE SEND FULL STOP | {domain} | {detail} | kept_unused={len(kept_rows)}")
     if not should_block and (caption_redacted or any(
@@ -1621,16 +1748,25 @@ def enforce_file_send_policy(
             file_reason = "Block Upload"
             dedupe_type = "block-all"
         elif row.get("_drop") and not caption_blocked:
-            # Per-file Send filter: this file is NOT sent (Blocked / Redact).
+            # Per-file Send filter: this file is NOT sent (Blocked / Redact / VF).
             verdict = row.get("_drop_verdict") or "Blocked"
             file_is_blocked = True
-            file_status = f"{verdict} - not sent ({row_name or 'policy'})"
-            file_reason = row_name or "Guard Rule (file content)"
-            if verdict == "Redacted":
-                file_reason = f"{file_reason} - Redact (file not sent)"
-                # Prompt Log shows "Redacted" (still not sent) instead of "Blocked".
-                this_scan_guard["action"] = "Redacted"
-                this_scan_guard["status"] = f"Redacted - not sent ({row_name or 'policy'})"
+            if str(verdict).lower().startswith("verification"):
+                file_status = "Verification Failed - not sent"
+                file_reason = "File Verification Failed"
+                this_scan_guard["scan_guard_decided"] = True
+                this_scan_guard["scan_guard_action"] = "Verification Failed"
+                this_scan_guard["action"] = "Verification Failed"
+                this_scan_guard["status"] = file_status
+                this_scan_guard["is_blocked"] = True
+            else:
+                file_status = f"{verdict} - not sent ({row_name or 'policy'})"
+                file_reason = row_name or "Guard Rule (file content)"
+                if verdict == "Redacted":
+                    file_reason = f"{file_reason} - Redact (file not sent)"
+                    # Prompt Log shows "Redacted" (still not sent) instead of "Blocked".
+                    this_scan_guard["action"] = "Redacted"
+                    this_scan_guard["status"] = f"Redacted - not sent ({row_name or 'policy'})"
             dedupe_type = f"drop|{file_reason}"
         elif caption_blocked:
             file_is_blocked = True
@@ -2301,7 +2437,8 @@ def post_upload_intercept(
         metadata["blocked_reason"] = blocked_reason
     ext = (extracted_text or "").strip()
     if ext:
-        metadata["extracted_text"] = ext[:50_000]
+        # Keep full extract for Prompt Log View (align with rule window — no 50k cut).
+        metadata["extracted_text"] = ext[:20_000_000]
     if upload_images:
         metadata["upload_images"] = upload_images[:_MULTI_FILE_VISION_MAX]
 
@@ -2622,8 +2759,8 @@ def _open_real_pdf(fitz, data: bytes):
 
 
 @_pymupdf_serialized
-def _extract_pdf_pymupdf_ocr(data: bytes, max_pages: int = 40) -> str:
-    """Render first N PDF pages (downscaled) and OCR — scanned PDFs without a text layer."""
+def _extract_pdf_pymupdf_ocr(data: bytes, max_pages: int | None = None) -> str:
+    """Render ALL PDF pages (downscaled) and OCR — scanned PDFs without a text layer."""
     data = _normalize_pdf_bytes(data)
     if not data:
         return ""
@@ -2637,12 +2774,13 @@ def _extract_pdf_pymupdf_ocr(data: bytes, max_pages: int = 40) -> str:
     parts: list[str] = []
     doc = None
     _OCR_DIM = 1600
+    _page_cap = int(max_pages) if max_pages is not None else int(_PDF_OCR_MAX_PAGES)
     try:
         doc = _open_real_pdf(fitz, data)
         if doc is None:
             return ""
         for i, page in enumerate(doc):
-            if i >= max_pages:
+            if i >= _page_cap:
                 break
             try:
                 rect = page.rect
@@ -2668,15 +2806,16 @@ def _extract_pdf_pymupdf_ocr(data: bytes, max_pages: int = 40) -> str:
     return "\n\n".join(parts)
 
 
-def _extract_pdf_ocr(data: bytes, max_pages: int = 40) -> str:
-    """OCR fallback for scanned / low-text PDFs (capped pages — no huge-scan hang)."""
+def _extract_pdf_ocr(data: bytes, max_pages: int | None = None) -> str:
+    """OCR fallback for scanned / low-text PDFs — all pages (same as smart path)."""
     data = _normalize_pdf_bytes(data)
     if not data:
         return ""
-    rendered = _extract_pdf_pymupdf_ocr(data, max_pages=max_pages)
+    _page_cap = int(max_pages) if max_pages is not None else int(_PDF_OCR_MAX_PAGES)
+    rendered = _extract_pdf_pymupdf_ocr(data, max_pages=_page_cap)
     if _pdf_text_sufficient(rendered or ""):
         return rendered
-    embedded = _extract_pdf_embedded_images_ocr(data, max_images=max_pages)
+    embedded = _extract_pdf_embedded_images_ocr(data, max_images=_page_cap)
     if rendered and embedded:
         return (embedded + "\n\n" + rendered)
     return (rendered or embedded or "")
@@ -3765,7 +3904,7 @@ def _extract_rtf_text(data: bytes) -> str:
     if not data:
         return ""
     try:
-        raw = data[: 4 * 1024 * 1024].decode("latin-1", errors="ignore")
+        raw = data.decode("latin-1", errors="ignore")
     except Exception:
         return ""
     if "\\rtf" not in raw[:200].lower() and not raw.lstrip().startswith("{\\rtf"):
@@ -3874,9 +4013,9 @@ def _extract_html_text(data: bytes) -> str:
     if not data:
         return ""
     try:
-        raw = data[: 4 * 1024 * 1024].decode("utf-8", errors="ignore")
+        raw = data.decode("utf-8", errors="ignore")
         if not raw.strip():
-            raw = data[: 4 * 1024 * 1024].decode("latin-1", errors="ignore")
+            raw = data.decode("latin-1", errors="ignore")
     except Exception:
         return ""
     try:
@@ -3940,7 +4079,7 @@ def _run_async(coro):
 
     t = threading.Thread(target=runner, daemon=True)
     t.start()
-    t.join(timeout=35)
+    t.join(timeout=12)
     if t.is_alive():
         raise TimeoutError("ocr timed out")
     if "e" in exc:

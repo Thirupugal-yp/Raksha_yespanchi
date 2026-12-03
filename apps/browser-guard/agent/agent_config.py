@@ -94,6 +94,11 @@ def resolve_agent_version(baked: str = AGENT_VERSION_BAKED) -> str:
     """Prefer VERSION.txt beside the install (fleet publish can bump without re-freeze)."""
     try:
         base = exe_dir()
+        if sys.platform == "darwin":
+            # Mac: fleet/auto-update version lives per-user (never inside the signed .app).
+            v = _read_version_file(os.path.join(data_dir(), "VERSION.txt"))
+            if v:
+                return v
         for name in ("VERSION.txt", "version.txt"):
             v = _read_version_file(os.path.join(base, name))
             if v:

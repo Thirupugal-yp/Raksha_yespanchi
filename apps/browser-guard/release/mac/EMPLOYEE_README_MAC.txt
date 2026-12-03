@@ -21,7 +21,9 @@ ZIP path:
 6. Chrome / Edge / Brave → Load unpacked:
      ~/Library/Application Support/Gateway/Guard/extension
 7. Safari users: System Settings → iCloud → Private Relay → Off (required for corp intercept)
-8. Open a monitored AI website and send a test prompt
+8. Desktop AI apps (optional): System Settings → Privacy & Security → Accessibility
+   → enable YP Raksha. Prompt Enter/Send DLP is MitM-only — do NOT add Input Monitoring.
+9. Open a monitored AI website / desktop app and send a test prompt
    Extension should show ACTIVE when YP_Raksha.app is running
 
 Health check: http://127.0.0.1:18196/
@@ -35,6 +37,7 @@ What it does
 ------------
 - Connects to the company Gateway backend for rules & target websites
 - Runs a local proxy on this Mac only (127.0.0.1:18104)
+- Prompt / Enter / Send DLP is MitM-only (fast); Input Monitoring is NOT required
 - Sets system Auto Proxy URL (PAC) — same idea as Windows
 - Starts again at login (LaunchAgent KeepAlive) — like Windows Task Scheduler
 - Extension talks to the agent on localhost (same as Windows EXE)

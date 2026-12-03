@@ -444,8 +444,10 @@ def _download_and_install_mac(server_version: str) -> bool:
         subprocess.run(["ditto", app_path, dest], check=True, capture_output=True)
         _mac_point_launch_agent(dest)
 
-        # Keep VERSION.txt in Resources so next check matches server (sidecar).
-        res = os.path.join(dest, "Contents", "Resources")
+        # VERSION.txt goes per-user (writing into Resources broke the code seal → Gatekeeper
+        # "damaged"); agent_config / guard_bootstrap read this copy first on macOS.
+        from guard_platform import data_dir as _gdd
+        res = _gdd()
         os.makedirs(res, exist_ok=True)
         ver_src = os.path.join(tmp_dir, "VERSION.txt")
         ver_dst = os.path.join(res, "VERSION.txt")

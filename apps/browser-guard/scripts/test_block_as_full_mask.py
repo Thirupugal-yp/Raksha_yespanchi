@@ -270,9 +270,9 @@ ada._mac_just_sent[_H] = ("613002", time.monotonic())
 test("new Send re-arms the stale guard", ada._mac_recently_sent(_H, "613002") is True)
 ada._mac_just_sent.pop(_H, None)
 ada._mac_last_input_at.pop(_H, None)
-test("predict admin dedupe stays under 1 s", ada._PROMPT_PREDICT_ADMIN_TTL < 0.8, str(ada._PROMPT_PREDICT_ADMIN_TTL))
 # Proxy: a decision / eval record covers one send; later identical text is evaluated + logged again.
-test("proxy decision cache gap under 1 s", ccr.REPEAT_SEND_GAP < 1.0, str(ccr.REPEAT_SEND_GAP))
+# (Desktop keypad Prompt-predict TTL was removed — MitM owns prompt UX.)
+test("proxy decision cache gap at most 1 s", ccr.REPEAT_SEND_GAP <= 1.0, str(ccr.REPEAT_SEND_GAP))
 _dec = (True, "", "Allowed", "hi", "")
 ccr.remember_guard_decision("repeat.test", "hello repeat", _dec)
 test("same-instant retry reuses the decision", ccr.get_remembered_guard_decision("repeat.test", "hello repeat") == _dec)
@@ -319,37 +319,24 @@ finally:
     ax._record_extension_eval = _orig_rec
 test("proxy listen probe returns a bool and never raises", isinstance(ada._proxy_listening(), bool))
 
-print("\n== 6e. Desktop typing predict: Allowed partials are NOT logged (Send writes the full row)")
+print("\n== 6e. Desktop typing predict removed (proxy owns prompt rows)")
 _ada_src = open(os.path.join(BG_DIR, "agent", "agent_desktop_apps.py"), encoding="utf-8").read()
 test(
-    "no unconditional PROMPT PREDICT write before evaluation (mac + windows)",
-    _ada_src.count('write_prompt_log("PROMPT PREDICT", url, text)\n') == 0,
+    "no PROMPT PREDICT writes left in desktop agent",
+    'write_prompt_log("PROMPT PREDICT"' not in _ada_src,
 )
 test(
-    "PROMPT PREDICT row written only for non-Allowed actions",
-    _ada_src.count('if action.lower() != "allowed":\n') >= 2,
+    "no keypad _predict_typing path left",
+    "def _predict_typing" not in _ada_src and "note_composer_key" not in _ada_src,
 )
 
-print("\n== 6c. Windows EXE: same rules (page change clears buffer, re-typed prompt is predicted)")
-_orig_kd = ada._key_down
-_orig_cp = ada._clipboard_policy_applies
-ada._clipboard_policy_applies = lambda h: False
-try:
-    ada._key_down = lambda vk: vk == ada._VK_CONTROL
-    ada._store_typed("chatgpt.com", "old win text", False)
-    ada.note_composer_key("chatgpt.com", 0x41, 0)  # Ctrl+A keeps the buffer
-    test("Ctrl+A keeps the typed buffer", ada.typed_prompt("chatgpt.com") == "old win text")
-    ada.note_composer_key("chatgpt.com", 0x54, 0)  # Ctrl+T new tab
-    test("Ctrl+T clears the typed buffer", ada.typed_prompt("chatgpt.com") == "")
-    ada._store_typed("chatgpt.com", "old win text", False)
-    ada.note_composer_key("chatgpt.com", ada._VK_F5, 0)
-    test("F5 clears the typed buffer", ada.typed_prompt("chatgpt.com") == "")
-    ada._store_typed("chatgpt.com", "old win text", False)
-    ada.note_composer_key("chatgpt.com", 0x4E, 0)  # Ctrl+N new chat
-    test("Ctrl+N clears the typed buffer", ada.typed_prompt("chatgpt.com") == "")
-finally:
-    ada._key_down = _orig_kd
-    ada._clipboard_policy_applies = _orig_cp
+print("\n== 6c. Windows EXE: keypad prompt predict removed (proxy-only text prompts)")
+test("note_composer_key removed", not hasattr(ada, "note_composer_key"))
+test("_predict_typing removed", not hasattr(ada, "_predict_typing"))
+test("clear_typed still available for file-send hygiene", callable(getattr(ada, "clear_typed", None)))
+ada._store_typed("chatgpt.com", "old win text", False)
+ada.clear_typed("chatgpt.com")
+test("clear_typed empties buffer", ada.typed_prompt("chatgpt.com") == "")
 _o = (ada._foreground, ada._root_hwnd, ada._read_browser_tab_host)
 _pages = ["https://chatgpt.com/c/1"]
 def _fake_read(uia, hwnd, out=None):
@@ -374,8 +361,10 @@ finally:
     ada._browser_tab_page.clear()
     ada._browser_tab.clear()
 _src_ada = open(ada.__file__, encoding="utf-8").read()
-test("Windows predict hides old text only when nothing was typed after the Send",
-     "typed_after_send = float(_mac_last_input_at.get(host)" in _src_ada)
+test(
+    "stale-after-send guard still uses last-input stamp (Mac file/composer hygiene)",
+    "_mac_last_input_at" in _src_ada and "_mac_recently_sent" in _src_ada,
+)
 test("extension prompt cache window under 1 s", "now_ts - cached_ts < 0.3" in open(ax.__file__, encoding="utf-8").read())
 
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")

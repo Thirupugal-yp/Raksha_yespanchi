@@ -714,6 +714,9 @@ type BrowserAIAgent struct {
 	// profile, Safari, Firefox) with its OWN status — one copy On no longer hides
 	// another copy that the employee switched Off or removed.
 	ExtensionInstances AgentExtensionInstances `gorm:"type:text" json:"extension_instances"`
+	// SeenAIEmails: AI-site login addresses scraped by the extension / desktop Guard
+	// (Agents → Email → Secondary). Separate from ContactEmail / AD UPN.
+	SeenAIEmails AgentSeenAIEmails `gorm:"type:text" json:"seen_ai_emails"`
 	// Per-Guard uninstall key (auto-generated). Hash for verify; Enc for admin reveal.
 	UninstallKeyHash      string     `gorm:"type:varchar(128)" json:"-"`
 	UninstallKeyEnc       string     `gorm:"type:text" json:"-"`
@@ -791,6 +794,113 @@ func (a *AgentExtensionInstances) Scan(value any) error {
 	}
 	*a = out
 	return nil
+}
+
+// AgentSeenAIEmail is one AI-site login address observed on this Guard.
+type AgentSeenAIEmail struct {
+	Email      string `json:"email"`
+	Platform   string `json:"platform,omitempty"`
+	LastSeenAt string `json:"last_seen_at,omitempty"`
+}
+
+// AgentSeenAIEmails is stored as JSON text on browser_ai_agents.
+type AgentSeenAIEmails []AgentSeenAIEmail
+
+func (a AgentSeenAIEmails) Value() (driver.Value, error) {
+	if a == nil {
+		return "[]", nil
+	}
+	b, err := json.Marshal(a)
+	if err != nil {
+		return nil, err
+	}
+	return string(b), nil
+}
+
+func (a *AgentSeenAIEmails) Scan(value any) error {
+	var raw []byte
+	switch v := value.(type) {
+	case nil:
+		*a = nil
+		return nil
+	case string:
+		raw = []byte(v)
+	case []byte:
+		raw = v
+	default:
+		return fmt.Errorf("unsupported seen_ai_emails type %T", value)
+	}
+	if len(raw) == 0 {
+		*a = nil
+		return nil
+	}
+	var out AgentSeenAIEmails
+	if err := json.Unmarshal(raw, &out); err != nil {
+		*a = nil
+		return nil
+	}
+	*a = out
+	return nil
+}
+
+func mergeAgentSeenAIEmails(existing, incoming AgentSeenAIEmails) AgentSeenAIEmails {
+	by := map[string]AgentSeenAIEmail{}
+	parseWhen := func(s string) time.Time {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return time.Time{}
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t
+		}
+		if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			return t
+		}
+		return time.Time{}
+	}
+	put := func(item AgentSeenAIEmail) {
+		em := normalizeSeenEmail(item.Email)
+		if !looksLikeEmailAddr(em) {
+			return
+		}
+		item.Email = em
+		cur, ok := by[em]
+		if !ok {
+			by[em] = item
+			return
+		}
+		if item.Platform != "" && cur.Platform == "" {
+			cur.Platform = item.Platform
+		}
+		if parseWhen(item.LastSeenAt).After(parseWhen(cur.LastSeenAt)) {
+			cur.LastSeenAt = item.LastSeenAt
+			if item.Platform != "" {
+				cur.Platform = item.Platform
+			}
+		}
+		by[em] = cur
+	}
+	for _, it := range existing {
+		put(it)
+	}
+	for _, it := range incoming {
+		put(it)
+	}
+	out := make(AgentSeenAIEmails, 0, len(by))
+	for _, it := range by {
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ti, tj := parseWhen(out[i].LastSeenAt), parseWhen(out[j].LastSeenAt)
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return out[i].Email < out[j].Email
+	})
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
 }
 
 const (
@@ -1348,6 +1458,10 @@ type BrowserAIManager struct {
 	db       *gorm.DB
 	migrated bool
 	mu       sync.RWMutex
+	// scopeColumnsOnce — ensureGovernanceScopeColumns does HasColumn/HasIndex +
+	// UPDATE backfills. Running that on every agent /rules|/controls poll was
+	// locking remote Postgres for ~10s and starving Guard Target/rules refresh.
+	scopeColumnsOnce sync.Once
 }
 
 var (
@@ -1414,88 +1528,94 @@ func (m *BrowserAIManager) ensureBrowserTargetColumns(ctx context.Context) {
 }
 
 func (m *BrowserAIManager) ensureGovernanceScopeColumns(ctx context.Context) {
+	if m == nil {
+		return
+	}
 	db := m.GetDB()
 	if db == nil {
 		return
 	}
-	dbi := db.WithContext(ctx)
-	for _, pair := range []struct {
-		model any
-		field string
-	}{
-		{&BrowserTargetWebsite{}, "ScopeType"},
-		{&BrowserTargetWebsite{}, "ScopeID"},
-		{&BrowserTargetWebsite{}, "ScopeLabel"},
-		{&BrowserGuardRule{}, "ScopeType"},
-		{&BrowserGuardRule{}, "ScopeID"},
-		{&BrowserGuardRule{}, "ScopeLabel"},
-		{&BrowserControlSettings{}, "ScopeType"},
-		{&BrowserControlSettings{}, "ScopeID"},
-		{&BrowserControlSettings{}, "ScopeLabel"},
-		{&BrowserControlSettings{}, "OverriddenFields"},
-	} {
-		if err := addColumnIfNotExists(dbi, nil, pair.model, pair.field); err != nil {
-			log.Printf("[BrowserAI] ensure governance scope column %s: %v", pair.field, err)
+	m.scopeColumnsOnce.Do(func() {
+		// Prefer Background so a canceled HTTP ctx does not abort column ensure mid-flight.
+		dbi := db.WithContext(context.Background())
+		for _, pair := range []struct {
+			model any
+			field string
+		}{
+			{&BrowserTargetWebsite{}, "ScopeType"},
+			{&BrowserTargetWebsite{}, "ScopeID"},
+			{&BrowserTargetWebsite{}, "ScopeLabel"},
+			{&BrowserGuardRule{}, "ScopeType"},
+			{&BrowserGuardRule{}, "ScopeID"},
+			{&BrowserGuardRule{}, "ScopeLabel"},
+			{&BrowserControlSettings{}, "ScopeType"},
+			{&BrowserControlSettings{}, "ScopeID"},
+			{&BrowserControlSettings{}, "ScopeLabel"},
+			{&BrowserControlSettings{}, "OverriddenFields"},
+		} {
+			if err := addColumnIfNotExists(dbi, nil, pair.model, pair.field); err != nil {
+				log.Printf("[BrowserAI] ensure governance scope column %s: %v", pair.field, err)
+			}
 		}
-	}
-	// Backfill empty scope_type → common so existing rows stay global.
-	_ = dbi.Model(&BrowserTargetWebsite{}).Where("scope_type = '' OR scope_type IS NULL").Update("scope_type", ScopeCommon).Error
-	_ = dbi.Model(&BrowserGuardRule{}).Where("scope_type = '' OR scope_type IS NULL").Update("scope_type", ScopeCommon).Error
-	_ = dbi.Model(&BrowserControlSettings{}).Where("id = ? AND (scope_type = '' OR scope_type IS NULL)", BrowserControlSettingsID).
-		Updates(map[string]any{"scope_type": ScopeCommon, "scope_id": "", "scope_label": "Common"}).Error
-	_ = dbi.Model(&BrowserTargetWebsite{}).Where("scope_type = ? AND (scope_label = '' OR scope_label IS NULL)", ScopeCommon).
-		Update("scope_label", "Common").Error
-	_ = dbi.Model(&BrowserGuardRule{}).Where("scope_type = ? AND (scope_label = '' OR scope_label IS NULL)", ScopeCommon).
-		Update("scope_label", "Common").Error
-	// Drop legacy global unique on domain across all DB dialects (Postgres/SQLite/MySQL/Oracle/SQLServer).
-	// Same domain must be storeable once per scope (common vs user X).
-	mg := dbi.Migrator()
-	for _, oldIdx := range []string{
-		"idx_browser_target_websites_domain",
-		"uni_browser_target_websites_domain",
-	} {
-		if mg.HasIndex(&BrowserTargetWebsite{}, oldIdx) {
-			_ = mg.DropIndex(&BrowserTargetWebsite{}, oldIdx)
+		// Backfill empty scope_type → common so existing rows stay global.
+		_ = dbi.Model(&BrowserTargetWebsite{}).Where("scope_type = '' OR scope_type IS NULL").Update("scope_type", ScopeCommon).Error
+		_ = dbi.Model(&BrowserGuardRule{}).Where("scope_type = '' OR scope_type IS NULL").Update("scope_type", ScopeCommon).Error
+		_ = dbi.Model(&BrowserControlSettings{}).Where("id = ? AND (scope_type = '' OR scope_type IS NULL)", BrowserControlSettingsID).
+			Updates(map[string]any{"scope_type": ScopeCommon, "scope_id": "", "scope_label": "Common"}).Error
+		_ = dbi.Model(&BrowserTargetWebsite{}).Where("scope_type = ? AND (scope_label = '' OR scope_label IS NULL)", ScopeCommon).
+			Update("scope_label", "Common").Error
+		_ = dbi.Model(&BrowserGuardRule{}).Where("scope_type = ? AND (scope_label = '' OR scope_label IS NULL)", ScopeCommon).
+			Update("scope_label", "Common").Error
+		// Drop legacy global unique on domain across all DB dialects (Postgres/SQLite/MySQL/Oracle/SQLServer).
+		// Same domain must be storeable once per scope (common vs user X).
+		mg := dbi.Migrator()
+		for _, oldIdx := range []string{
+			"idx_browser_target_websites_domain",
+			"uni_browser_target_websites_domain",
+		} {
+			if mg.HasIndex(&BrowserTargetWebsite{}, oldIdx) {
+				_ = mg.DropIndex(&BrowserTargetWebsite{}, oldIdx)
+			}
 		}
-	}
-	for _, idx := range []struct {
-		model any
-		name  string
-		ddl   string
-	}{
-		{
-			&BrowserTargetWebsite{},
-			"idx_browser_target_websites_domain_nonunique",
-			`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_domain_nonunique ON browser_target_websites(domain)`,
-		},
-		{
-			&BrowserTargetWebsite{},
-			"uq_browser_target_websites_domain_scope",
-			`CREATE UNIQUE INDEX IF NOT EXISTS uq_browser_target_websites_domain_scope ON browser_target_websites(domain, scope_type, scope_id)`,
-		},
-		{
-			&BrowserTargetWebsite{},
-			"idx_browser_target_websites_scope",
-			`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_scope ON browser_target_websites(scope_type, scope_id)`,
-		},
-		{
-			&BrowserGuardRule{},
-			"idx_browser_guard_rules_scope",
-			`CREATE INDEX IF NOT EXISTS idx_browser_guard_rules_scope ON browser_guard_rules(scope_type, scope_id)`,
-		},
-		{
-			&BrowserControlSettings{},
-			"idx_browser_control_settings_scope",
-			`CREATE INDEX IF NOT EXISTS idx_browser_control_settings_scope ON browser_control_settings(scope_type, scope_id)`,
-		},
-	} {
-		if mg.HasIndex(idx.model, idx.name) {
-			continue
+		for _, idx := range []struct {
+			model any
+			name  string
+			ddl   string
+		}{
+			{
+				&BrowserTargetWebsite{},
+				"idx_browser_target_websites_domain_nonunique",
+				`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_domain_nonunique ON browser_target_websites(domain)`,
+			},
+			{
+				&BrowserTargetWebsite{},
+				"uq_browser_target_websites_domain_scope",
+				`CREATE UNIQUE INDEX IF NOT EXISTS uq_browser_target_websites_domain_scope ON browser_target_websites(domain, scope_type, scope_id)`,
+			},
+			{
+				&BrowserTargetWebsite{},
+				"idx_browser_target_websites_scope",
+				`CREATE INDEX IF NOT EXISTS idx_browser_target_websites_scope ON browser_target_websites(scope_type, scope_id)`,
+			},
+			{
+				&BrowserGuardRule{},
+				"idx_browser_guard_rules_scope",
+				`CREATE INDEX IF NOT EXISTS idx_browser_guard_rules_scope ON browser_guard_rules(scope_type, scope_id)`,
+			},
+			{
+				&BrowserControlSettings{},
+				"idx_browser_control_settings_scope",
+				`CREATE INDEX IF NOT EXISTS idx_browser_control_settings_scope ON browser_control_settings(scope_type, scope_id)`,
+			},
+		} {
+			if mg.HasIndex(idx.model, idx.name) {
+				continue
+			}
+			if err := dbdialect.SafeExec(dbi, idx.ddl).Error; err != nil {
+				log.Printf("[BrowserAI] ensure governance scope index %s: %v", idx.name, err)
+			}
 		}
-		if err := dbdialect.SafeExec(dbi, idx.ddl).Error; err != nil {
-			log.Printf("[BrowserAI] ensure governance scope index %s: %v", idx.name, err)
-		}
-	}
+	})
 }
 
 func (m *BrowserAIManager) AutoMigrate(ctx context.Context) error {
@@ -3348,14 +3468,21 @@ func (m *BrowserAIManager) GetControlsForScope(ctx context.Context, scopeType, s
 		ctrl.ScopeID = sid
 	}
 	if unifySharedLogAutoDelete(&ctrl) {
-		_ = db.WithContext(ctx).Model(&BrowserControlSettings{}).Where("id = ?", id).Updates(map[string]any{
-			"prompt_log_auto_delete": ctrl.PromptLogAutoDelete,
-			"search_log_auto_delete": ctrl.SearchLogAutoDelete,
-			"prompt_log_retention":   ctrl.PromptLogRetention,
-			"search_log_retention":   ctrl.SearchLogRetention,
-			"scope_type":             st,
-			"scope_id":               sid,
-		}).Error
+		// Persist heal async — never UPDATE on the Guard GET hot path.
+		go func(id string, c BrowserControlSettings, st, sid string) {
+			dbg := m.GetDB()
+			if dbg == nil {
+				return
+			}
+			_ = dbg.WithContext(context.Background()).Model(&BrowserControlSettings{}).Where("id = ?", id).Updates(map[string]any{
+				"prompt_log_auto_delete": c.PromptLogAutoDelete,
+				"search_log_auto_delete": c.SearchLogAutoDelete,
+				"prompt_log_retention":   c.PromptLogRetention,
+				"search_log_retention":   c.SearchLogRetention,
+				"scope_type":             st,
+				"scope_id":               sid,
+			}).Error
+		}(id, ctrl, st, sid)
 	}
 	return &ctrl, nil
 }
@@ -3728,11 +3855,38 @@ func (m *BrowserAIManager) AuthorizeAISession(ctx context.Context, req Authorize
 func (m *BrowserAIManager) AuthorizeAISessionForAgent(ctx context.Context, req AuthorizeAISessionRequest, agentID, email, username, upn string) (*AuthorizeAISessionResponse, error) {
 	email, username, upn = m.ResolveAgentScopeIdentity(ctx, agentID, email, username, upn)
 	org := m.ResolveAgentOrgContext(ctx, email, username, upn)
+	// Persist AI login email for Agents → Email → Secondary (independent of decision).
+	_ = m.RecordAgentSeenAIEmail(ctx, agentID, req.UserEmail, req.Provider)
 	ctrl, err := m.GetControlsForAgent(ctx, email, username, upn, org)
 	if err != nil || ctrl == nil {
 		return m.AuthorizeAISession(ctx, req)
 	}
 	return authorizeAISessionWithControls(ctrl, req), nil
+}
+
+// RecordAgentSeenAIEmail merges one scraped AI-site login into the agent row.
+func (m *BrowserAIManager) RecordAgentSeenAIEmail(ctx context.Context, agentID, userEmail, platform string) error {
+	em := normalizeSeenEmail(userEmail)
+	if !looksLikeEmailAddr(em) || strings.TrimSpace(agentID) == "" {
+		return nil
+	}
+	db := m.GetDB()
+	if db == nil {
+		return nil
+	}
+	var agent BrowserAIAgent
+	if err := db.WithContext(ctx).Where("id = ?", strings.TrimSpace(agentID)).First(&agent).Error; err != nil {
+		return nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	merged := mergeAgentSeenAIEmails(agent.SeenAIEmails, AgentSeenAIEmails{{
+		Email:      em,
+		Platform:   strings.TrimSpace(platform),
+		LastSeenAt: now,
+	}})
+	return db.WithContext(ctx).Model(&BrowserAIAgent{}).
+		Where("id = ?", agent.ID).
+		Update("seen_ai_emails", merged).Error
 }
 
 func authorizeAISessionWithControls(ctrl *BrowserControlSettings, req AuthorizeAISessionRequest) *AuthorizeAISessionResponse {
@@ -3920,7 +4074,11 @@ func (m *BrowserAIManager) GetTargets(ctx context.Context) ([]BrowserTargetWebsi
 	if err := db.WithContext(ctx).Order("domain ASC").Find(&targets).Error; err != nil {
 		return targets, err
 	}
-	// Heal status vs block_site/monitored drift (children could keep BLOCKED after Block was turned off).
+	// Heal status vs block_site/monitored drift in MEMORY only.
+	// Never UPDATE on GET — concurrent Guard/agent polls were N-writing SQLite on every
+	// /targets call (30–300s hangs, heartbeat timeouts, predict starved of Target map).
+	healIDs := make([]string, 0, 8)
+	healWant := make(map[string]string, 8)
 	for i := range targets {
 		t := &targets[i]
 		want := "MONITORED"
@@ -3931,8 +4089,21 @@ func (m *BrowserAIManager) GetTargets(ctx context.Context) ([]BrowserTargetWebsi
 		}
 		if t.Status != want {
 			t.Status = want
-			_ = db.WithContext(ctx).Model(&BrowserTargetWebsite{}).Where("id = ?", t.ID).Update("status", want).Error
+			healIDs = append(healIDs, t.ID)
+			healWant[t.ID] = want
 		}
+	}
+	if len(healIDs) > 0 {
+		go func(ids []string, want map[string]string) {
+			dbg := m.GetDB()
+			if dbg == nil {
+				return
+			}
+			bg := context.Background()
+			for _, id := range ids {
+				_ = dbg.WithContext(bg).Model(&BrowserTargetWebsite{}).Where("id = ?", id).Update("status", want[id]).Error
+			}
+		}(append([]string(nil), healIDs...), healWant)
 	}
 	return targets, nil
 }
@@ -6305,6 +6476,9 @@ func (m *BrowserAIManager) UpsertAgentHeartbeat(ctx context.Context, incoming *B
 		if incoming.ExtensionInstances != nil {
 			agent.ExtensionInstances = incoming.ExtensionInstances
 		}
+		if incoming.SeenAIEmails != nil {
+			agent.SeenAIEmails = mergeAgentSeenAIEmails(nil, incoming.SeenAIEmails)
+		}
 		if agent.ContactEmail == "" && agent.ADUpn != "" {
 			agent.ContactEmail = agent.ADUpn
 		}
@@ -6417,6 +6591,9 @@ func (m *BrowserAIManager) UpsertAgentHeartbeat(ctx context.Context, incoming *B
 	if incoming.ExtensionInstances != nil {
 		// Older Guards send no list — keep the last one instead of wiping it.
 		existing.ExtensionInstances = incoming.ExtensionInstances
+	}
+	if incoming.SeenAIEmails != nil {
+		existing.SeenAIEmails = mergeAgentSeenAIEmails(existing.SeenAIEmails, incoming.SeenAIEmails)
 	}
 	existing.LastSeenAt = now
 	existing.UpdatedAt = now
@@ -6966,6 +7143,165 @@ func (m *BrowserAIManager) GetAgent(ctx context.Context, agentID string) (*Brows
 		}
 	}
 	return &agent, nil
+}
+
+// AgentSeenEmail is one address tied to a Guard laptop (contact / directory / AI session).
+type AgentSeenEmail struct {
+	Email string `json:"email"`
+	// Primary: Guard user / contact email selected for this agent (Agents Email column).
+	// All other known addresses are secondary.
+	Primary    bool   `json:"primary"`
+	Source     string `json:"source"` // contact | directory | prompt | ai_session
+	Platform   string `json:"platform,omitempty"`
+	LastSeenAt string `json:"last_seen_at,omitempty"`
+}
+
+func looksLikeEmailAddr(s string) bool {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	at := strings.IndexByte(s, '@')
+	if at <= 0 || at >= len(s)-3 {
+		return false
+	}
+	return strings.Contains(s[at+1:], ".")
+}
+
+func normalizeSeenEmail(s string) string {
+	return strings.TrimSpace(strings.ToLower(s))
+}
+
+// GetAgentEmails returns unique email IDs for this Guard: contact, AD/UPN, and
+// addresses observed on Prompt Logs (metadata / AD UPN on rows).
+func (m *BrowserAIManager) GetAgentEmails(ctx context.Context, agentID string) ([]AgentSeenEmail, error) {
+	agent, err := m.GetAgent(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	type acc struct {
+		email    string
+		source   string
+		platform string
+		last     time.Time
+	}
+	byEmail := map[string]*acc{}
+	add := func(email, source, platform string, when time.Time) {
+		email = normalizeSeenEmail(email)
+		if !looksLikeEmailAddr(email) {
+			return
+		}
+		cur, ok := byEmail[email]
+		if !ok {
+			byEmail[email] = &acc{email: email, source: source, platform: platform, last: when}
+			return
+		}
+		// Prefer contact > directory > browser_profile > prompt/ai for stable source label.
+		rank := map[string]int{"contact": 4, "directory": 3, "browser_profile": 2, "ai_session": 1, "prompt": 1}
+		if rank[source] > rank[cur.source] {
+			cur.source = source
+		}
+		if platform != "" && cur.platform == "" {
+			cur.platform = platform
+		}
+		if when.After(cur.last) {
+			cur.last = when
+			if platform != "" {
+				cur.platform = platform
+			}
+		}
+	}
+
+	now := time.Now()
+	add(agent.ContactEmail, "contact", "", agent.UpdatedAt)
+	if agent.UpdatedAt.IsZero() {
+		add(agent.ContactEmail, "contact", "", now)
+	}
+	add(agent.ADUpn, "directory", "", agent.LastSeenAt)
+	add(agent.Username, "directory", "", agent.LastSeenAt)
+	add(agent.DomainUser, "directory", "", agent.LastSeenAt)
+
+	// Extension / desktop-scraped emails (Chrome profile + AI login + heartbeat).
+	for _, se := range agent.SeenAIEmails {
+		when := now
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(se.LastSeenAt)); err == nil {
+			when = t
+		} else if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(se.LastSeenAt)); err == nil {
+			when = t
+		}
+		src := "ai_session"
+		plat := strings.TrimSpace(strings.ToLower(se.Platform))
+		if plat == "browser_profile" || plat == "chrome_profile" || plat == "google_account" {
+			src = "browser_profile"
+		}
+		add(se.Email, src, se.Platform, when)
+	}
+
+	db := m.GetDB()
+	if db != nil {
+		var rows []BrowserAILog
+		_ = db.WithContext(ctx).
+			Select("timestamp", "platform", "ad_upn", "domain_user", "metadata").
+			Where("agent_id = ?", strings.TrimSpace(agentID)).
+			Order("timestamp DESC").
+			Limit(500).
+			Find(&rows).Error
+		for _, row := range rows {
+			add(row.ADUpn, "prompt", row.Platform, row.Timestamp)
+			add(row.DomainUser, "prompt", row.Platform, row.Timestamp)
+			if strings.TrimSpace(row.Metadata) == "" {
+				continue
+			}
+			var meta map[string]any
+			if json.Unmarshal([]byte(row.Metadata), &meta) != nil || meta == nil {
+				continue
+			}
+			for _, key := range []string{"user_email", "email", "account_email", "ai_email"} {
+				if v, ok := meta[key].(string); ok {
+					add(v, "ai_session", row.Platform, row.Timestamp)
+				}
+			}
+		}
+	}
+
+	primary := normalizeSeenEmail(AgentDisplayEmail(*agent))
+	if !looksLikeEmailAddr(primary) {
+		primary = ""
+	}
+	// Ensure the selected Guard user email always appears, even with no prompt history.
+	if primary != "" {
+		if _, ok := byEmail[primary]; !ok {
+			add(primary, "contact", "", agent.UpdatedAt)
+		}
+	}
+
+	out := make([]AgentSeenEmail, 0, len(byEmail))
+	for _, a := range byEmail {
+		item := AgentSeenEmail{
+			Email:    a.email,
+			Primary:  primary != "" && a.email == primary,
+			Source:   a.source,
+			Platform: a.platform,
+		}
+		if item.Primary {
+			item.Source = "contact"
+		}
+		if !a.last.IsZero() {
+			item.LastSeenAt = a.last.UTC().Format(time.RFC3339)
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Primary != out[j].Primary {
+			return out[i].Primary
+		}
+		if out[i].Source != out[j].Source {
+			rank := map[string]int{"contact": 0, "directory": 1, "browser_profile": 2, "ai_session": 3, "prompt": 4}
+			return rank[out[i].Source] < rank[out[j].Source]
+		}
+		return out[i].Email < out[j].Email
+	})
+	return out, nil
 }
 
 func (m *BrowserAIManager) RecordAgentTamper(ctx context.Context, agentID, detail string) error {

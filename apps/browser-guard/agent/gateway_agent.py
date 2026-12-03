@@ -430,8 +430,8 @@ def main() -> None:
         from agent_desktop_apps import start_desktop_ai_guard
 
         start_desktop_ai_guard(stop_event)
-    # Cap AI Guard Bot hold so browsers do not drop the request (felt as connection cut).
-    os.environ.setdefault("GATEWAY_EVAL_TIMEOUT", "18")
+    # Cap backend eval hold so chat Sends stay snappy (regex-first; Ollama still has headroom).
+    os.environ.setdefault("GATEWAY_EVAL_TIMEOUT", "6")
     threading.Thread(target=heartbeat_loop, args=(agent_id, stop_event), daemon=True).start()
     threading.Thread(target=command_wait_loop, args=(agent_id, stop_event), daemon=True).start()
     threading.Thread(target=health_loop, args=(stop_event, port), daemon=True).start()
@@ -446,6 +446,12 @@ def main() -> None:
         _cleaned["done"] = True
         print("\n[Gateway Guard] Shutting down agent...")
         stop_event.set()
+        try:
+            from agent_pac_orchestration import flush_pending_search_logs_from_disk
+
+            flush_pending_search_logs_from_disk()
+        except Exception:
+            pass
         if not SERVER_MODE and _update_in_progress():
             # Package update: the new Guard starts in seconds. Keep the strict AI-host
             # PAC so Claude/ChatGPT cannot open direct connections in the gap (they keep

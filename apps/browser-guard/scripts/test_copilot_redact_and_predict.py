@@ -186,6 +186,81 @@ test("check_prompt redacted_prompt contains [REDACTED] or mask", (
     "INR" in str(pred.get("redacted_prompt"))
 ))
 
+print("\n" + "="*60)
+print(" 4. Apps Monitor inherits onto Copilot chat backends (substrate)")
+print("="*60)
+
+import config_caches_rules as ccr
+import guard_platform as gp
+
+# Simulate Target with Copilot Apps Monitor ON (companions must inherit).
+ccr._apply_targets_from_data({
+    "targets": [
+        {
+            "domain": "copilot.microsoft.com",
+            "platform_name": "Microsoft Copilot",
+            "monitored": True,
+            "apps_monitor_enabled": True,
+            "block_site": False,
+        }
+    ]
+})
+test(
+    "substrate.office.com inherits Apps Monitor from Copilot Target",
+    ccr.is_apps_monitor_enabled("substrate.office.com") is True,
+)
+test(
+    "sydney.bing.com inherits Apps Monitor from Copilot Target",
+    ccr.is_apps_monitor_enabled("sydney.bing.com") is True,
+)
+test(
+    "guard_app_name(substrate) is Microsoft Copilot",
+    gp.guard_app_name("substrate.office.com") == "Microsoft Copilot",
+)
+
+# Desktop classify=app + Apps Monitor ON → Pin Block→mask (not silent Allowed).
+import extract_office_backend as eob
+import re as _re
+
+eob._client_ua_tls.force_monitor = "app"
+pin_rule = {
+    "name": "Pin",
+    "pattern": r"(?<!\d)\d{6}(?!\d)",
+    "regex": _re.compile(r"(?<!\d)\d{6}(?!\d)"),
+    "action": "BLOCK",
+    "warning_message": "Pin blocked",
+}
+_orig_rules = ccr.get_guard_rules
+_orig_catalog = dict(ccr._cached_rule_catalog or {})
+ccr.get_guard_rules = lambda force_network=False: [pin_rule]
+ccr._cached_rules = [pin_rule]
+ccr._cached_rule_catalog = {
+    "Pin": {
+        "name": "Pin",
+        "rule_type": "regex",
+        "action": "BLOCK",
+        "pattern": pin_rule["pattern"],
+        "warning_message": "Pin blocked",
+    }
+}
+
+dec = ccr.evaluate_prompt_coalesced(
+    platform="Copilot",
+    domain="substrate.office.com",
+    prompt="613002",
+    client_ip="127.0.0.1",
+    url="https://substrate.office.com/m365Copilot/Chathub/x",
+    method="WS",
+)
+allowed, rule, action, redacted, reply = dec
+test("substrate evaluate not silent-Allowed", not (allowed and action == "Allowed"), f"dec={dec}")
+test("substrate Block→mask becomes Redacted", action == "Redacted", f"action={action}")
+test("substrate redacted prompt differs", bool(redacted) and redacted != "613002", f"redacted={redacted!r}")
+test("substrate toast host name Copilot", "Copilot" in gp.guard_app_name("substrate.office.com"))
+ccr.get_guard_rules = _orig_rules
+ccr._cached_rule_catalog = _orig_catalog
+eob._client_ua_tls.force_monitor = ""
+
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
 if failed == 0:
     print("ALL COPILOT REDACTION AND PROMPT LOG CHECKS PASSED!")

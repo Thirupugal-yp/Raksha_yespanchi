@@ -10,9 +10,102 @@ import agent_config
 import agent_policy_sync
 import agent_state
 from agent_config import PROXY_ADDR
-from agent_pac_content import build_pac_from_targets, fetch_proxy_pac, local_pac_path, write_local_pac
+from agent_pac_content import (
+    build_pac_from_targets,
+    fetch_proxy_pac,
+    local_pac_path,
+    set_search_mitm_healthy,
+    write_local_pac,
+)
 from agent_pac_server import pac_http_url
-from guard_platform import clear_autostart
+from guard_platform import clear_autostart, data_dir
+
+
+def flush_pending_search_logs_from_disk() -> int:
+    """POST any disk-queued Search Logs (agent-safe; no mitmproxy / responses_addon import).
+
+    MitM owns in-memory coalesce; the agent only drains pending_search_logs.json left
+    after a prior POST failure so PAC restore / shutdown never warn about missing modules.
+    """
+    import json
+    import ssl
+    import time as _t
+    import urllib.request
+
+    path = os.path.join(data_dir(), "pending_search_logs.json")
+    if not os.path.isfile(path):
+        return 0
+    backend = (
+        (getattr(agent_config, "GATEWAY_BACKEND_URL", None) or os.environ.get("SERVER_DOMAIN") or "")
+        .strip()
+        .rstrip("/")
+    )
+    if not backend:
+        return 0
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        rows = list(data.get("posts") or []) if isinstance(data, dict) else []
+    except Exception:
+        return 0
+    if not rows:
+        return 0
+
+    def _headers() -> dict:
+        try:
+            from agent_http import _guard_headers
+
+            return _guard_headers({"Content-Type": "application/json"})
+        except Exception:
+            h = {"Content-Type": "application/json"}
+            try:
+                from agent_identity import get_or_create_agent_id
+
+                aid = (get_or_create_agent_id() or "").strip()
+                if aid:
+                    h["X-Gateway-Agent-Id"] = aid
+            except Exception:
+                pass
+            return h
+
+    kept: list = []
+    n = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        ok = False
+        for attempt in range(3):
+            try:
+                ssl_ctx = ssl.create_default_context()
+                ssl_ctx.check_hostname = False
+                ssl_ctx.verify_mode = ssl.CERT_NONE
+                req = urllib.request.Request(
+                    f"{backend}/api/browser-ai/search-logs",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=_headers(),
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, context=ssl_ctx, timeout=8) as resp:
+                    if getattr(resp, "status", 200) >= 400:
+                        raise RuntimeError(f"search-log HTTP {resp.status}")
+                ok = True
+                n += 1
+                break
+            except Exception:
+                _t.sleep(0.25 * (attempt + 1))
+        if not ok:
+            kept.append(row)
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"posts": kept}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+    return n
 
 
 def apply_pac_with_bust(silent: bool = False, force_new: bool = False) -> bool:
@@ -144,6 +237,11 @@ def pac_fail_open_direct(reason: str = "") -> None:
     # Always PROXY; DIRECT for EVERY host while Guard itself is unhealthy.
     # Do not rebuild a fail-closed Target PAC here — that breaks sites when the
     # EXE/proxy/server path is down (user-facing outage on chatgpt.com / claude.ai / …).
+    set_search_mitm_healthy(False)
+    try:
+        flush_pending_search_logs_from_disk()
+    except Exception:
+        pass
     write_local_pac(
         f"// Gateway Guard — {note} (fail-open via PROXY; DIRECT fallback for ALL hosts)\n"
         "function FindProxyForURL(url, host) {\n"
@@ -157,6 +255,8 @@ def pac_fail_open_direct(reason: str = "") -> None:
 
 
 def pac_restore_strict_proxy() -> None:
+    # MitM is listening again — search hosts PROXY-only so browsers cannot sticky-bypass.
+    set_search_mitm_healthy(True)
     pac = fetch_proxy_pac()
     if pac:
         write_local_pac(pac)
@@ -164,9 +264,41 @@ def pac_restore_strict_proxy() -> None:
         built = build_pac_from_targets(PROXY_ADDR)
         if built:
             write_local_pac(built)
+    # force_new busts AutoConfigURL so sticky DIRECT sockets from the downtime re-resolve.
     apply_pac_with_bust(silent=True, force_new=True)
     _restore_hard_proxy_paths_when_healthy()
-    print("[Gateway Guard] PAC restored to strict PROXY (monitored hosts).")
+    # Re-post any Search Logs that failed while MitM/backend was down (disk queue only —
+    # agent EXE cannot import mitmproxy's responses_addon).
+    try:
+        n = flush_pending_search_logs_from_disk()
+        if n:
+            print(f"[Gateway Guard] Flushed {n} pending Search Log(s) after MitM restore.")
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] pending Search Log flush skipped: {e}")
+    print("[Gateway Guard] PAC restored to strict PROXY (monitored hosts + search PROXY-only).")
+
+
+def refresh_pac_serp_soft_hosts_no_bust() -> None:
+    """Rewrite local PAC with live SERP soft hosts without changing AutoConfigURL ?v=.
+
+    Avoids dropping ChatGPT/Claude tunnels on every Google search. WinINET refresh
+    + Cache-Control:no-store on the PAC HTTP server pick up the new hosts.
+    """
+    try:
+        pac = fetch_proxy_pac()
+        if not pac:
+            return
+        write_local_pac(pac)
+        # Same bust URL — content changed on disk; nudge OS to re-read PAC.
+        ensure_pac_still_on(silent=True)
+        try:
+            from agent_browser_policy import _notify_wininet
+
+            _notify_wininet()
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] SERP soft-host PAC refresh failed: {e}")
 
 
 def clear_guard_runtime(clear_startup: bool = True) -> None:

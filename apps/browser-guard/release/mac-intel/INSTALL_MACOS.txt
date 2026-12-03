@@ -1,0 +1,65 @@
+YP Raksha — macOS Install (turn ON)
+===================================
+
+Company server: https://ypraksha.yespanchi.com
+(If IT gave you a different URL, use the config packaged in this ZIP. Synced from root .env.)
+
+Preferred: if IT gave you a YP_Raksha_Setup.pkg — double-click and follow prompts.
+During install, approve the one Mac admin prompt so the YP Raksha HTTPS
+certificate is trusted automatically (same role as Windows Trusted Root).
+After a successful install you should NOT see browser SSL / certificate warnings.
+
+ZIP path
+--------
+1. Remove conflicting web content filters if present
+   (System Settings → Network → VPN & Filters → Filters).
+2. Unzip YP_Raksha_macOS.zip — keep ALL files in one folder.
+3. Double-click Install_YP_Raksha.command
+   - If "access privileges" error: open Terminal in that folder and run:
+       chmod +x Install_YP_Raksha.command Uninstall_YP_Raksha.command \
+                Turn_On_YP_Raksha.command Turn_Off_YP_Raksha.command
+       ./Install_YP_Raksha.command
+   - If blocked by Gatekeeper: Right-click → Open → Open
+   - Or: System Settings → Privacy & Security → Open Anyway
+   - Easiest: double-click YP_Raksha_Setup.pkg instead (no .command needed)
+4. Install also opens "YP-Raksha Safari.app" when packaged — allow it.
+5. Safari → Settings → Extensions → enable YP-Raksha (allow all websites).
+6. Chrome / Edge / Brave:
+   Extensions → Developer mode → Load unpacked →
+   ~/Library/Application Support/Gateway/Guard/extension
+   (or the "extension" folder in this ZIP). See Chromium_Extension_README.txt.
+7. Safari: System Settings → iCloud → Private Relay → Off (required for corp intercept /
+   Search Logs). Install also tries to load mdm/chromium_proxy_quic_off.mobileconfig so
+   Chrome/Edge/Brave/Opera disable QUIC/DoH and follow Guard PAC (Search Logs).
+8. Fully quit Safari / Chrome / Edge / Firefox / Brave / Opera (Cmd+Q), then reopen.
+9. Desktop AI apps (ChatGPT / Claude / Gemini / Copilot):
+   System Settings → Privacy & Security → Accessibility → enable YP Raksha
+   (AX / clipboard helpers). Prompt Enter/Send DLP is MitM-only — do NOT add
+   YP Raksha under Input Monitoring.
+10. Certificate trust is done during Install / .pkg (System keychain).
+    Only if a site / Claude Code still shows an SSL / certificate warning:
+      run Trust_Certificate.command once (admin password), then
+      FULLY QUIT Claude Code, Claude.app, ChatGPT (Cmd+Q) and reopen.
+      (Node/Electron apps ignore the new CA until relaunched — otherwise you see
+       UNABLE_TO_VERIFY_LEAF_SIGNATURE / "couldn't verify the API certificate".)
+11. Open a monitored AI site / desktop app and send a test prompt.
+   Extension popup: SEARCHING → ACTIVE when YP_Raksha.app is running.
+   ChatGPT/Claude desktop: warn/block toasts + Enter/Send control like Windows EXE.
+
+Health check: http://127.0.0.1:18196/
+  → proxy_port must be OK (not FAIL).
+Logs: ~/Library/Application Support/Gateway/Guard/gateway_guard.log
+
+Turn OFF / Turn ON (same as Windows)
+------------------------------------
+- Turn Off: double-click Turn_Off_YP_Raksha.command
+  → agent stops, PAC cleared, extension shows clear OFF
+- Turn On:  double-click Turn_On_YP_Raksha.command
+  → LaunchAgent + app start, extension reconnects
+
+Optional update later
+---------------------
+Run Update_YP_Raksha_macOS.command from this package.
+
+See also: EMPLOYEE_README_MAC.txt, UNINSTALL_MACOS.txt, Safari_Extension_README.txt,
+Chromium_Extension_README.txt in this ZIP.

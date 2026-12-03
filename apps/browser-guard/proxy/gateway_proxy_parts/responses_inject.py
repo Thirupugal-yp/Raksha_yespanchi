@@ -816,7 +816,13 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     # Block always notifies on browser sites (ChatGPT / Claude included).
     first = reply.replace("⛔", "").strip().splitlines()
     body = " ".join(x.strip() for x in first if x.strip() and "blocked by yp-raksha" not in x.lower()) or reply
-    notify_if_no_inpage_ui(host, "YP-Raksha Security (Blocked)", body)
+    try:
+        from guard_platform import guard_popup_parts
+
+        _t, _m = guard_popup_parts("block", host, "", body)
+        notify_if_no_inpage_ui(host, _t, _m)
+    except Exception:
+        notify_if_no_inpage_ui(host, "YP-Raksha - Blocked", body)
 
     # Notification-only on every browser site: the outbound frame is already dropped and
     # no chat bubble is injected (ChatGPT / Claude included).
@@ -895,10 +901,10 @@ _notify_history: dict[tuple[str, str], float] = {}
 
 
 def _is_desktop_app_traffic(host: str) -> bool:
-    """True when the request comes from a desktop AI app.
+    """True when the request comes from a desktop AI app (ChatGPT / Claude / Copilot / …).
 
-    Desktop apps get their own Block/Warn dialog from agent_desktop_apps (ChatGPT / Claude
-    included), so the proxy must not add a second popup for them.
+    Prompt allow/block/redact + toast for these apps is MitM/proxy-owned (keypad Prompt
+    predict removed). Proxy MUST notify on rule match — do not skip desktop toasts.
     """
     h = (host or "").lower().strip(".")
     if h.startswith("www."):
@@ -943,29 +949,50 @@ def _guard_hud_recent(window_s: float = 5.0) -> bool:
         return False
 
 
+_POPUP_RULE_COLON = re.compile(
+    r"^YP-Raksha\s*[-·]\s*(Blocked|Warning|Redacted|Redaction Failed)(?:\s*[:：]\s*(.+))?$",
+    re.I,
+)
 _POPUP_RULE_IN_TITLE = re.compile(r"\(([^()]+)\)\s*$")
-_POPUP_GENERIC_RULES = ("blocked", "warning", "warned", "redacted", "security policy", "dlp block")
+_POPUP_GENERIC_RULES = (
+    "blocked", "warning", "warned", "redacted", "security policy", "dlp block", "security",
+)
 
 
 def _canonical_popup_text(title: str, message: str, kind: str, host: str = "") -> tuple[str, str]:
-    """Browser-site popup text identical to desktop apps (guard_platform.guard_notice_text):
-    'YP-Raksha - Blocked: <Rule>' + headline + '<App>  |  Rule: <Rule>' (+ Reason, tip).
-    Already-canonical titles pass through untouched. Never raises."""
+    """ONE format for every toast: 'YP-Raksha - Blocked: <Rule>' + guard_notice_text body.
+
+    Rebuilds title+body even when the caller already used a near-canonical title, so short
+    legacy messages (and middle-dot / paren titles) never leak to the HUD. Never raises.
+    """
     try:
-        from guard_platform import guard_notice_text
+        from guard_platform import guard_popup_parts
 
         t = (title or "").strip()
         msg = (message or "").strip()
-        if t.lower().startswith("yp-raksha - "):
-            return t, msg
-        m = _POPUP_RULE_IN_TITLE.search(t)
-        rule = (m.group(1).strip() if m else "")
+        rule = ""
+        m = _POPUP_RULE_COLON.match(t)
+        if m:
+            rule = (m.group(2) or "").strip()
+        else:
+            m2 = _POPUP_RULE_IN_TITLE.search(t)
+            if m2:
+                rule = m2.group(1).strip()
         if rule.lower() in _POPUP_GENERIC_RULES:
             rule = ""
-        label = {"block": "Blocked", "warn": "Warning", "redact": "Redacted"}.get(kind, "Blocked")
         low = msg.lower()
-        if low.startswith("sensitive data hidden") or "it was hidden and only the masked" in low:
-            label, notice_kind, reason = "Blocked", "block_masked", ""
+        # File Send FULL STOP summary — keep the per-file Blocked/Redacted lines as the body.
+        if "nothing was sent" in low and ("blocked:" in low or "redacted:" in low or "remove blocked" in low):
+            from guard_platform import guard_popup_title
+
+            return guard_popup_title("file_check"), msg
+        if (
+            low.startswith("sensitive data hidden")
+            or "was blocked and hidden" in low
+            or "only the masked" in low
+            or "masked text was sent" in low
+        ):
+            notice_kind, reason = "block_masked", ""
         elif kind in ("warn", "redact"):
             notice_kind, reason = kind, msg
         else:
@@ -978,38 +1005,50 @@ def _canonical_popup_text(title: str, message: str, kind: str, host: str = "") -
             or rl in ("restricted content", "this message contains restricted content.")
         ):
             reason = ""
-        new_title = f"YP-Raksha - {label}: {rule}" if rule else f"YP-Raksha - {label}"
-        return new_title, guard_notice_text(notice_kind, host, rule, reason)
+        return guard_popup_parts(notice_kind, host, rule, reason)
     except Exception:
         return title, message
 
 
 def _guard_popup(title: str, message: str, is_block: bool, warn: bool = False, host: str = "") -> bool:
-    """The ONE YP-Raksha popup (same as desktop apps): ✕ + auto-close. True if shown."""
-    try:
-        from guard_platform import show_guard_popup
+    """The ONE YP-Raksha popup (same as desktop apps): ✕ + OK, auto-close. True if shown.
 
-        t = (title or "").lower()
-        kind = "warn" if (warn or "warn" in t) else ("redact" if ("redact" in t and not is_block) else "block")
+    Colour: Redacted=blue, Warning=yellow, Blocked=red (title-driven; body text never flips it).
+    """
+    try:
+        from guard_platform import guard_popup_color_kind, show_guard_popup
+
+        hint = "warn" if warn else ("block" if is_block else "")
+        kind = guard_popup_color_kind(title, message, hint)
         c_title, c_msg = _canonical_popup_text(title, message, kind, host)
+        kind = guard_popup_color_kind(c_title, c_msg, kind)
         return show_guard_popup(c_title, c_msg, kind)
     except Exception:
         return False
 
 
 def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
-    """Browser site Block/Warn → OS notification, only while the extension is OFF.
+    """Show OS/Guard toast for policy hits when there is no in-page warning UI.
 
-    Extension ON: the in-page warning replaces it. Desktop apps are skipped here because
-    agent_desktop_apps already shows their notification. True if shown.
+    - Desktop AI apps: show only when that app is frontmost.
+    - Browser + extension ON: skip (in-page warning only).
+    - Browser + extension OFF: show only when the Target tab is frontmost.
+    True if shown.
     """
-    if _browser_popup_suppressed(host):
-        return False
     try:
-        if _is_desktop_app_traffic(host):
+        desktop = bool(_is_desktop_app_traffic(host))
+    except Exception:
+        desktop = False
+    if not desktop and _browser_popup_suppressed(host):
+        return False
+    # Focus gate: never toast for background MitM / unfocused Target.
+    try:
+        from guard_platform import should_show_guard_notice
+
+        if not should_show_guard_notice(host or ""):
             return False
     except Exception:
-        pass
+        return False
     if _guard_hud_recent():
         return False  # Guard popup already on screen — one warning per Send
     _show_desktop_notification(title, message, host)
@@ -1040,8 +1079,20 @@ def _show_desktop_notification(title: str, message: str, host: str = "") -> None
     # Same popup the desktop-app guard shows (agent_desktop_apps): a banner alone is
     # dropped by macOS when YP_Raksha has no Notification Center permission / Focus is
     # on, so browser blocks were silent. A timed popup is always visible and closes itself.
-    is_block = any(k in f"{title} {message}".lower() for k in ("block", "violation", "restricted"))
-    popup_secs = 7
+    try:
+        from guard_platform import guard_popup_color_kind
+
+        _tone = guard_popup_color_kind(title, message)
+    except Exception:
+        _tone = "block"
+    is_block = _tone == "block"
+    is_warn = _tone == "warn"
+    try:
+        from guard_platform import GUARD_POPUP_SECONDS
+
+        popup_secs = int(max(1.0, float(GUARD_POPUP_SECONDS)))
+    except Exception:
+        popup_secs = 4
 
     def _osa_str(s: str, limit: int) -> str:
         s = " ".join(str(s or "").replace("\\", " ").replace('"', "'").split())
@@ -1049,32 +1100,38 @@ def _show_desktop_notification(title: str, message: str, host: str = "") -> None
 
     def _run():
         try:
-            safe_title = _osa_str(title or "YP-Raksha Security", 120) or "YP-Raksha Security"
-            safe_msg = _osa_str(message or "Policy violation detected.", 450) or "Policy violation detected."
+            # Shared Mac+Windows toast first (canonical title/body + OK/✕ + colour + 4s).
+            if _guard_popup(title or "YP-Raksha", message or "", is_block, warn=is_warn, host=host):
+                return
+            safe_title = _osa_str(title or "YP-Raksha", 120) or "YP-Raksha"
+            # Keep newlines for MessageBox fallback (file summaries).
+            safe_msg = (message or "Policy violation detected.").replace("\r\n", "\n").replace("\r", "\n")
+            safe_msg = "\n".join(
+                " ".join(line.replace("\\", " ").replace('"', "'").split())
+                for line in safe_msg.split("\n")
+            )[:900] or "Policy violation detected."
             if sys.platform == "win32":
                 import ctypes
                 user32 = ctypes.windll.user32
-                # MB_ICONERROR / MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND — desktop parity.
-                u_type = (0x10 if is_block else 0x30) | 0x00040000 | 0x00010000
+                icon = {"block": 0x10, "warn": 0x30, "redact": 0x40}.get(_tone, 0x10)
+                u_type = icon | 0x00040000 | 0x00010000
                 if hasattr(user32, "MessageBoxTimeoutW"):
                     user32.MessageBoxTimeoutW(None, safe_msg, safe_title, u_type, 0, popup_secs * 1000)
                 else:
                     user32.MessageBoxW(None, safe_msg, safe_title, u_type)
             elif sys.platform == "darwin":
-                if _guard_popup(title or "YP-Raksha", message or "", is_block, host=host):
-                    return
                 try:
                     subprocess.run(
-                        ["osascript", "-e", f'display notification "{safe_msg}" with title "{safe_title}" subtitle "DLP Guardrail"'],
+                        ["osascript", "-e", f'display notification "{_osa_str(safe_msg, 450)}" with title "{safe_title}" subtitle "DLP Guardrail"'],
                         capture_output=True, timeout=3, check=False,
                     )
                 except Exception:
                     pass
                 # Numeric icons: inside `tell application "System Events"` the word
                 # `stop` is a System Events term → compile error -2741 (0=stop, 2=caution).
-                icon = "0" if is_block else "2"
+                icon = "0" if is_block else ("1" if _tone == "redact" else "2")
                 dialog = (
-                    f'display dialog "{safe_msg}" with title "{safe_title}" '
+                    f'display dialog "{_osa_str(safe_msg, 450)}" with title "{safe_title}" '
                     f'buttons {{"OK"}} default button 1 with icon {icon} giving up after {popup_secs}'
                 )
                 d = subprocess.run(
@@ -1173,11 +1230,18 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
         msg = f"⛔ Blocked by YP-Raksha Security Policy\n\nYour message violates organization security policy{rule_info}: {raw_reason}."
     else:
         msg = f"⛔ Blocked by YP-Raksha Security Policy\n\n{raw_reason}"
-    _block_title = f"YP-Raksha Security ({rule_triggered or 'DLP Block'})"
     if not _browser_popup_suppressed(host):
-        # ONE popup per Send (was notification popup + a second block dialog on
-        # ChatGPT/Claude). Both helpers also stay silent behind a fresh Guard popup.
-        _show_desktop_notification(_block_title, raw_reason, host)
+        # ONE popup per Send — same title/body as desktop apps (canonical format).
+        try:
+            from guard_platform import guard_popup_parts
+
+            _block_title, _block_body = guard_popup_parts(
+                "block", host, rule_triggered or "", raw_reason
+            )
+        except Exception:
+            _block_title = f"YP-Raksha - Blocked: {rule_triggered}" if rule_triggered else "YP-Raksha - Blocked"
+            _block_body = raw_reason
+        _show_desktop_notification(_block_title, _block_body, host)
     msg_json = json.dumps(msg)
     msg_escaped = (
         msg.replace("\\", "\\\\")

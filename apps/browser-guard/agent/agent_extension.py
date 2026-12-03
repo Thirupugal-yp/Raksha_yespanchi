@@ -234,11 +234,15 @@ def _apply_targets_payload(data: dict, now: float) -> list[str]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        is_mon = bool(row.get("monitored")) or str(row.get("status") or "").upper() in ("MONITORED", "BLOCKED") or str(row.get("action") or "").lower() in ("monitor", "monitored", "block")
-        if "block_site" in row and row.get("block_site") is False:
-            is_blk = False  # explicit admin toggle wins (same as MitM proxy)
+        # Never treat DLP/rule "action" strings as Target toggles (false SITE BLOCK).
+        is_mon = bool(row.get("monitored")) or str(row.get("status") or "").upper() in (
+            "MONITORED",
+            "ACTIVE",
+        )
+        if "block_site" in row:
+            is_blk = bool(row.get("block_site"))  # explicit admin toggle wins (same as MitM)
         else:
-            is_blk = bool(row.get("block_site")) or str(row.get("status") or "").upper() == "BLOCKED" or str(row.get("action") or "").lower() == "block"
+            is_blk = str(row.get("status") or "").upper() == "BLOCKED"
         # Apps Monitor: default OFF when key missing (admin must enable).
         is_apps = bool(row.get("apps_monitor_enabled")) if "apps_monitor_enabled" in row else False
         domain = _normalize_host_domain(str(row.get("domain") or "").lstrip("*."))
@@ -1694,6 +1698,7 @@ def _record_extension_eval(
     action: str = "Allowed",
     rule: str = "",
     message: str = "",
+    logged: bool = False,
 ) -> None:
     """Record that the browser extension handled this prompt/upload for proxy deduplication."""
     try:
@@ -1741,6 +1746,9 @@ def _record_extension_eval(
                     "action": str(action or ("Blocked" if is_blocked else "Allowed")),
                     "rule": str(rule or ""),
                     "message": str(message or ""),
+                    # MitM may skip duplicate log only when Prompt Log was actually persisted.
+                    "logged": bool(logged),
+                    "phase": "send" if logged else "predict",
                 }
                 _RECENT_EXTENSION_EVALS.append(entry)
             cache_paths = [cache_path]
@@ -2899,7 +2907,7 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
             clean_rtf = re.sub(r"[{}]", " ", clean_rtf)
             clean_rtf = " ".join(clean_rtf.split())
             if len(clean_rtf) > 3:
-                extracted_parts.append(clean_rtf[:100000])
+                extracted_parts.append(clean_rtf)  # full RTF text — no 100k cut
         except Exception:
             pass
 
@@ -2917,7 +2925,7 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
                 if len(d) >= 4:
                     runs.append(d)
             if runs:
-                extracted_parts.append(" ".join(runs[:8000]))
+                extracted_parts.append(" ".join(runs))  # all OLE string runs
         except Exception:
             pass
 
@@ -3074,7 +3082,7 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
                     m_bytes = fh.read()
                     m_txt = _nested_extract(m_bytes, os.path.basename(mem.name), _depth)
                     if m_txt and m_txt.strip():
-                        extracted_parts.append(f"[{mem.name}]: " + m_txt.strip()[:5_000_000])
+                        extracted_parts.append(f"[{mem.name}]: " + m_txt.strip())
         except Exception:
             try:
                 if raw_b[:3] == b"BZh":
@@ -3145,7 +3153,7 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
         bin_parts = []
         try:
             strs = re.findall(rb'[\x20-\x7E]{4,}', raw_b)
-            for s_bytes in strs[:2000]:
+            for s_bytes in strs:
                 s_dec = s_bytes.decode("ascii", errors="ignore").strip()
                 if len(s_dec) >= 4:
                     bin_parts.append(s_dec)
@@ -3153,14 +3161,14 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
             pass
         try:
             u16_strs = re.findall(rb'(?:[\x20-\x7E]\x00){4,}', raw_b)
-            for u_bytes in u16_strs[:2000]:
+            for u_bytes in u16_strs:
                 u_dec = u_bytes.decode("utf-16le", errors="ignore").strip()
                 if len(u_dec) >= 4 and u_dec not in bin_parts:
                     bin_parts.append(u_dec)
         except Exception:
             pass
         if bin_parts:
-            extracted_parts.append(" ".join(bin_parts[:3000]))
+            extracted_parts.append(" ".join(bin_parts))
 
     result = "\n".join(p for p in extracted_parts if p.strip()).strip()
     return result or raw_text
@@ -3438,6 +3446,7 @@ def _check_prompt_raw(
     eval_only: bool = False,
     monitor: str = "browser",
     send_log: bool = False,
+    user_email: str = "",
 ) -> dict:
     """Evaluate browser extension prompts, files, and images against Gateway DLP policies."""
     import base64
@@ -4337,10 +4346,10 @@ def _check_prompt_raw(
                 file_verdicts=file_verdicts,
                 violating_files=all_violating,
                 eval_id=str(eval_id or ""),
-                # Real Send (Enter/Send UI): always persist a Prompt Log row — Allowed/Warned
-                # too. Proxy may also log; admin dedupes by eval_id. Skipping Allowed here
-                # made Mac/Windows extension Enter look like "no predict / no log".
-                persist=bool(send_log),
+                # File rows MUST hit Prompt Log (check→extract→rules). Attach predict with
+                # files used to be evaluation_only → MitM skipped as "already handled" with
+                # no stored row. Persist whenever files are present OR this is a real Send.
+                persist=bool(send_log) or bool(files_list),
             )
             _record_extension_eval(
                 host=host,
@@ -4351,6 +4360,7 @@ def _check_prompt_raw(
                 action=str(act_out or "Allowed"),
                 rule=str(_rule_out or ""),
                 message=str(_msg_out or ""),
+                logged=bool(send_log) or bool(files_list),
             )
         except Exception:
             pass
@@ -4528,6 +4538,16 @@ def _check_prompt_raw(
         "file_count": len(files_list),
         "image_count": len(images_list),
     }
+    _ai_email = (user_email or "").strip().lower()
+    if _ai_email and "@" in _ai_email:
+        meta["user_email"] = _ai_email
+        meta["ai_email"] = _ai_email
+        try:
+            from agent_seen_ai_emails import remember_ai_session_email
+
+            remember_ai_session_email(_ai_email, host or "")
+        except Exception:
+            pass
     _mw_meta = list(matched_words_all)[:20]
     if _mw_meta:
         meta["matched_words"] = _mw_meta
@@ -4724,7 +4744,7 @@ def _check_prompt_raw(
             f_meta["multi_file_count"] = n_total_files
             f_meta["multi_file_index"] = f_idx + 1
             if f_ext_text:
-                f_meta["extracted_text"] = f_ext_text[:100000]
+                f_meta["extracted_text"] = f_ext_text[:20_000_000]
                 # Surface ZIP member names in Prompt Log metadata (same clarity as other files)
                 if "[ZIP_MEMBERS:" in f_ext_text:
                     try:
@@ -4777,7 +4797,7 @@ def _check_prompt_raw(
                         red_content = redact_prompt_text(file_text_map.get(fn, "") or f_ext_text, file_dec.get("rule", ""))
                         if red_content:
                             f_ext_text = red_content
-                            f_meta["extracted_text"] = f_ext_text[:100000]
+                            f_meta["extracted_text"] = f_ext_text[:20_000_000]
                             f_bytes = red_content.encode("utf-8")
                             fb64 = base64.b64encode(f_bytes).decode("ascii")
                 f_meta["is_blocked"] = f_is_b
@@ -4946,7 +4966,7 @@ def _check_prompt_raw(
             return res
 
     if file_extracted_texts:
-        meta["extracted_text"] = "\n\n".join(file_extracted_texts)[:100000]
+        meta["extracted_text"] = "\n\n".join(file_extracted_texts)[:20_000_000]
 
     if "[REDACTED]" in text.upper() or str(action or "").lower() in ("redacted", "redact"):
         meta["action"] = "Redacted"
@@ -5317,7 +5337,10 @@ _TEXT_VERDICT_BUDGET_S = 0.0
 
 _BLOCK_MASK_RECENT: dict = {}
 _BLOCK_MASK_RECENT_LOCK = threading.Lock()
-BLOCK_MASK_MESSAGE = "Sensitive data was blocked and hidden. Only the masked message was sent."
+try:
+    from guard_platform import GUARD_BLOCK_MASK_HEADLINE as BLOCK_MASK_MESSAGE
+except Exception:
+    BLOCK_MASK_MESSAGE = "Sensitive data hidden - only the masked message was sent."
 # False = a text BLOCK hard-blocks the prompt (never sent; same warning as before).
 # True  = legacy "Block as full-mask Redact" behaviour (masked prompt is sent).
 BLOCK_TEXT_MASK_SEND = False
@@ -5401,6 +5424,7 @@ def check_prompt(
     eval_only: bool = False,
     monitor: str = "browser",
     send_log: bool = False,
+    user_email: str = "",
 ) -> dict:
     """Extension prompt check + Guard 'Block -> full mask & send' conversion."""
     _bk = ((host or "").lower().replace("www.", "", 1), " ".join((original_prompt or prompt or "").split()))
@@ -5432,7 +5456,7 @@ def check_prompt(
             }
     dec = _check_prompt_raw(
         host, url, prompt, files, upload_images, is_blocked, rule, eval_id, action,
-        original_prompt, eval_only, monitor, send_log,
+        original_prompt, eval_only, monitor, send_log, user_email=user_email or "",
     )
     out = _ext_block_as_full_redact(dec, original_prompt or prompt, files, upload_images, is_blocked)
     if out is not dec and isinstance(out, dict) and out.get("block_masked") and not eval_only:
@@ -6577,6 +6601,15 @@ def authorize_ai_session(payload: dict) -> dict:
     """Forward an AI session authorization check to the Gateway backend."""
     if not isinstance(payload, dict):
         payload = {}
+    # Persist scraped AI login email immediately (Agents Secondary), before network.
+    try:
+        _em = str(payload.get("user_email") or "").strip().lower()
+        if _em and "@" in _em:
+            from agent_seen_ai_emails import remember_ai_session_email
+
+            remember_ai_session_email(_em, str(payload.get("provider") or ""))
+    except Exception:
+        pass
     candidates = [GATEWAY_BACKEND_URL.rstrip("/")] if GATEWAY_BACKEND_URL else []
     seen_urls = set()
     for backend in candidates:
@@ -6673,6 +6706,15 @@ def authorize_ai_session(payload: dict) -> dict:
     if not email_domain and "@" in email:
         email_domain = re.sub(r"^[*@.]+", "", email.split("@")[-1].strip().lower()).replace("www.", "").rstrip(".")
 
+    # Always persist AI login email for Agents → Email → Secondary (even offline).
+    if email and "@" in email:
+        try:
+            from agent_seen_ai_emails import remember_ai_session_email
+
+            remember_ai_session_email(email, str(payload.get("provider") or ""))
+        except Exception:
+            pass
+
     if not email_domain:
         return {
             "decision": "allow",
@@ -6710,18 +6752,19 @@ _last_extension_ping: float = 0.0
 _extension_status_lock = threading.Lock()
 # True after a real extension keepalive this process lifetime (Mac Off silence fallback).
 _session_saw_extension_ping: bool = False
-# Backup watcher only: keepalive is every ~2s; 5s silence while Chrome open ⇒ Off.
-# Primary live path is wait-socket close → confirm (~3s) below.
-_MAC_OFF_SILENCE_SEC = 3.5
-# Live Off confirm after the extension's wait-socket drops (keepalive is every 1s).
-_OFF_CONFIRM_SEC = 1.5
+# Backup watcher: keepalive ≈1s when Connected. Must exceed MV3 SW cold-start after wake.
+_MAC_OFF_SILENCE_SEC = 8.0
+# Legacy disconnect-URL confirm (prefs-first). Wait-socket Off is per-copy (~1s).
+_OFF_CONFIRM_SEC = 1.0
 _prefs_tcc_warned: bool = False
 # browser key ("chrome"/"edge"/"brave"/"safari"/...) → last keepalive time.
 # Off / "browser closed" checks only look at the browser our extension really runs in,
 # so Safari or Cursor being open can't turn a Chrome quit into a false Off.
 _ext_browsers: dict[str, float] = {}
 # After Mac sleep / long stall, keepalives pause — never call that Off.
+# SW cold-start after wake is often 3–12s; grace must cover that window.
 _wake_grace_until: float = 0.0
+_WAKE_GRACE_SEC = 15.0
 # Safari has no setUninstallURL — remove is seen via pluginkit (extension unregistered).
 _SAFARI_EXT_BUNDLE_ID = "com.yespanchi.raksha.safari.Extension"
 _safari_ext_seen_registered: bool = False
@@ -6865,16 +6908,21 @@ def mark_extension_uninstalled() -> None:
         pass
 
 
-def mark_extension_disconnected() -> None:
+def mark_extension_disconnected(browser_key: str = "") -> None:
     """Record Off only when the employee turns the extension off (not Chrome close).
 
-    MV3 service-worker suspend / browser quit also hit /extension/disconnected.
-    Those must NOT flip status — wait briefly; if no browser is running, ignore.
+    MV3 service-worker suspend / browser quit must NOT flip status. Prefs Off is
+    instant; otherwise confirm only while THAT paired browser stays open.
     """
     try:
-        threading.Thread(target=_confirm_extension_off_after_disconnect, daemon=True, name="ExtOffConfirm").start()
+        threading.Thread(
+            target=_confirm_extension_off_after_disconnect,
+            kwargs={"browser_key": (browser_key or "").strip().lower()},
+            daemon=True,
+            name="ExtOffConfirm",
+        ).start()
     except Exception:
-        _write_extension_off_marker()
+        pass  # never force Off on thread spawn failure (quit ≠ Off)
 
 
 def _write_extension_off_marker() -> None:
@@ -6911,17 +6959,27 @@ def _browser_exe_names() -> frozenset[str]:
 
 
 def _any_browser_process_running() -> bool:
-    """True if the browser our extension lives in is still running (Win + Mac).
+    """True if a browser our extension actually paired with is still running.
 
-    Falls back to "any supported browser" until the extension has told us its browser.
+    Never treat "some unrelated browser is open" as our extension's browser — that
+    made Chrome quit + Safari open write laptop-wide Off.
     """
     running = _running_browser_exes()
     if not running:
         return False
+    keys: list[str] = []
     with _extension_status_lock:
         keys = [k for k, ts in _ext_browsers.items() if time.time() - ts < 7 * 86400]
     if not keys:
-        return True
+        try:
+            import agent_ext_instances as _inst
+
+            keys = [b for b in (_inst.browsers_with_live_copies() or set()) if b]
+        except Exception:
+            keys = []
+    if not keys:
+        # No paired browser known — do not invent Off from foreign processes.
+        return False
     for key in keys:
         if running & _BROWSER_KEY_TO_PROCS.get(key, frozenset()):
             return True
@@ -7034,11 +7092,9 @@ def _scan_running_browser_exes() -> set[str]:
     return found
 
 
-def _confirm_extension_off_after_disconnect() -> None:
-    """Mark Off when extension dies while a browser is still open (live, ~3s).
+def _confirm_extension_off_after_disconnect(browser_key: str = "") -> None:
+    """Mark Off when extension dies while its browser is still open (manual disable).
 
-    Wait-socket close / disconnect fires this. A ping *before* the drop must NOT
-    cancel Off — only a *new* ping after the drop means SW wake / still enabled.
     Browser fully quit → sticky Connected (no Off). Prefs Off = instant when readable.
     """
     try:
@@ -7050,20 +7106,34 @@ def _confirm_extension_off_after_disconnect() -> None:
     with _extension_status_lock:
         ping_at_drop = float(_last_extension_ping or 0.0)
 
+    def _paired_browser_open() -> bool:
+        b = (browser_key or "").strip().lower()
+        if b:
+            try:
+                import agent_ext_instances as _inst
+
+                return bool(_inst._browser_running(b))
+            except Exception:
+                procs = _BROWSER_KEY_TO_PROCS.get(b)
+                if not procs:
+                    return False
+                return bool(_running_browser_exes() & procs)
+        return _any_browser_process_running()
+
     # Instant path when Chrome Preferences are readable (Windows EXE + Mac FDA).
     try:
-        if _any_browser_process_running() and _extension_disabled_in_browser_prefs():
+        if _paired_browser_open() and _extension_disabled_in_browser_prefs():
             _write_extension_off_marker()
             return
     except Exception:
         pass
 
-    if not _any_browser_process_running():
-        # Chrome/Edge fully closed — keep sticky Connected.
+    if not _paired_browser_open():
+        # Chrome/Edge/Safari fully closed — keep sticky Connected.
         return
 
-    # Live path: no NEW keepalive after the drop for ~1.5s while browser still up → Off.
-    # (keepalive is every 1s; just after Mac wake allow a longer window.)
+    # No NEW keepalive after the drop while browser still up → Off.
+    # Window > Connected ping (3s) and typical quit linger so quit ≠ Off.
     window = _OFF_CONFIRM_SEC
     if time.time() < _wake_grace_until:
         window = max(window, _wake_grace_until - time.time() + _OFF_CONFIRM_SEC)
@@ -7084,19 +7154,23 @@ def _confirm_extension_off_after_disconnect() -> None:
                 return
         except Exception:
             pass
-        if not _any_browser_process_running():
+        if not _paired_browser_open():
             return  # browser quit mid-wait → sticky Connected
         try:
-            time.sleep(0.1)
+            time.sleep(0.15)
         except Exception:
             return
 
     with _extension_status_lock:
         if float(_last_extension_ping or 0.0) > ping_at_drop + 0.05:
             return
-    if _any_browser_process_running():
-        _write_extension_off_marker()
-        print("[Gateway Guard] Extension Off confirmed (live — no keepalive after disconnect).", flush=True)
+    # Silence alone never Off — only Chrome/Safari prefs disable (manual Off).
+    try:
+        if _paired_browser_open() and _extension_disabled_in_browser_prefs():
+            _write_extension_off_marker()
+            print("[Gateway Guard] Extension Off confirmed (prefs disable).", flush=True)
+    except Exception:
+        pass
 
 
 def _browser_user_data_roots() -> list[str]:
@@ -7294,35 +7368,17 @@ def _extension_disabled_in_browser_prefs() -> bool:
 
 
 def _extension_off_by_mac_silence() -> bool:
-    """Mac fallback when TCC blocks Chrome Preferences (no Full Disk Access).
+    """DISABLED — never invent Off from ping silence (sleep/wake/SW suspend).
 
-    Extension keepalives every ~2s (alarm ≤15s). Employee Off stops them while
-    Chrome stays open. Browser close must NOT use this path (sticky Connected).
+    Off is prefs-disable only. Kept as a no-op so older call sites stay safe.
     """
-    if not IS_MAC:
-        return False
-    if not _session_saw_extension_ping:
-        return False
-    if not _any_browser_process_running():
-        return False
-    if time.time() < _wake_grace_until:
-        return False
-    with _extension_status_lock:
-        last = _last_extension_ping
-    if last <= 0:
-        return False
-    return (time.time() - last) >= _MAC_OFF_SILENCE_SEC
+    return False
 
 
 def _extension_off_while_browser_open() -> bool:
-    """Win prefs Off, or Mac prefs Off, or Mac silence fallback when prefs blocked."""
+    """True only when browser prefs say the extension is disabled (manual Off)."""
     try:
-        if _extension_disabled_in_browser_prefs():
-            return True
-    except Exception:
-        pass
-    try:
-        return _extension_off_by_mac_silence()
+        return bool(_extension_disabled_in_browser_prefs())
     except Exception:
         return False
 
@@ -7340,8 +7396,15 @@ def _ext_status_watcher_loop() -> None:
             time.sleep(0.5)
             now = time.time()
             if now - last_tick > 3.0:
-                # Laptop slept / process stalled: keepalives resume in a moment.
-                _wake_grace_until = now + 5.0
+                # Laptop slept / process stalled: bump silence clocks + grace so
+                # Connected stays sticky until pings resume (MV3 cold start).
+                _wake_grace_until = now + _WAKE_GRACE_SEC
+                try:
+                    import agent_ext_instances as _inst
+
+                    _inst.note_wake()
+                except Exception:
+                    pass
             last_tick = now
             try:
                 _check_safari_extension_removed()
@@ -7492,6 +7555,23 @@ def get_extension_status() -> str:
             if content == "uninstalled":
                 return "uninstalled"
             if content in ("disconnected", "off", "disabled"):
+                # Heal stale Off from Chrome-quit races: per-copy snapshot may still
+                # be sticky Connected (browser closed ≠ Off). Prefer that over marker.
+                try:
+                    import agent_ext_instances as _inst
+
+                    agg = _inst.aggregate_status()
+                    if agg == "connected":
+                        try:
+                            with open(seen_file, "w", encoding="utf-8") as wf:
+                                wf.write(str(int(time.time())))
+                        except Exception:
+                            pass
+                        return "connected"
+                    if agg == "uninstalled":
+                        return "uninstalled"
+                except Exception:
+                    pass
                 return "off"
     except Exception:
         pass

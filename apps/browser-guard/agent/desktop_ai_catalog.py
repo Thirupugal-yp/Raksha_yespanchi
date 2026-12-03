@@ -2,6 +2,8 @@
 
 Shared by agent_desktop_apps, failsafe cleanup, and uninstall so firewall /
 proxy rules never leave orphans when the catalog grows.
+
+Supported desktop apps only: ChatGPT, Claude, Gemini, Copilot.
 """
 
 from __future__ import annotations
@@ -21,28 +23,12 @@ DESKTOP_AI_WIN_EXES: dict[str, tuple[str, str]] = {
     "googlegemini.exe": ("gemini.google.com", "https://gemini.google.com/"),
     "google gemini.exe": ("gemini.google.com", "https://gemini.google.com/"),
     "geminiapplauncher.exe": ("gemini.google.com", "https://gemini.google.com/"),
-    # Google app for desktop search launcher (separate from Gemini Ask)
-    "google.exe": ("www.google.com", "https://www.google.com/"),
     # Microsoft Copilot (Win32 + Store / WebView2 shell names)
     "copilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "copilotapp.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "copilotapphost.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "microsoftcopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "windowscopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
-    # DeepSeek (web chat + Harness desktop)
-    "deepseek.exe": ("chat.deepseek.com", "https://chat.deepseek.com/"),
-    "deepseek harness.exe": ("chat.deepseek.com", "https://chat.deepseek.com/"),
-    "deepseek-harness.exe": ("chat.deepseek.com", "https://chat.deepseek.com/"),
-    # Perplexity
-    "perplexity.exe": ("www.perplexity.ai", "https://www.perplexity.ai/"),
-    # Extra AI shells often used beside the big six
-    # Primary host = Target URL admins add (cursor.com). api2.cursor.sh is API sibling alias.
-    "cursor.exe": ("cursor.com", "https://cursor.com/"),
-    # Google Antigravity IDE (Electron) — product host antigravity.google
-    "antigravity.exe": ("antigravity.google", "https://antigravity.google/"),
-    "antigravity ide.exe": ("antigravity.google", "https://antigravity.google/"),
-    "chatbox.exe": ("chatboxai.app", "https://chatboxai.app/"),
-    "jan.exe": ("jan.ai", "https://jan.ai/"),
 }
 
 # macOS frontmost application names / bundle display names → (host, url).
@@ -59,19 +45,10 @@ DESKTOP_AI_MAC_APPS: dict[str, tuple[str, str]] = {
     "Google Ask": ("gemini.google.com", "https://gemini.google.com/"),
     "Ask Google": ("gemini.google.com", "https://gemini.google.com/"),
     "Gemini Ask": ("gemini.google.com", "https://gemini.google.com/"),
-    "Google": ("www.google.com", "https://www.google.com/"),
     "Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "CopilotApp": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "Microsoft Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "Windows Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
-    "DeepSeek": ("chat.deepseek.com", "https://chat.deepseek.com/"),
-    "DeepSeek Harness": ("chat.deepseek.com", "https://chat.deepseek.com/"),
-    "Perplexity": ("www.perplexity.ai", "https://www.perplexity.ai/"),
-    "Cursor": ("cursor.com", "https://cursor.com/"),
-    "Antigravity": ("antigravity.google", "https://antigravity.google/"),
-    "Antigravity IDE": ("antigravity.google", "https://antigravity.google/"),
-    "Chatbox": ("chatboxai.app", "https://chatboxai.app/"),
-    "Jan": ("jan.ai", "https://jan.ai/"),
 }
 
 # macOS bundle IDs → (host, url). ChatGPT desktop ships as com.openai.codex.
@@ -93,15 +70,9 @@ DESKTOP_AI_MAC_BUNDLE_IDS: dict[str, tuple[str, str]] = {
     "com.google.GeminiAsk": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.ask": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.GoogleAsk": ("gemini.google.com", "https://gemini.google.com/"),
-    "com.google.antigravity": ("antigravity.google", "https://antigravity.google/"),
-    "com.google.antigravity-ide": ("antigravity.google", "https://antigravity.google/"),
     "com.microsoft.copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "com.microsoft.MicrosoftCopilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "com.microsoft.Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
-    "com.deepseek.chat": ("chat.deepseek.com", "https://chat.deepseek.com/"),
-    "ai.perplexity.mac": ("www.perplexity.ai", "https://www.perplexity.ai/"),
-    "com.perplexity.app": ("www.perplexity.ai", "https://www.perplexity.ai/"),
-    "com.todesktop.230313mzl4w4u92": ("cursor.com", "https://cursor.com/"),  # Cursor
 }
 
 # Known install path seeds under %LOCALAPPDATA% / %APPDATA% (Windows).
@@ -117,18 +88,8 @@ DESKTOP_AI_WIN_PATH_SEEDS: tuple[tuple[str, str], ...] = (
     # Official Gemini Ask desktop (winget Google.GeminiDesktop)
     ("LOCALAPPDATA", r"Google\Gemini\Gemini.exe"),
     ("LOCALAPPDATA", r"Google\Gemini\GeminiAppLauncher.exe"),
-    # Google search launcher (Google.GoogleAppForDesktop) — not Gemini
-    ("LOCALAPPDATA", r"Google\Google\google.exe"),
-    ("LOCALAPPDATA", r"Google\Google\Application\google.exe"),
     ("LOCALAPPDATA", r"Programs\Copilot\Copilot.exe"),
     ("LOCALAPPDATA", r"Programs\Microsoft Copilot\Copilot.exe"),
-    ("LOCALAPPDATA", r"Programs\DeepSeek\DeepSeek.exe"),
-    ("LOCALAPPDATA", r"Programs\DeepSeek Harness\DeepSeek Harness.exe"),
-    ("LOCALAPPDATA", r"Programs\Perplexity\Perplexity.exe"),
-    ("LOCALAPPDATA", r"Perplexity\Perplexity.exe"),
-    ("LOCALAPPDATA", r"Programs\Antigravity\Antigravity.exe"),
-    ("LOCALAPPDATA", r"Programs\Antigravity IDE\Antigravity IDE.exe"),
-    ("LOCALAPPDATA", r"Antigravity\Antigravity.exe"),
 )
 
 DESKTOP_AI_WIN_WALK_ROOTS: tuple[tuple[str, str], ...] = (
@@ -138,29 +99,18 @@ DESKTOP_AI_WIN_WALK_ROOTS: tuple[tuple[str, str], ...] = (
     ("LOCALAPPDATA", r"Programs\Gemini"),
     ("LOCALAPPDATA", r"Programs\Google Gemini"),
     ("LOCALAPPDATA", r"Google\Gemini"),
-    ("LOCALAPPDATA", r"Google\Google"),
     ("LOCALAPPDATA", r"Programs\Copilot"),
     ("LOCALAPPDATA", r"Programs\Microsoft Copilot"),
-    ("LOCALAPPDATA", r"Programs\DeepSeek"),
-    ("LOCALAPPDATA", r"Programs\DeepSeek Harness"),
-    ("LOCALAPPDATA", r"Programs\Perplexity"),
-    ("LOCALAPPDATA", r"Perplexity"),
-    ("LOCALAPPDATA", r"Programs\Antigravity"),
-    ("LOCALAPPDATA", r"Programs\Antigravity IDE"),
-    ("LOCALAPPDATA", r"Antigravity"),
     ("LOCALAPPDATA", r"Packages"),  # Store/MSIX (OpenAI.Codex_*, etc.)
 )
 
 
 # IDE / Code Assist shells: Apps Monitor (predict/Send) YES, direct-443 firewall NO.
-# Blocking their 443 breaks OAuth + product APIs (Antigravity Code Assist, Cursor,
-# Claude Code) with dial tcp …:443 i/o timeout / UNABLE_TO_VERIFY_LEAF_SIGNATURE.
-# Chat desktops (ChatGPT/Claude/Gemini/…) still get the Windows 443 force-through-proxy.
+# Blocking their 443 breaks OAuth + product APIs (Claude Code) with dial tcp …:443
+# i/o timeout / UNABLE_TO_VERIFY_LEAF_SIGNATURE.
+# Chat desktops (ChatGPT/Claude/Gemini/Copilot) still get the Windows 443 force-through-proxy.
 DESKTOP_AI_IDE_EXES: frozenset[str] = frozenset(
     {
-        "cursor.exe",
-        "antigravity.exe",
-        "antigravity ide.exe",
         "claude-code.exe",
         "claudecode.exe",
     }

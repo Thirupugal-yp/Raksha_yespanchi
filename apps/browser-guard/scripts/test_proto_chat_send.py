@@ -63,6 +63,12 @@ print("ALLOW    ok=%s" % r3); ok&=r3
 n=len(calls); run("my number 9876543210", path="/claudeai-rpc/x.ConversationService/StreamTimeline")
 r4 = len(calls)==n
 print("READONLY ok=%s (not evaluated)" % r4); ok&=r4
+# Claude.app ReadConversation / locale noise must never be treated as a Send.
+n=len(calls); run("en-US", path="/claudeai-rpc/x.ConversationService/ReadConversation")
+r5 = len(calls)==n
+print("READCONV ok=%s (not evaluated)" % r5); ok&=r5
+r6 = bool(pt["_pb_is_identifier"]("en-US"))
+print("LOCALE   ok=%s" % r6); ok&=r6
 print("prompts predicted:", calls)
 print("RESULT:", "ALL PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

@@ -17,6 +17,7 @@ What it does
 ------------
 - Connects to the company backend for rules & target websites
 - Runs a local proxy on this PC only (127.0.0.1:18104)
+- Prompt / Enter / Send DLP is MitM-only (fast); no Input Monitoring required
 - Does NOT need the Docker proxy container or direct database access
 
 Logs (if IT asks)

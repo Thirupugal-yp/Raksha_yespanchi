@@ -50,12 +50,84 @@ raksha_sign_app() {
   local app="$1" id
   id="$(raksha_codesign_identity)"
   find "$app" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
-  if [[ "$id" != "-" ]] && codesign --force --deep --sign "$id" "$app" >/dev/null 2>&1; then
+  local extra=()
+  if printf '%s' "$(security find-identity -p codesigning 2>/dev/null | grep -F "$id")" | grep -q 'Developer ID Application'; then
+    # Notarization needs hardened runtime + secure timestamp (+ PyInstaller entitlements).
+    extra=(--options runtime --timestamp --entitlements "$(dirname "${BASH_SOURCE[0]}")/raksha_entitlements.plist")
+  fi
+  local ok=0 try
+  if [[ "$id" != "-" ]]; then
+    for try in 1 2 3 4 5 6 7 8 9 10; do  # --timestamp needs Apple's server: retry network blips
+      if codesign --force --deep --sign "$id" ${extra[@]+"${extra[@]}"} "$app" >/dev/null 2>&1; then
+        ok=1; break
+      fi
+      echo "NOTE: codesign attempt $try failed — retrying in 20 s"; sleep 20
+    done
+  fi
+  if [[ "$ok" == 1 ]]; then
     echo "Signed $(basename "$app") with stable identity $id"
+  elif [[ ${#extra[@]} -gt 0 ]]; then
+    echo "ERROR: Developer ID signing of $(basename "$app") failed 10x — not falling back to ad-hoc."
+    codesign --force --deep --sign "$id" ${extra[@]+"${extra[@]}"} "$app"  # show the real error
+    return 1
   else
     [[ "$id" != "-" ]] && echo "WARNING: signing with $id failed — falling back to ad-hoc (TCC grants will NOT survive rebuilds)"
     codesign --force --deep --sign - "$app" >/dev/null
     echo "Signed $(basename "$app") ad-hoc"
   fi
   codesign --verify --deep --strict "$app"
+}
+
+# raksha_notarize <file.pkg|.zip|.dmg> — submit to Apple notary + staple.
+# Needs a "Developer ID" signature and a keychain profile made once with:
+#   xcrun notarytool store-credentials raksha-notary --apple-id <id> --team-id <team> --password <app-specific>
+# Skipped (with a warning) when RAKSHA_NOTARY_PROFILE is unset — other Macs then show Gatekeeper warnings.
+raksha_notarize() {
+  local f="$1" prof="${RAKSHA_NOTARY_PROFILE:-}"
+  if [[ -z "$prof" ]]; then
+    echo "WARNING: RAKSHA_NOTARY_PROFILE not set — $(basename "$f") NOT notarized (Gatekeeper will warn on other Macs)."
+    return 0
+  fi
+  echo "Notarizing $(basename "$f") (profile $prof)…"
+  xcrun notarytool submit "$f" --keychain-profile "$prof" --wait
+  xcrun stapler staple "$f" || echo "NOTE: staple skipped for $(basename "$f")"
+}
+
+# raksha_notarize_app <path.app> — zip → notary → staple the .app itself.
+raksha_notarize_app() {
+  local app="$1" prof="${RAKSHA_NOTARY_PROFILE:-}"
+  if [[ -z "$prof" ]]; then
+    echo "WARNING: RAKSHA_NOTARY_PROFILE not set — $(basename "$app") NOT notarized."
+    return 0
+  fi
+  local z
+  z="$(mktemp -d)/$(basename "$app" .app).zip"
+  ditto -c -k --keepParent "$app" "$z"
+  echo "Notarizing $(basename "$app") (profile $prof)…"
+  xcrun notarytool submit "$z" --keychain-profile "$prof" --wait --output-format json > "$z.json" 2>&1 || true
+  # Network timeout while polling: the submission is still on Apple's side — wait on its id.
+  if ! grep -q '"status" *: *"\(Accepted\|Invalid\|Rejected\)"' "$z.json"; then
+    local sid; sid="$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$z.json" | head -n1)"
+    local w
+    for w in 1 2 3 4 5; do
+      [[ -z "$sid" ]] && break
+      if xcrun notarytool wait "$sid" --keychain-profile "$prof" --output-format json > "$z.json" 2>&1 \
+        && grep -q '"status"' "$z.json"; then break; fi
+      echo "NOTE: notary wait attempt $w failed — retrying"; sleep 10
+    done
+  fi
+  if grep -q '"status"' "$z.json"; then
+    cat "$z.json"
+    if grep -q '"status" *: *"Accepted"' "$z.json"; then
+      xcrun stapler staple "$app"
+    else
+      local id; id="$(sed -nE 's/.*"id" *: *"([^"]+)".*/\1/p' "$z.json" | head -n1)"
+      echo "ERROR: notarization not accepted — log:"
+      [[ -n "$id" ]] && xcrun notarytool log "$id" --keychain-profile "$prof" || true
+      return 1
+    fi
+  else
+    cat "$z.json" 2>/dev/null || true
+    return 1
+  fi
 }

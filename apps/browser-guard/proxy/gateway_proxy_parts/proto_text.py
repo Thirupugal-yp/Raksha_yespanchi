@@ -18,7 +18,13 @@ PROTO_CONTENT_TYPES = (
 )
 
 # RPC methods that only read state — never a user send.
-_PROTO_READ_ONLY_PREFIXES = ("get", "list", "report", "stream", "watch", "search", "count", "batchget", "fetch")
+# Claude.app fires ReadConversation / ReadAccountComposer / RecordAction constantly;
+# those must NOT be treated as chat Sends (was logging "en-US" as a prompt).
+_PROTO_READ_ONLY_PREFIXES = (
+    "get", "list", "report", "stream", "watch", "search", "count", "batchget", "fetch",
+    "read", "sync", "refresh", "heartbeat", "subscribe", "unsubscribe", "notify",
+    "ack", "ping", "health", "record", "view", "open", "close", "poll", "status",
+)
 
 
 def proto_is_content_type(content_type: str) -> bool:
@@ -27,7 +33,7 @@ def proto_is_content_type(content_type: str) -> bool:
 
 
 def proto_method_may_send(path: str) -> bool:
-    """`/pkg.Service/PerformAction` → True; `GetX`, `ListX`, `StreamTimeline` → False."""
+    """`/pkg.Service/PerformAction` → True; `GetX` / `ReadConversation` / `StreamTimeline` → False."""
     method = (path or "").split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1].lower()
     return bool(method) and not method.startswith(_PROTO_READ_ONLY_PREFIXES)
 
@@ -157,13 +163,15 @@ def _pb_is_identifier(s: str) -> bool:
         _PB_ID_RE = [
             _re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
             _re.compile(r"^[0-9a-fA-F]{16,}$"),
-            _re.compile(r"^[a-z]+_[0-9A-Za-z]{10,}$"),            # cse_01Ur..., msg_01...
-            _re.compile(r"^[a-z0-9]+(?:[-_.][a-z0-9]+)+$"),      # claude-sonnet-4-5, en-us, foo.bar
-            _re.compile(r"^[A-Z][A-Z0-9_]{2,}$"),                 # ENUM_VALUE
-            _re.compile(r"^(?:https?|wss?)://\S+$"),
+            _re.compile(r"^[a-z]+_[0-9A-Za-z]{10,}$", _re.I),  # cse_01Ur..., msg_01...
+            # Locale / model / dotted ids — CASE INSENSITIVE (en-US used to leak as a "prompt").
+            _re.compile(r"^[a-z0-9]+(?:[-_.][a-z0-9]+)+$", _re.I),
+            _re.compile(r"^[A-Z][A-Z0-9_]{2,}$"),  # ENUM_VALUE
+            _re.compile(r"^(?:https?|wss?)://\S+$", _re.I),
             _re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}"),
             _re.compile(r"^[A-Za-z]+/[A-Za-z_]+(?:/[A-Za-z_]+)?$"),  # Asia/Kolkata
-            _re.compile(r"^[A-Za-z0-9+/=_-]{24,}$"),              # base64 / tokens
+            _re.compile(r"^[A-Za-z0-9+/=_-]{24,}$"),  # base64 / tokens
+            _re.compile(r"^[a-z]{2}[-_][A-Za-z]{2,4}$"),  # en-US, en_GB, zh-Hans
         ]
     t = s.strip()
     return any(r.match(t) for r in _PB_ID_RE)

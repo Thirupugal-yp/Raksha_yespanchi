@@ -1,12 +1,46 @@
 YP Raksha — Windows Install Guide
 =================================
 
-1. Extract this package completely.
-2. Run YP_Raksha_Setup.exe and leave “Launch YP Raksha” selected.
-3. YP Raksha starts in the background, connects to the configured server, and enables startup at login.
-4. Install the browser extension from 3_Browser_Extensions if it is not already managed by IT.
+Company server: set in gateway_guard_config.json (from SERVER_DOMAIN / sync_config_from_env.py).
 
-Uninstall:
-----------
-Use Windows Settings > Apps > YP Raksha > Uninstall, the Start Menu uninstall shortcut, or Uninstall_YP_Raksha.bat.
-The app asks for the company/device uninstall key in a secure prompt. Canceling leaves YP Raksha installed.
+Preferred: YP_Raksha_Setup.exe
+--------------------------------
+1. Extract this package completely (do not run Setup from inside the ZIP).
+2. Run YP_Raksha_Setup.exe and leave “Launch YP Raksha” selected.
+3. Guard starts in the background, trusts the local HTTPS CA, connects to the
+   company server, and enables startup at login.
+4. Fully quit Chrome / Edge / Brave / Firefox once, then reopen.
+5. Load the browser extension if IT does not already push it:
+   Chrome/Edge/Brave → Extensions → Developer mode → Load unpacked →
+   %LOCALAPPDATA%\Programs\YP Raksha\extension
+   (or the extension\ folder beside this guide).
+
+What employees should know
+--------------------------
+- Prompt / Enter / Send DLP is MitM-only (fast local regex; no Input Monitoring).
+- Desktop AI apps (ChatGPT / Claude / Gemini / Copilot) are covered when the
+  Target has Apps Monitor ON in Browser AI.
+- Turn On / Turn Off / Uninstall Start Menu shortcuts run hidden (no black cmd).
+
+Portable / hot-update files in this folder
+------------------------------------------
+- gateway_guard_code.enc + gateway_proxy_parts.enc  → latest Guard engine
+- gateway_proxy_parts\gateway_proxy_parts.enc       → nested MitM copy
+- extension\                                       → Chromium extension
+- Turn_On_YP_Raksha.bat / Turn_Off_YP_Raksha.bat / Uninstall_YP_Raksha.bat
+- run_hidden.vbs                                   → keeps employee cmds silent
+- VERSION.txt                                      → package version
+
+After IT rebuilds the EXE on a Windows PC (installer\build_installer.bat), this
+folder also gets YP_Raksha.exe + YP_Raksha_Setup.exe.
+
+Uninstall
+---------
+Windows Settings > Apps > YP Raksha > Uninstall, Start Menu → Uninstall, or
+Uninstall_YP_Raksha.bat. Enter the company uninstall key when prompted.
+Canceling leaves YP Raksha installed.
+
+Logs / health
+-------------
+%LOCALAPPDATA%\Gateway\Guard\gateway_guard.log
+Health: http://127.0.0.1:18196/

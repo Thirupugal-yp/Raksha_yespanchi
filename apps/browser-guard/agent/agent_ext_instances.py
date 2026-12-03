@@ -26,10 +26,12 @@ _lock = threading.Lock()
 _instances: dict[str, dict] = {}
 _loaded = False
 
-OFF_CONFIRM_SEC = 1.5   # keepalive is every 1s
-SILENCE_OFF_SEC = 3.5
-# Connected copy that has not pinged within this window is not "live".
-LIVE_CONNECTED_SEC = 3.5
+# Prefs-Off confirm (wait-socket alone must NOT Off — MV3 suspend kills /extension/wait).
+OFF_CONFIRM_SEC = 1.0
+# NEVER auto-Off on silence. Off = employee prefs disable only; Remove = uninstall URL.
+# Kept as a live-badge window only (UI "recently pinged"), not an Off timer.
+SILENCE_OFF_SEC = 8.0  # unused for Off — do not mark Off from silence
+LIVE_CONNECTED_SEC = 6.0  # "live" badge only
 _KEEP_UNINSTALLED_SEC = 24 * 3600
 _KEEP_IDLE_SEC = 7 * 24 * 3600
 
@@ -146,83 +148,105 @@ def _purge_legacy_for_browser(browser: str) -> bool:
 def record_ping(inst: str, browser: str, ext_id: str, version: str = "") -> None:
     now = time.time()
     changed = False
+    key = ""
+    rec = None
+    prev_ping = 0.0
     inst = (inst or "").strip()
     browser = (browser or "").strip().lower()
     ext_id = (ext_id or "").strip().lower()
     with _lock:
         _load()
-        # MV3 service-worker cold start often pings before chrome.storage restores
-        # guard_instance_id → empty Instance header. Never mint a legacy ghost when a
-        # real UUID copy already exists for this browser (that flash is the "ghost
-        # extension" on the website). Re-attach the ping to the UUID instead.
+        # MV3 SW cold start often pings before chrome.storage restores guard_instance_id.
+        # Re-attach to UUID; never mint a legacy ghost. If still empty, refresh last_seen
+        # on the best existing copy so silence tick does not flip Off.
         if not inst:
             existing = _find_uuid_for_browser(browser, ext_id)
             if existing:
                 inst = existing
             else:
-                # No UUID yet — still refuse to create a brand-new legacy row when ANY
-                # non-legacy copy for this browser is already tracked (install in flight).
                 for k, other in _instances.items():
                     if k.startswith("legacy:"):
                         continue
                     if (other.get("browser") or "").strip().lower() == browser:
                         inst = k
                         break
-                if not inst:
-                    # First-ever ping before install ID is ready: skip recording.
-                    # Extension will re-ping with Instance within ~1s after storage loads.
+            if not inst:
+                candidates = [
+                    (k, other)
+                    for k, other in _instances.items()
+                    if (other.get("browser") or "").strip().lower() == browser
+                    and (other.get("status") or "") != "uninstalled"
+                ]
+                if not candidates:
+                    candidates = [
+                        (k, other)
+                        for k, other in _instances.items()
+                        if (other.get("status") or "") == "connected"
+                    ]
+                if not candidates:
+                    return  # first install — wait for Instance header
+                candidates.sort(
+                    key=lambda kv: float((kv[1] or {}).get("last_seen") or 0),
+                    reverse=True,
+                )
+                key, rec = candidates[0]
+                prev_ping = float(rec.get("last_seen") or 0)
+                rec["last_seen"] = now
+                if _set_status(rec, "connected", now):
+                    changed = True
+                if changed or now - prev_ping > 30:
+                    _save()
+                # Fall through to heartbeat outside lock.
+
+        if inst:
+            key = instance_key(inst, browser, ext_id)
+            # Never persist a new legacy:* key — those are the MV3 ghost rows.
+            if key.startswith("legacy:"):
+                existing = _find_uuid_for_browser(browser, ext_id)
+                if existing:
+                    key = existing
+                else:
                     return
 
-        key = instance_key(inst, browser, ext_id)
-        # Never persist a new legacy:* key — those are the MV3 ghost rows.
-        if key.startswith("legacy:"):
-            existing = _find_uuid_for_browser(browser, ext_id)
-            if existing:
-                key = existing
-            else:
-                return
+            rec = _instances.get(key)
+            if rec is None:
+                rec = {"id": key, "browser": browser or "", "first_seen": now}
+                _instances[key] = rec
+                changed = True
+            if browser and rec.get("browser") != browser:
+                rec["browser"] = browser
+            if ext_id:
+                rec["extension_id"] = ext_id
+            if version:
+                rec["version"] = version
+            prev_ping = float(rec.get("last_seen") or 0)
+            rec["last_seen"] = now
+            if _set_status(rec, "connected", now):
+                changed = True
+            # Real install ID talking → drop every legacy placeholder for this browser.
+            if _purge_legacy_for_browser(browser):
+                changed = True
+            # Clean up ghosts for this browser; keep other copies only if still live-pinging.
+            b_norm = browser
+            if b_norm:
+                for k, other in list(_instances.items()):
+                    if k == key:
+                        continue
+                    if (other.get("browser") or "").strip().lower() != b_norm:
+                        continue
+                    other_last = float(other.get("last_seen") or 0)
+                    other_st = (other.get("status") or "").strip().lower()
+                    if other_st == "uninstalled":
+                        _instances.pop(k, None)
+                        changed = True
+                        continue
+                    if now - other_last > LIVE_CONNECTED_SEC:
+                        _instances.pop(k, None)
+                        changed = True
+            if changed or now - prev_ping > 30:
+                _save()
 
-        rec = _instances.get(key)
-        if rec is None:
-            rec = {"id": key, "browser": browser or "", "first_seen": now}
-            _instances[key] = rec
-            changed = True
-        if browser and rec.get("browser") != browser:
-            rec["browser"] = browser
-        if ext_id:
-            rec["extension_id"] = ext_id
-        if version:
-            rec["version"] = version
-        prev_ping = float(rec.get("last_seen") or 0)
-        rec["last_seen"] = now
-        if _set_status(rec, "connected", now):
-            changed = True
-        # Real install ID talking → drop every legacy placeholder for this browser.
-        if _purge_legacy_for_browser(browser):
-            changed = True
-        # Clean up ghosts for this browser; keep other copies only if they are still live-pinging.
-        b_norm = browser
-        if b_norm:
-            for k, other in list(_instances.items()):
-                if k == key:
-                    continue
-                if (other.get("browser") or "").strip().lower() != b_norm:
-                    continue
-                other_last = float(other.get("last_seen") or 0)
-                other_st = (other.get("status") or "").strip().lower()
-                # Drop uninstalled ghosts once a live copy is talking.
-                if other_st == "uninstalled":
-                    _instances.pop(k, None)
-                    changed = True
-                    continue
-                # Drop stale "connected"/off copies that stopped pinging (not live).
-                # Real multi-copy setups (3 live extensions) keep pinging → all stay.
-                if now - other_last > LIVE_CONNECTED_SEC:
-                    _instances.pop(k, None)
-                    changed = True
-        if changed or now - prev_ping > 30:
-            _save()
-    if changed:
+    if changed and rec is not None and key:
         _log_change(key, rec)
         _push_heartbeat_async()
 
@@ -230,20 +254,22 @@ def record_ping(inst: str, browser: str, ext_id: str, version: str = "") -> None
 def _browser_running(browser: str) -> bool:
     """True only when that browser process is actually running.
 
-    Empty process list ⇒ False. Critical: after Chrome quit, keepalives stop; if we
-    treated empty as True, ``tick()`` wrongly marked the copy Off. Browser close must
-    keep last status (connected). Off only when the browser is still open and the
-    copy goes silent / prefs show disabled / uninstall.
+    Empty process list ⇒ False. Unknown/empty browser key ⇒ False (never invent Off
+    from "some other browser is open"). Browser close must keep last status (connected).
+    Off only when THIS browser is still open and the copy goes silent / prefs / uninstall.
     """
     try:
         from agent_extension import _BROWSER_KEY_TO_PROCS, _running_browser_exes
 
+        b = (browser or "").strip().lower()
+        if not b:
+            return False
         running = _running_browser_exes()
         if not running:
             return False
-        procs = _BROWSER_KEY_TO_PROCS.get((browser or "").lower())
+        procs = _BROWSER_KEY_TO_PROCS.get(b)
         if not procs:
-            return bool(running)
+            return False
         return bool(running & procs)
     except Exception:
         # Scan failure: never invent Off via silence (prefer sticky last status).
@@ -251,7 +277,12 @@ def _browser_running(browser: str) -> bool:
 
 
 def on_wait_closed(inst: str, browser: str, ext_id: str) -> None:
-    """This copy's parked /extension/wait socket closed → confirm Off for THIS copy only."""
+    """MV3 wait-socket close alone must NEVER flip Off (suspend/wake closes the socket).
+
+    Off ONLY when THAT browser is still running AND Chrome/Safari prefs say the
+    extension is disabled (employee manual Off). No silence / timing Off ever.
+    Browser quit → sticky Connected.
+    """
     key = instance_key(inst, browser, ext_id)
     with _lock:
         _load()
@@ -259,20 +290,39 @@ def on_wait_closed(inst: str, browser: str, ext_id: str) -> None:
         if rec is None or rec.get("status") == "uninstalled":
             return
         ping_at_drop = float(rec.get("last_seen") or 0)
+        b_key = (rec.get("browser") or browser or "").strip().lower()
 
     def _confirm() -> None:
+        try:
+            from agent_extension import _extension_disabled_in_browser_prefs
+
+            if _browser_running(b_key) and _extension_disabled_in_browser_prefs():
+                _mark(key, "off")
+                return
+        except Exception:
+            pass
+        if not _browser_running(b_key):
+            return  # quit / crash → sticky Connected
         deadline = time.time() + OFF_CONFIRM_SEC
         while time.time() < deadline:
-            time.sleep(0.1)
+            time.sleep(0.08)
             with _lock:
                 r = _instances.get(key)
                 if r is None or r.get("status") == "uninstalled":
                     return
                 if float(r.get("last_seen") or 0) > ping_at_drop + 0.05:
-                    return  # same copy talking again (still On / worker restarted)
-        if not _browser_running(rec.get("browser") or browser):
-            return  # browser quit → keep last status
-        _mark(key, "off")
+                    return  # worker back → still On
+            if not _browser_running(b_key):
+                return
+            try:
+                from agent_extension import _extension_disabled_in_browser_prefs
+
+                if _extension_disabled_in_browser_prefs():
+                    _mark(key, "off")
+                    return
+            except Exception:
+                pass
+        # No prefs Off → stay Connected forever (never invent Off from silence).
 
     threading.Thread(target=_confirm, daemon=True, name="ExtInstanceOffConfirm").start()
 
@@ -289,7 +339,25 @@ def _mark(key: str, status: str) -> bool:
         if not _set_status(rec, status, now):
             return False
         _save()
+        # Snapshot for laptop-wide marker (any other live Connected copy?).
+        others_connected = any(
+            k != key and (r.get("status") or "") == "connected"
+            for k, r in _instances.items()
+        )
     _log_change(key, rec)
+    # Keep extension_last_seen.txt in sync so website column flips in the same second.
+    try:
+        if status == "off" and not others_connected:
+            from agent_extension import _write_extension_off_marker
+
+            _write_extension_off_marker()
+            return True  # marker already pushed heartbeat
+        if status == "connected":
+            seen = os.path.join(data_dir(), "extension_last_seen.txt")
+            with open(seen, "w", encoding="utf-8") as f:
+                f.write(str(int(now)))
+    except Exception:
+        pass
     _push_heartbeat_async()
     return True
 
@@ -338,10 +406,31 @@ def mark_browser_removed(browser: str) -> None:
         _mark(k, "uninstalled")
 
 
-def tick(wake_grace: bool = False) -> None:
-    """Called every ~0.5s: silence fallback Off + pruning."""
+def note_wake() -> None:
+    """Laptop sleep/wake: refresh silence clocks so sticky Connected does not flip Off
+    while the MV3 service worker is still cold-starting (ping resumes in a few seconds)."""
     now = time.time()
-    to_off: list[str] = []
+    with _lock:
+        _load()
+        changed = False
+        for rec in _instances.values():
+            if (rec.get("status") or "") != "connected":
+                continue
+            rec["last_seen"] = now
+            changed = True
+        if changed:
+            _save()
+
+
+def tick(wake_grace: bool = False) -> None:
+    """Called every ~0.5s: prune ghosts only.
+
+    NEVER mark Off from silence / wake / wait timing. Off = prefs disable only
+    (on_wait_closed / watcher). Uninstall = uninstall URL / pluginkit.
+    ``wake_grace`` kept for API compat; unused for Off.
+    """
+    _ = wake_grace
+    now = time.time()
     pruned = False
     with _lock:
         _load()
@@ -357,30 +446,24 @@ def tick(wake_grace: bool = False) -> None:
                 _instances.pop(key, None)
                 pruned = True
                 continue
-            if st == "connected" and not wake_grace and last and now - last >= SILENCE_OFF_SEC:
-                to_off.append(key)
+            # Drop replaced silent ghosts when another live copy exists for same browser.
+            if st == "connected" and last and now - last > LIVE_CONNECTED_SEC:
+                b_key = (rec.get("browser") or "").strip().lower()
+                if not b_key:
+                    continue
+                other_active = any(
+                    k != key
+                    and (r.get("browser") or "").strip().lower() == b_key
+                    and r.get("status") == "connected"
+                    and now - float(r.get("last_seen") or 0) < LIVE_CONNECTED_SEC
+                    for k, r in _instances.items()
+                )
+                if other_active:
+                    _instances.pop(key, None)
+                    pruned = True
         if pruned:
             _save()
-    for key in to_off:
-        with _lock:
-            rec = _instances.get(key) or {}
-        b_key = (rec.get("browser") or "").strip().lower()
-        # If another copy for the same browser is actively connected, this silent one was replaced
-        other_active = any(
-            k != key
-            and (r.get("browser") or "").strip().lower() == b_key
-            and r.get("status") == "connected"
-            and now - float(r.get("last_seen") or 0) < LIVE_CONNECTED_SEC
-            for k, r in _instances.items()
-        )
-        if other_active:
-            with _lock:
-                _instances.pop(key, None)
-                _save()
             _push_heartbeat_async()
-            continue
-        if _browser_running(b_key):
-            _mark(key, "off")
 
 
 def has_instances() -> bool:
@@ -396,12 +479,11 @@ def browsers_with_live_copies() -> set[str]:
 
 
 def aggregate_status() -> str:
-    """Laptop-wide summary for the old single Extension column."""
-    with _lock:
-        _load()
-        sts = [r.get("status") for r in _instances.values()]
-    if not sts:
+    """Laptop-wide summary — browser-open aware (quit stays Connected, not Off)."""
+    rows = snapshot()
+    if not rows:
         return ""
+    sts = [str(r.get("status") or "") for r in rows]
     if "connected" in sts:
         return "connected"
     if "off" in sts:
@@ -414,9 +496,9 @@ def aggregate_status() -> str:
 def snapshot() -> list[dict]:
     """Per-copy status for heartbeat / Admin UI.
 
-    Live-pinging copies stay ``connected``. Silent while browser still open → ``off``
-    (manual disable). Silent because browser quit → keep ``connected`` (browser close ≠ Off).
-    Multiple live copies (1–N) are all returned — e.g. 3 live extensions → 3 rows.
+    Status is sticky from prefs Off / uninstall only — silence, sleep, wait-socket,
+    and browser quit never invent Off. ``live`` is a soft badge from last ping age.
+    Multiple copies (1–N) are all returned.
 
     Legacy MV3 wake ghosts (`legacy:browser:…`) are never shown when a real UUID copy
     exists for that browser — that was the website "ghost extension" flicker.
@@ -447,11 +529,8 @@ def snapshot() -> list[dict]:
         last = float(r.get("last_seen") or 0)
         browser = str(r.get("browser") or "")
         browser_open = _browser_running(browser)
-        if status == "connected" and (not last or now - last > LIVE_CONNECTED_SEC):
-            if browser_open:
-                # Extension silent but Chrome still running → real Off / disabled.
-                status = "off"
-            # else: browser quit — keep last connected (do not show Off).
+        # Sticky: silence / browser quit never invents Off in the UI.
+        # status stays as persisted (connected|off|uninstalled) from prefs/uninstall only.
         out.append({
             "id": str(r.get("id") or ""),
             "browser": browser,
@@ -461,5 +540,6 @@ def snapshot() -> list[dict]:
             "last_seen": int(last),
             "status_since": int(float(r.get("status_since") or 0)),
             "browser_open": browser_open,
+            "live": bool(last and now - last < LIVE_CONNECTED_SEC),
         })
     return out

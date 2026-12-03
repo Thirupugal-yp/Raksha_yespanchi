@@ -1,0 +1,52 @@
+YP Raksha — build the Mac Guard (same product as Windows EXE)
+=============================================================
+
+Windows cannot produce YP_Raksha.app (PyInstaller does not cross-compile Darwin).
+After a Windows `python configure_env.py` rebuild, run this ONCE on a Mac so
+mac/ works like windows/YP_Raksha.exe:
+
+Need once on Mac:
+  brew install python@3.12
+  xcode-select --install
+  # Full Xcode from App Store (needed for Safari extension converter)
+
+Then ONE command (from the synced Raksha repo):
+
+  cd "/path/to/Raksha/apps/browser-guard"
+  chmod +x build_macos.sh installer/*.sh
+  ./build_macos.sh
+
+What that builds (parity with Windows EXE + Setup):
+  - release/YP_Raksha.app              Guard agent (proxy/PAC/key/uninstall/autostart)
+  - release/YP-Raksha Safari.app       Safari Web Extension companion
+  - release/YP_Raksha_macOS.zip        employee package (Install/Uninstall .command)
+  - Chrome/Edge/Brave/Firefox use the SAME extension pack as Windows (CRX/ZIP)
+
+Copy back to the Windows build machine (into apps/browser-guard/release/):
+  YP_Raksha.app/
+  YP_Raksha_macOS.zip
+  YP-Raksha Safari.app/   (optional but recommended)
+
+Then on Windows re-run:
+  python configure_env.py
+so Decoupled Suite mac/ folder picks up the real .app.
+
+Install on Mac:
+  Unzip YP_Raksha_macOS.zip
+  Double-click Install_YP_Raksha.command
+  (registers LaunchAgent KeepAlive — same role as Windows autostart)
+  Safari → Settings → Extensions → enable YP-Raksha
+
+Uninstall:
+  Double-click Uninstall_YP_Raksha.command + company/Guard key
+  (same keys as Windows / website remote uninstall)
+
+After this Mac parity update (cert purge + ChatGPT/Claude/Gemini predict/Send/redact):
+  1) Sync latest agent/ from Windows (or git pull)
+  2) Rebuild on Mac with ./build_macos.sh
+  3) Install ZIP → Trust_Certificate.command if browsers still warn
+  4) System Settings → Privacy → enable Accessibility for YP Raksha
+     (do NOT add Input Monitoring — prompt DLP is MitM-only)
+  5) Fully Quit (Cmd+Q) ChatGPT / Claude / Gemini / Cursor, then reopen
+
+Paste any Mac Terminal error here if build fails.

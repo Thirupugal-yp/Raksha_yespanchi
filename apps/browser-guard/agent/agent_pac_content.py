@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
 
 import agent_config
 from agent_config import PAC_URL, PROXY_ADDR, GATEWAY_BACKEND_URL
@@ -15,6 +17,33 @@ from guard_platform import data_dir
 
 def local_pac_path() -> str:
     return os.path.join(data_dir(), "proxy.pac")
+
+
+# MitM healthy → search engines PROXY-only (no sticky DIRECT bypass).
+# MitM down → soft PROXY; DIRECT (availability). Set by pac orchestration.
+_SEARCH_MITM_HEALTHY = True
+_SEARCH_MITM_LOCK = threading.Lock()
+
+_SERP_SOFT_TTL_SEC = 60.0
+_SERP_SOFT_HOSTS_MAX = 80
+_SERP_SOFT_MARKER = "// SERP result soft-proxy (Guard Search Logs)"
+_serp_soft_lock = threading.Lock()
+
+
+def set_search_mitm_healthy(healthy: bool) -> None:
+    """Flip search PAC fail-closed vs fail-open when MitM comes up / goes down."""
+    global _SEARCH_MITM_HEALTHY
+    with _SEARCH_MITM_LOCK:
+        _SEARCH_MITM_HEALTHY = bool(healthy)
+
+
+def search_mitm_healthy() -> bool:
+    with _SEARCH_MITM_LOCK:
+        return bool(_SEARCH_MITM_HEALTHY)
+
+
+def serp_soft_hosts_path() -> str:
+    return os.path.join(data_dir(), "serp_soft_hosts.json")
 
 
 def check_backend() -> bool:
@@ -95,8 +124,10 @@ def _targets_fail_closed() -> bool:
 
 
 def _is_pac_search_engine_host(domain: str) -> bool:
-    """Search engines must never be fail-closed (no DIRECT) — that kills Search Logs
-    whenever MitM restarts. They still MitM via _search_engine_pac_lines (PROXY; DIRECT).
+    """True for Search-Log engines (google/bing/…).
+
+    While MitM is healthy these use PROXY-only via ``guardSearchRoute`` (no DIRECT sticky
+    bypass). While MitM is down, orchestration flips them to soft ``PROXY; DIRECT``.
     """
     h = (domain or "").lower().strip(".")
     if h.startswith("www."):
@@ -144,6 +175,93 @@ def _is_pac_search_engine_host(domain: str) -> bool:
     return False
 
 
+def _normalize_serp_soft_host(raw: str) -> str:
+    h = _normalize_domain(str(raw or ""))
+    if not h or "." not in h:
+        return ""
+    # Never soft-proxy search engines / localhost via this map.
+    if _is_pac_search_engine_host(h):
+        return ""
+    if h in ("localhost", "127.0.0.1") or h.endswith(".local"):
+        return ""
+    return h
+
+
+def active_serp_soft_hosts() -> list[str]:
+    """Hosts from recent SERPs that should soft-PROXY for click capture (TTL pruned)."""
+    path = serp_soft_hosts_path()
+    now = time.time()
+    with _serp_soft_lock:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return []
+        hosts_map = data.get("hosts") if isinstance(data, dict) else None
+        if not isinstance(hosts_map, dict):
+            return []
+        alive: dict[str, float] = {}
+        for host, exp in hosts_map.items():
+            h = _normalize_serp_soft_host(str(host))
+            try:
+                expiry = float(exp)
+            except Exception:
+                continue
+            if not h or expiry <= now:
+                continue
+            alive[h] = max(alive.get(h, 0.0), expiry)
+        if len(alive) != len(hosts_map):
+            try:
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"hosts": alive}, f, ensure_ascii=False)
+                os.replace(tmp, path)
+            except Exception:
+                pass
+        return sorted(alive.keys())
+
+
+def update_serp_soft_hosts(hosts: list[str], ttl_sec: float = _SERP_SOFT_TTL_SEC) -> list[str]:
+    """Merge SERP destination hosts into the soft-proxy allowlist. Returns active list."""
+    path = serp_soft_hosts_path()
+    now = time.time()
+    ttl = max(15.0, float(ttl_sec or _SERP_SOFT_TTL_SEC))
+    expiry = now + ttl
+    incoming = {_normalize_serp_soft_host(h) for h in (hosts or [])}
+    incoming.discard("")
+    with _serp_soft_lock:
+        hosts_map: dict[str, float] = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            prev = data.get("hosts") if isinstance(data, dict) else None
+            if isinstance(prev, dict):
+                for host, exp in prev.items():
+                    h = _normalize_serp_soft_host(str(host))
+                    try:
+                        e = float(exp)
+                    except Exception:
+                        continue
+                    if h and e > now:
+                        hosts_map[h] = max(hosts_map.get(h, 0.0), e)
+        except Exception:
+            hosts_map = {}
+        for h in incoming:
+            hosts_map[h] = max(hosts_map.get(h, 0.0), expiry)
+        if len(hosts_map) > _SERP_SOFT_HOSTS_MAX:
+            ordered = sorted(hosts_map.items(), key=lambda kv: kv[1], reverse=True)
+            hosts_map = dict(ordered[:_SERP_SOFT_HOSTS_MAX])
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"hosts": hosts_map}, f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except Exception as e:
+            print(f"[Gateway Guard WARNING] serp soft-hosts write failed: {e}")
+        return sorted(hosts_map.keys())
+
+
 def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
     """aiMap lookup returning a STRICT route held in a variable — ensure_pac_strict_proxy()
     only rewrites literal `return "PROXY ..."` strings, so this one keeps no DIRECT.
@@ -153,8 +271,8 @@ def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
     _local_bypass_pac_lines() as DIRECT; Prompt Log for Claude is via Desktop
     Apps Monitor (+ browser claude.ai MitM when targeted).
 
-    Search engines (google.com etc.) are omitted here so they use soft Search Log
-    routing (PROXY; DIRECT) — Windows used to lose Search Logs on every MitM blip.
+    Search engines (google.com etc.) are omitted here — they use dedicated
+    ``guardSearchRoute`` (PROXY-only while MitM healthy; soft when down).
     """
     strict = _targets_fail_closed()
     route = f"PROXY {proxy_addr}" if strict else f"PROXY {proxy_addr}; DIRECT"
@@ -162,7 +280,7 @@ def _strict_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
         "    // Target AI hosts (admin Target Websites)"
         + (" — fail-closed: no DIRECT fallback, desktop AI apps cannot bypass Guard." if strict else "."),
         "    // Claude Code API (api.anthropic.com) is a soft companion below; other Anthropic hosts DIRECT.",
-        "    // Search engines are NOT in aiMap — see Search Logs soft PROXY below.",
+        "    // Search engines are NOT in aiMap — see Search Logs guardSearchRoute below.",
         f'    var guardTargetRoute = "{route}";',
         "    var aiMap = {",
     ]
@@ -279,6 +397,27 @@ PAC_DIRECT_ALLOWLIST: dict[str, str] = {
 }
 
 
+def _desktop_full_proxy_enabled() -> bool:
+    """Default ON: Claude.app / anthropic.com go through Guard MitM (no keyboard predict exists).
+
+    GATEWAY_DESKTOP_FULL_PROXY=0 puts anthropic.com / claude.com back on DIRECT.
+    """
+    raw = (os.environ.get("GATEWAY_DESKTOP_FULL_PROXY") or "").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _anthropic_direct_pac_lines() -> list[str]:
+    if _desktop_full_proxy_enabled():
+        return ["    // Full-proxy desktop mode: anthropic.com / claude.com stay on Guard.", ""]
+    return [
+        '    if ((host === "anthropic.com" || shExpMatch(host, "*.anthropic.com")) && host !== "api.anthropic.com"',
+        '        || host === "claude.com" || shExpMatch(host, "*.claude.com")) {',
+        '        return "DIRECT";',
+        "    }",
+        "",
+    ]
+
+
 def _local_bypass_pac_lines() -> list[str]:
     return [
         '    if (isPlainHostName(host) || host === "127.0.0.1" || host === "localhost"',
@@ -317,11 +456,7 @@ def _local_bypass_pac_lines() -> list[str]:
         # api.anthropic.com is NOT here any more: Claude Code /v1/messages goes through
         # Guard (soft PROXY; DIRECT) so typed prompts + @file attachments are checked.
         # Node now trusts Guard's CA (NODE_EXTRA_CA_CERTS / system store) — verified.
-        '    if ((host === "anthropic.com" || shExpMatch(host, "*.anthropic.com")) && host !== "api.anthropic.com"',
-        '        || host === "claude.com" || shExpMatch(host, "*.claude.com")) {',
-        '        return "DIRECT";',
-        "    }",
-        "",
+    ] + _anthropic_direct_pac_lines() + [
         # Antigravity IDE Code Assist APIs — same leaf-signature risk as Cursor (Mac fail-closed).
         # Desktop Apps Monitor covers prompts; do not MitM cloudcode for the IDE binary.
         '    if (host === "cloudcode-pa.googleapis.com"',
@@ -399,6 +534,10 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
             "onecdn.static.microsoft",
             "login.microsoftonline.com",
             "login.live.com",
+            # Copilot file attach → OneDrive upload session bytes (PUT). Without this the
+            # PDF/DOCX bytes went DIRECT and every Copilot file Send was "Verify Fail".
+            "my.microsoftpersonalcontent.com",
+            "microsoftpersonalcontent.com",
             # graph.microsoft.com stays DIRECT — MitM breaks Teams/Office (certificate unknown)
             # and cuts connections. Copilot prompts stay covered by Desktop Apps Monitor.
         ):
@@ -409,7 +548,12 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
     # file name ("FILE/VOICE SEND (cache miss)") and a PIN-code .txt was allowed.
     # helpers_prompts already extracts + rule-checks uploads on these hosts.
     if _has("chatgpt.com", "chat.openai.com", "openai.com"):
-        for h in ("oaiusercontent.com", "files.oaiusercontent.com"):
+        for h in (
+            "oaiusercontent.com",
+            "files.oaiusercontent.com",
+            # Codex / OpenAI API desktop + CLI — must MitM when ChatGPT Target is on.
+            "api.openai.com",
+        ):
             _add(h)
     # Claude Code (Claude app "Code" / CLI) → Anthropic Messages API. Soft route:
     # proxy only inspects the newest user turn (see responses_addon), DIRECT if Guard is down.
@@ -456,14 +600,22 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
 _OWN_SEARCH_MARKER = "// Search Logs only (Guard)"
 
 
-def _search_engine_pac_lines(proxy_addr: str) -> list[str]:
+def _search_engine_pac_lines(proxy_addr: str, *, mitm_healthy: bool | None = None) -> list[str]:
     """Always proxy search engines so Search Logs capture every browser search/click.
 
     Does not apply DLP. Other websites stay DIRECT in targets mode so they are
-    never slowed or broken by Guard. PROXY includes DIRECT fail-open.
+    never slowed or broken by Guard.
+
+    While MitM is healthy: PROXY-only via ``guardSearchRoute`` (variable return so
+    ``ensure_pac_strict_proxy`` cannot force ``; DIRECT`` and sticky-bypass Search Logs).
+    While MitM is down: soft ``PROXY; DIRECT`` for availability.
     """
+    healthy = search_mitm_healthy() if mitm_healthy is None else bool(mitm_healthy)
+    route = f"PROXY {proxy_addr}" if healthy else f"PROXY {proxy_addr}; DIRECT"
+    mode_note = "PROXY-only (MitM up)" if healthy else "PROXY; DIRECT (MitM down)"
     return [
-        f"    {_OWN_SEARCH_MARKER} — every browser search + result click on this laptop",
+        f"    {_OWN_SEARCH_MARKER} — every browser search + result click ({mode_note})",
+        f'    var guardSearchRoute = "{route}";',
         '    if (shExpMatch(host, "google.*") || shExpMatch(host, "www.google.*")',
         '        || shExpMatch(host, "*.google.com") || shExpMatch(host, "*.google.co.*") || shExpMatch(host, "*.google.*")',
         '        || host === "bing.com" || shExpMatch(host, "*.bing.com")',
@@ -476,10 +628,75 @@ def _search_engine_pac_lines(proxy_addr: str) -> list[str]:
         '        || host === "ask.com" || shExpMatch(host, "*.ask.com")',
         '        || host === "startpage.com" || shExpMatch(host, "*.startpage.com")',
         '        || host === "msn.com" || shExpMatch(host, "*.msn.com")) {',
-        f'        return "PROXY {proxy_addr}; DIRECT";',
+        "        return guardSearchRoute;",
         "    }",
         "",
     ]
+
+
+def _serp_soft_proxy_pac_lines(proxy_addr: str, hosts: list[str] | None = None) -> list[str]:
+    """Short-TTL soft PROXY for recent SERP result destinations (click capture, no DLP)."""
+    dests = list(hosts) if hosts is not None else active_serp_soft_hosts()
+    if not dests:
+        return []
+    lines = [
+        f"    {_SERP_SOFT_MARKER} — result-click hosts (~{_SERP_SOFT_TTL_SEC:.0f}s TTL)",
+        f'    var guardSerpSoftRoute = "PROXY {proxy_addr}; DIRECT";',
+        "    var serpSoftMap = {",
+    ]
+    for d in dests:
+        lines.append(f'        "{d}": 1,')
+    lines += [
+        "    };",
+        "    if (serpSoftMap[host]) return guardSerpSoftRoute;",
+        '    var serpDot = host.indexOf(".");',
+        "    while (serpDot !== -1) {",
+        "        var serpParent = host.substring(serpDot + 1);",
+        "        if (serpSoftMap[serpParent]) return guardSerpSoftRoute;",
+        '        serpDot = host.indexOf(".", serpDot + 1);',
+        "    }",
+        "",
+    ]
+    return lines
+
+
+def inject_live_serp_soft_hosts_into_pac(pac: str, proxy_addr: str | None = None) -> str:
+    """Replace or append the SERP soft-proxy block with the current TTL host set.
+
+    Used by the PAC HTTP server so browsers re-fetching the same AutoConfigURL
+    pick up new click destinations without a ?v= bust (avoids dropping AI tunnels).
+    """
+    if not pac or "FindProxyForURL" not in pac:
+        return pac
+    addr = (proxy_addr or PROXY_ADDR or "").strip()
+    if not addr:
+        return pac
+    block_lines = _serp_soft_proxy_pac_lines(addr)
+    block = "\n".join(block_lines)
+    if _SERP_SOFT_MARKER in pac:
+        # Drop previous soft block through the blank line after its while-loop.
+        pac = re.sub(
+            rf"[ \t]*{re.escape(_SERP_SOFT_MARKER)}[\s\S]*?"
+            r"while\s*\(\s*serpDot\s*!==\s*-1\s*\)\s*\{[\s\S]*?\}\s*\n?",
+            "",
+            pac,
+            count=1,
+        )
+    if not block:
+        return pac
+    # Insert before search-engine block when present; else before final return.
+    if _OWN_SEARCH_MARKER in pac:
+        return pac.replace(
+            f"    {_OWN_SEARCH_MARKER}",
+            block + f"    {_OWN_SEARCH_MARKER}",
+            1,
+        )
+    return re.sub(
+        r'(\n[ \t]*return\s+(?:"DIRECT"|guardTargetRoute|"PROXY)[^;]*;\s*\n\}\s*)$',
+        "\n" + block + r"\1",
+        pac,
+        count=1,
+    )
 
 
 def build_pac_from_targets(proxy_addr: str) -> str | None:
@@ -587,10 +804,84 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         if not covered:
             minimized.append(d)
     primary_hosts = list(minimized)
-    # Copilot / Gemini Ask API siblings — soft PROXY on Mac (never fail-closed OAuth).
+    # Which primary Targets are full-site Blocked (App Block = no soft DIRECT leak).
+    blocked_primaries: set[str] = set()
+    for t in targets:
+        if not isinstance(t, dict):
+            continue
+        block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED"
+        if not block_site:
+            continue
+        d = _normalize_domain(str(t.get("domain") or ""))
+        if d:
+            blocked_primaries.add(d)
+
+    def _family_blocked(*needles: str) -> bool:
+        for b in blocked_primaries:
+            for n in needles:
+                if b == n or b.endswith("." + n) or n.endswith("." + b):
+                    return True
+        return False
+
+    # Chat companions of a Blocked Target must fail-closed (MitM 403), not soft DIRECT.
+    hard_companions: list[str] = []
+    if _family_blocked("chatgpt.com", "chat.openai.com", "openai.com"):
+        hard_companions.extend(
+            (
+                "api.openai.com",
+                "oaiusercontent.com",
+                "files.oaiusercontent.com",
+                "chatgpt.com",
+                "chat.openai.com",
+            )
+        )
+    if _family_blocked("claude.ai"):
+        hard_companions.append("api.anthropic.com")
+    if _family_blocked("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"):
+        hard_companions.extend(
+            (
+                "sydney.bing.com",
+                "edgeservices.bing.com",
+                "substrate.office.com",
+                "copilot.cloud.microsoft",
+                "cr.m365copilotapp.svc.cloud.microsoft",
+                "m365copilotapp.svc.cloud.microsoft",
+            )
+        )
+    if _family_blocked("gemini.google.com", "bard.google.com"):
+        hard_companions.extend(
+            (
+                "generativelanguage.googleapis.com",
+                "alkalimakersuite-pa.clients6.google.com",
+                "content-alkalicore-pa.googleapis.com",
+                "aitk.googleapis.com",
+            )
+        )
+    if _family_blocked("antigravity.google"):
+        hard_companions.extend(
+            (
+                "daily-cloudcode-pa.googleapis.com",
+                "cloudcode-pa.googleapis.com",
+                "generativelanguage.googleapis.com",
+                "aitk.googleapis.com",
+            )
+        )
+
+    # Copilot / Gemini Ask API siblings — soft PROXY on Mac (never fail-closed OAuth)
+    # unless the parent Target is Blocked (then chat APIs join the strict map).
     expanded = _expand_ai_companion_hosts(list(primary_hosts))
     primary_set = {h.lower().strip(".") for h in primary_hosts}
-    companion_hosts = [h for h in expanded if h.lower().strip(".") not in primary_set]
+    hard_set = {h.lower().strip(".") for h in hard_companions}
+    for h in hard_companions:
+        hl = h.lower().strip(".")
+        if hl and hl not in primary_set:
+            primary_hosts.append(hl)
+            primary_set.add(hl)
+    companion_hosts = [
+        h
+        for h in expanded
+        if h.lower().strip(".") not in primary_set and h.lower().strip(".") not in hard_set
+    ]
 
     mode = _pac_route_mode()
     lines = [
@@ -605,10 +896,12 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         *_internal_target_pac_lines(primary_hosts, proxy_addr),
         *_local_bypass_pac_lines(),
     ]
-    # Primary Targets fail-closed (Mac); companions soft. Search engines ALWAYS
-    # soft-PROXY so Windows/Mac Search Logs stay on even if route mode changes.
+    # Primary Targets (+ Blocked chat companions) fail-closed; remaining OAuth soft.
+    # Search engines: PROXY-only while MitM healthy; soft when down.
+    # SERP soft hosts: short-TTL click destinations (extension-independent).
     lines += _strict_target_pac_lines(primary_hosts, proxy_addr)
     lines += _soft_companion_pac_lines(companion_hosts, proxy_addr)
+    lines += _serp_soft_proxy_pac_lines(proxy_addr)
     lines += _search_engine_pac_lines(proxy_addr)
     if mode == "all":
         # All remaining browser traffic through EXE (fail-open DIRECT if proxy down).
@@ -629,12 +922,13 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
 
 
 def ensure_pac_strict_proxy(pac: str, *, strip_legacy_search: bool = True) -> str:
-    """Normalize PROXY returns to include DIRECT fallback.
+    """Normalize literal ``return "PROXY …"`` strings to include DIRECT fallback.
+
+    Variable returns (``guardTargetRoute``, ``guardSearchRoute``, ``guardSerpSoftRoute``)
+    are intentionally left alone — search uses PROXY-only while MitM is healthy.
 
     strip_legacy_search: only for PAC bodies fetched from an OLDER server build.
-    Guard's own PAC (build_pac_from_targets) carries _search_engine_pac_lines(),
-    which this regex also matches — stripping it there routed every search engine
-    DIRECT and Search Logs silently stopped.
+    Guard's own PAC carries ``_OWN_SEARCH_MARKER`` + ``guardSearchRoute``.
     """
     if not pac or "FindProxyForURL" not in pac:
         return pac
@@ -647,7 +941,7 @@ def ensure_pac_strict_proxy(pac: str, *, strip_legacy_search: bool = True) -> st
         pac,
         flags=re.IGNORECASE,
     )
-    # Ensure every PROXY return has ; DIRECT fallback so cutting connection doesn't block websites
+    # Ensure every literal PROXY return has ; DIRECT fallback so cutting connection doesn't block websites
     pac = re.sub(r'return\s*"PROXY\s+([^";]+)(?:;\s*DIRECT)?\s*";', r'return "PROXY \1; DIRECT";', pac)
     return pac
 

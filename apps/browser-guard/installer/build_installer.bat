@@ -111,10 +111,35 @@ if errorlevel 1 (
   echo ERROR: could not stage Turn_Off_YP_Raksha.bat.
   exit /b 1
 )
-if exist release\INSTALL_WINDOWS.txt copy /Y release\INSTALL_WINDOWS.txt installer\staging\INSTALL_WINDOWS.txt >nul
-if exist release\VERSION.txt copy /Y release\VERSION.txt installer\staging\VERSION.txt >nul
+if exist release\windows\INSTALL_WINDOWS.txt copy /Y release\windows\INSTALL_WINDOWS.txt installer\staging\INSTALL_WINDOWS.txt >nul
+if exist installer\INSTALL_WINDOWS.txt if not exist installer\staging\INSTALL_WINDOWS.txt copy /Y installer\INSTALL_WINDOWS.txt installer\staging\INSTALL_WINDOWS.txt >nul
+if exist release\windows\VERSION.txt copy /Y release\windows\VERSION.txt installer\staging\VERSION.txt >nul
+if exist release\VERSION.txt if not exist installer\staging\VERSION.txt copy /Y release\VERSION.txt installer\staging\VERSION.txt >nul
 if not exist installer\staging\extension mkdir installer\staging\extension
 xcopy /E /I /Y extension installer\staging\extension >nul
+rem Latest encrypted engine into staging (Setup installs beside EXE + LocalAppData\Gateway\Guard).
+if exist release\windows\gateway_guard_code.enc copy /Y release\windows\gateway_guard_code.enc installer\staging\gateway_guard_code.enc >nul
+if exist release\gateway_guard_code.enc if not exist installer\staging\gateway_guard_code.enc copy /Y release\gateway_guard_code.enc installer\staging\gateway_guard_code.enc >nul
+if exist release\windows\gateway_proxy_parts.enc copy /Y release\windows\gateway_proxy_parts.enc installer\staging\gateway_proxy_parts.enc >nul
+if exist release\gateway_proxy_parts.enc if not exist installer\staging\gateway_proxy_parts.enc copy /Y release\gateway_proxy_parts.enc installer\staging\gateway_proxy_parts.enc >nul
+if not exist installer\staging\gateway_proxy_parts mkdir installer\staging\gateway_proxy_parts
+if exist installer\staging\gateway_proxy_parts.enc copy /Y installer\staging\gateway_proxy_parts.enc installer\staging\gateway_proxy_parts\gateway_proxy_parts.enc >nul
+
+rem Keep release\windows\ in sync with what Setup will ship (bats + docs + extension + enc).
+if not exist release\windows mkdir release\windows
+copy /Y installer\staging\Turn_On_YP_Raksha.bat release\windows\Turn_On_YP_Raksha.bat >nul
+copy /Y installer\staging\Turn_Off_YP_Raksha.bat release\windows\Turn_Off_YP_Raksha.bat >nul
+copy /Y installer\staging\Uninstall_YP_Raksha.bat release\windows\Uninstall_YP_Raksha.bat >nul
+copy /Y installer\staging\run_hidden.vbs release\windows\run_hidden.vbs >nul
+if exist installer\staging\EMPLOYEE_README.txt copy /Y installer\staging\EMPLOYEE_README.txt release\windows\EMPLOYEE_README.txt >nul
+if exist installer\staging\INSTALL_WINDOWS.txt copy /Y installer\staging\INSTALL_WINDOWS.txt release\windows\INSTALL_WINDOWS.txt >nul
+if exist installer\staging\VERSION.txt copy /Y installer\staging\VERSION.txt release\windows\VERSION.txt >nul
+if exist installer\staging\gateway_guard_config.json copy /Y installer\staging\gateway_guard_config.json release\windows\gateway_guard_config.json >nul
+if exist installer\staging\gateway_guard_code.enc copy /Y installer\staging\gateway_guard_code.enc release\windows\gateway_guard_code.enc >nul
+if exist installer\staging\gateway_proxy_parts.enc copy /Y installer\staging\gateway_proxy_parts.enc release\windows\gateway_proxy_parts.enc >nul
+if not exist release\windows\gateway_proxy_parts mkdir release\windows\gateway_proxy_parts
+if exist release\windows\gateway_proxy_parts.enc copy /Y release\windows\gateway_proxy_parts.enc release\windows\gateway_proxy_parts\gateway_proxy_parts.enc >nul
+if exist installer\staging\extension xcopy /E /I /Y installer\staging\extension release\windows\extension >nul
 
 echo.
 echo ============================================================

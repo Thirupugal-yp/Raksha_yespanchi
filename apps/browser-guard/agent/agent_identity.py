@@ -225,6 +225,15 @@ def _extension_instances_snapshot() -> list:
         return []
 
 
+def _seen_ai_emails_snapshot() -> list:
+    try:
+        from agent_seen_ai_emails import snapshot
+
+        return snapshot()
+    except Exception:
+        return []
+
+
 def collect_agent_info(agent_id: str, status: str = "active") -> dict:
     hostname = socket.gethostname()
     username = os.environ.get("USERNAME") or os.environ.get("USER") or ""
@@ -258,6 +267,7 @@ def collect_agent_info(agent_id: str, status: str = "active") -> dict:
         "pac_mode": pac_mode or "unknown",
         "extension_status": ext_status or "installed",
         "extension_instances": _extension_instances_snapshot(),
+        "seen_ai_emails": _seen_ai_emails_snapshot(),
         "status": status or "active",
         "is_domain_joined": ad.get("is_domain_joined", False),
         "ad_domain": ad.get("ad_domain", ""),

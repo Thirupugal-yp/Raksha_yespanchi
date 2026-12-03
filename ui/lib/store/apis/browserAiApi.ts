@@ -164,6 +164,28 @@ export interface BrowserAIAgentExtensionInstance {
 	browser_open?: boolean;
 }
 
+/** Email IDs tied to one Guard laptop (Agents → Email column click). */
+export interface BrowserAIAgentSeenEmail {
+	email: string;
+	/** Guard user / contact email selected for this agent. */
+	primary?: boolean;
+	/** contact | directory | browser_profile | prompt | ai_session */
+	source: string;
+	platform?: string;
+	last_seen_at?: string;
+}
+
+export interface BrowserAIAgentEmails {
+	agent_id: string;
+	hostname?: string;
+	display_email?: string;
+	primary_email?: string;
+	contact_email?: string;
+	emails: BrowserAIAgentSeenEmail[];
+	total: number;
+	secondary_count?: number;
+}
+
 export interface BrowserAIAgent {
 	id: string;
 	hostname: string;
@@ -1037,6 +1059,11 @@ export const browserAiApi = baseApi.injectEndpoints({
 			providesTags: (result, error, id) => [{ type: "BrowserAiAgents" as any, id }],
 		}),
 
+		getBrowserAiAgentEmails: builder.query<BrowserAIAgentEmails, string>({
+			query: (id) => `/browser-ai/agents/${encodeURIComponent(id)}/emails`,
+			providesTags: (result, error, id) => [{ type: "BrowserAiAgents" as any, id: `${id}-emails` }],
+		}),
+
 		clearBrowserAiAgentExtensionHistory: builder.mutation<{ status: string; message: string }, string>({
 			query: (id) => ({
 				url: `/browser-ai/agents/${encodeURIComponent(id)}/extension-history`,
@@ -1283,6 +1310,7 @@ export const {
 	useDeleteBrowserAiTargetMutation,
 	useGetBrowserAiAgentsQuery,
 	useGetBrowserAiAgentExtensionHistoryQuery,
+	useGetBrowserAiAgentEmailsQuery,
 	useClearBrowserAiAgentExtensionHistoryMutation,
 	useGetBrowserAiSetupInfoQuery,
 	useGetBrowserAiRebuildHistoryQuery,

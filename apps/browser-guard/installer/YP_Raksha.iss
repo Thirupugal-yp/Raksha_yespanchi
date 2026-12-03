@@ -53,6 +53,14 @@ Source: "staging\run_hidden.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "staging\EMPLOYEE_README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "staging\INSTALL_WINDOWS.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "staging\extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; Latest encrypted engine (hot-deploy parity with Mac release/windows).
+Source: "staging\gateway_guard_code.enc"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "staging\gateway_proxy_parts.enc"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "staging\gateway_proxy_parts\*"; DestDir: "{app}\gateway_proxy_parts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; Also drop engine into the live data dir so MitM picks nested parts after restart.
+Source: "staging\gateway_guard_code.enc"; DestDir: "{localappdata}\Gateway\Guard"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "staging\gateway_proxy_parts.enc"; DestDir: "{localappdata}\Gateway\Guard"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "staging\gateway_proxy_parts\*"; DestDir: "{localappdata}\Gateway\Guard\gateway_proxy_parts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\YP Raksha"; Filename: "{app}\YP_Raksha.exe"; WorkingDir: "{app}"; IconFilename: "{app}\yp_raksha.ico"

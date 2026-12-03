@@ -170,13 +170,14 @@ productbuild \
 # Optional: sign if Developer ID Installer identity is available
 SIGN_ID="${MAC_INSTALLER_SIGN_IDENTITY:-}"
 if [[ -z "$SIGN_ID" ]]; then
-  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -F 'Developer ID Installer' | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+  SIGN_ID="$(security find-identity -v 2>/dev/null | grep -F 'Developer ID Installer' | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
 fi
 if [[ -n "$SIGN_ID" ]]; then
   SIGNED="$ROOT/release/mac/YP_Raksha_Setup-signed.pkg"
   echo "Signing with: $SIGN_ID"
   productsign --sign "$SIGN_ID" "$OUT_PKG" "$SIGNED"
   mv -f "$SIGNED" "$OUT_PKG"
+  raksha_notarize "$OUT_PKG"
 else
   echo "NOTE: unsigned .pkg (no Developer ID Installer cert). Employees may need Right-click → Open."
 fi

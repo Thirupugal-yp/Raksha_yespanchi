@@ -389,9 +389,12 @@
   // Direct backend fallback when the EXE is unreachable. The background worker sends it:
   // it holds the guard key and its host permission is not blocked by the page's CORS.
   function directInterceptFallback(payload) {
-    // Predict / attach (eval_only without send_log) must not write a Prompt Log row.
+    // Predict / attach (eval_only without send_log) must not write a Prompt Log row —
+    // EXCEPT when files are attached (file check→extract→rules must reach Prompt Log).
     // Real Enter/Send uses send_log=true even with eval_only echo — always log those.
-    if (!payload || (payload.eval_only && !payload.send_log)) return;
+    if (!payload) return;
+    var hasFiles = (payload.files && payload.files.length) || (payload.upload_images && payload.upload_images.length);
+    if (payload.eval_only && !payload.send_log && !hasFiles) return;
     try {
       if (isExtensionValid() && chrome.runtime && chrome.runtime.sendMessage) {
         chrome.runtime.sendMessage({ type: "direct_intercept", payload: payload }, function () {
@@ -1376,14 +1379,16 @@
 
   window.addEventListener("focus", function () {
     if (!isExtensionValid()) return;
-    if (armedHere) requestBackgroundSync();
+    // Always wake BG keepalive (even when already armed) so Guard silence clocks reset.
+    requestBackgroundSync();
   });
 
-  // On laptop wake/resume: tab becomes visible again → re-arm check immediately
+  // On laptop wake/resume: tab becomes visible again → re-arm + force Guard ping/sync
   document.addEventListener("visibilitychange", function () {
     if (!isExtensionValid()) return;
     if (document.visibilityState === "visible") {
-      // Re-evaluate arm status in case EXE restarted after sleep
+      lastSyncRequestAt = 0; // bypass throttle after sleep
+      requestBackgroundSync();
       armIfMonitored();
     }
   });
@@ -1496,21 +1501,6 @@
         }, "*");
       }
 
-      if (!corporatePolicy.enabled) {
-        sendAuthResult({ decision: "allow", reason_code: "POLICY_NOT_ENFORCED" });
-        return;
-      }
-      var targetSites = String(corporatePolicy.targetSites || "").trim();
-      // Never coerce none/empty → ALL (that falsely enforced corporate block everywhere).
-      if (!targetSites || targetSites.toLowerCase() === "none") {
-        sendAuthResult({ decision: "allow", reason_code: "TARGET_NOT_RESTRICTED" });
-        return;
-      }
-      if (targetSites.toUpperCase() !== "ALL" && targetSites !== "*" && !hostInConfiguredSites(location.hostname, targetSites)) {
-        sendAuthResult({ decision: "allow", reason_code: "TARGET_NOT_RESTRICTED" });
-        return;
-      }
-
       var authPayload = {
         action: "authorize_ai_session",
         provider: msg.provider || "",
@@ -1521,7 +1511,22 @@
         policy_version: msg.policy_version || 1
       };
 
+      // Always report AI login email to Guard (Agents → Email → Secondary),
+      // even when corporate domain enforcement is OFF / site not in target list.
+      var enforceCorp = Boolean(corporatePolicy.enabled);
+      var targetSites = String(corporatePolicy.targetSites || "").trim();
+      var targetRestricted = Boolean(
+        enforceCorp &&
+        targetSites &&
+        targetSites.toLowerCase() !== "none" &&
+        (targetSites.toUpperCase() === "ALL" || targetSites === "*" || hostInConfiguredSites(location.hostname, targetSites))
+      );
+
       function fallbackGatewayDirect() {
+        if (!enforceCorp || !targetRestricted) {
+          sendAuthResult({ decision: "allow", reason_code: enforceCorp ? "TARGET_NOT_RESTRICTED" : "POLICY_NOT_ENFORCED" });
+          return;
+        }
         var endpoints = [];
         if (serverHost) {
           endpoints.unshift("https://" + serverHost + "/api/browser-ai/session/authorize");
@@ -1587,6 +1592,10 @@
             return r.json();
           })
           .then(function (result) {
+            if (!enforceCorp || !targetRestricted) {
+              sendAuthResult({ decision: "allow", reason_code: enforceCorp ? "TARGET_NOT_RESTRICTED" : "POLICY_NOT_ENFORCED" });
+              return;
+            }
             if (result && result.decision) {
               sendAuthResult(result);
             } else {
@@ -1645,6 +1654,7 @@
       send_log: Boolean(msg.send_log),
       excluded_files: Array.isArray(msg.excluded_files) ? msg.excluded_files : [],
       excluded_verdict: msg.excluded_verdict || "",
+      user_email: msg.user_email || "",
       browser: detectCurrentBrowser(),
       monitor: "browser",
       source: "extension"

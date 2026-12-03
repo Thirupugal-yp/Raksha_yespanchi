@@ -361,6 +361,7 @@ def _serp_index_store(
 ) -> int:
     """Remember external result URLs of a SERP. Returns how many links were indexed."""
     urls: dict = {}
+    dest_hosts: list[str] = []
     try:
         from urllib.parse import urlparse
 
@@ -374,6 +375,7 @@ def _serp_index_store(
             key = _serp_result_key(url)
             if key:
                 urls.setdefault(key, url)
+                dest_hosts.append(host)
     except Exception:
         return 0
     if not urls:
@@ -390,7 +392,94 @@ def _serp_index_store(
     with _serp_index_lock:
         _serp_result_index.append(entry)
         del _serp_result_index[:-_SERP_INDEX_MAX]
+    # Soft-proxy result destinations briefly so clicks MitM without the extension.
+    # PAC HTTP server injects this file live on each /proxy.pac fetch (no AutoConfigURL bust).
+    try:
+        _write_serp_soft_hosts(dest_hosts)
+    except Exception as e:
+        print(f"[Gateway Proxy WARNING] SERP soft-proxy host update failed: {e}")
     return len(urls)
+
+
+def _serp_soft_hosts_file() -> str:
+    import os
+    import sys
+    try:
+        from guard_platform import data_dir
+        return os.path.join(data_dir(), "serp_soft_hosts.json")
+    except Exception:
+        pass
+    try:
+        if sys.platform == "darwin":
+            base = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Gateway", "Guard")
+        elif sys.platform == "win32":
+            base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Gateway", "Guard")
+        else:
+            base = os.path.join(os.path.expanduser("~"), ".gateway", "guard")
+        return os.path.join(base, "serp_soft_hosts.json")
+    except Exception:
+        return "serp_soft_hosts.json"
+
+
+def _write_serp_soft_hosts(hosts: list, ttl_sec: float = 60.0) -> None:
+    """Persist SERP destination hosts for PAC soft-proxy (shared file with agent PAC server)."""
+    import json
+    import os
+    import re
+
+    path = _serp_soft_hosts_file()
+    now = _search_time.time()
+    ttl = max(15.0, float(ttl_sec))
+    expiry = now + ttl
+
+    def _norm(raw: str) -> str:
+        h = (raw or "").strip().lower().strip(".")
+        if h.startswith("www."):
+            h = h[4:]
+        if not h or "." not in h:
+            return ""
+        if h in ("localhost", "127.0.0.1") or h.endswith(".local"):
+            return ""
+        # Skip search engines — already routed by guardSearchRoute.
+        if (
+            h in ("google.com", "bing.com", "duckduckgo.com", "search.brave.com", "brave.com", "msn.com")
+            or h.startswith("google.")
+            or h.endswith(".google.com")
+            or h.endswith(".bing.com")
+            or h.endswith(".duckduckgo.com")
+        ):
+            return ""
+        return re.sub(r"^[*@.]+", "", h).rstrip(".")
+
+    incoming = {_norm(str(h)) for h in (hosts or [])}
+    incoming.discard("")
+    hosts_map: dict = {}
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            prev = data.get("hosts") if isinstance(data, dict) else None
+            if isinstance(prev, dict):
+                for host, exp in prev.items():
+                    h = _norm(str(host))
+                    try:
+                        e = float(exp)
+                    except Exception:
+                        continue
+                    if h and e > now:
+                        hosts_map[h] = max(float(hosts_map.get(h, 0.0)), e)
+    except Exception:
+        hosts_map = {}
+    for h in incoming:
+        hosts_map[h] = max(float(hosts_map.get(h, 0.0)), expiry)
+    if len(hosts_map) > 80:
+        ordered = sorted(hosts_map.items(), key=lambda kv: kv[1], reverse=True)[:80]
+        hosts_map = dict(ordered)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"hosts": hosts_map}, f, ensure_ascii=False)
+    os.replace(tmp, path)
 
 
 def _serp_index_lookup(client_ip: str, clicked_url: str, browser: str = "") -> dict | None:
@@ -769,6 +858,134 @@ def _schedule_coalesced_search_log(session_key: str, query: str, post_fn) -> Non
         }
 
 
+def _pending_search_posts_path() -> str:
+    import os
+    import sys
+    try:
+        from guard_platform import data_dir
+        return os.path.join(data_dir(), "pending_search_logs.json")
+    except Exception:
+        pass
+    try:
+        if sys.platform == "darwin":
+            base = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Gateway", "Guard")
+        elif sys.platform == "win32":
+            base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Gateway", "Guard")
+        else:
+            base = os.path.join(os.path.expanduser("~"), ".gateway", "guard")
+        return os.path.join(base, "pending_search_logs.json")
+    except Exception:
+        return "pending_search_logs.json"
+
+
+def _persist_failed_search_log(payload: dict) -> None:
+    """Disk-queue a search-log payload that failed to POST (survives MitM restart)."""
+    import json
+    import os
+
+    path = _pending_search_posts_path()
+    try:
+        rows: list = []
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            rows = list(data.get("posts") or []) if isinstance(data, dict) else []
+        rows.append({"ts": _search_time.time(), "payload": payload})
+        rows = rows[-80:]
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"posts": rows}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f"[Gateway Proxy WARNING] persist search-log failed: {e}")
+
+
+def _post_search_log_with_retry(payload: dict, *, eng: str = "", br: str = "", q: str = "", cu: str = "", incog: bool = False) -> None:
+    """POST /api/browser-ai/search-logs with short backoff; persist on final failure."""
+    import json
+    import ssl
+    import time as _t
+    import urllib.request
+
+    last_err = None
+    for attempt in range(4):
+        try:
+            ssl_ctx = ssl.create_default_context()
+            ssl_ctx.check_hostname = False
+            ssl_ctx.verify_mode = ssl.CERT_NONE
+            req_data = json.dumps(payload).encode("utf-8")
+            r = urllib.request.Request(
+                f"{str(GATEWAY_BACKEND_URL).rstrip('/')}/api/browser-ai/search-logs",
+                data=req_data,
+                headers=_backend_headers({"Content-Type": "application/json"}),
+                method="POST",
+            )
+            with urllib.request.urlopen(r, context=ssl_ctx, timeout=8) as resp:
+                if getattr(resp, "status", 200) >= 400:
+                    raise RuntimeError(f"search-log HTTP {resp.status}")
+            print(
+                f"[Gateway Proxy] SEARCH LOGGED | {eng or payload.get('engine')} ({br or payload.get('browser')}"
+                f"{' - INCOGNITO' if (incog or payload.get('is_incognito')) else ''}) | "
+                f"Query={(q or payload.get('query'))!r} Click={(cu or payload.get('clicked_url') or '')!r}"
+            )
+            return
+        except Exception as e:
+            last_err = e
+            _t.sleep(0.35 * (attempt + 1))
+    print(f"[Gateway Proxy WARNING] Failed to send search log to {GATEWAY_BACKEND_URL}: {last_err}")
+    try:
+        _persist_failed_search_log(payload)
+    except Exception:
+        pass
+
+
+def flush_pending_search_logs() -> int:
+    """Flush coalesced in-memory holds + disk-queued search POSTs (MitM shutdown / recovery)."""
+    # 1) In-memory coalesce holds
+    with _pending_search_lock:
+        pending = list(_pending_search_logs.items())
+        _pending_search_logs.clear()
+    for _key, item in pending:
+        post = item.get("post") if isinstance(item, dict) else None
+        if callable(post):
+            try:
+                post()
+            except Exception:
+                pass
+    # 2) Disk queue from prior POST failures
+    import json
+    import os
+
+    path = _pending_search_posts_path()
+    n = 0
+    try:
+        if not os.path.isfile(path):
+            return n
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        rows = list(data.get("posts") or []) if isinstance(data, dict) else []
+        kept: list = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            payload = row.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            try:
+                _post_search_log_with_retry(payload)
+                n += 1
+            except Exception:
+                kept.append(row)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"posts": kept}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f"[Gateway Proxy WARNING] flush pending search-logs failed: {e}")
+    return n
+
+
 def _search_browser_label(user_agent: str, sec_ch_ua: str, headers: dict | None = None) -> str:
     """Name the browser for Search Logs. Known brands keep stable labels; any other
     browser (including ones that do not exist yet) is taken from Client Hints or the UA.
@@ -1114,6 +1331,12 @@ _CC_SIDE_REQUEST_RES = (
     # Status can be "working", "blocked", "in-progress", etc. — allow hyphen/mixed tokens.
     _cc_re.compile(
         r"^\s*Current state:\s*.{1,48}\n\s*Tool calls so far:",
+        _cc_re.I,
+    ),
+    # Next-step box ("The app wrote this question; the user does not see it. Fill the
+    # next-step box …") — app-built, logged as a user prompt before this pattern.
+    _cc_re.compile(
+        r"^\s*The app wrote this (?:question|prompt|message)[^\n]{0,40}the user does not see it",
         _cc_re.I,
     ),
 )
@@ -1514,25 +1737,125 @@ def _gm_block_response(flow, msg: str) -> None:
     )
 
 
-def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "") -> None:
-    """Browser sites: Warn and Redact → OS notification on every target site (ChatGPT / Claude too).
-
-    Block notifies in make_blocked_response. Desktop apps are handled by agent_desktop_apps.
+def _ws_file_block_as_reply(msg, content: str, domain: str, block_msg: str) -> bool:
+    """Copilot / Gemini Ask: a blocked/redacted FILE Send is forwarded with every attachment
+    removed and the text replaced by the block-reply instruction — the AI answers with the
+    Guard message. Dropping the frame left Copilot "thinking" forever (no server reply).
+    Fail-closed: False (caller drops the frame) unless the rewrite provably removed every
+    attachment name and replaced the user text.
     """
     try:
+        from config_caches_rules import _block_reply_domain, block_reply_instruction
+    except Exception:
+        return False
+    if not _block_reply_domain(domain) or not content:
+        return False
+    import json as _j
+    import re
+
+    try:
+        names = [n for n in extract_all_attachment_filenames_from_send(content) if n]
+    except Exception:
+        names = []
+    reason = " ".join((block_msg or "").replace("⛔", " ").split())
+    for _n in names:  # never echo a file name back to the AI
+        reason = re.sub(re.escape(_n), "file", reason, flags=re.I)
+    reason = reason[:160] or "File Policy"
+    instr = block_reply_instruction(f"File - {reason}")
+    _FILE_KEY = re.compile(r"attach|file|document|upload|image|blob|asset", re.I)
+    _TEXT_KEYS = {"text", "content", "message", "query", "prompt", "userinput", "usertext"}
+    replaced = {"n": 0}
+
+    def _walk(o):
+        if isinstance(o, dict):
+            out = {}
+            for k, v in o.items():
+                kl = str(k).lower()
+                if _FILE_KEY.search(kl) and isinstance(v, (list, dict)):
+                    out[k] = [] if isinstance(v, list) else {}
+                    continue
+                if (
+                    kl in _TEXT_KEYS and isinstance(v, str) and v.strip()
+                    and (kl != "content" or len(v) < 20000)
+                ):
+                    out[k] = instr
+                    replaced["n"] += 1
+                    continue
+                out[k] = _walk(v)
+            return out
+        if isinstance(o, list):
+            return [_walk(x) for x in o]
+        return o
+
+    frames = content.split("\x1e")
+    new_frames = []
+    for fr in frames:
+        if not fr.strip():
+            new_frames.append(fr)
+            continue
+        try:
+            obj = _j.loads(fr)
+        except Exception:
+            new_frames.append(fr)
+            continue
+        new_frames.append(_j.dumps(_walk(obj), ensure_ascii=False, separators=(",", ":")))
+    new_content = "\x1e".join(new_frames)
+    if not replaced["n"] or new_content == content:
+        return False
+    low = new_content.lower()
+    if any(n.lower() in low for n in names):
+        print(f"[Gateway Proxy] FILE BLOCK->REPLY WS name still present — dropping | {domain}")
+        return False
+    _set_websocket_message_payload(msg, new_content)
+    print(f"[Gateway Proxy] FILE BLOCK->REPLY WS | {domain} | files removed={len(names)} | texts={replaced['n']}")
+    try:
+        _notify_warn_redact(domain, "Redacted", "File Policy", BLOCK_REPLY_FALLBACK)
+    except Exception:
+        pass
+    return True
+
+
+BLOCK_REPLY_FALLBACK = "Blocked by YP-Raksha Security Policy. Your message was not sent."
+
+
+def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "") -> None:
+    """Proxy-owned toast for Warn / Redact / Block→mask (browser + desktop apps).
+
+    Hard Block notifies in make_blocked_response. Desktop apps no longer use keypad
+    Prompt predict — MitM must toast here on rule match while full-redacting the wire.
+    Titles/bodies always use guard_popup_parts (same as desktop agent HUD).
+    """
+    try:
+        from guard_platform import guard_popup_parts
+
         act = str(action or "").lower()
         rule = rule or "Security Policy"
+        try:
+            desktop = bool(_is_desktop_app_traffic(host))
+        except Exception:
+            desktop = False
         if act.startswith("redact"):
-            if not is_block_masked_reply(reply_text):
-                return  # Redact is silent on browser sites — the masked text simply goes out.
-            # A Block that was masked and sent: show the Blocked warning, message still goes out.
-            title, msg = f"YP-Raksha · Blocked ({rule})", "Sensitive data hidden - only the masked message was sent."
-            # ONE popup per Send (was popup + a second dialog). notify_if_no_inpage_ui
-            # also stays silent when the Guard's own popup is already showing.
+            try:
+                from config_caches_rules import is_block_reply
+                _blk_reply = is_block_reply(reply_text)
+            except Exception:
+                _blk_reply = False
+            if _blk_reply:
+                title, msg = guard_popup_parts("block", host, rule, "Your message was not sent.")
+            elif is_block_masked_reply(reply_text):
+                title, msg = guard_popup_parts("block_masked", host, rule)
+            elif desktop:
+                title, msg = guard_popup_parts(
+                    "redact", host, rule, (reply_text or "").strip()
+                )
+            else:
+                return  # Browser Redact is silent — masked text simply goes out.
             notify_if_no_inpage_ui(host, title, msg)
             return
         if act.startswith("warn") or act == "alert":
-            title, msg = f"YP-Raksha · Warning ({rule})", ((reply_text or "").strip() or "This message contains restricted content.")
+            title, msg = guard_popup_parts(
+                "warn", host, rule, (reply_text or "").strip()
+            )
         else:
             return
         notify_if_no_inpage_ui(host, title, msg)
@@ -1548,24 +1871,27 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
     of one Send, so each separate Send still shows its popup.
     """
     try:
+        from guard_platform import guard_popup_parts
+
         allowed, rule, action, _red, reply, _err = decision
         act = str(action or "").lower()
         rule = rule or "Security Policy"
+        host = "gemini.google.com"
         if not allowed or act.startswith("block"):
-            title, msg = f"YP-Raksha · Blocked ({rule})", (reply or "This message is blocked by company security policy.")
+            title, msg = guard_popup_parts("block", host, rule, reply or "")
         elif act.startswith("redact") and is_block_masked_reply(reply):
-            title, msg = f"YP-Raksha · Blocked ({rule})", "This message contains blocked data. It was hidden and only the masked text was sent to Gemini."
+            title, msg = guard_popup_parts("block_masked", host, rule)
         elif act.startswith("redact"):
             if not ask_panel:
                 return  # Gemini web (browser): Redact is silent, popup only for Block.
-            title, msg = f"YP-Raksha · Redacted ({rule})", "Sensitive details were hidden before sending to Gemini."
+            title, msg = guard_popup_parts("redact", host, rule)
         elif act.startswith("warn") or act == "alert":
-            title, msg = f"YP-Raksha · Warning ({rule})", (reply or "This message contains restricted content.")
+            title, msg = guard_popup_parts("warn", host, rule, reply or "")
         else:
             return
-        if _browser_popup_suppressed("gemini.google.com"):
+        if _browser_popup_suppressed(host):
             return  # extension ON: in-page warning only
-        _show_desktop_notification(title, msg, "gemini.google.com")
+        _show_desktop_notification(title, msg, host)
     except Exception:
         pass
 
@@ -1635,8 +1961,8 @@ def _handle_gemini_webchannel(flow) -> None:
         # Guard policy: a text Block is sent fully masked (same in-flight rewrite as Redact).
         try:
             _a, _r, _ac, _rp, _rep, _er = decision
-            _conv = _block_as_full_mask((_a, _r, _ac, _rp, _rep), prompt)
-            if _conv[2] == "Redacted" and _conv[4] == BLOCK_MASK_NOTICE:
+            _conv = _block_as_full_mask((_a, _r, _ac, _rp, _rep), prompt, "gemini.google.com" if ask_panel else "")
+            if _conv[2] == "Redacted" and is_block_masked_reply(_conv[4]):
                 decision = (True, _conv[1], "Redacted", _conv[3], _conv[4], _er)
         except Exception as e:
             print(f"[Gateway Proxy] Gemini block->mask skipped: {e}")
@@ -1784,8 +2110,8 @@ class BrowserAIInterceptor:
     def __init__(self):
         print(f"[Gateway Proxy] Started. Backend: {GATEWAY_BACKEND_URL}")
         print(
-            "[Gateway Proxy] Config refresh: background every 1s "
-            "(targets/rules/controls) — request path is memory-only (instant Block/Monitor)."
+            "[Gateway Proxy] Config refresh: background every 60s "
+            "(targets/rules/controls; admin edits wake ~1s) — request path is memory-only (instant Block/Monitor)."
         )
         _ensure_background_config_refresh()
 
@@ -1833,14 +2159,13 @@ class BrowserAIInterceptor:
         # Desktop EXE + Apps Monitor OFF → skip MitM prompt path (Browser Monitor alone ≠ Apps).
         try:
             from extract_office_backend import classify_client_monitor
-            from config_caches_rules import is_apps_monitor_enabled, is_guard_extension_active
+            from config_caches_rules import is_apps_monitor_enabled
             mon = classify_client_monitor(domain)
             if mon == "app" and not is_apps_monitor_enabled(domain):
                 return
-            # Extension Connected + browser tab → extension owns predict/warn/prompt UI.
-            # Guard MitM must not double-predict or warn-loop the same Send.
-            if mon == "browser" and is_guard_extension_active():
-                return
+            # Browser Target Prompts: MitM ALWAYS evaluates (proxy-owned Prompt Logs).
+            # Extension ON may pre-check UI; evaluate_prompt_coalesced reuses
+            # recent_extension_evals so we do not double-log — never hard-skip here.
         except Exception:
             pass
         # Same-text browser double-fire: reuse decision (never silent skip).
@@ -1941,31 +2266,60 @@ class BrowserAIInterceptor:
             _proto_blocked_response(flow, rule_triggered, reply_text)
             return True
         if action != "Redacted":
-            return True  # Allowed / Warned: forward unchanged (warn is logged server-side)
+            if (action or "").lower() in ("warned", "warn", "alert"):
+                try:
+                    _notify_warn_redact(host or domain, action, rule_triggered, reply_text)
+                except Exception:
+                    pass
+            return True  # Allowed / Warned: forward (warn toast above)
 
-        redact_rules = [r for r in rules if (r.get("action") or "").upper() == "REDACT" and r.get("regex") is not None]
+        # REDACT rule + Block→mask (evaluate_prompt_coalesced already converted BLOCK).
+        # Mask EVERY string field that still hits a BLOCK/REDACT regex — not only texts[0].
+        # (Claude.app embeds locale/model ids + the typed prompt in the same protobuf.)
+        mask_rules = [
+            r for r in rules
+            if (r.get("action") or "").upper() in ("REDACT", "BLOCK") and r.get("regex") is not None
+        ]
+        block_mask = False
+        try:
+            block_mask = bool(is_block_masked_reply(reply_text))
+        except Exception:
+            block_mask = False
+
+        def _full_x(m) -> str:
+            v = m.group(0)
+            return "".join("X" if ch.isalnum() else ch for ch in v)
 
         def _mask(text: str) -> str:
-            out = text
-            if redacted_prompt and text.strip() == prompt.strip() and not extra:
-                out = text.replace(prompt.strip(), redacted_prompt.strip())
-            for r in redact_rules:
+            out = text or ""
+            stripped = out.strip()
+            # Whole evaluated prompt (or the primary field) → use server redacted_prompt.
+            if redacted_prompt and stripped and stripped in (prompt.strip(), full_prompt.strip()):
+                if stripped == full_prompt.strip():
+                    return redacted_prompt
+                if stripped == prompt.strip() and not extra:
+                    return redacted_prompt if len(redacted_prompt) == len(prompt) or prompt in full_prompt else redacted_prompt
+            for r in mask_rules:
                 try:
-                    out = r["regex"].sub(lambda m: mask_sensitive_value(m.group(0)), out)
+                    act_u = (r.get("action") or "").upper()
+                    if act_u == "BLOCK" or block_mask:
+                        out = r["regex"].sub(_full_x, out)
+                    else:
+                        out = r["regex"].sub(lambda m: mask_sensitive_value(m.group(0)), out)
                 except Exception:
                     pass
             return out
 
         new_decoded = proto_rewrite_texts(decoded, _mask)
         new_body = proto_encode_body(new_decoded)
-        # Fail closed: every rule hit must be gone from what we forward.
+        # Fail closed: every BLOCK/REDACT hit must be gone from what we forward.
         leaked = False
         check = proto_decode_body(new_body, ct)
         if check is None:
             leaked = True
         else:
             for t in proto_user_texts(check):
-                if any(rule_matches_prompt(r, t) for r in redact_rules):
+                if any(rule_matches_prompt(r, t) for r in mask_rules):
                     leaked = True
                     break
         if leaked or new_body == raw:
@@ -1973,12 +2327,19 @@ class BrowserAIInterceptor:
             _proto_blocked_response(
                 flow,
                 rule_triggered or "Redaction failed",
-                (reply_text or "").strip()
+                ("" if block_mask else (reply_text or "").strip())
                 or "Sensitive content could not be redacted safely. Request blocked by YP-Raksha.",
             )
             return True
         req.content = new_body
-        print(f"[Gateway Proxy] REDACTED rewrite OK | {domain} -> Rule: {rule_triggered} (protobuf)")
+        try:
+            _notify_warn_redact(host or domain, action, rule_triggered, reply_text)
+        except Exception:
+            pass
+        print(
+            f"[Gateway Proxy] REDACTED rewrite OK | {domain} -> Rule: {rule_triggered} "
+            f"(protobuf{', block→mask' if block_mask else ''})"
+        )
         return True
 
     def _rewrite_or_fail_closed(
@@ -2059,6 +2420,25 @@ class BrowserAIInterceptor:
         new_content = inject_warned_prompt(content, prompt, redacted_prompt)
         if not new_content and p_strip and p_strip in content:
             new_content = content.replace(p_strip, r_strip)
+        try:
+            from config_caches_rules import is_block_reply
+            if is_block_reply(reply_text) and p_strip:
+                import json as _j
+                base = new_content or content
+                p_esc = _j.dumps(p_strip)[1:-1]
+                r_esc = _j.dumps(r_strip)[1:-1]
+                if p_esc in base:
+                    base = base.replace(p_esc, r_esc)
+                if p_strip in base:
+                    base = base.replace(p_strip, r_strip)
+                if p_strip in base or p_esc in base:
+                    print(f"[Gateway Proxy] BLOCK->REPLY WS original still present — dropping | {domain}")
+                    _drop_websocket_outbound(msg)
+                    inject_websocket_reply(flow, host, BLOCK_REPLY_FALLBACK)
+                    return
+                new_content = base if base != content else new_content
+        except Exception:
+            pass
         if not new_content and p_strip:
             try:
                 import json
@@ -2176,8 +2556,16 @@ class BrowserAIInterceptor:
             rewrite_out=rewrite_out,
         )
         if should_block_file:
+            # Prefer a clear rule label so the toast matches desktop File-check wording.
+            _msg_l = (file_block_msg or "").lower()
+            if "redacted:" in _msg_l and "blocked:" not in _msg_l:
+                _file_rule = "Data Redaction"
+            elif "blocked:" in _msg_l or "block upload" in _msg_l:
+                _file_rule = "File Block"
+            else:
+                _file_rule = "File Policy"
             make_blocked_response(
-                flow, "Block Upload", flow.request.pretty_host, reply_text=file_block_msg,
+                flow, _file_rule, flow.request.pretty_host, reply_text=file_block_msg,
             )
             return True, n_processed, caption_consumed
         # Per-file Send filter: Blocked/Redact files stripped, the rest of the Send goes out.
@@ -2203,6 +2591,16 @@ class BrowserAIInterceptor:
                     print(f"[Gateway Proxy WARNING] FILE REDACT inject miss | {domain}")
             except Exception as e:
                 print(f"[Gateway Proxy WARNING] FILE REDACT inject failed: {e}")
+            # Same OK toast as text Redact when extension is OFF / desktop (browser in-page owns it otherwise).
+            try:
+                _notify_warn_redact(
+                    flow.request.pretty_host or domain,
+                    "Redacted",
+                    "Data Redaction",
+                    reply_text=redact_notice or "",
+                )
+            except Exception:
+                pass
         return False, n_processed, caption_consumed
 
     def _check_file_upload_dlp(
@@ -2490,22 +2888,13 @@ class BrowserAIInterceptor:
                     "client_ip": client_ip,
                     **wire_fields,
                 }
-                ssl_ctx = ssl.create_default_context()
-                ssl_ctx.check_hostname = False
-                ssl_ctx.verify_mode = ssl.CERT_NONE
-                r = urllib.request.Request(
-                    f"{str(GATEWAY_BACKEND_URL).rstrip('/')}/api/browser-ai/search-logs",
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers=_backend_headers({"Content-Type": "application/json"}),
-                    method="POST",
-                )
-                with urllib.request.urlopen(r, context=ssl_ctx, timeout=8) as resp:
-                    if getattr(resp, "status", 200) >= 400:
-                        print(f"[Gateway Proxy WARNING] search-log HTTP {resp.status} → {GATEWAY_BACKEND_URL}")
-                print(
-                    f"[Gateway Proxy] SEARCH LOGGED | {engine} ({browser}"
-                    f"{' - INCOGNITO' if is_incognito else ''}) | "
-                    f"Query={query!r} Click={clicked_url!r} (extension hint, no Referer)"
+                _post_search_log_with_retry(
+                    payload,
+                    eng=engine,
+                    br=browser,
+                    q=query,
+                    cu=clicked_url,
+                    incog=is_incognito,
                 )
             except Exception as e:
                 print(f"[Gateway Proxy WARNING] hinted search click failed: {e}")
@@ -2672,7 +3061,17 @@ class BrowserAIInterceptor:
                             "/ans/", "/entityexplore", "/proactive", "/sa/", "/passport", "/msnicons",
                         )
                     ) and path_l not in ("/th", "/homepage", "/hp"):
-                        if not is_msn and (self._is_bing_committed_search_path(path_l) or path_l.startswith("/search") or path_l == "/"):
+                        sec_dest_b = (flow.request.headers.get("sec-fetch-dest") or "").lower()
+                        sec_mode_b = (flow.request.headers.get("sec-fetch-mode") or "").lower()
+                        msn_doc = is_msn and (
+                            sec_dest_b in ("document", "nested-document", "")
+                            or sec_mode_b == "navigate"
+                            or bool(_q("q", "query"))
+                        )
+                        if (
+                            (not is_msn and (self._is_bing_committed_search_path(path_l) or path_l.startswith("/search") or path_l == "/"))
+                            or (msn_doc and (self._is_bing_committed_search_path(path_l) or path_l.startswith("/search") or path_l == "/" or bool(_q("q", "query"))))
+                        ):
                             raw_q = _q("q", "query")
                             if raw_q and not self._is_junk_search_query(raw_q):
                                 searched_query = raw_q
@@ -2999,34 +3398,8 @@ class BrowserAIInterceptor:
                 **wire_fields,
             }
 
-            import json
-            import ssl
-            import urllib.request
-
             def _post(payload=payload_dict, eng=engine, br=browser, q=searched_query, cu=clicked_url, incog=is_incognito):
-                try:
-                    ssl_ctx = ssl.create_default_context()
-                    ssl_ctx.check_hostname = False
-                    ssl_ctx.verify_mode = ssl.CERT_NONE
-                    req_data = json.dumps(payload).encode("utf-8")
-                    r = urllib.request.Request(
-                        f"{str(GATEWAY_BACKEND_URL).rstrip('/')}/api/browser-ai/search-logs",
-                        data=req_data,
-                        headers=_backend_headers({"Content-Type": "application/json"}),
-                        method="POST",
-                    )
-                    with urllib.request.urlopen(r, context=ssl_ctx, timeout=8) as resp:
-                        if getattr(resp, "status", 200) >= 400:
-                            print(
-                                f"[Gateway Proxy WARNING] search-log HTTP {resp.status} → {GATEWAY_BACKEND_URL}"
-                            )
-                    print(
-                        f"[Gateway Proxy] SEARCH LOGGED | {eng} ({br}"
-                        f"{' - INCOGNITO' if incog else ''}) | "
-                        f"Query={q!r} Click={cu!r}"
-                    )
-                except Exception as e:
-                    print(f"[Gateway Proxy WARNING] Failed to send search log to {GATEWAY_BACKEND_URL}: {e}")
+                _post_search_log_with_retry(payload, eng=eng, br=br, q=q, cu=cu, incog=incog)
 
             # Clicks: flush any held keystroke search first, then log click immediately.
             if clicked_url:
@@ -3087,18 +3460,25 @@ class BrowserAIInterceptor:
         except Exception:
             pass
         try:
-            _dbg_raw = flow.request.content or b""
-            _dbg_dec = flow.request.get_content(strict=False) or b""
-            _dbg_hit = any(p in _dbg_raw or p in _dbg_dec for p in (b"613002", b"867676"))
-            _dbg_host = (flow.request.pretty_host or "").lower()
-            if _dbg_hit or ("chatgpt.com" in _dbg_host and b"conversation" in (flow.request.path or "").lower().encode()):
-                print(
-                    f"[DBG REQ] {flow.request.method} {_dbg_host}{(flow.request.path or '')[:90]} "
-                    f"enc={flow.request.headers.get('Content-Encoding', '-')} "
-                    f"ct={flow.request.headers.get('Content-Type', '-')[:40]} "
-                    f"raw_len={len(_dbg_raw)} pin_in_body={_dbg_hit}",
-                    flush=True,
-                )
+            # Opt-in only — pin/conversation DBG spam broke log signal during live tests.
+            import os as _dbg_os
+
+            if _dbg_os.environ.get("YP_DBG_PIN", "").strip() in ("1", "true", "yes"):
+                _dbg_raw = flow.request.content or b""
+                _dbg_dec = flow.request.get_content(strict=False) or b""
+                _dbg_hit = any(p in _dbg_raw or p in _dbg_dec for p in (b"613002", b"867676"))
+                _dbg_host = (flow.request.pretty_host or "").lower()
+                if _dbg_hit or (
+                    "chatgpt.com" in _dbg_host
+                    and b"conversation" in (flow.request.path or "").lower().encode()
+                ):
+                    print(
+                        f"[DBG REQ] {flow.request.method} {_dbg_host}{(flow.request.path or '')[:90]} "
+                        f"enc={flow.request.headers.get('Content-Encoding', '-')} "
+                        f"ct={flow.request.headers.get('Content-Type', '-')[:40]} "
+                        f"raw_len={len(_dbg_raw)} pin_in_body={_dbg_hit}",
+                        flush=True,
+                    )
         except Exception:
             pass
         try:
@@ -3822,14 +4202,8 @@ class BrowserAIInterceptor:
                 prompt = stable
 
 
-        # Extension Connected + browser tab → extension owns predict/prompt UI (no Guard double).
-        try:
-            from extract_office_backend import classify_client_monitor
-            from config_caches_rules import is_guard_extension_active
-            if classify_client_monitor(domain) == "browser" and is_guard_extension_active():
-                return
-        except Exception:
-            pass
+        # Browser Target Prompts: MitM ALWAYS evaluates (proxy-owned). Extension may
+        # have pre-checked; evaluate_prompt_coalesced dedupes via recent_extension_evals.
         # Collapse browser double-fire — MUST still enforce the same guard decision
         # (silent return here previously let the 2nd request bypass BLOCK).
         if is_duplicate_event(domain, prompt, ttl=DEDUPE_TTL, mark=False):
@@ -3931,27 +4305,14 @@ class BrowserAIInterceptor:
                             }
 
                             def _post_brave_go(p=payload):
-                                try:
-                                    import json
-                                    import ssl
-                                    import urllib.request
-                                    ssl_ctx = ssl.create_default_context()
-                                    ssl_ctx.check_hostname = False
-                                    ssl_ctx.verify_mode = ssl.CERT_NONE
-                                    r = urllib.request.Request(
-                                        f"{str(GATEWAY_BACKEND_URL).rstrip('/')}/api/browser-ai/search-logs",
-                                        data=json.dumps(p).encode("utf-8"),
-                                        headers=_backend_headers({"Content-Type": "application/json"}),
-                                        method="POST",
-                                    )
-                                    with urllib.request.urlopen(r, context=ssl_ctx, timeout=8):
-                                        pass
-                                    print(
-                                        f"[Gateway Proxy] SEARCH LOGGED | Brave Search ({p.get('browser')}) | "
-                                        f"Query={p.get('query')!r} Click={p.get('clicked_url')!r} (/go Location)"
-                                    )
-                                except Exception as e:
-                                    print(f"[Gateway Proxy WARNING] Brave /go click log failed: {e}")
+                                _post_search_log_with_retry(
+                                    p,
+                                    eng="Brave Search",
+                                    br=str(p.get("browser") or "Brave"),
+                                    q=str(p.get("query") or ""),
+                                    cu=str(p.get("clicked_url") or ""),
+                                    incog=bool(p.get("is_incognito")),
+                                )
 
                             threading.Thread(target=_post_brave_go, daemon=True).start()
                         try:
@@ -4255,6 +4616,8 @@ class BrowserAIInterceptor:
             return
         repeat_file_block = file_send_block_matches(domain, content)
         if repeat_file_block and _copilot_frame_is_user_send(content):
+            if _ws_file_block_as_reply(msg, content, domain, repeat_file_block):
+                return
             _drop_websocket_outbound(msg)
             inject_websocket_reply(flow, host, repeat_file_block)
             return
@@ -4274,6 +4637,8 @@ class BrowserAIInterceptor:
                 path=ws_path,
             )
             if should_block_file:
+                if _ws_file_block_as_reply(msg, content, domain, file_block_msg or ""):
+                    return
                 _drop_websocket_outbound(msg)
                 inject_websocket_reply(flow, host, (file_block_msg or "").strip())
                 return
@@ -4422,6 +4787,8 @@ class BrowserAIInterceptor:
                 path=flow.request.path or "",
             )
             if should_block_file:
+                if _ws_file_block_as_reply(msg, content, domain, file_block_msg or ""):
+                    return
                 _drop_websocket_outbound(msg)
                 inject_websocket_reply(flow, host, file_block_msg)
                 return

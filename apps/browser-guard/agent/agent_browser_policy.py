@@ -173,8 +173,9 @@ def set_browser_pac_policy(enable: bool, pac_url: str | None = None) -> None:
                 print("[Gateway Guard WARNING] Could not set Chromium PAC policy — try restarting Guard as admin.")
         else:
             print(
-                "[Gateway Guard] System auto-proxy PAC + Firefox prefs applied. "
-                "Fully quit & reopen Chrome/Safari/Firefox once."
+                "[Gateway Guard] System auto-proxy PAC + Firefox prefs + Chromium "
+                "QUIC/DoH profile (Chrome/Edge/Brave/Opera) applied. "
+                "Fully quit & reopen each browser once. Safari: Private Relay OFF."
             )
     else:
         print("[Gateway Guard] Browser PAC policies cleared.")
