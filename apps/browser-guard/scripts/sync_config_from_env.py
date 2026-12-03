@@ -111,6 +111,11 @@ def update_json_config(
         if proxy_addr and data.get("proxy_addr") != proxy_addr:
             data["proxy_addr"] = proxy_addr
             changed = True
+        # PAC must advertise the same MitM bind — stale pac_advertise_addr
+        # (e.g. 18103 while listen is 18104) silently kills prompt predict.
+        if proxy_addr and data.get("pac_advertise_addr") != proxy_addr:
+            data["pac_advertise_addr"] = proxy_addr
+            changed = True
         if pac_http_port:
             want = int(pac_http_port) if pac_http_port.isdigit() else pac_http_port
             if data.get("pac_http_port") != want:
@@ -265,8 +270,8 @@ def update_doc_file(
                 new,
             )
             new = re.sub(
-                r'(Health(?: check)?:?\s*)https?://[^\s\n"\']+',
-                rf"\g<1>http://{pac_host}:{pac_http_port}/",
+                r'(Health(?: check)?:?\s*)https?://[^/\s\n"\']+(/[^\s\n"\']*)?',
+                lambda m: f"{m.group(1)}http://{pac_host}:{pac_http_port}{m.group(2) or '/'}",
                 new,
                 flags=re.I,
             )
