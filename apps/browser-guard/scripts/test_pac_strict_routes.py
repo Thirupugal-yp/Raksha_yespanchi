@@ -37,7 +37,7 @@ PROXY = (os.environ.get("GATEWAY_PROXY_ADDR") or "").strip()
 if not PROXY:
     raise SystemExit("GATEWAY_PROXY_ADDR is not set in .env")
 TARGETS = ["chatgpt.com", "claude.ai", "perplexity.ai"]
-ALLOWLISTED_TARGET = "cursor.com"  # admin added it, but it must still be DIRECT
+ALLOWLISTED_TARGET = "cursor.com"  # excluded from Guard; must stay DIRECT even if listed
 
 os.environ.pop("GATEWAY_PAC_TARGETS_FAIL_CLOSED", None)
 

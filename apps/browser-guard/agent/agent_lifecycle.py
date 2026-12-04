@@ -590,11 +590,90 @@ def launch_windows_uninstaller() -> bool:
         return False
 
 
-def lock_install_dir_against_deletion() -> None:
+def _authorized_uninstall_in_progress() -> bool:
+    try:
+        return os.path.isfile(os.path.join(data_dir(), "authorized_uninstall.flag"))
+    except Exception:
+        return False
+
+
+def _mac_install_app_candidates() -> list[str]:
+    home = os.path.expanduser("~")
+    candidates = [
+        "/Applications/YP_Raksha.app",
+        os.path.join(home, "Applications", "YP_Raksha.app"),
+        "/Applications/Gateway_Guard.app",
+        os.path.join(home, "Applications", "Gateway_Guard.app"),
+    ]
+    if getattr(sys, "frozen", False):
+        exe = os.path.abspath(sys.executable)
+        marker = "/Contents/MacOS/"
+        if marker in exe:
+            app_bundle = exe[: exe.index(marker)]
+            if app_bundle.endswith(".app") and app_bundle not in candidates:
+                candidates.append(app_bundle)
+    return candidates
+
+
+def _win_install_dirs_to_protect() -> set[str]:
+    """Production Guard folders only — never lock source / build trees."""
+    dirs_to_lock: set[str] = set()
+    app_dir = os.environ.get("LOCALAPPDATA", "")
+    if app_dir:
+        for sub in (os.path.join("Programs", "YP Raksha"), os.path.join("Programs", "Gateway", "Guard")):
+            std_guard_dir = os.path.join(app_dir, sub)
+            if os.path.isdir(std_guard_dir):
+                dirs_to_lock.add(std_guard_dir)
+
+    if not getattr(sys, "frozen", False):
+        return dirs_to_lock
+
+    exe_path = os.path.abspath(sys.executable)
+    exe_dir = os.path.dirname(exe_path)
+    temp_dir = (os.environ.get("TEMP") or "").lower()
+    low = exe_dir.lower().replace("/", "\\")
+    # Always protect real installs under LocalAppData\\Programs even if path
+    # also contains a build keyword (older builds skipped lock when "release" matched).
+    under_programs = "\\programs\\yp raksha" in low or "\\programs\\gateway\\guard" in low
+    clear_dev = any(
+        marker in low
+        for marker in (
+            "\\apps\\browser-guard\\",
+            "\\.git\\",
+            "\\workspace\\",
+            "\\unifai\\",
+        )
+    )
+    if under_programs or (not clear_dev and os.path.isdir(exe_dir)):
+        if not temp_dir or not low.startswith(temp_dir):
+            dirs_to_lock.add(exe_dir)
+    return dirs_to_lock
+
+
+def _mac_bundle_has_uchg(app: str) -> bool:
+    """True when the .app root already carries the user-immutable flag."""
+    try:
+        completed = subprocess.run(
+            ["ls", "-ldO", app],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        out = (completed.stdout or "") + (completed.stderr or "")
+        return "uchg" in out.split()
+    except Exception:
+        return False
+
+
+def lock_install_dir_against_deletion(*, quiet: bool = False) -> None:
     """Protect installation directory against unauthorized deletion.
 
     Windows: NTFS deny rules via icacls (blocks Explorer / PowerShell deletion).
     macOS:   BSD immutable flag via chflags uchg (blocks rm -rf and Finder moves).
+
+    Uninstall / delete without the company uninstall key must fail. Heartbeat
+    re-applies this lock if someone clears flags/ACLs manually.
     """
     if IS_WIN:
         try:
@@ -602,52 +681,68 @@ def lock_install_dir_against_deletion() -> None:
             if not user:
                 return
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            app_dir = os.environ.get("LOCALAPPDATA", "")
-            dirs_to_lock = set()
-            if app_dir:
-                for sub in (os.path.join("Programs", "YP Raksha"), os.path.join("Programs", "Gateway", "Guard")):
-                    std_guard_dir = os.path.join(app_dir, sub)
-                    if os.path.isdir(std_guard_dir):
-                        dirs_to_lock.add(std_guard_dir)
-
-            exe_path = os.path.abspath(sys.executable)
-            exe_dir = os.path.dirname(exe_path)
-            temp_dir = os.environ.get("TEMP", "").lower()
-            # Only lock production install dirs — never source trees, release artifacts, or dev workspaces
-            is_dev = any(dev in exe_dir.lower() for dev in ("release", "unifai", "browser-guard", ".git", "workspace"))
-            if getattr(sys, "frozen", False) and not is_dev and os.path.isdir(exe_dir):
-                if not temp_dir or not exe_dir.lower().startswith(temp_dir):
-                    dirs_to_lock.add(exe_dir)
+            dirs_to_lock = _win_install_dirs_to_protect()
 
             for d in dirs_to_lock:
                 # Drop the previous deny first: icacls /deny appends a new entry on every start.
                 subprocess.run(["icacls", d, "/remove:d", user], capture_output=True, text=True, creationflags=flags)
-                subprocess.run(["icacls", d, "/deny", f"{user}:(OI)(CI)(DE,DC)"], capture_output=True, text=True, creationflags=flags)
+                # DE/DC = delete; WD/AD = create files/dirs (needed to empty a folder before delete).
+                subprocess.run(
+                    ["icacls", d, "/deny", f"{user}:(OI)(CI)(DE,DC,WD,AD)"],
+                    capture_output=True,
+                    text=True,
+                    creationflags=flags,
+                )
+                if not quiet:
+                    print(f"[Gateway Guard] Windows delete-lock applied: {d}")
         except Exception:
             pass
         return
 
     if IS_MAC:
         try:
-            home = os.path.expanduser("~")
-            candidates = [
-                "/Applications/YP_Raksha.app",
-                os.path.join(home, "Applications", "YP_Raksha.app"),
-                "/Applications/Gateway_Guard.app",
-                os.path.join(home, "Applications", "Gateway_Guard.app"),
-            ]
-            if getattr(sys, "frozen", False):
-                exe = os.path.abspath(sys.executable)
-                marker = "/Contents/MacOS/"
-                if marker in exe:
-                    app_bundle = exe[: exe.index(marker)]
-                    if app_bundle.endswith(".app") and app_bundle not in candidates:
-                        candidates.append(app_bundle)
-            for app in candidates:
+            for app in _mac_install_app_candidates():
                 if os.path.isdir(app):
                     # Set user-immutable flag recursively — prevents rm -rf and Finder deletion
                     subprocess.run(["chflags", "-R", "uchg", app], capture_output=True)
-                    print(f"[Gateway Guard] macOS immutable lock applied: {app}")
+                    if not quiet:
+                        print(f"[Gateway Guard] macOS immutable lock applied: {app}")
+        except Exception:
+            pass
+
+
+def ensure_install_dir_locked() -> None:
+    """Re-lock install dirs if flags/ACLs were cleared without an authorized uninstall.
+
+    Call from heartbeat so manual `chflags nouchg` / ACL edits cannot leave the
+    Guard app permanently deletable without the uninstall key.
+    """
+    if _authorized_uninstall_in_progress():
+        return
+    try:
+        if os.path.isfile(os.path.join(data_dir(), "update_in_progress.flag")):
+            return
+    except Exception:
+        pass
+
+    if IS_MAC:
+        try:
+            needs = False
+            for app in _mac_install_app_candidates():
+                if os.path.isdir(app) and not _mac_bundle_has_uchg(app):
+                    needs = True
+                    break
+            if needs:
+                print("[Gateway Guard] Install lock missing — re-applying (uninstall key required to remove).")
+                lock_install_dir_against_deletion()
+        except Exception:
+            pass
+        return
+
+    if IS_WIN:
+        # Re-assert quietly — deny rules are idempotent; avoid log spam every heartbeat.
+        try:
+            lock_install_dir_against_deletion(quiet=True)
         except Exception:
             pass
 
@@ -664,16 +759,9 @@ def unlock_install_dir_for_uninstall() -> None:
             if not user:
                 return
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            app_dir = os.environ.get("LOCALAPPDATA", "")
-            dirs_to_unlock = set()
-            if app_dir:
-                for sub in (os.path.join("Programs", "YP Raksha"), os.path.join("Programs", "Gateway", "Guard")):
-                    std_guard_dir = os.path.join(app_dir, sub)
-                    if os.path.isdir(std_guard_dir):
-                        dirs_to_unlock.add(std_guard_dir)
-
-            exe_path = os.path.abspath(sys.executable)
-            exe_dir = os.path.dirname(exe_path)
+            dirs_to_unlock = set(_win_install_dirs_to_protect())
+            # Also clear deny on the live exe dir even if helper skipped it earlier.
+            exe_dir = os.path.dirname(os.path.abspath(sys.executable))
             if os.path.isdir(exe_dir):
                 dirs_to_unlock.add(exe_dir)
 
@@ -685,21 +773,7 @@ def unlock_install_dir_for_uninstall() -> None:
 
     if IS_MAC:
         try:
-            home = os.path.expanduser("~")
-            candidates = [
-                "/Applications/YP_Raksha.app",
-                os.path.join(home, "Applications", "YP_Raksha.app"),
-                "/Applications/Gateway_Guard.app",
-                os.path.join(home, "Applications", "Gateway_Guard.app"),
-            ]
-            if getattr(sys, "frozen", False):
-                exe = os.path.abspath(sys.executable)
-                marker = "/Contents/MacOS/"
-                if marker in exe:
-                    app_bundle = exe[: exe.index(marker)]
-                    if app_bundle.endswith(".app") and app_bundle not in candidates:
-                        candidates.append(app_bundle)
-            for app in candidates:
+            for app in _mac_install_app_candidates():
                 if os.path.isdir(app):
                     # Clear immutable flag so authorized rm -rf succeeds
                     subprocess.run(["chflags", "-R", "nouchg", app], capture_output=True)

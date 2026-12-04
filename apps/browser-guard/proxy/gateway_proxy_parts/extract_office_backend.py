@@ -1,5 +1,7 @@
-import hashlib
 # Part of Gateway browser_ai_proxy — do not import directly.
+from __future__ import annotations
+
+import hashlib
 import asyncio
 import base64
 import io
@@ -1199,15 +1201,17 @@ def _extract_zip_archive_members_text(
                 if n_files >= max_files or total >= max_chars:
                     break
                 name = (info.filename or "").replace("\\", "/")
-                base = name.rsplit("/", 1)[-1]
+                base = name.rsplit("/", 1)[-1] or name or "member"
                 low = name.lower()
                 if info.is_dir():
                     continue
-                if not base or base.startswith("."):
-                    continue
+                # Keep .env / .pem / hidden secrets — only skip Mac junk.
                 if "__macosx" in low or low.endswith("/.ds_store") or low.endswith(".ds_store"):
                     continue
-                if info.file_size <= 0 or info.file_size > (1 << 40):
+                if info.file_size > (1 << 40):
+                    piece = f"[UNSCANNED:{base}] member too large"
+                    chunks.append(piece)
+                    total += len(piece)
                     continue
                 try:
                     inner = zf.read(info)
@@ -1218,8 +1222,13 @@ def _extract_zip_archive_members_text(
                         piece = f"[UNSCANNED:{base}] archive member could not be read: {str(read_err)[:120]}"
                     chunks.append(piece)
                     total += len(piece)
+                    n_files += 1
                     continue
                 if not inner:
+                    piece = f"[UNSCANNED:{base}] empty archive member"
+                    chunks.append(piece)
+                    total += len(piece)
+                    n_files += 1
                     continue
                 n_files += 1
                 try:
@@ -1245,7 +1254,9 @@ def _extract_zip_archive_members_text(
                             max_chars=max_chars - tot,
                             _ancestors=_ancestors | {ih},
                         )
-                        return f"[ZIP:{base}]\n{nested}" if nested else ""
+                        if nested and nested.strip():
+                            return f"[ZIP:{base}]\n{nested}"
+                        return f"[UNSCANNED:{base}] nested zip extract empty"
 
                     jobs.append(_nested_job)
                     continue
@@ -1319,25 +1330,36 @@ def _extract_tar_archive_members_text(
                 if not member.isfile():
                     continue
                 name = (member.name or "").replace("\\", "/")
-                base = name.rsplit("/", 1)[-1]
+                base = name.rsplit("/", 1)[-1] or name or "member"
                 low = name.lower()
-                if not base or base.startswith("."):
-                    continue
+                # Keep .env / hidden secrets — only skip Mac junk.
                 if "__macosx" in low or "ds_store" in low:
                     continue
-                if member.size <= 0 or member.size > (1 << 40):
+                if member.size > (1 << 40):
+                    piece = f"[UNSCANNED:{base}] member too large"
+                    chunks.append(piece)
+                    total += len(piece)
                     continue
                 try:
                     f = tf.extractfile(member)
                     if not f:
+                        piece = f"[UNSCANNED:{base}] archive member could not be opened"
+                        chunks.append(piece)
+                        total += len(piece)
+                        n_files += 1
                         continue
                     inner = f.read((1 << 40))
                 except Exception as read_err:
                     piece = f"[UNSCANNED:{base}] archive member could not be read: {str(read_err)[:120]}"
                     chunks.append(piece)
                     total += len(piece)
+                    n_files += 1
                     continue
                 if not inner:
+                    piece = f"[UNSCANNED:{base}] empty archive member"
+                    chunks.append(piece)
+                    total += len(piece)
+                    n_files += 1
                     continue
                 n_files += 1
                 try:
@@ -1356,19 +1378,20 @@ def _extract_tar_archive_members_text(
                         nested = _extract_zip_archive_members_text(inner, depth=depth + 1, max_depth=max_depth, _ancestors=_ancestors | {ih})
                     else:
                         nested = _extract_tar_archive_members_text(inner, depth=depth + 1, max_depth=max_depth, _ancestors=_ancestors | {ih})
-                    if nested:
-                        piece = f"[ARCHIVE:{base}]\n{nested}"
-                        chunks.append(piece)
-                        total += len(piece)
+                    piece = f"[ARCHIVE:{base}]\n{nested}" if nested else f"[UNSCANNED:{base}] nested archive extract empty"
+                    chunks.append(piece)
+                    total += len(piece)
                     continue
                 try:
                     t = _extract_text_from_file_bytes(inner, "", base)
-                except Exception:
-                    t = ""
+                except Exception as exc:
+                    t = f"[UNSCANNED:{base}] extract error: {str(exc)[:120]}"
                 if t and t.strip():
                     piece = f"[FILE:{base}]\n{t.strip()}"
-                    chunks.append(piece)
-                    total += len(piece)
+                else:
+                    piece = f"[UNSCANNED:{base}|type:{inner_kind or 'unknown'}] no extractable text"
+                chunks.append(piece)
+                total += len(piece)
     except Exception as e:
         # If it's a standalone .gz, .bz2, or .xz file (not tar archive), decompress directly
         if data.startswith(b"\x1f\x8b"):
@@ -1946,7 +1969,7 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
                 print(f"[Gateway Proxy] file extract emergency OK ({label}) | {fn or kind}")
                 return t
     except Exception as e:
-        print(f"[Gateway Proxy] file extract ({kind}) failed — allowed: {e}")
+        print(f"[Gateway Proxy] file extract ({kind}) failed — will mark unscanned: {e}")
         # Last-resort safe extract so regex still has a chance
         try:
             for label, fn_step in common_fallbacks:
@@ -1959,7 +1982,11 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
                     continue
         except Exception:
             pass
-    return ""
+        label = (file_name or kind or "file").strip() or "file"
+        return f"[UNSCANNED:{label}|type:{kind or 'unknown'}] extract error: {str(e)[:160]}"
+    # Bytes present but every extractor empty — never silent-blank (rules/log must see a marker).
+    label = (file_name or kind or "file").strip() or "file"
+    return f"[UNSCANNED:{label}|type:{kind or 'unknown'}] no extractable text"
 
 
 def extract_upload_text_for_rules(
@@ -1973,6 +2000,7 @@ def extract_upload_text_for_rules(
     (PDF, Word, Excel, PowerPoint, ODF, RTF, HTML, image OCR, voice STT,
     ZIP member files, plain text, multipart).
     Uses one extractor per detected file type with safe fallbacks.
+    Never returns silent empty when file bytes were present — fail markers instead.
     """
     try:
         parts: list[str] = []
@@ -2058,10 +2086,18 @@ def extract_upload_text_for_rules(
                 continue
             seen.add(key)
             out.append(p)
-        return "\n\n".join(out)
-    except Exception as e:
-        print(f"[Gateway Proxy] extract_upload_text_for_rules failed (allowed): {e}")
+        joined = "\n\n".join(out)
+        if joined.strip():
+            return joined
+        # File bytes present but extract produced nothing — marker so rule/log never miss.
+        if data and (len(data) >= 32 or _tiny_text_ok(data, content_type, fname)):
+            label = fname or "upload"
+            return f"[UNSCANNED:{label}] no extractable text"
         return ""
+    except Exception as e:
+        print(f"[Gateway Proxy] extract_upload_text_for_rules failed — mark unscanned: {e}")
+        label = (file_name or "upload").strip() or "upload"
+        return f"[UNSCANNED:{label}] extract error: {str(e)[:160]}"
 
 
 def match_guard_rules_on_text(text: str) -> tuple[bool, str, str]:
@@ -2663,24 +2699,21 @@ _BROWSER_PROCESSES = frozenset({
 # Desktop AI tokens → Monitor=App (Win + Mac). Helpers: "Claude Helper", "ChatGPT Helper".
 _DESKTOP_AI_NAME_TOKENS = (
     "chatgpt", "codex", "claude", "anthropic", "gemini", "googleask", "google ask",
-    "google gemini", "copilot", "deepseek", "perplexity", "cursor", "antigravity",
+    "google gemini", "copilot", "perplexity",
     "chatbox", "jan", "grok", "poe", "character.ai", "characterai", "pi.ai",
     "you.com", "phind", "lmsys", "ollama", "lm studio", "lmstudio", "gpt4all",
 )
 _DESKTOP_AI_PROCESSES = frozenset({
     "chatgpt.exe", "codex.exe", "claude.exe", "claude-code.exe", "claudecode.exe",
     "gemini.exe", "googlegemini.exe", "google gemini.exe", "geminiapplauncher.exe",
-    "google.exe", "copilot.exe", "microsoftcopilot.exe", "deepseek.exe",
-    "deepseek harness.exe", "deepseek-harness.exe", "perplexity.exe",
-    "cursor.exe", "antigravity.exe", "antigravity ide.exe", "chatbox.exe", "jan.exe",
+    "google.exe", "copilot.exe", "microsoftcopilot.exe", "perplexity.exe",
+    "chatbox.exe", "jan.exe",
     "chatgpt", "codex", "claude", "claudecode", "claude code", "claude helper",
     "chatgpt helper", "codex helper", "anthropic claude",
-    "gemini", "google gemini", "google ask", "ask google", "gemini helper",
-    "gemini ask", "google gemini helper", "google ask helper",
+    "gemini", "google gemini", "gemini desktop", "google ask", "ask google", "gemini helper",
+    "gemini ask", "google gemini helper", "google ask helper", "geminimacos",
     "copilot", "microsoft copilot", "copilot helper", "microsoft copilot helper",
-    "deepseek", "deepseek harness", "deepseek helper",
-    "perplexity", "perplexity helper", "cursor", "cursor helper",
-    "antigravity", "antigravity ide", "antigravity helper", "chatbox", "jan",
+    "perplexity", "perplexity helper", "chatbox", "jan",
 })
 _proc_cache: dict = {}  # port -> (name, ts)
 _proc_cache_lock = threading.Lock()
@@ -2956,7 +2989,6 @@ def _ua_is_browser(ua: str) -> bool:
             "claude/",
             "anthropic/",
             "perplexity/",
-            "deepseek/",
             "gemini/",
             "googlegemini/",
             "googleask",
@@ -3027,7 +3059,6 @@ def classify_client_monitor(domain: str = "") -> str:
                     "chatgpt.com",
                     "chat.openai.com",
                     "claude.ai",
-                    "chat.deepseek.com",
                     "perplexity.ai",
                 )
                 if d and any(d == h or d.endswith("." + h) for h in _wv_ai):

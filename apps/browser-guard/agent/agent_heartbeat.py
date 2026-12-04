@@ -476,6 +476,14 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
                 # Re-assert PAC only every ~2 min — every-tick registry poke can drop tunnels on Windows.
                 if ticks % 10 == 1:
                     ensure_pac_still_on(silent=True)
+                # Re-lock install dir so manual chflags/ACL clear cannot leave app deletable without key.
+                if ticks % 5 == 1:
+                    try:
+                        from agent_lifecycle import ensure_install_dir_locked
+
+                        ensure_install_dir_locked()
+                    except Exception:
+                        pass
                 set_browser_quic(enable_quic=False)
 
             # Auto-update check every hour (rate-limited inside check_and_update_if_needed)

@@ -18,7 +18,6 @@ Targets tested:
 - claude.ai
 - gemini.google.com
 - copilot.microsoft.com
-- chat.deepseek.com
 - perplexity.ai
 """
 
@@ -52,7 +51,6 @@ TARGET_DOMAINS = [
     "claude.ai",
     "gemini.google.com",
     "copilot.microsoft.com",
-    "chat.deepseek.com",
     "perplexity.ai",
 ]
 

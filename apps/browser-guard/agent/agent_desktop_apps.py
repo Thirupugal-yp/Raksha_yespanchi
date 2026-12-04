@@ -169,7 +169,7 @@ _GENERIC_DOMAIN_LABELS = frozenset(
 
 
 def _domain_match_labels(host: str) -> list[str]:
-    """Meaningful labels from a Target host (e.g. chat.deepseek.com → deepseek, chat.deepseek.com)."""
+    """Meaningful labels from a Target host (e.g. chat.example.com → example, chat.example.com)."""
     tn = _normalize_dom(host)
     if not tn:
         return []
@@ -181,7 +181,7 @@ def _domain_match_labels(host: str) -> list[str]:
 
 
 def _desktop_host_candidates(host: str) -> set[str]:
-    """Expand catalog/API hosts to admin Target aliases (cursor.com ↔ api2.cursor.sh)."""
+    """Expand catalog/API hosts to admin Target aliases (www + family groups)."""
     primary = _normalize_dom(host)
     out: set[str] = set()
     if primary:
@@ -316,7 +316,7 @@ def desktop_app_for_process(basename: str, hwnd: int = 0) -> tuple[str, str] | N
         title = ""
 
     # 1. Exact map in _DESKTOP_APPS (still requires Apps Monitor ON for that host).
-    # If catalog host ≠ Target URL (legacy api2.cursor.sh), fall through to title/stem match.
+    # If catalog host ≠ Target URL, fall through to title/stem match.
     if base in _DESKTOP_APPS:
         hit = _require_apps_monitor(_DESKTOP_APPS[base])
         if hit:
@@ -726,7 +726,7 @@ def _desktop_target_active(host: str) -> bool:
 
     3rd Target toggle (apps_monitor_enabled): OFF → desktop apps not monitored for that domain.
     Browser Monitoring / Block Website stay independent.
-    Includes catalog↔Target aliases (api2.cursor.sh ↔ cursor.com).
+    Includes catalog↔Target family aliases (www + sticky groups).
     """
     try:
         from agent_extension import apps_monitor_hosts, host_monitored
@@ -1062,12 +1062,14 @@ def _installed_mac_desktop_apps() -> dict[str, str]:
         ("Claude Code", os.path.join(home, ".local/share/claude/ClaudeCode.app/Contents/MacOS/claude")),
         ("Claude Code", os.path.join(home, ".local/bin/claude")),
         ("Claude Code", "/Applications/Claude Code.app/Contents/MacOS/Claude Code"),
+        # Official Gemini desktop (gemini.google/desktop): /Applications/Gemini.app
         ("Gemini", "/Applications/Gemini.app/Contents/MacOS/Gemini"),
+        ("Gemini", os.path.join(home, "Applications/Gemini.app/Contents/MacOS/Gemini")),
         ("Gemini", "/Applications/Google Gemini.app/Contents/MacOS/Google Gemini"),
+        ("Gemini", os.path.join(home, "Applications/Google Gemini.app/Contents/MacOS/Google Gemini")),
+        # Legacy Gemini Ask / Google Ask names (older builds)
         ("Gemini", "/Applications/Gemini Ask.app/Contents/MacOS/Gemini Ask"),
         ("Gemini", "/Applications/Google Ask.app/Contents/MacOS/Google Ask"),
-        ("Gemini", os.path.join(home, "Applications/Gemini.app/Contents/MacOS/Gemini")),
-        ("Gemini", os.path.join(home, "Applications/Google Gemini.app/Contents/MacOS/Google Gemini")),
         ("Gemini", os.path.join(home, "Applications/Gemini Ask.app/Contents/MacOS/Gemini Ask")),
         ("Google Ask", "/Applications/Google Ask.app/Contents/MacOS/Google Ask"),
         ("Google Ask", "/Applications/Ask Google.app/Contents/MacOS/Ask Google"),
@@ -1135,7 +1137,7 @@ def enforce_desktop_proxy_path() -> None:
             return
     except Exception:
         pass
-    # Always drop IDE 443 rules first (fixes Antigravity Code Assist timeout from old builds).
+    # Always drop IDE 443 rules first (fixes leftover Code Assist timeouts from old builds).
     try:
         _strip_ide_firewall_rules()
     except Exception:

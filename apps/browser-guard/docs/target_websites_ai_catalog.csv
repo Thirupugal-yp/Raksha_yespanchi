@@ -13,7 +13,6 @@ copilot.cloud.microsoft,Microsoft Copilot,,TRUE,FALSE
 perplexity.ai,Perplexity,,TRUE,FALSE
 grok.com,Grok,,TRUE,FALSE
 meta.ai,Meta AI,,TRUE,FALSE
-chat.deepseek.com,DeepSeek,,TRUE,FALSE
 chat.mistral.ai,Mistral Le Chat,,TRUE,FALSE
 chat.qwen.ai,Qwen,,TRUE,FALSE
 chat.z.ai,Z.ai GLM,,TRUE,FALSE
@@ -42,8 +41,6 @@ monica.im,Monica,,TRUE,FALSE
 getmerlin.in,Merlin,,TRUE,FALSE
 chatboxai.app,Chatbox,,TRUE,FALSE
 jan.ai,Jan,,TRUE,FALSE
-cursor.com,Cursor,,TRUE,FALSE
-antigravity.google,Google Antigravity,,TRUE,FALSE
 githubcopilot.com,GitHub Copilot,,TRUE,FALSE
 replit.com,Replit,,TRUE,FALSE
 bolt.new,Bolt,,TRUE,FALSE

@@ -205,8 +205,7 @@ export function logMonitorLabel(log: BrowserAILogEntry): "Browser" | "App" {
 		ua.includes("gemini/") ||
 		ua.includes("googleask") ||
 		ua.includes("google ask") ||
-		ua.includes("copilot/") ||
-		ua.includes("antigravity")
+		ua.includes("copilot/")
 	) {
 		return "App";
 	}

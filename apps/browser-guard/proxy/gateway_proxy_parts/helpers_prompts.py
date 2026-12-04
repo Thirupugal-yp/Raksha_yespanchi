@@ -582,7 +582,7 @@ def extract_event_send_prompt(content: str) -> str:
 _AI_CHAT_HOST_HINTS = (
     "chatgpt.com", "chat.openai.com", "openai.com", "claude.ai", "anthropic.com",
     "gemini.google.com", "bard.google.com", "copilot.microsoft.com", "copilot.cloud.microsoft",
-    "m365.cloud.microsoft", "cloud.microsoft", "bing.com", "chat.deepseek.com", "deepseek.com",
+    "m365.cloud.microsoft", "cloud.microsoft", "bing.com",
     "perplexity.ai", "chat.mistral.ai", "mistral.ai", "grok.com", "x.ai", "poe.com",
     "meta.ai", "you.com", "huggingface.co", "kimi.com", "qwen.ai", "chat.qwen.ai",
 )

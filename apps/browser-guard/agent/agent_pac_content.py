@@ -379,17 +379,17 @@ def _internal_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
 
 # Hosts that are ALWAYS DIRECT, even when an admin adds them as a Target. Each one fails TLS
 # (Electron / Node leaf-signature) if Guard MITMs it, so they are an explicit, reviewed list.
-# Prompts from these apps are still covered by Desktop Apps Monitor (process-level).
+# Cursor / Antigravity are excluded from Desktop Apps Monitor — DIRECT only so Guard does not break them.
 PAC_DIRECT_ALLOWLIST: dict[str, str] = {
-    "cursor.com": "Cursor IDE product API (Electron leaf-signature)",
-    "cursor.sh": "Cursor IDE product API (Electron leaf-signature)",
-    "cursorapi.com": "Cursor IDE product API (Electron leaf-signature)",
-    "anysphere.co": "Cursor IDE product API (Electron leaf-signature)",
-    "anysphere.com": "Cursor IDE product API (Electron leaf-signature)",
+    "cursor.com": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
+    "cursor.sh": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
+    "cursorapi.com": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
+    "anysphere.co": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
+    "anysphere.com": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
     "anthropic.com": "Claude Code / Node (except api.anthropic.com, which is soft PROXY)",
     "claude.com": "Claude product site (Desktop Apps Monitor covers prompts)",
-    "cloudcode-pa.googleapis.com": "Antigravity IDE Code Assist (leaf-signature)",
-    "daily-cloudcode-pa.googleapis.com": "Antigravity IDE Code Assist (leaf-signature)",
+    "cloudcode-pa.googleapis.com": "Antigravity IDE — excluded from Guard (leaf-signature)",
+    "daily-cloudcode-pa.googleapis.com": "Antigravity IDE — excluded from Guard (leaf-signature)",
     "teams.microsoft.com": "Microsoft Teams (pinned TLS / own cert path)",
     "teams.live.com": "Microsoft Teams (pinned TLS / own cert path)",
     "skype.com": "Teams/Skype signaling (pinned TLS)",
@@ -440,8 +440,7 @@ def _local_bypass_pac_lines() -> list[str]:
         '        return "DIRECT";',
         "    }",
         "",
-        # Cursor / IDE product APIs must never go through Guard MITM (PAC mode=all
-        # would otherwise PROXY them → UNABLE_TO_VERIFY_LEAF_SIGNATURE in Electron).
+        # Cursor IDE — never MitM (excluded from Desktop Apps Monitor; leaf-signature).
         '    if (host === "cursor.com" || shExpMatch(host, "*.cursor.com")',
         '        || host === "cursor.sh" || shExpMatch(host, "*.cursor.sh")',
         '        || host === "cursorapi.com" || shExpMatch(host, "*.cursorapi.com")',
@@ -457,8 +456,7 @@ def _local_bypass_pac_lines() -> list[str]:
         # Guard (soft PROXY; DIRECT) so typed prompts + @file attachments are checked.
         # Node now trusts Guard's CA (NODE_EXTRA_CA_CERTS / system store) — verified.
     ] + _anthropic_direct_pac_lines() + [
-        # Antigravity IDE Code Assist APIs — same leaf-signature risk as Cursor (Mac fail-closed).
-        # Desktop Apps Monitor covers prompts; do not MitM cloudcode for the IDE binary.
+        # Antigravity IDE — never MitM (excluded from Desktop Apps Monitor; leaf-signature).
         '    if (host === "cloudcode-pa.googleapis.com"',
         '        || host === "daily-cloudcode-pa.googleapis.com"',
         '        || shExpMatch(host, "*.cloudcode-pa.googleapis.com")) {',
@@ -564,7 +562,7 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
     # app's device WebSocket — MitM there broke it (ABNORMAL_CLOSURE).
 
     # Gemini Ask chat + OAuth — Guard PROXY (EXE 443 firewall needs MitM path).
-    # Do NOT add Antigravity cloudcode hosts here (Gemini Ask ON must not MitM AG IDE).
+    # Do NOT add Antigravity cloudcode hosts here (AG is excluded from Guard desktop).
     if _has("gemini.google.com", "bard.google.com"):
         for h in (
             "gemini.google.com",
@@ -579,17 +577,6 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
             "ogads-pa.clients6.google.com",
             "oauth2.googleapis.com",
             "accounts.google.com",
-        ):
-            _add(h)
-
-    # Antigravity Code Assist product APIs — PROXY for DLP path; OAuth stays DIRECT.
-    if _has("antigravity.google"):
-        for h in (
-            "antigravity.google",
-            "daily-cloudcode-pa.googleapis.com",
-            "cloudcode-pa.googleapis.com",
-            "generativelanguage.googleapis.com",
-            "aitk.googleapis.com",
         ):
             _add(h)
 
@@ -865,16 +852,6 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
                 "aitk.googleapis.com",
             )
         )
-    if _family_blocked("antigravity.google"):
-        hard_companions.extend(
-            (
-                "daily-cloudcode-pa.googleapis.com",
-                "cloudcode-pa.googleapis.com",
-                "generativelanguage.googleapis.com",
-                "aitk.googleapis.com",
-            )
-        )
-
     # Copilot / Gemini Ask API siblings — soft PROXY on Mac (never fail-closed OAuth)
     # unless the parent Target is Blocked (then chat APIs join the strict map).
     expanded = _expand_ai_companion_hosts(list(primary_hosts))

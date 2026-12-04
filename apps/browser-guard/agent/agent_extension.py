@@ -3469,7 +3469,6 @@ def _check_prompt_raw(
         "ask gemini",
         "ask copilot",
         "ask perplexity",
-        "ask deepseek",
     } or (_ph.startswith("work with ") and len(_ph) <= 28):
         return {"blocked": False, "passthrough": True, "action": "Allowed", "message": "", "rule": ""}
     # Immediate site block check

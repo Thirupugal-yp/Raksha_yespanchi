@@ -30,9 +30,9 @@ BROAD_PARENTS = {
     "amazon.com", "aws.amazon.com", "apple.com", "adobe.com", "x.com", "twitter.com",
     "youtube.com", "linkedin.com", "office.com", "live.com", "googleapis.com", "cloud.microsoft",
 }
-# Hosts the PAC keeps DIRECT on purpose (PAC_DIRECT_ALLOWLIST). Only these may be listed, because
-# Apps Monitor needs the host as the desktop app identity (cursor.exe -> cursor.com).
-ALLOWED_DESKTOP_IDENTITY = {"cursor.com"}
+# Hosts the PAC keeps DIRECT on purpose (PAC_DIRECT_ALLOWLIST) must not appear in the
+# Target catalog — Cursor / Antigravity are excluded from Desktop Apps Monitor.
+ALLOWED_DESKTOP_IDENTITY: set[str] = set()
 
 passed = failed = 0
 

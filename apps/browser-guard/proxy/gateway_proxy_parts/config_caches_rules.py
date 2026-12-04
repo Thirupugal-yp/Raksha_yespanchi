@@ -624,8 +624,8 @@ _UPLOAD_FILE_CACHE: dict[str, dict] = {}
 _UPLOAD_FILE_QUEUES: dict[str, list[dict]] = {}
 _UPLOAD_FILE_CACHE_LOCK = threading.Lock()
 _UPLOAD_FILE_CACHE_TTL = 15 * 60  # 15 minutes — keep bytes for View/Download
-_UPLOAD_FILE_CACHE_MAX = 500
-_UPLOAD_FILE_QUEUE_MAX = 128  # one Send may attach 100+ files; keep each one until Send
+_UPLOAD_FILE_CACHE_MAX = 2500
+_UPLOAD_FILE_QUEUE_MAX = 1000  # one Send may attach 100–1000 files; never drop mid-batch
 # Only treat "latest upload" as this Send's file if the upload was this recent.
 # Prevents typed prompts from becoming "[FILE UPLOAD] attachment" after an old pick.
 # No short Send window: any upload still waiting for its Send (not yet consumed, still in
@@ -830,13 +830,13 @@ def _apply_targets_from_data(data: dict) -> None:
     ):
         for h in _COPILOT_CHAT_APPS:
             new_apps.add(h)
-    # Gemini Ask chat APIs + oauth2 — NEVER pull Antigravity cloudcode hosts here.
+    # Gemini Ask chat APIs + oauth2 — do not pull Antigravity cloudcode hosts here.
     gemini_plat = _target_hit(("gemini.google.com", "bard.google.com"))
     if gemini_plat:
         for h in _GEMINI_COMPANIONS:
             new_map.setdefault(h, gemini_plat)
             new_roles.setdefault(h, "ui")
-        # oauth2 needed for Gemini Ask EXE 443 path; cloudcode stays AG-only (below).
+        # oauth2 needed for Gemini Ask EXE 443 path.
         new_map.setdefault("oauth2.googleapis.com", gemini_plat)
         new_roles.setdefault("oauth2.googleapis.com", "ui")
     # Gemini Ask chat APIs only (not every googleapis CDN sibling).
@@ -850,17 +850,6 @@ def _apply_targets_from_data(data: dict) -> None:
     if _target_hit(("gemini.google.com", "bard.google.com"), apps_only=True):
         for h in _GEMINI_CHAT_APPS:
             new_apps.add(h)
-    # Antigravity Code Assist APIs only (no oauth2 — PAC parity; avoid Gemini↔AG bleed).
-    ag_plat = _target_hit(("antigravity.google",))
-    if ag_plat:
-        for h in (
-            "daily-cloudcode-pa.googleapis.com",
-            "cloudcode-pa.googleapis.com",
-            "generativelanguage.googleapis.com",
-            "aitk.googleapis.com",
-        ):
-            new_map.setdefault(h, ag_plat)
-            new_roles.setdefault(h, "ui")
     # Full App/Site Block: chat API companions inherit Block so egress cannot
     # soft-DIRECT past the UI host. Never inherit onto login/CDN/oauth hosts.
     def _blocked_hit(needles: tuple[str, ...]) -> str:
@@ -913,19 +902,6 @@ def _apply_targets_from_data(data: dict) -> None:
             new_roles.setdefault(h, "chat")
             new_blocked.setdefault(h, gemini_plat or "Gemini")
 
-    ag_block_plat = _blocked_hit(("antigravity.google",))
-    if ag_block_plat:
-        for h in (
-            "antigravity.google",
-            "daily-cloudcode-pa.googleapis.com",
-            "cloudcode-pa.googleapis.com",
-            "generativelanguage.googleapis.com",
-            "aitk.googleapis.com",
-        ):
-            new_map.setdefault(h, ag_block_plat)
-            new_roles.setdefault(h, "chat")
-            new_blocked.setdefault(h, ag_block_plat)
-
     with _cache_lock:
         _cached_domains = new_map
         _cached_blocked = new_blocked
@@ -955,9 +931,6 @@ def is_apps_monitor_enabled(host: str) -> bool:
         aliases.add(h[4:])
     else:
         aliases.add("www." + h)
-    # Cursor catalog ↔ Target
-    if h in ("cursor.com", "api2.cursor.sh", "cursor.sh") or h.endswith(".cursor.com") or h.endswith(".cursor.sh"):
-        aliases.update({"cursor.com", "www.cursor.com", "api2.cursor.sh", "cursor.sh"})
     # Family companions (Copilot substrate, Gemini APIs, …) share Apps Monitor with Target.
     try:
         from guard_platform import _desktop_sticky_aliases
@@ -3719,7 +3692,7 @@ def _looks_like_filename_only(text: str) -> bool:
 _AI_CHAT_HOST_HINTS = (
     "chatgpt.com", "chat.openai.com", "openai.com", "claude.ai", "anthropic.com",
     "gemini.google.com", "bard.google.com", "copilot.microsoft.com", "copilot.cloud.microsoft",
-    "m365.cloud.microsoft", "cloud.microsoft", "bing.com", "chat.deepseek.com", "deepseek.com",
+    "m365.cloud.microsoft", "cloud.microsoft", "bing.com",
     "perplexity.ai", "chat.mistral.ai", "mistral.ai", "grok.com", "x.ai", "poe.com",
     "meta.ai", "you.com", "huggingface.co", "kimi.com", "qwen.ai", "chat.qwen.ai",
 )

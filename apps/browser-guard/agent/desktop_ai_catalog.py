@@ -18,11 +18,13 @@ DESKTOP_AI_WIN_EXES: dict[str, tuple[str, str]] = {
     "claude.exe": ("claude.ai", "https://claude.ai/"),
     "claude-code.exe": ("claude.ai", "https://claude.ai/"),
     "claudecode.exe": ("claude.ai", "https://claude.ai/"),
-    # Google Gemini / Gemini Ask desktop (real path: %LOCALAPPDATA%\Google\Gemini\)
+    # Google Gemini desktop app (gemini.google/desktop) + legacy Gemini Ask names.
+    # Live Mac app: /Applications/Gemini.app (bundle com.google.GeminiMacOS).
     "gemini.exe": ("gemini.google.com", "https://gemini.google.com/"),
     "googlegemini.exe": ("gemini.google.com", "https://gemini.google.com/"),
     "google gemini.exe": ("gemini.google.com", "https://gemini.google.com/"),
     "geminiapplauncher.exe": ("gemini.google.com", "https://gemini.google.com/"),
+    "geminimacos.exe": ("gemini.google.com", "https://gemini.google.com/"),
     # Microsoft Copilot (Win32 + Store / WebView2 shell names)
     "copilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "copilotapp.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
@@ -40,8 +42,11 @@ DESKTOP_AI_MAC_APPS: dict[str, tuple[str, str]] = {
     "Claude Code": ("claude.ai", "https://claude.ai/"),
     "ClaudeCode": ("claude.ai", "https://claude.ai/"),
     "Anthropic Claude": ("claude.ai", "https://claude.ai/"),
+    # Official desktop product name is "Gemini" (/Applications/Gemini.app).
     "Gemini": ("gemini.google.com", "https://gemini.google.com/"),
     "Google Gemini": ("gemini.google.com", "https://gemini.google.com/"),
+    "Gemini Desktop": ("gemini.google.com", "https://gemini.google.com/"),
+    # Legacy / overlay names (still map to same Apps Monitor host).
     "Google Ask": ("gemini.google.com", "https://gemini.google.com/"),
     "Ask Google": ("gemini.google.com", "https://gemini.google.com/"),
     "Gemini Ask": ("gemini.google.com", "https://gemini.google.com/"),
@@ -62,10 +67,14 @@ DESKTOP_AI_MAC_BUNDLE_IDS: dict[str, tuple[str, str]] = {
     "com.anthropic.Claude": ("claude.ai", "https://claude.ai/"),
     "com.anthropic.claude-code": ("claude.ai", "https://claude.ai/"),
     "com.anthropic.claudecode": ("claude.ai", "https://claude.ai/"),
+    # Live Gemini for desktop (Mac App Store / Google download) — verified on device.
+    "com.google.GeminiMacOS": ("gemini.google.com", "https://gemini.google.com/"),
+    "com.google.GeminiMacOS.launcher": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.gemini": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.GeminiDesktop": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.gemini.desktop": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.Gemini": ("gemini.google.com", "https://gemini.google.com/"),
+    # Legacy Gemini Ask overlay / older builds
     "com.google.geminiask": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.GeminiAsk": ("gemini.google.com", "https://gemini.google.com/"),
     "com.google.ask": ("gemini.google.com", "https://gemini.google.com/"),

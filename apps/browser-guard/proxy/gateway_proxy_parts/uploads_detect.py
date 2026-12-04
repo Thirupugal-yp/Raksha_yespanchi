@@ -1,4 +1,6 @@
 # Part of Gateway browser_ai_proxy — do not import directly.
+from __future__ import annotations
+
 import base64
 import hashlib
 import io
@@ -2004,7 +2006,89 @@ def _dedupe_cached_uploads_by_bytes(cached_list: list[dict]) -> list[dict]:
 # Sibling files from the SAME attach gesture (multi-select) land close together.
 # Do NOT use the full 15m cache TTL for "same Send" — that re-attached old files.
 _UPLOAD_BURST_WINDOW = 12.0          # 1-file / unknown: only the newest gesture
-_UPLOAD_MULTI_BURST_WINDOW = 180.0   # Send lists N>1 files: allow longer multi-attach
+_UPLOAD_MULTI_BURST_WINDOW = 600.0   # large multi-select (100+ files) can take minutes to upload
+# Max gap between successive uploads in one multi-select batch (slow large PDFs).
+_UPLOAD_CONTIGUOUS_GAP = 45.0
+
+
+def newest_contiguous_upload_burst(
+    entries: list[dict],
+    *,
+    gap_s: float | None = None,
+    max_files: int = 0,
+) -> list[dict]:
+    """Keep every file from the newest attach batch; never silent-drop siblings.
+
+    Walk newest→oldest. Stop only when the gap to the previous file exceeds ``gap_s``
+    (a prior unrelated attach). Span may be many minutes for 100–1000 file batches.
+    """
+    if not entries:
+        return []
+    gap = float(_UPLOAD_CONTIGUOUS_GAP if gap_s is None else gap_s)
+    cap = int(max_files) if max_files and max_files > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 1000)
+    items = sorted(entries, key=lambda e: float(e.get("ts") or 0), reverse=True)
+    burst = [items[0]]
+    for e in items[1:]:
+        if len(burst) >= max(1, cap):
+            break
+        prev = float(burst[-1].get("ts") or 0)
+        ts = float(e.get("ts") or 0)
+        if prev - ts > gap:
+            break
+        burst.append(e)
+    return burst
+
+
+def retain_cached_uploads_for_send(
+    cached_list: list[dict],
+    expected_n: int,
+    raw_text: str = "",
+) -> list[dict]:
+    """Decide which cached uploads belong to THIS Send — never drop multi-batch siblings.
+
+    Historical bug: ``expected_n <= 1`` forced ``[:1]``, so when Send JSON under-counted
+    attachments, 99/100 files vanished from extract/rule/log.
+    """
+    if not cached_list:
+        return []
+    declared = 0
+    try:
+        body = raw_text or ""
+        names = [
+            n for n in extract_all_attachment_filenames_from_send(body)
+            if _is_real_user_upload_name(n)
+        ]
+        ids = _extract_file_ids_from_chat(body)
+        declared = max(len(names), len(ids), int(expected_n or 0))
+    except Exception:
+        declared = int(expected_n or 0)
+
+    real = [e for e in cached_list if len(e.get("raw_bytes") or b"") >= 32]
+    pool = real if real else list(cached_list)
+
+    if declared == 1:
+        return sorted(
+            pool,
+            key=lambda x: (len(x.get("raw_bytes") or b"") >= 32, float(x.get("ts") or 0)),
+            reverse=True,
+        )[:1]
+
+    if declared > 1:
+        ordered = sorted(
+            pool,
+            key=lambda x: (len(x.get("raw_bytes") or b"") >= 32, float(x.get("ts") or 0)),
+            reverse=True,
+        )
+        # Prefer contiguous newest burst, then hard-cap to declared.
+        burst = newest_contiguous_upload_burst(ordered, max_files=declared)
+        if len(burst) >= declared:
+            return burst[:declared]
+        # Under-bound burst (slow uploads / gaps): still keep up to declared from pool.
+        return ordered[:declared]
+
+    # Unknown count: keep the full newest contiguous batch (100+ files OK).
+    burst = newest_contiguous_upload_burst(pool)
+    return burst if burst else pool[:1]
 
 
 def _has_known_file_magic(data: bytes) -> bool:
@@ -4908,7 +4992,7 @@ def clear_domain_upload_caches(domain: str) -> None:
 _DESKTOP_UPLOAD_SEED_FILE = "desktop_upload_seeds.json"
 _DESKTOP_UPLOAD_SEED_TTL = 2 * 60 * 60.0
 _DESKTOP_UPLOAD_SEED_LOCK = threading.Lock()
-_DESKTOP_UPLOAD_SEED_MAX = 200
+_DESKTOP_UPLOAD_SEED_MAX = 1000
 
 
 def _desktop_upload_seed_path() -> str:
@@ -5170,17 +5254,17 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
 def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> list[dict]:
     """Bind recent real uploads on Send when attachment markers are weak.
 
-    Returns only the newest attach burst (seconds), never every file left in the
-    15-minute domain cache (that caused 1-file Send → N old Prompt Log rows).
-    max_files: when >0, hard-cap (1-file Send must never inherit a prior multi burst).
+    Returns the newest contiguous attach batch (gap-chained), never every file left
+    in the 15-minute domain cache (that caused 1-file Send → N old Prompt Log rows).
+    max_files: when ==1, newest only; when >1 or 0, keep full contiguous multi batch
+    up to queue max (0 must NOT collapse to 1 — that dropped multi-select siblings).
     """
     aliases = upload_domain_aliases(domain)
     now = time.time()
     out: list[dict] = []
     seen: set[str] = set()
-    cap = max_files if max_files > 0 else float("inf")
-    # Unknown / 1-file → newest only; multi Send may take same-gesture siblings.
-    burst_w = _UPLOAD_MULTI_BURST_WINDOW if max_files > 1 else _UPLOAD_BURST_WINDOW
+    single_only = max_files == 1
+    cap = max_files if max_files > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 1000)
     with _UPLOAD_FILE_CACHE_LOCK:
         _purge_upload_file_cache()
         for alias in aliases:
@@ -5215,28 +5299,17 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
                     path="/files",
                 ):
                     continue
-                # Only keep siblings of the newest confident upload (same gesture).
-                if out:
-                    newest = float(out[0].get("ts") or 0)
-                    if abs(newest - float(entry.get("ts") or 0)) > burst_w:
-                        continue
                 seen.add(uid)
                 out.append(entry)
                 _remove_cache_keys_for_entry(entry, aliases)
-                if max_files <= 1 and len(out) >= 1:
+                if single_only and len(out) >= 1:
                     break
                 if len(out) >= max(cap, 1):
                     break
-    # If we only scooped leftovers from many prior attaches, keep newest burst only.
-    if len(out) > 1:
-        out.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
-        newest = float(out[0].get("ts") or 0)
-        out = [e for e in out if newest - float(e.get("ts") or 0) <= burst_w]
-        if max_files > 0:
-            out = out[:max_files]
-        elif len(out) > 1:
-            # No declared count → never invent a multi-file Send from old cache.
-            out = out[:1]
+    if single_only:
+        out = sorted(out, key=lambda x: float(x.get("ts") or 0), reverse=True)[:1]
+    elif len(out) > 1:
+        out = newest_contiguous_upload_burst(out, max_files=cap)
     return _dedupe_cached_uploads_by_bytes(out)
 
 

@@ -151,7 +151,6 @@ GUARD_APP_NAMES = {
     "substrate.office.com": "Microsoft Copilot",
     "cr.m365copilotapp.svc.cloud.microsoft": "Microsoft Copilot",
     "m365copilotapp.svc.cloud.microsoft": "Microsoft Copilot",
-    "chat.deepseek.com": "DeepSeek", "deepseek.com": "DeepSeek",
     "perplexity.ai": "Perplexity", "www.perplexity.ai": "Perplexity",
 }
 
@@ -1385,7 +1384,13 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
                 except Exception:
                     pass
                 # Install-time only: MessageBox once. Never during health/PAC retries.
-                if can_prompt and not is_root:
+                # Quiet install (GATEWAY_GUARD_QUIET) skips the extra yes/OK dialog — speed.
+                quiet_ca = (os.environ.get("GATEWAY_GUARD_QUIET") or "").strip().lower() in (
+                    "1",
+                    "true",
+                    "yes",
+                )
+                if can_prompt and not is_root and not quiet_ca:
                     try:
                         import threading as _thr
 
@@ -2766,8 +2771,6 @@ _DESKTOP_STICKY_FAMILIES: tuple[frozenset[str], ...] = (
             "googleapis.com",
             "clients6.google.com",
             "ogads-pa.clients6.google.com",
-            "daily-cloudcode-pa.googleapis.com",
-            "cloudcode-pa.googleapis.com",
         }
     ),
     frozenset(

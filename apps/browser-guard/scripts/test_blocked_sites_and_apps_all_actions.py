@@ -116,7 +116,6 @@ _apps_hosts = [
     "copilot.microsoft.com",
     "gemini.google.com",
     "www.google.com",
-    "chat.deepseek.com",
     "www.perplexity.ai",
 ]
 ax.apps_monitor_hosts = lambda: list(_apps_hosts)
@@ -139,7 +138,6 @@ for proc, expected_host in [
     ("gemini.exe", "gemini.google.com"),
     ("googlegemini.exe", "gemini.google.com"),
     ("google.exe", "www.google.com"),
-    ("deepseek.exe", "chat.deepseek.com"),
     ("perplexity.exe", "www.perplexity.ai"),
 ]:
     app_info = ada.desktop_app_for_process(proc)

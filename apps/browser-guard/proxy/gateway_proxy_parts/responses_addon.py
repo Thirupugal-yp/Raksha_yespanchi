@@ -1131,7 +1131,6 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
                 "anthropic.com",
                 "copilot.microsoft.com",
                 "perplexity.ai",
-                "deepseek.com",
             )
         ):
             if not _path_looks_like_upload(path) and not _path_has_chat_marker(path):

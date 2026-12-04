@@ -552,7 +552,11 @@ def enforce_file_send_policy(
                 cached_list = _dedupe_cached_uploads_by_bytes(cached_list)
             except Exception:
                 pass
-    _recent_cap = expected_n if expected_n > 0 else 1
+    # Unknown count → queue max (not 1). Cap=1 dropped multi-select siblings when Send JSON under-counted.
+    try:
+        _recent_cap = expected_n if expected_n > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 1000)
+    except Exception:
+        _recent_cap = expected_n if expected_n > 0 else 1000
     if not cached_list and wire_attach and is_chat_path(path or "", host, raw_text or ""):
         cached_list = take_recent_confident_caches_for_send(domain, max_files=_recent_cap)
     # Claude/Gemini/…: only bind recent upload when THIS Send carries attachment markers.
@@ -583,34 +587,21 @@ def enforce_file_send_policy(
             caption_peek = ""
         cached_list = _drop_prompt_echo_uploads(cached_list, caption_peek)
 
-    # Keep only the same attach burst as the newest matched file (multi-select siblings).
+    # Contiguous newest batch only — never [:1] when multi-select under-counted.
     if cached_list and len(cached_list) > 1:
-        newest = max(float(e.get("ts") or 0) for e in cached_list)
         try:
-            from uploads_detect import _UPLOAD_BURST_WINDOW as _burst_w
-            from uploads_detect import _UPLOAD_MULTI_BURST_WINDOW as _multi_w
+            from uploads_detect import retain_cached_uploads_for_send as _retain_uploads
+            cached_list = _retain_uploads(cached_list, expected_n, raw_text or "")
         except Exception:
-            _burst_w, _multi_w = 12.0, 180.0
-        win = float(_multi_w if expected_n > 1 else _burst_w)
-        clustered = [
-            e for e in cached_list
-            if newest - float(e.get("ts") or 0) <= win
-        ]
-        if clustered:
-            cached_list = clustered
+            try:
+                from uploads_detect import newest_contiguous_upload_burst as _burst_keep
+                cached_list = _burst_keep(cached_list)
+            except Exception:
+                pass
         try:
             cached_list = _dedupe_cached_uploads_by_bytes(cached_list)
         except Exception:
             pass
-    real_byte_files = [e for e in cached_list if len(e.get("raw_bytes") or b"") >= 32]
-    if expected_n > 0 and len(cached_list) > expected_n:
-        # Prefer newest real-byte files up to expected_n (never keep extras from old cache).
-        pool = real_byte_files if len(real_byte_files) >= expected_n else cached_list
-        pool = sorted(pool, key=lambda x: float(x.get("ts") or 0), reverse=True)
-        cached_list = pool[:expected_n]
-    elif expected_n <= 1 and len(cached_list) > 1:
-        # One-file (or unknown) Send must not inherit prior attaches from the domain queue.
-        cached_list = sorted(cached_list, key=lambda x: float(x.get("ts") or 0), reverse=True)[:1]
 
     if not has_attach and not cached_list:
         return False, "", "", 0, False
@@ -1191,52 +1182,58 @@ def enforce_file_send_policy(
                 "ts": time.time(),
                 "cache_uid": f"send-name|{time.time():.6f}|{n}",
             })
-        # Do NOT re-append unmatched remaining caches — those are prior attaches
-        # and caused 1-file Send → many old Prompt Log rows.
-        if remaining:
-            print(
-                f"[Gateway Proxy] FILE SEND drop stale cache | {domain} | "
-                f"kept={len(matched)} dropped_old={len(remaining)}",
-                flush=True,
-            )
+        # Prefer name-matched rows; reclaim contiguous same-batch caches name-align missed
+        # (under-counted Send JSON used to drop 99/100 multi-select files here).
         cached_list = matched
-    real_byte_files = [e for e in cached_list if len(e.get("raw_bytes") or b"") >= 32]
-    if expected_n > 0 and len(cached_list) > expected_n:
-        pool = real_byte_files if len(real_byte_files) >= expected_n else cached_list
-        pool = sorted(
-            pool,
-            key=lambda x: (len(x.get("raw_bytes") or b"") >= 32, float(x.get("ts") or 0)),
-            reverse=True,
-        )
-        cached_list = pool[:expected_n]
-    elif expected_n <= 1 and len(cached_list) > 1:
-        # Final safety: 1-file / unknown Send keeps only the newest real file.
-        cached_list = sorted(
-            cached_list,
-            key=lambda x: (len(x.get("raw_bytes") or b"") >= 32, float(x.get("ts") or 0)),
-            reverse=True,
-        )[:1]
-    else:
-        # Pending names → nameless upload caches.
-        still_fake = [e for e in cached_list if not _is_real_user_upload_name((e.get("file_name") or "").strip())]
-        if still_fake:
+        if remaining:
             try:
-                pending_names = list_pending_upload_names_for_domain(domain)
+                from uploads_detect import newest_contiguous_upload_burst as _reclaim_burst
+                burst = _reclaim_burst(matched + remaining)
+                if len(burst) > len(matched):
+                    print(
+                        f"[Gateway Proxy] FILE SEND reclaim multi-batch | {domain} | "
+                        f"named={len(matched)} burst={len(burst)}",
+                        flush=True,
+                    )
+                    cached_list = burst
+                else:
+                    print(
+                        f"[Gateway Proxy] FILE SEND drop stale cache | {domain} | "
+                        f"kept={len(matched)} dropped_old={len(remaining)}",
+                        flush=True,
+                    )
             except Exception:
-                pending_names = []
-            already = {
-                (e.get("file_name") or "").strip().lower()
-                for e in cached_list
-                if _is_real_user_upload_name((e.get("file_name") or "").strip())
-            }
-            leftover_p = [n for n in pending_names if n.lower() not in already]
-            for e in still_fake:
-                _eb = e.get("raw_bytes") or b""
-                _eb = bytes(_eb) if isinstance(_eb, (bytes, bytearray)) else b""
-                pick = next((n for n in leftover_p if _pending_name_fits(n, _eb, e.get("content_type") or "")), "")
-                if pick:
-                    leftover_p.remove(pick)
-                    e["file_name"] = pick
+                print(
+                    f"[Gateway Proxy] FILE SEND drop stale cache | {domain} | "
+                    f"kept={len(matched)} dropped_old={len(remaining)}",
+                    flush=True,
+                )
+    # Final retain: keep every file in this Send batch (100–1000 OK); only drop prior gestures.
+    try:
+        from uploads_detect import retain_cached_uploads_for_send as _retain_uploads_final
+        cached_list = _retain_uploads_final(cached_list, expected_n, raw_text or "")
+    except Exception:
+        pass
+    # Pending names → nameless upload caches.
+    still_fake = [e for e in cached_list if not _is_real_user_upload_name((e.get("file_name") or "").strip())]
+    if still_fake:
+        try:
+            pending_names = list_pending_upload_names_for_domain(domain)
+        except Exception:
+            pending_names = []
+        already = {
+            (e.get("file_name") or "").strip().lower()
+            for e in cached_list
+            if _is_real_user_upload_name((e.get("file_name") or "").strip())
+        }
+        leftover_p = [n for n in pending_names if n.lower() not in already]
+        for e in still_fake:
+            _eb = e.get("raw_bytes") or b""
+            _eb = bytes(_eb) if isinstance(_eb, (bytes, bytearray)) else b""
+            pick = next((n for n in leftover_p if _pending_name_fits(n, _eb, e.get("content_type") or "")), "")
+            if pick:
+                leftover_p.remove(pick)
+                e["file_name"] = pick
 
     # ChatGPT/Gemini/Copilot: create-file name often lands a beat after bytes.
     # Wait + bind before any Prompt Log so we never write "attachment" on Send.
