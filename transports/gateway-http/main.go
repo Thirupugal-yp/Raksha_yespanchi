@@ -9,7 +9,7 @@
 //
 // Configuration is handled through a JSON config file, high-performance ConfigStore, and environment variables:
 //   - Use -app-dir flag to specify the application data directory (contains config.json and logs)
-//   - Use -port flag to specify the server port (default: 8001 / APP_PORT)
+//   - Use -port flag or APP_PORT from .env to specify the server port (required; no hardcoded default)
 //   - When no config file exists, common environment variables are auto-detected (OPENAI_API_KEY, ANTHROPIC_API_KEY, MISTRAL_API_KEY)
 //
 // ConfigStore Features:
@@ -29,7 +29,7 @@
 //
 // Example usage:
 //
-//	go run main.go -app-dir ./data -port 8001 -host 0.0.0.0
+//	APP_PORT=7000 go run main.go -app-dir ./data -host 0.0.0.0
 //	after setting provider API keys like OPENAI_API_KEY in the environment.
 //
 //	To bind to all interfaces for container usage, set GATEWAY_HOST=0.0.0.0 or use -host 0.0.0.0
@@ -124,7 +124,7 @@ func loadDotEnv() {
 // Flag parsing is deferred to main() to avoid conflicts with test flags.
 // It sets up the following flags:
 //   - host: Host to bind the server to (default: localhost, can be overridden with GATEWAY_HOST env var)
-//   - port: Server port (default: 8001 / APP_PORT from .env)
+//   - port: Server port (required via APP_PORT in .env or -port; no hardcoded default)
 //   - app-dir: Application data directory (default: current directory)
 //   - log-level: Logger level (debug, info, warn, error). Default is info.
 //   - log-style: Logger output type (json or pretty). Default is JSON.
@@ -152,9 +152,11 @@ func init() {
 	if defaultHost == "" {
 		defaultHost = gatewayServer.DefaultHost
 	}
-	defaultPort := gatewayServer.DefaultPort
-	if envPort := os.Getenv("APP_PORT"); envPort != "" {
-		defaultPort = envPort
+	// APP_PORT is required — never fall back to a hardcoded port (was 8001 and caused
+	// reverse-proxy / website Internal Server Error when .env said 7000).
+	defaultPort := strings.TrimSpace(os.Getenv("APP_PORT"))
+	if defaultPort == "" {
+		defaultPort = gatewayServer.DefaultPort
 	}
 	defaultLogLevel := strings.ToLower(os.Getenv("LOG_LEVEL"))
 	if defaultLogLevel == "" {
@@ -180,6 +182,11 @@ func main() {
 	flag.Parse()
 	// Let file:// pricing / model-parameter / MCP-library datasheets resolve from -app-dir.
 	datasheet.SetLocalSearchDirs(server.AppDir)
+
+	if strings.TrimSpace(server.Port) == "" {
+		fmt.Fprintln(os.Stderr, "APP_PORT is not set. Set APP_PORT in .env (or pass -port) before starting the gateway.")
+		os.Exit(1)
+	}
 
 	if *showServerID {
 		fmt.Printf("Server Hardware ID: %s\n", logstore.GetServerHardwareID())

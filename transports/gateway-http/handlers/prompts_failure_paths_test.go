@@ -247,15 +247,20 @@ func TestPurgeUserRelations_UserDeleteFailureRollsBackPromptMove(t *testing.T) {
 	f.assertOwnerDeletionRolledBack(t)
 }
 
-func TestPurgeUserRelations_TeammateRevokeFailureRollsBackEverything(t *testing.T) {
+func TestPurgeUserRelations_TeammateRevokeFailureStillDeletesUser(t *testing.T) {
 	f := newPromptFailureFixture(t)
 	f.store.failUpdateForUserID = f.teammate.ID
 
-	err := purgeUserRelations(context.Background(), f.store, f.lifecycle, f.owner)
-	if !errors.Is(err, errInjectedStoreFailure) {
-		t.Fatalf("expected the injected failure, got %v", err)
+	// Teammate AllowedPromptRepos updates must not block governance user delete (was a 500).
+	if err := purgeUserRelations(context.Background(), f.store, f.lifecycle, f.owner); err != nil {
+		t.Fatalf("purge user: %v", err)
 	}
-	f.assertOwnerDeletionRolledBack(t)
+	if f.count(t, &tables.TableUser{}, "id = ?", f.owner.ID) != 0 {
+		t.Errorf("user row must be deleted even when teammate revoke fails")
+	}
+	if f.count(t, &tables.TableTeamMember{}, "user_id = ?", f.owner.ID) != 0 {
+		t.Errorf("team membership must be deleted")
+	}
 }
 
 func TestOnPromptCreated_ReportsMemberGrantFailureAndGrantsTheRest(t *testing.T) {

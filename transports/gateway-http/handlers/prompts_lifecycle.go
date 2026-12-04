@@ -672,6 +672,20 @@ func (m *PromptLifecycleManager) archiveUserPrompts(ctx context.Context, user *t
 	return nil
 }
 
+// forceMoveUserPrompts relocates owned prompts into removedFolderID without teammate revoke.
+// Used when archiveUserPrompts fails mid-delete so the governance user row can still be removed.
+func (m *PromptLifecycleManager) forceMoveUserPrompts(ctx context.Context, user *tables.TableUser, removedFolderID string) error {
+	if m == nil || m.store == nil || m.store.DB() == nil || user == nil || removedFolderID == "" {
+		return nil
+	}
+	db := m.store.DB().WithContext(ctx)
+	result := ownPromptsQuery(db.Model(&tables.TablePrompt{}), user).Update("folder_id", removedFolderID)
+	if result.Error != nil {
+		return fmt.Errorf("force-move prompts for user %s: %w", user.ID, result.Error)
+	}
+	return nil
+}
+
 // OnUserUpdated renames the user's prompt when their email or username is modified.
 func (m *PromptLifecycleManager) OnUserUpdated(ctx context.Context, user *tables.TableUser, oldEmail string, oldUsername string) error {
 	if m == nil || m.store == nil || m.store.DB() == nil || user == nil {

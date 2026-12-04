@@ -291,6 +291,9 @@ function sanitizeErrorText(raw: string): string {
 		if (status === 401 || status === 403) {
 			return `Upstream returned HTTP ${status} (unauthorized) — switch Authentication to Headers or OAuth and add a valid API key / token`;
 		}
+		if (status === 500 || lower.includes("internal server error")) {
+			return "Server returned Internal Server Error — check gateway logs / APP_PORT and retry";
+		}
 		if (Number.isFinite(status) && status >= 400) {
 			return `Upstream returned HTTP ${status} — check the MCP server URL and authentication`;
 		}

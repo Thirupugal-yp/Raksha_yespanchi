@@ -49,9 +49,10 @@ import (
 
 // Constants
 const (
-	DefaultHost           = "localhost"
-	DefaultPort           = "8001" // fallback when APP_PORT unset — match .env / .env.example
-	DefaultAppDir         = ""     // Empty string means use OS-specific config directory
+	DefaultHost = "localhost"
+	// DefaultPort is empty on purpose — APP_PORT must come from .env / -port (no hardcoded port).
+	DefaultPort           = ""
+	DefaultAppDir         = "" // Empty string means use OS-specific config directory
 	DefaultLogLevel       = string(schemas.LogLevelInfo)
 	DefaultLogOutputStyle = string(schemas.LoggerOutputTypeJSON)
 )
@@ -2238,8 +2239,19 @@ func (s *GatewayHTTPServer) Bootstrap(ctx context.Context) error {
 	// Checking if config has server config and use it to set read buffer size
 	logger.Debug("server read buffer size: %d", s.Config.ServerConfig.ReadBufferSize)
 	// Create fasthttp server instance
+	rootHandler := handlers.SecurityHeadersMiddleware()(s.CORSMiddleware.Middleware()(handlers.RequestDecompressionMiddleware(s.Config)(s.Router.Handler)))
+	// Convert panics into a clean JSON 500 instead of a blank/HTML Internal Server Error page.
+	safeHandler := fasthttp.RequestHandler(func(ctx *fasthttp.RequestCtx) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				logger.Error("panic serving %s %s: %v", string(ctx.Method()), string(ctx.Path()), recovered)
+				handlers.SendError(ctx, fasthttp.StatusInternalServerError, "Internal server error")
+			}
+		}()
+		rootHandler(ctx)
+	})
 	s.Server = &fasthttp.Server{
-		Handler:            handlers.SecurityHeadersMiddleware()(s.CORSMiddleware.Middleware()(handlers.RequestDecompressionMiddleware(s.Config)(s.Router.Handler))),
+		Handler:            safeHandler,
 		MaxRequestBodySize: s.currentMaxRequestBodyBytes(),
 		ReadBufferSize:     s.Config.ServerConfig.ReadBufferSize,
 		// fasthttp copies MaxRequestBodySize once per connection. This callback

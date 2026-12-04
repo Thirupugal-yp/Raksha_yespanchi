@@ -3079,9 +3079,8 @@ func (h *SessionHandler) rejectUser(ctx *fasthttp.RequestCtx) {
 	h.evictUserGovernanceMemory(ctx, user.ID)
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnUserDeleted(ctx, user); err != nil {
+			// Rejection already committed — do not turn a prompt-folder sync issue into a 500.
 			logger.Error("user rejection persisted but Prompt Repository archive failed id=%s: %v", user.ID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was rejected, but Prompt Repository sync failed: "+err.Error())
-			return
 		}
 	}
 	emailSent, emailErr := trySendRegistrationDecisionEmail(h.configStore, ctx, user.Username, user.Email, "rejected")
@@ -3154,9 +3153,8 @@ func (h *SessionHandler) blockUser(ctx *fasthttp.RequestCtx) {
 	h.evictUserGovernanceMemory(ctx, user.ID)
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnUserDeleted(ctx, user); err != nil {
+			// Block already committed — do not surface prompt-folder sync as Internal Server Error.
 			logger.Error("user block persisted but Prompt Repository archive failed id=%s: %v", user.ID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was blocked, but Prompt Repository sync failed: "+err.Error())
-			return
 		}
 	}
 	emailSent, emailErr := trySendAccountBlockStatusEmail(h.configStore, ctx, user.Username, user.Email, true)
