@@ -2088,11 +2088,11 @@
     }
   }
 
-  // Sites where native Send / shadow chips drop staged files — hard-stop + snapshot Send.
-  // ChatGPT included: same full staged-bytes snapshot (no 10s fallback gap vs Gemini/DeepSeek/Copilot).
-  // Claude included: Enter/click goes through ask() + handleDecision so the in-page Block/Warn toast shows.
+  // Generic: EVERY armed Target domain gets the hard-stop + full staged-bytes snapshot Send.
+  // No per-site list — a newly added Target must get the same file/prompt guarantees
+  // (the old 5-host list left other Targets on a 10s staged-file window → missed files).
   function isHardGuardChatHost() {
-    return isGeminiChatHost() || isDeepSeekChatHost() || isCopilotChatHost() || isChatGptChatHost() || isClaudeChatHost();
+    return !!armed;
   }
 
   function redactClearDelays() {
@@ -2270,7 +2270,7 @@
     });
   }
 
-  function logGeminiPromptDecision(text, effectiveFiles, action, rule, extra) {
+  function logHardGuardPromptDecision(text, effectiveFiles, action, rule, extra) {
     // Always write Prompt Logs on real Gemini send attempts (ChatGPT parity).
     try {
       var payload = {
@@ -2301,7 +2301,7 @@
   }
 
   // Gemini hard gate: stop native send FIRST, then allow only via synthetic resend.
-  function geminiHardGuardSend(e, text, effectiveFiles, btn) {
+  function hardGuardSend(e, text, effectiveFiles, btn) {
     stopSendEvent(e);
     // Critical for Copilot: without this, native pointerup/click still sends, then
     // our resend hits Stop → "I've stopped generating".
@@ -2322,7 +2322,7 @@
         showBubble(sessionBlockedReason || "Corporate policy restricts personal accounts. Please sign in with your corporate account.", "Corporate Policy Block", "block");
       }
       markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: "Corporate Policy Block" });
-      logGeminiPromptDecision(text, effectiveFiles, "Blocked", "Corporate Policy Block");
+      logHardGuardPromptDecision(text, effectiveFiles, "Blocked", "Corporate Policy Block");
       return true;
     }
 
@@ -2339,7 +2339,7 @@
       if (!again.length && stagedFiles && stagedFiles.length) {
         again = stagedFiles.filter(function (f) { return f && f.name; }).slice();
       }
-      geminiHardGuardSend(
+      hardGuardSend(
         {
           preventDefault: function () {},
           stopPropagation: function () {},
@@ -2373,7 +2373,7 @@
           }
         }
         markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: hgFileCheck.rule || "File Upload Policy" });
-        logGeminiPromptDecision(text, effectiveFiles, "Blocked", hgFileCheck.rule || "File Upload Policy");
+        logHardGuardPromptDecision(text, effectiveFiles, "Blocked", hgFileCheck.rule || "File Upload Policy");
         return true;
       }
     } else if (govBlockUpload && isControlActiveForSite(govUploadTargetWebsites) && stagedImages && stagedImages.length > 0) {
@@ -2381,7 +2381,7 @@
       showBubble(govUploadWarning || "File uploads and attachments to this AI platform are blocked by corporate policy.", "File Upload Policy", "block");
       clearAllStagedFiles();
       markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: "File Upload Policy" });
-      logGeminiPromptDecision(text, [], "Blocked", "File Upload Policy");
+      logHardGuardPromptDecision(text, [], "Blocked", "File Upload Policy");
       return true;
     }
 
@@ -2396,7 +2396,7 @@
         var act = String((dec && dec.action) || "").toLowerCase();
         if (act === "redacted" || act === "redact") {
           var red = (dec && dec.redacted_prompt) || text;
-          logGeminiPromptDecision(text, logFiles, _bmLogAction(dec), (dec && dec.rule) || "", {
+          logHardGuardPromptDecision(text, logFiles, _bmLogAction(dec), (dec && dec.rule) || "", {
             original_prompt: text,
             redacted_prompt: red,
             is_blocked: _bmBlockedFlag(dec),
@@ -2414,9 +2414,9 @@
           return;
         }
         if (act === "warned" || act === "warn") {
-          logGeminiPromptDecision(text, logFiles, "Warned", (dec && dec.rule) || "");
+          logHardGuardPromptDecision(text, logFiles, "Warned", (dec && dec.rule) || "");
         } else {
-          logGeminiPromptDecision(text, logFiles, "Allowed", "");
+          logHardGuardPromptDecision(text, logFiles, "Allowed", "");
         }
         _lastHandledPromptText = text;
         _lastHandledPromptTime = Date.now();
@@ -2428,7 +2428,7 @@
     }).catch(function () {
       markUiSendBlocked(text || "", { blocked: true, action: "Verification Failed", rule: "File Verification Failed" });
       showBubble("Security checking failed for attached file(s). Not allowed.", "File Verification Failed", "block");
-      logGeminiPromptDecision(text, logFiles, "Verification Failed", "File Verification Failed");
+      logHardGuardPromptDecision(text, logFiles, "Verification Failed", "File Verification Failed");
     });
     return true;
   }
@@ -2677,7 +2677,7 @@
 
     // Gemini/DeepSeek/Copilot/ChatGPT (and locked Send): hard-stop native event, then synthetic allow only.
     if (isHardGuardChatHost() || _composerSendLocked) {
-      geminiHardGuardSend(e, text, effectiveFiles, btn);
+      hardGuardSend(e, text, effectiveFiles, btn);
       return;
     }
 
@@ -13467,7 +13467,7 @@
 
     // Gemini / DeepSeek / locked composer: hard-stop then real policy toast only.
     if (isHardGuardChatHost() || _composerSendLocked) {
-      geminiHardGuardSend(e, text, effectiveFiles, findComposerSendButton());
+      hardGuardSend(e, text, effectiveFiles, findComposerSendButton());
       return;
     }
 
@@ -14052,7 +14052,7 @@
 
     // Gemini / DeepSeek: never let native click through — hard-stop then synthetic allow only.
     if (isHardGuardChatHost()) {
-      geminiHardGuardSend(e, text, effectiveFiles, btn);
+      hardGuardSend(e, text, effectiveFiles, btn);
       return;
     }
 
@@ -14440,7 +14440,7 @@
     if (!text && effectiveFiles.length === 0 && stagedImages.length === 0) return;
 
     if (isHardGuardChatHost() || _composerSendLocked) {
-      geminiHardGuardSend(e, text, effectiveFiles, findComposerSendButton());
+      hardGuardSend(e, text, effectiveFiles, findComposerSendButton());
       return;
     }
 

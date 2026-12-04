@@ -1836,6 +1836,12 @@ def _text_eval_claim_ok(item: dict) -> bool:
     logged instead of being skipped as "already handled by the extension / Guard".
     """
     try:
+        # The extension already PERSISTED this Send's Prompt Log row (send_log). Every
+        # wire request of that Send (sites fire several over a few seconds: file process,
+        # batch RPC, chat stream) belongs to it — never a 2nd row. A real repeat Send gets
+        # its own fresh extension record, so nothing is lost. Generic for every site.
+        if bool(item.get("logged")) or str(item.get("phase") or "") == "send":
+            return True
         key = (
             round(float(item.get("time") or 0), 3),
             str(item.get("host") or ""),

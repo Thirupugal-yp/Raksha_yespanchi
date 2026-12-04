@@ -1518,6 +1518,10 @@ def _prompt_looks_masked(s: str) -> bool:
 
 _ext_predict_log_at: dict[str, float] = {}
 _EXT_PREDICT_LOG_TTL = 1.5
+# Caption-less file rows wait this long for the real Send (prompt + same files) to replace them.
+_EXT_FILE_ONLY_HOLD_SEC = 15.0
+_ext_file_only_hold: dict[str, object] = {}
+_ext_file_only_hold_lock = threading.Lock()
 
 
 def _publish_extension_predict_logs(
@@ -1688,7 +1692,35 @@ def _publish_extension_predict_logs(
                 flush=True,
             )
 
+        # One Send = one Prompt Log row (every site, generic). A caption-less file row is held
+        # briefly: if the same files then arrive WITH the user's prompt (the real Send), the
+        # file-only row is dropped instead of showing up as a separate orphan row.
+        file_keys = {
+            f"{clean_h}|{str((p.get('metadata') or {}).get('file_name') or '').lower()}"
+            for p in posts
+            if (p.get("metadata") or {}).get("file_name")
+        }
+        has_caption = any((p.get("metadata") or {}).get("user_caption") for p in posts)
+        hold_token = None
+        with _ext_file_only_hold_lock:
+            if has_caption or not persist:
+                for k in file_keys:
+                    _ext_file_only_hold.pop(k, None)
+            elif persist and file_keys and len(file_keys) == len(posts):
+                hold_token = object()
+                for k in file_keys:
+                    _ext_file_only_hold[k] = hold_token
+
         def _run() -> None:
+            if hold_token is not None:
+                time.sleep(_EXT_FILE_ONLY_HOLD_SEC)
+                with _ext_file_only_hold_lock:
+                    still = all(_ext_file_only_hold.get(k) is hold_token for k in file_keys)
+                    for k in file_keys:
+                        if _ext_file_only_hold.get(k) is hold_token:
+                            _ext_file_only_hold.pop(k, None)
+                if not still:
+                    return  # the real Send (prompt + these files) superseded this row
             # Parallel posts: N files no longer take N x backend latency (30 files @0.2s = 6.7s before).
             if len(posts) == 1:
                 _post_one(posts[0])
