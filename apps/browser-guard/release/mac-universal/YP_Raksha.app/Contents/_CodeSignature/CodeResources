@@ -4,13 +4,57 @@
 <dict>
 	<key>files</key>
 	<dict>
+		<key>Resources/PIL/_avif.cpython-312-darwin.so</key>
+		<data>
+		bb+GY49DsIpC3Lg+9yNjG0vZTsY=
+		</data>
+		<key>Resources/PIL/_imaging.cpython-312-darwin.so</key>
+		<data>
+		53qhtVAr4bwpGsYavVC5qIfJRa4=
+		</data>
+		<key>Resources/PIL/_imagingcms.cpython-312-darwin.so</key>
+		<data>
+		OwR3KfL3SPIXZ+Mh/WQa/SVu8V0=
+		</data>
+		<key>Resources/PIL/_imagingft.cpython-312-darwin.so</key>
+		<data>
+		V2dk5JZk8acD/uvM08Ab1d23RYc=
+		</data>
+		<key>Resources/PIL/_imagingmath.cpython-312-darwin.so</key>
+		<data>
+		DJS+sYr1CL7Jfb4Dn7W/6Ol0oSs=
+		</data>
+		<key>Resources/PIL/_imagingmorph.cpython-312-darwin.so</key>
+		<data>
+		rgg7cHppOoV85EEQasE0pmTcjZo=
+		</data>
+		<key>Resources/PIL/_imagingtk.cpython-312-darwin.so</key>
+		<data>
+		tKfNYwtGVHb5pW5Xf2o+9vTs35w=
+		</data>
+		<key>Resources/PIL/_webp.cpython-312-darwin.so</key>
+		<data>
+		c+5i6kIPKmECSg/1my76+cKX2b0=
+		</data>
 		<key>Resources/PIL/py.typed</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
 		<key>Resources/VERSION.txt</key>
 		<data>
-		wcOazypEIHBYjo7m3v0ehGkr2Mg=
+		JpJmok+bwhYTpzGT9OgOJrcJogw=
+		</data>
+		<key>Resources/_brotli.cpython-312-darwin.so</key>
+		<data>
+		D/G7zGdnBSrvuY6nR02tZy7Yy+c=
+		</data>
+		<key>Resources/_cffi_backend.cpython-312-darwin.so</key>
+		<data>
+		PivkyygGSdeXkR2u+4fSWP1X9D8=
+		</data>
+		<key>Resources/_pillow_heif.cpython-312-darwin.so</key>
+		<data>
+		cax7xvJSXiBP42IvvgLNvU5sAw0=
 		</data>
 		<key>Resources/argon2_cffi-25.1.0.dist-info/INSTALLER</key>
 		<data>
@@ -100,6 +144,10 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/_core.cpython-312-darwin.so</key>
+		<data>
+		jCzyjtSMUOweJbQ1Nf/aAKhpWl0=
+		</data>
 		<key>Resources/av/_core.pyx</key>
 		<data>
 		Ne4dnDRUHW+UWkpcYLfjkYAbZys=
@@ -108,9 +156,17 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/audio/codeccontext.cpython-312-darwin.so</key>
+		<data>
+		i+hd/67kWTRlJUqtxggEAD6Lcmc=
+		</data>
 		<key>Resources/av/audio/codeccontext.pxd</key>
 		<data>
 		v281SVJgUCDKrdWVM/UHkRRVeBs=
+		</data>
+		<key>Resources/av/audio/fifo.cpython-312-darwin.so</key>
+		<data>
+		yvlm5gDQywuD+alp0KXBFF3f+s4=
 		</data>
 		<key>Resources/av/audio/fifo.pxd</key>
 		<data>
@@ -120,13 +176,25 @@
 		<data>
 		i90DwOpSaKd8yz7mNCZ2F+tOkDM=
 		</data>
+		<key>Resources/av/audio/format.cpython-312-darwin.so</key>
+		<data>
+		5gfqe46PmswCyYw8ZSdKfUpy13o=
+		</data>
 		<key>Resources/av/audio/format.pxd</key>
 		<data>
 		YkFlp8zhTEp2ftqaB2iyeUPZi8o=
 		</data>
+		<key>Resources/av/audio/frame.cpython-312-darwin.so</key>
+		<data>
+		GujIQlSNwFpH2XNATjxRgIYnznc=
+		</data>
 		<key>Resources/av/audio/frame.pxd</key>
 		<data>
 		3jpI8krslZdSJtpZMKFXvb8FBoc=
+		</data>
+		<key>Resources/av/audio/layout.cpython-312-darwin.so</key>
+		<data>
+		7+Fu9Rjqfrg4hP9I4LpN0cqNgCg=
 		</data>
 		<key>Resources/av/audio/layout.pxd</key>
 		<data>
@@ -136,17 +204,33 @@
 		<data>
 		qhhoFIwxfaGi9aUPR30kcB0nhj4=
 		</data>
+		<key>Resources/av/audio/plane.cpython-312-darwin.so</key>
+		<data>
+		ttTkIs1j30qnLooQRdFMi4rccqo=
+		</data>
 		<key>Resources/av/audio/plane.pxd</key>
 		<data>
 		ZfRMpO8IgpUvsD9cWLcHlDIWBTI=
+		</data>
+		<key>Resources/av/audio/resampler.cpython-312-darwin.so</key>
+		<data>
+		wQuK97IsEMhvKwd8ksMLl2AxHNg=
 		</data>
 		<key>Resources/av/audio/resampler.pxd</key>
 		<data>
 		+ORQVOX6HbdgDQwRA8wjVXnP5TY=
 		</data>
+		<key>Resources/av/audio/stream.cpython-312-darwin.so</key>
+		<data>
+		RiF7D5MUCYFjRgbNoCJUcASQSFo=
+		</data>
 		<key>Resources/av/audio/stream.pxd</key>
 		<data>
 		HiTAUV0ZA9l6+6qBPZHWB1YLkNI=
+		</data>
+		<key>Resources/av/bitstream.cpython-312-darwin.so</key>
+		<data>
+		QkfslU2wIKxRlANR344NbRStvbg=
 		</data>
 		<key>Resources/av/bitstream.pxd</key>
 		<data>
@@ -156,6 +240,10 @@
 		<data>
 		+z0BnegU9gwJyDptnsQQNfePONE=
 		</data>
+		<key>Resources/av/buffer.cpython-312-darwin.so</key>
+		<data>
+		65bxVPjK6nCMS/jMD3JOXYUlk+s=
+		</data>
 		<key>Resources/av/buffer.pxd</key>
 		<data>
 		7u0wEYE+wwGI5b5O9ROKNkWW5FU=
@@ -163,6 +251,10 @@
 		<key>Resources/av/buffer.pyx</key>
 		<data>
 		uEe/MkFOjUDOSAVVX0ApR6NeBoA=
+		</data>
+		<key>Resources/av/bytesource.cpython-312-darwin.so</key>
+		<data>
+		hY2rrCSJeQQufCQRP7sKgOdURK8=
 		</data>
 		<key>Resources/av/bytesource.pxd</key>
 		<data>
@@ -176,6 +268,10 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/codec/codec.cpython-312-darwin.so</key>
+		<data>
+		fzWjiQcjuNhc8m1EMCq7gfeWLDI=
+		</data>
 		<key>Resources/av/codec/codec.pxd</key>
 		<data>
 		FEmDKn7JeWlF5lbyKi9fzeG6gUM=
@@ -184,6 +280,10 @@
 		<data>
 		f3/2x3vjcrHDTi0lNR33Msj++uI=
 		</data>
+		<key>Resources/av/codec/context.cpython-312-darwin.so</key>
+		<data>
+		ywa3X4Nf4wRlhTasuD1x1Eyn9f0=
+		</data>
 		<key>Resources/av/codec/context.pxd</key>
 		<data>
 		5BnzrVSNWE3ypWp2IhlE8s+M6is=
@@ -191,6 +291,10 @@
 		<key>Resources/av/codec/context.pyx</key>
 		<data>
 		1ABWT8vrl2O3XwRGsqo7A3yt91E=
+		</data>
+		<key>Resources/av/codec/hwaccel.cpython-312-darwin.so</key>
+		<data>
+		4OPlg7+byRP3zCQaIIvvnUg6I68=
 		</data>
 		<key>Resources/av/codec/hwaccel.pxd</key>
 		<data>
@@ -204,6 +308,10 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/container/core.cpython-312-darwin.so</key>
+		<data>
+		SQkAKfXY6c14fgqpVosM46E7qNw=
+		</data>
 		<key>Resources/av/container/core.pxd</key>
 		<data>
 		qKBis/0Xecc6OCZO1OJl/acfceI=
@@ -211,6 +319,10 @@
 		<key>Resources/av/container/core.pyx</key>
 		<data>
 		JFByDFWVCkW7E9rGxU5zE1JG0+4=
+		</data>
+		<key>Resources/av/container/input.cpython-312-darwin.so</key>
+		<data>
+		IqA10+UnC3/BwtwMh6itb85pWmQ=
 		</data>
 		<key>Resources/av/container/input.pxd</key>
 		<data>
@@ -220,9 +332,17 @@
 		<data>
 		tomnnhM/9woeHghArie1ffau4cM=
 		</data>
+		<key>Resources/av/container/output.cpython-312-darwin.so</key>
+		<data>
+		f3oQyLZSqVsKu5nPPUM/M4Km/Zc=
+		</data>
 		<key>Resources/av/container/output.pxd</key>
 		<data>
 		eOZCVwrdHU59J2LUBFLDqgnHqoY=
+		</data>
+		<key>Resources/av/container/pyio.cpython-312-darwin.so</key>
+		<data>
+		IAPrNlYKP6cGrBHQGl7BapOuH1M=
 		</data>
 		<key>Resources/av/container/pyio.pxd</key>
 		<data>
@@ -232,6 +352,10 @@
 		<data>
 		mjqZ1wvAM/8Ev/Ni0cZ4b9G2CKE=
 		</data>
+		<key>Resources/av/container/streams.cpython-312-darwin.so</key>
+		<data>
+		9O5tvkCOzDVqBtllcyApVyv/spo=
+		</data>
 		<key>Resources/av/container/streams.pxd</key>
 		<data>
 		W6dvIbtUeJovGPtmEtZ4kkTWUWw=
@@ -239,6 +363,10 @@
 		<key>Resources/av/container/streams.pyx</key>
 		<data>
 		mE2lw1GsSSWJ7TCE7MMvp3jnd/A=
+		</data>
+		<key>Resources/av/descriptor.cpython-312-darwin.so</key>
+		<data>
+		NT4Sv1KPU96bxShLvaZ0nRychTA=
 		</data>
 		<key>Resources/av/descriptor.pxd</key>
 		<data>
@@ -248,6 +376,10 @@
 		<data>
 		TSZFlTuyl+Lbp5E+hnsipAqaunc=
 		</data>
+		<key>Resources/av/dictionary.cpython-312-darwin.so</key>
+		<data>
+		qU5MyLWeCaVETyd8Sj55Tu49Uaw=
+		</data>
 		<key>Resources/av/dictionary.pxd</key>
 		<data>
 		8A/5aRo8oeUHOkJAngEPRrqlkuA=
@@ -255,6 +387,10 @@
 		<key>Resources/av/dictionary.pyx</key>
 		<data>
 		iwY02HuOo0Vq2dBaBfUkbFgcfgQ=
+		</data>
+		<key>Resources/av/error.cpython-312-darwin.so</key>
+		<data>
+		48A66+ftVooomO79GqJzZczB1Gk=
 		</data>
 		<key>Resources/av/error.pxd</key>
 		<data>
@@ -268,6 +404,10 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/filter/context.cpython-312-darwin.so</key>
+		<data>
+		BWoyQTicmOboTKoLH1xBl9DFUx8=
+		</data>
 		<key>Resources/av/filter/context.pxd</key>
 		<data>
 		rDBMctsZPWxFnUf1JCDA3f/2zbw=
@@ -275,6 +415,10 @@
 		<key>Resources/av/filter/context.pyx</key>
 		<data>
 		cHHjlpzk/cX4FANs8tZxFMsJhew=
+		</data>
+		<key>Resources/av/filter/filter.cpython-312-darwin.so</key>
+		<data>
+		BYKKiOJ+KwIxnYOd1sceZDV92p4=
 		</data>
 		<key>Resources/av/filter/filter.pxd</key>
 		<data>
@@ -284,6 +428,10 @@
 		<data>
 		JkfcHN4rdlE0QVUUf6i7tZ3laHI=
 		</data>
+		<key>Resources/av/filter/graph.cpython-312-darwin.so</key>
+		<data>
+		rSTOrmFixkzjyPPo1Rb9iMrJshM=
+		</data>
 		<key>Resources/av/filter/graph.pxd</key>
 		<data>
 		hk4gXQkjmWuoek3CKbYy1BABgW4=
@@ -292,6 +440,10 @@
 		<data>
 		vufgkjuSu5LgE0xpeR4eWzt9vmI=
 		</data>
+		<key>Resources/av/filter/link.cpython-312-darwin.so</key>
+		<data>
+		8j2e/gOS0t9PRBm7hTPKK+N7XMM=
+		</data>
 		<key>Resources/av/filter/link.pxd</key>
 		<data>
 		i44cHp1hEE2bXPeSZlQlVkP7leA=
@@ -299,6 +451,10 @@
 		<key>Resources/av/filter/link.pyx</key>
 		<data>
 		4sr737Rve1V2e2icwQeRjQ/IN6A=
+		</data>
+		<key>Resources/av/filter/loudnorm.cpython-312-darwin.so</key>
+		<data>
+		I3hJXdORbkcOTC2iWC0bXLys8jE=
 		</data>
 		<key>Resources/av/filter/loudnorm.pxd</key>
 		<data>
@@ -312,6 +468,10 @@
 		<data>
 		Y07nvDivX6KEnLn1p1h6xo8ghlI=
 		</data>
+		<key>Resources/av/format.cpython-312-darwin.so</key>
+		<data>
+		Ts5YfkE62uisexPh4YWB9WDsU68=
+		</data>
 		<key>Resources/av/format.pxd</key>
 		<data>
 		qwUKw6jaea3zFKI+ZCGWpd2M9QE=
@@ -320,9 +480,17 @@
 		<data>
 		zIW2RQDcguHCSgVIRjbD/ytdA/Y=
 		</data>
+		<key>Resources/av/frame.cpython-312-darwin.so</key>
+		<data>
+		8daj+ITgxSmfz1bfP+2tiYV7AYg=
+		</data>
 		<key>Resources/av/frame.pxd</key>
 		<data>
 		VBeaaFBS3JJO00xwQFHJn7yRbYM=
+		</data>
+		<key>Resources/av/logging.cpython-312-darwin.so</key>
+		<data>
+		N4hBTZqbmizCKEEk/GKB6whOb7A=
 		</data>
 		<key>Resources/av/logging.pxd</key>
 		<data>
@@ -332,6 +500,10 @@
 		<data>
 		ZTXZVO0J2O+ElfmcpegfbV/vGiQ=
 		</data>
+		<key>Resources/av/opaque.cpython-312-darwin.so</key>
+		<data>
+		Y81l0nR7+N2xeM3DCeY+00YOqkU=
+		</data>
 		<key>Resources/av/opaque.pxd</key>
 		<data>
 		D8aBnmFQQVBXu97HDCBiszhvPRg=
@@ -339,6 +511,10 @@
 		<key>Resources/av/opaque.pyx</key>
 		<data>
 		nBNN5fLULOPnwTe/sUu4cpJ2wkE=
+		</data>
+		<key>Resources/av/option.cpython-312-darwin.so</key>
+		<data>
+		NQCCokhdkKuwgIkJXPtEbysdPmM=
 		</data>
 		<key>Resources/av/option.pxd</key>
 		<data>
@@ -348,9 +524,17 @@
 		<data>
 		E91PDi6DuhswysFSnDSXmiSgpzg=
 		</data>
+		<key>Resources/av/packet.cpython-312-darwin.so</key>
+		<data>
+		w1/3hdjxjUGHBqqYJVoz82YZkwc=
+		</data>
 		<key>Resources/av/packet.pxd</key>
 		<data>
 		Rm4x57KgF6Xhh+nMMdSnM5Gd6c0=
+		</data>
+		<key>Resources/av/plane.cpython-312-darwin.so</key>
+		<data>
+		aIpsJDiiGCg/OKbmR6YY89OD71s=
 		</data>
 		<key>Resources/av/plane.pxd</key>
 		<data>
@@ -368,6 +552,10 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/sidedata/encparams.cpython-312-darwin.so</key>
+		<data>
+		q4eWlq4VFfUX3ne/5xWU6ryAfwQ=
+		</data>
 		<key>Resources/av/sidedata/encparams.pxd</key>
 		<data>
 		dZvonIEG9Hc4y00ftN9NhNECA8c=
@@ -375,6 +563,10 @@
 		<key>Resources/av/sidedata/encparams.pyx</key>
 		<data>
 		nPo0ugAX+4NtmI1vs2SH5uuxKyE=
+		</data>
+		<key>Resources/av/sidedata/motionvectors.cpython-312-darwin.so</key>
+		<data>
+		f0axE4apajIJejRB73fxIJ9Nx/4=
 		</data>
 		<key>Resources/av/sidedata/motionvectors.pxd</key>
 		<data>
@@ -384,6 +576,10 @@
 		<data>
 		RcB0e6BB+XTIWRBDAdQPdrhsbdY=
 		</data>
+		<key>Resources/av/sidedata/sidedata.cpython-312-darwin.so</key>
+		<data>
+		t+TgkkYmouEikXalG11kXzjnU3w=
+		</data>
 		<key>Resources/av/sidedata/sidedata.pxd</key>
 		<data>
 		nYYYbbMQbew94p6Muf49L5C5o+k=
@@ -391,6 +587,10 @@
 		<key>Resources/av/sidedata/sidedata.pyx</key>
 		<data>
 		Xm78qZKAGdTs/H01aMiMBCI3nEU=
+		</data>
+		<key>Resources/av/stream.cpython-312-darwin.so</key>
+		<data>
+		bzEt6enodsrjBmIUnHn2jpYJV9M=
 		</data>
 		<key>Resources/av/stream.pxd</key>
 		<data>
@@ -400,17 +600,33 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/subtitles/codeccontext.cpython-312-darwin.so</key>
+		<data>
+		VTxCWHr7mjytrMM44Q1JA3C9rvE=
+		</data>
 		<key>Resources/av/subtitles/codeccontext.pxd</key>
 		<data>
 		tX2yTG7l2xBJRV2CfZqSvf0YuTE=
+		</data>
+		<key>Resources/av/subtitles/stream.cpython-312-darwin.so</key>
+		<data>
+		wLB/+O0ol+W895xfztmJqNjLHes=
 		</data>
 		<key>Resources/av/subtitles/stream.pxd</key>
 		<data>
 		z2drvDNpswz6LnTqTKPb/iFZCEM=
 		</data>
+		<key>Resources/av/subtitles/subtitle.cpython-312-darwin.so</key>
+		<data>
+		rjYXpI8c34OhdsTx3tgCLpt+CZo=
+		</data>
 		<key>Resources/av/subtitles/subtitle.pxd</key>
 		<data>
 		Y5VqoyIdsqF2+27sfikV2AvU8so=
+		</data>
+		<key>Resources/av/utils.cpython-312-darwin.so</key>
+		<data>
+		CmsCAyWWjM3n1oR4k4NdNZVSgHs=
 		</data>
 		<key>Resources/av/utils.pxd</key>
 		<data>
@@ -420,6 +636,10 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/av/video/codeccontext.cpython-312-darwin.so</key>
+		<data>
+		1vSipVJYeZ9QDOc6031ZbFElogA=
+		</data>
 		<key>Resources/av/video/codeccontext.pxd</key>
 		<data>
 		RhhmQSlY5SpQsCyyLDxO6Uy1nP8=
@@ -427,6 +647,10 @@
 		<key>Resources/av/video/codeccontext.pyx</key>
 		<data>
 		wbiQ4O7LMsOq2h6MZ9JkyRakNxI=
+		</data>
+		<key>Resources/av/video/format.cpython-312-darwin.so</key>
+		<data>
+		CgXvjk59qEhPA8vCYk46yZ5Xi20=
 		</data>
 		<key>Resources/av/video/format.pxd</key>
 		<data>
@@ -436,9 +660,17 @@
 		<data>
 		qcjHuokvlMVpddxUUPAImzxdRa0=
 		</data>
+		<key>Resources/av/video/frame.cpython-312-darwin.so</key>
+		<data>
+		fDWWTlq9nlvOTwijqXfXxpDCAOA=
+		</data>
 		<key>Resources/av/video/frame.pxd</key>
 		<data>
 		ODFYKsE7iVTSVmxodGpywFZkGQY=
+		</data>
+		<key>Resources/av/video/plane.cpython-312-darwin.so</key>
+		<data>
+		Ikj8LVIajx4vKlsFz/kGTWnZGv8=
 		</data>
 		<key>Resources/av/video/plane.pxd</key>
 		<data>
@@ -448,6 +680,10 @@
 		<data>
 		GvKwyo/1ANprPtYQ8mfDJuAZ6w8=
 		</data>
+		<key>Resources/av/video/reformatter.cpython-312-darwin.so</key>
+		<data>
+		lDCQqBpV4XlBoFWTLCXgsjII5zo=
+		</data>
 		<key>Resources/av/video/reformatter.pxd</key>
 		<data>
 		dXLjHN+myOy/pS1vlhAENMmS3VI=
@@ -456,13 +692,17 @@
 		<data>
 		nao+X3oQye9Gv/NY5TGsCMLAVTo=
 		</data>
+		<key>Resources/av/video/stream.cpython-312-darwin.so</key>
+		<data>
+		pn3Hu3rK3XP1JAdN3KFN6ZIgA+U=
+		</data>
 		<key>Resources/av/video/stream.pxd</key>
 		<data>
 		E0VU+dQCXUuoofCTsa24t43ZHy4=
 		</data>
 		<key>Resources/base_library.zip</key>
 		<data>
-		NWmicyY3TXEHcHZhEoRF+ven/Rc=
+		9DtPqATi+oZtJZAe/27G4CN7JWU=
 		</data>
 		<key>Resources/browser_ai_proxy.py</key>
 		<data>
@@ -524,6 +764,10 @@
 		<data>
 		dLVr4raOQvWMfK84xsubLAXmcJo=
 		</data>
+		<key>Resources/cramjam/cramjam.cpython-312-darwin.so</key>
+		<data>
+		A/Ky5LEamzG/Xfx4q6fdrYIslCA=
+		</data>
 		<key>Resources/cramjam/py.typed</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
@@ -558,7 +802,7 @@
 		</data>
 		<key>Resources/extension/content.js</key>
 		<data>
-		I8pjQDGknRWN8z2MZotLr0QJCGY=
+		3Ca2EU5wrzxLJPG3NFkCbiA3Ep4=
 		</data>
 		<key>Resources/extension/endpoint.js</key>
 		<data>
@@ -590,7 +834,7 @@
 		</data>
 		<key>Resources/extension/page_hook.js</key>
 		<data>
-		bnWc4NrEI61z9TBqEdrHrZZbNQc=
+		rmAfPKXBA3HRwAAYRUUeT/cAhww=
 		</data>
 		<key>Resources/extension/popup.html</key>
 		<data>
@@ -658,11 +902,11 @@
 		</data>
 		<key>Resources/gateway_guard_code.enc</key>
 		<data>
-		cuu12tqaBOTlOvqU3xrmvWEABkA=
+		yk3n7E7AdgMFt6BH2oi72wSYoKc=
 		</data>
 		<key>Resources/gateway_guard_config.json</key>
 		<data>
-		he3a03BrB7DK67U9TW335HRYHzo=
+		ihZ7BZ4xvzN+QnbYUFlcL/vlhsY=
 		</data>
 		<key>Resources/gateway_proxy_parts/MANIFEST.txt</key>
 		<data>
@@ -670,7 +914,7 @@
 		</data>
 		<key>Resources/gateway_proxy_parts/gateway_proxy_parts.enc</key>
 		<data>
-		iEvBo9XELMrrgCLJlHGhmQ2YWH4=
+		gwmDmINIG9f+FxXZ4dJSheVcqpk=
 		</data>
 		<key>Resources/google_re2-1.1.20251105.dist-info/INSTALLER</key>
 		<data>
@@ -763,6 +1007,250 @@
 		<key>Resources/itsdangerous-2.2.0.dist-info/WHEEL</key>
 		<data>
 		quns+0SBO2jKUlun+g2YhhU5nIY=
+		</data>
+		<key>Resources/libSvtAv1Enc.3.1.2.dylib</key>
+		<data>
+		8td7g3OVTtoz8cgGchE63rI2Ngg=
+		</data>
+		<key>Resources/libXau.6.dylib</key>
+		<data>
+		Eses1ec8dJ5g+8JupCMlrnZA6ko=
+		</data>
+		<key>Resources/libaom.3.13.1.dylib</key>
+		<data>
+		3aq1KHwgRLemiKW8UO7aZAEuwuA=
+		</data>
+		<key>Resources/libavcodec.62.11.100.dylib</key>
+		<data>
+		aR3G1ktfBacKxwr/BxwDEKfZSF8=
+		</data>
+		<key>Resources/libavdevice.62.1.100.dylib</key>
+		<data>
+		RXhCBoS7rSBSZce/sYtujX3jK0c=
+		</data>
+		<key>Resources/libavfilter.11.4.100.dylib</key>
+		<data>
+		p4civCwdtTW4ggNzTwzEYUA08j0=
+		</data>
+		<key>Resources/libavformat.62.3.100.dylib</key>
+		<data>
+		kinY0JxsPJ3guckkDcf60whTnhk=
+		</data>
+		<key>Resources/libavif.16.4.2.dylib</key>
+		<data>
+		0CvIN7RqxEpv71e752lGFQQC6tQ=
+		</data>
+		<key>Resources/libavutil.60.8.100.dylib</key>
+		<data>
+		QCrvuRFhrh+cNBxB1U8DrsOmfjI=
+		</data>
+		<key>Resources/libbrotlicommon.1.2.0.dylib</key>
+		<data>
+		aUCBb238Y+JZbJiFgef0AvH1qdA=
+		</data>
+		<key>Resources/libbrotlidec.1.2.0.dylib</key>
+		<data>
+		1oIP/dPuXdJrcdOjn3D8VLNBWhU=
+		</data>
+		<key>Resources/libbz2.dylib</key>
+		<data>
+		TjWup4cCTkB/jRhgyU0iv84NBbw=
+		</data>
+		<key>Resources/libcrypto.3.dylib</key>
+		<data>
+		HsJx967XIo+RwnTZ3V0D2R5mudg=
+		</data>
+		<key>Resources/libctranslate2.4.9.1.dylib</key>
+		<data>
+		L1g7IhFkIeCyhUXMifdr619sxP4=
+		</data>
+		<key>Resources/libdav1d.7.dylib</key>
+		<data>
+		FFHUxLwj/HJe5my1vbXYOpHPL3A=
+		</data>
+		<key>Resources/libde265.0.2.3.dylib</key>
+		<data>
+		6mSiM0CcG0WkUFF3WwW/Epbz4ik=
+		</data>
+		<key>Resources/libexpat.1.dylib</key>
+		<data>
+		wuHrEPVrk4bKw+BkOxTXCmUw/R8=
+		</data>
+		<key>Resources/libffi.8.dylib</key>
+		<data>
+		OQbYeQnYR6SFFoAqrlNHICl4r8M=
+		</data>
+		<key>Resources/libfreetype.6.dylib</key>
+		<data>
+		Dtkcy0ZaNgywQGwbOR+A97oetC8=
+		</data>
+		<key>Resources/libharfbuzz.0.dylib</key>
+		<data>
+		q9627k+5dLm2DX/lOQlJeWRBBQc=
+		</data>
+		<key>Resources/libheif.1.23.7.dylib</key>
+		<data>
+		P6dbs6sottZSV3G8qytp/rt7xaw=
+		</data>
+		<key>Resources/libiomp5.dylib</key>
+		<data>
+		rsnm8m+LA8LuO+8Pj0QEhRlzdrA=
+		</data>
+		<key>Resources/libjpeg.62.4.0.dylib</key>
+		<data>
+		6YEBeSnVbBQslyNH0Uvq+8orpsM=
+		</data>
+		<key>Resources/liblcms2.2.dylib</key>
+		<data>
+		tGF//YDFUwPpzGyihV89tkZRieU=
+		</data>
+		<key>Resources/liblzma.5.dylib</key>
+		<data>
+		C82iscI6gsj2b40CTjU1JpZgqCI=
+		</data>
+		<key>Resources/libmp3lame.0.dylib</key>
+		<data>
+		SGD156jIQreod5eGkuWC/xc7Cp0=
+		</data>
+		<key>Resources/libmupdf.dylib</key>
+		<data>
+		c1je1FjKzFs+cXTkmttLhn069Jk=
+		</data>
+		<key>Resources/libmupdfcpp.so</key>
+		<data>
+		oUxygQ/l2wG8CP0nGWX1gQaS9vw=
+		</data>
+		<key>Resources/libncursesw.6.dylib</key>
+		<data>
+		aKDJrXksigM1tQS97dS+cWKNGFY=
+		</data>
+		<key>Resources/libogg.0.dylib</key>
+		<data>
+		fHnLTZW/I4iTFMGP+AQBHAM4oNM=
+		</data>
+		<key>Resources/libopencore-amrnb.0.dylib</key>
+		<data>
+		xnPvk09uYW5dTopbwk59X3j+VD8=
+		</data>
+		<key>Resources/libopencore-amrwb.0.dylib</key>
+		<data>
+		lHqS24C4ADC2nTrtUQqV+HxYpt8=
+		</data>
+		<key>Resources/libopenh264.7.dylib</key>
+		<data>
+		G2C6aAz3fjiU/D8oKCQH/u3Ku38=
+		</data>
+		<key>Resources/libopenjp2.2.5.4.dylib</key>
+		<data>
+		7kF3euit6ZM44HM/+D+z6PaZrQI=
+		</data>
+		<key>Resources/libopus.0.dylib</key>
+		<data>
+		96yrM0st9p5Auzr/0wI8Y33F51s=
+		</data>
+		<key>Resources/libpng16.16.dylib</key>
+		<data>
+		KHh4if3rNPZ74tl/MGfoa5y/8Fs=
+		</data>
+		<key>Resources/libpython3.12.dylib</key>
+		<data>
+		yuLueuQ4OR6k/6ONoXy0TUrB2nM=
+		</data>
+		<key>Resources/libreadline.8.dylib</key>
+		<data>
+		9roEQwr1pem+RbEdC3d8A5ni0HI=
+		</data>
+		<key>Resources/libsharpyuv.0.1.1.dylib</key>
+		<data>
+		5HBQDIC9GHpFPG7fg30m3oIDd8c=
+		</data>
+		<key>Resources/libsharpyuv.0.dylib</key>
+		<data>
+		xO82LWvZ/Yw7Ktsg3OMOVFwgnzE=
+		</data>
+		<key>Resources/libspeex.1.dylib</key>
+		<data>
+		IcWU9rr/940Kgv5KBCzJgR2s7UM=
+		</data>
+		<key>Resources/libsqlite3.0.dylib</key>
+		<data>
+		a+AbWMKg/acOQezy0hRsT2nQCc0=
+		</data>
+		<key>Resources/libssl.3.dylib</key>
+		<data>
+		VRsOrqouKr9DTXKLGyWg95KANBc=
+		</data>
+		<key>Resources/libswresample.6.1.100.dylib</key>
+		<data>
+		ZYvm3LB2HdpTOz+n5NWcyu1G2mM=
+		</data>
+		<key>Resources/libswscale.9.1.100.dylib</key>
+		<data>
+		8OEcnRflXaG8IVvK0vJ4nCGDgHw=
+		</data>
+		<key>Resources/libtiff.6.dylib</key>
+		<data>
+		SAmMhHJbxdbYjcMl11SPZNJSyyA=
+		</data>
+		<key>Resources/libtinfow.6.dylib</key>
+		<data>
+		Wo2KInz+zeR/N7eO6QD3vG/zXVM=
+		</data>
+		<key>Resources/libvorbis.0.dylib</key>
+		<data>
+		A0zr7p6nQ/gGGWzqqM+xTHHk4iQ=
+		</data>
+		<key>Resources/libvorbisenc.2.dylib</key>
+		<data>
+		ID2brffROOitaBLn+zk76bHHSO8=
+		</data>
+		<key>Resources/libvpx.11.dylib</key>
+		<data>
+		Qf7qtIS92+3yFCTiCQXKg869fKc=
+		</data>
+		<key>Resources/libwebp.7.1.10.dylib</key>
+		<data>
+		o9LAMAXQpk+mP+splh1U7+rBHds=
+		</data>
+		<key>Resources/libwebp.7.dylib</key>
+		<data>
+		t6D2Pn2qBSXm7tvPF2SNqXCzfsk=
+		</data>
+		<key>Resources/libwebpdemux.2.dylib</key>
+		<data>
+		cN4N1Xkpg4+lXCGAeJsjQByDuJw=
+		</data>
+		<key>Resources/libwebpmux.3.1.1.dylib</key>
+		<data>
+		3vYLutyTZZJZOKRvFvZjm2oYPR8=
+		</data>
+		<key>Resources/libwebpmux.3.dylib</key>
+		<data>
+		yWrSX/d5b5SdnGfGyA0pqBH4A5k=
+		</data>
+		<key>Resources/libx264.165.dylib</key>
+		<data>
+		0sGnC2/T5TasiwpiJC/JMewP7DU=
+		</data>
+		<key>Resources/libx265.215.dylib</key>
+		<data>
+		4iBZ/fEaoczY7jc4/rAwCxdySVY=
+		</data>
+		<key>Resources/libx265.217.dylib</key>
+		<data>
+		kgZoaFXR0mpqUt3mBbTOWnxnJUs=
+		</data>
+		<key>Resources/libxcb.1.1.0.dylib</key>
+		<data>
+		GE8BC/HgQYYnoycHESB3G9unWbg=
+		</data>
+		<key>Resources/libz.1.3.1.zlib-ng.dylib</key>
+		<data>
+		TzriYfbQqq0SbZpoMA9kIJeruhw=
+		</data>
+		<key>Resources/libz.1.dylib</key>
+		<data>
+		vZyZj7jrcUT3gY0PlrfO0e5hTzU=
 		</data>
 		<key>Resources/markupsafe-3.0.4.dist-info/INSTALLER</key>
 		<data>
@@ -971,6 +1459,10 @@
 		<key>Resources/mitmproxy_rs/local.pyi</key>
 		<data>
 		FN4OAWTIlQu+BTtK17fSo2ttU8o=
+		</data>
+		<key>Resources/mitmproxy_rs/mitmproxy_rs.abi3.so</key>
+		<data>
+		5W8HooC1VlIVabjONBqP/rgg90k=
 		</data>
 		<key>Resources/mitmproxy_rs/process_info.pyi</key>
 		<data>
@@ -1272,6 +1764,10 @@
 		<data>
 		tOh0aD4+GvgVd4MdoAKdaRg7vBM=
 		</data>
+		<key>Resources/psd_tools/compression/_rle.cpython-312-darwin.so</key>
+		<data>
+		ydGjJ1BQNGQaLM4ebG7n7UR+kbU=
+		</data>
 		<key>Resources/psd_tools/py.typed</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
@@ -1360,6 +1856,14 @@
 		<data>
 		eOUOGGsEyP4d76oJjxwZIYGz2Dc=
 		</data>
+		<key>Resources/pymupdf/_extra.so</key>
+		<data>
+		xQCqFgOnJ/nnkPIEGTY9umMg+G8=
+		</data>
+		<key>Resources/pymupdf/_mupdf.so</key>
+		<data>
+		F0aZTr8A5lz+uiLnNGgJ3VQ1CoI=
+		</data>
 		<key>Resources/pymupdf/layout/onnx/global_config.yaml</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
@@ -1439,6 +1943,14 @@
 		<key>Resources/pymupdf/layout/resources/onnx/table_grid_model_v4_ep.onnx</key>
 		<data>
 		/Ej/XCP5up9CvnjSnr7Zv60BWNg=
+		</data>
+		<key>Resources/pymupdf/libmupdf.dylib</key>
+		<data>
+		c1je1FjKzFs+cXTkmttLhn069Jk=
+		</data>
+		<key>Resources/pymupdf/libmupdfcpp.so</key>
+		<data>
+		oUxygQ/l2wG8CP0nGWX1gQaS9vw=
 		</data>
 		<key>Resources/pymupdf/mupdf-devel/include/mupdf/classes.h</key>
 		<data>
@@ -2036,6 +2548,10 @@
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
+		<key>Resources/tokenizers/tokenizers.abi3.so</key>
+		<data>
+		B9+DH2NhvppgzZaJAYjnKWCCwKY=
+		</data>
 		<key>Resources/tokenizers/tools/visualizer-styles.css</key>
 		<data>
 		7uXBOaTzuZcE9BT6UjmgbjkHkjs=
@@ -2067,6 +2583,10 @@
 		<key>Resources/tqdm-4.70.1.dist-info/top_level.txt</key>
 		<data>
 		8oj/n1gYDb2AasZlTagXPEr2NKc=
+		</data>
+		<key>Resources/wcwidth/_wcwidth_c.abi3.so</key>
+		<data>
+		9ChfFiiuE/a1Jx/McabDBSlLF4c=
 		</data>
 		<key>Resources/wcwidth/_wcwidth_c.pyi</key>
 		<data>
@@ -2161,7 +2681,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			R4ajXHkP18WGTz263CaBdwGDD/4=
+			R61x5x+oLmZBvrAaQ0OXewGlvA8=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ARC4.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2170,7 +2690,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			buGum7TkxFpNfzWt1najY4AYt+E=
+			8+bdiq24lfwMm4WJVqWydruz4pA=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_Salsa20.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2179,7 +2699,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			NwKTvRD7tPyPLNzUOBK1a9WWt5s=
+			xsHStzD8dP3Ng7RcfSU4eAkoPro=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_chacha20.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2188,7 +2708,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			STh8yhi256ljvI2R56asDnKwVF0=
+			kO+szx/fPV36U0SyStb2YVArg1w=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_pkcs1_decode.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2197,16 +2717,25 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			jZtSuyixjDStb8NmKI/Bh45GsrE=
+			aLlHH0bE98nfHO8rpzHZFAwWvFk=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_aes.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/Cryptodome/Cipher/_raw_aesni.abi3.so</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			IbL6UQOVLNTXFZykpyQNbhpo9xs=
+			</data>
+			<key>requirement</key>
+			<string>identifier "_raw_aesni.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/Cryptodome/Cipher/_raw_arc2.abi3.so</key>
 		<dict>
 			<key>cdhash</key>
 			<data>
-			SIHdHWAeN7DYIg9Kn2/a7hfVo4I=
+			811pT9xxHZp0qO2K0fMSx4pS4Ks=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_arc2.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2215,7 +2744,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			aDEPRZXrSRwFqfC0tNsgBWm4CJ0=
+			RpD7rs8pLncpzn/ILMLfIxcE9RM=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_blowfish.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2224,7 +2753,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			7susMm35Lxsp69/JMd2pDopH11g=
+			U42aCPs/TDwhBs0TZUuEVOMJbW8=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_cast.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2233,7 +2762,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			Du4VyCpIrcV3WHJvFBAKhTlauI0=
+			7faCSL3mgGJfJAJShV3EGy8EWv0=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_cbc.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2242,7 +2771,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			xC1JtZwyVXJc6pZvujzA2Wq0aiE=
+			QxDDSG9HFzSuEFjUAcgJc5zugNw=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_cfb.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2251,7 +2780,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			pur0b+r1ZOGmCoLWCrfcuglGERg=
+			1GF6YAjwvw2eTJtjdvLB5y8myWY=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_ctr.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2260,7 +2789,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			1GZxgW+b2HBsn3cmv4xbAz072uA=
+			VfFNe1nDUzJI9MKlXtwBd0hWN8U=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_des.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2269,7 +2798,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			07V6BKPzYwIcmn2TjNdIDyH0sas=
+			c578vf9Qdy50KiooKhG0h4kEZ3E=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_des3.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2278,7 +2807,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			BYimwmCXA3LhHM+lDdEuAH6XR04=
+			pyt41lwUYFH0OJEbL8gRuqODP+M=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_ecb.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2287,7 +2816,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			oHLZE1RzUQfY9PigjIiKtFsPmzM=
+			QNWEweas8wxWpQXFKedRr028GLo=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_eksblowfish.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2296,7 +2825,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			Z9RYlv1jwxz3V38/lztZh1Q9g2s=
+			rkNbQ2kD3UBdnkHERJpyi6oLGfI=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_ocb.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2305,7 +2834,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			aWCcY1VE47DAMX9ug+bpSvvlWis=
+			wqW3SOa/dHsJwPd8mI5yAtvea0c=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_raw_ofb.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2314,7 +2843,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			SMiPe6pbMhwSRtrHjFV1oy/EUOM=
+			VEEH9/t9gPC2JBloAQhBdxNxgS0=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_BLAKE2b.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2323,7 +2852,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			N7J+S0/Uzu4l+V9EtDVgmQQX0Ns=
+			n5oZRIQqth089pXkIuBlnb7hdAs=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_BLAKE2s.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2332,7 +2861,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			vT7YkUBLdXgq1QJPedro10P9//o=
+			x5gkHyeg6ESdhWmRUTtTaPOUEGI=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_MD2.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2341,7 +2870,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			aYN/fiwUTPwEdKq+T47vc9n62WQ=
+			Y66SHYb4dc3xEqHvK0iTpBOLPRM=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_MD4.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2350,7 +2879,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			DCnj3yvQJ0bFJb+ZL6tS+ah4sVs=
+			SWYLoSUAiMO0uMiVTvHxbJ+S6Cc=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_MD5.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2359,7 +2888,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			n40Ge6izgH9wB/dAElniVx9k3ww=
+			P/THFoirClKVYHnmGLqlR0gOwBo=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_RIPEMD160.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2368,7 +2897,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			hsuFOvuMU16tqGOr2GvbMXCWA2w=
+			msSTmo9kgI83keWTWz9koYQjC/Q=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_SHA1.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2377,7 +2906,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			XtvzelIzHa1u62M5F5TWBVevW8s=
+			4uGnOGDtTX0BtKwjAoOwPgoYFx0=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_SHA224.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2386,7 +2915,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			XHdPrffmnPMsfyYDyM1QwosKF+M=
+			aacxlpr37GOXnUj8URdHZkIHo2w=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_SHA256.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2395,7 +2924,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			en1ArDe43fgLwJ80EpJn6B8fT98=
+			0Pgb1wbZTxrU7t9tyYU+nhOBDE0=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_SHA384.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2404,16 +2933,25 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			Oy2TRO4TAtyPLk3XE8W7Ch8Hx7g=
+			JAiHDlJQiexIImJuwAVVq0ByRXE=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_SHA512.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/Cryptodome/Hash/_ghash_clmul.abi3.so</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			E8u92l13olaxyq4doIluRjNsH1w=
+			</data>
+			<key>requirement</key>
+			<string>identifier "_ghash_clmul.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/Cryptodome/Hash/_ghash_portable.abi3.so</key>
 		<dict>
 			<key>cdhash</key>
 			<data>
-			QINN26lTZtft7ADYeummMxuKRaA=
+			sC/XJznK7r00itH+7FTDvpHBbmk=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ghash_portable.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2422,7 +2960,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			EXWL7gCkWprwUbq8F9l0J0n6qT4=
+			IS1F8TQ6u24j07QpU4DPjkOgEUA=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_keccak.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2431,7 +2969,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			EpgxnBd/NyYS/c8wP1hleyfOu90=
+			2I8xe8e+OHf/ub/dCkBlMCjgPhk=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_poly1305.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2440,7 +2978,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			PKctNVYfVtOfPNiXmjb6ZRnNXGw=
+			QerhDqZNHfeV1ed0HNA8S0UjOiI=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_modexp.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2449,7 +2987,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			vPzHTsFMvlCofduXFb+EZj+VM60=
+			130R4323sZp10bBv2gglg49keiI=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_scrypt.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2458,7 +2996,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			f8uU489TdIVlzCdoCaW+fJ5hnYc=
+			KU6C2R6BvcMXMZs+9BgIbCPkwfQ=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_curve25519.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2467,7 +3005,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			7+KSI88ipNW1WCfHaWUQoUCI83U=
+			RFc722XDM112oI6u1QxZzb6L0gY=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_curve448.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2476,7 +3014,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			Hx1WfVIyNS3yFMJEJKE8IJJF9Os=
+			eU1Rw1lFITrfz1xkmYPadFVm0bs=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ec_ws.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2485,7 +3023,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			aIrshNoFp2D+PlefcMxesgfKFZ0=
+			jPnWeI2k2ymRv+8duleaYA5G4cU=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ed25519.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2494,7 +3032,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			BTETyEKyviFEP273L+4O6nZWpkc=
+			7laRNPC2NEB/S4vPDR9tzmO4+fs=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ed448.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2503,7 +3041,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			BsrC/jtWoKKIXLor+WylVt5mMUo=
+			4qjVYvbESRXFEZ00e2saSqa2BXo=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_cpuid_c.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2512,7 +3050,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			rx3o2HW2SarXTPi6nTdGlzcKaOQ=
+			TRv3y4EL5OZ6XHLaLlTbUtex1gc=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_strxor.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2896,7 +3434,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			iv0jU5UHsw3QtmS22fxHsq4z46Q=
+			ccwbamDQRroFUcEzrk9uh3sXBi8=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ffi.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2932,7 +3470,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			au6OzVRu+LWhRb3QwXQeZIUp/Yw=
+			+U2sy1d+EaSsCEtHtaBdFDVJFD0=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_buffer.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -2941,7 +3479,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			lQfWQBWoQvx2QsnlW0E6+qBg70Y=
+			W5UEAPbHchfaJR+bnC8npSSHbfk=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_crypto.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -4181,6 +4719,15 @@
 			<key>requirement</key>
 			<string>identifier libctranslate2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
+		<key>Frameworks/ctranslate2/__dot__dylibs/libiomp5.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			+E4cPIMaV+PD2V7/uGSETzWDOT4=
+			</data>
+			<key>requirement</key>
+			<string>identifier libiomp5 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
 		<key>Frameworks/ctranslate2/_ext.cpython-312-darwin.so</key>
 		<dict>
 			<key>cdhash</key>
@@ -4260,58 +4807,111 @@
 		</dict>
 		<key>Frameworks/libSvtAv1Enc.3.1.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libSvtAv1Enc.3.1.2.dylib</string>
+			<key>cdhash</key>
+			<data>
+			ZE8p1QoM2BMT0aJZ2tBQIynfL00=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libSvtAv1Enc.3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libXau.6.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libXau.6.dylib</string>
+			<key>cdhash</key>
+			<data>
+			WZKL4YpfreUF6yK3Yqq+ABSRi/w=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libXau.6" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libaom.3.13.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libaom.3.13.1.dylib</string>
+			<key>cdhash</key>
+			<data>
+			tE6yX9dewdRtT4WX4VRAANSgir4=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libaom.3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libavcodec.62.11.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavcodec.62.11.100.dylib</string>
+			<key>cdhash</key>
+			<data>
+			5sEW5DBtk6X60g5x46ZVOO2p+Fg=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libavcodec.62" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libavdevice.62.1.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavdevice.62.1.100.dylib</string>
+			<key>cdhash</key>
+			<data>
+			Tqd9OLo7SVAUQsPKkiKn6mronQs=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libavdevice.62" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libavfilter.11.4.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavfilter.11.4.100.dylib</string>
+			<key>cdhash</key>
+			<data>
+			dFlmjvJ4IF7Z2pGRE91/hU9SHzY=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libavfilter.11" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libavformat.62.3.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavformat.62.3.100.dylib</string>
+			<key>cdhash</key>
+			<data>
+			vWq1F0RUEQGTTShgCJPSfn3/ldM=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libavformat.62" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libavif.16.4.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libavif.16.4.2.dylib</string>
+			<key>cdhash</key>
+			<data>
+			SweFGPKXIriQ8cE1vYSgdx+aBa8=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libavif.16" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libavutil.60.8.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavutil.60.8.100.dylib</string>
+			<key>cdhash</key>
+			<data>
+			SYpvqONng5QOhdKVBUZUS//+OL0=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libavutil.60" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libbrotlicommon.1.2.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libbrotlicommon.1.2.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			hwKHm+J4rUfPKtWNxNU0IltqmRo=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libbrotlicommon.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libbrotlidec.1.2.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libbrotlidec.1.2.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			XGZMdK5NDhSvI5FkoSI/zOSrb/c=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libbrotlidec.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libbz2.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			9irFZcv/BAORntbqn8SIsQ7jhS4=
+			</data>
+			<key>requirement</key>
+			<string>identifier libbz2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libcrypto.3.dylib</key>
 		<dict>
@@ -4324,53 +4924,120 @@
 		</dict>
 		<key>Frameworks/libctranslate2.4.9.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>ctranslate2/.dylibs/libctranslate2.4.9.1.dylib</string>
+			<key>cdhash</key>
+			<data>
+			C4/ZmMdZAZAJwaVqxrdNZP4URo4=
+			</data>
+			<key>requirement</key>
+			<string>identifier libctranslate2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libdav1d.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libdav1d.7.dylib</string>
+			<key>cdhash</key>
+			<data>
+			d7ueb6SVTHkewg/eJuB+v+GVjHo=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libdav1d.7" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libde265.0.2.3.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pillow_heif/.dylibs/libde265.0.2.3.dylib</string>
+			<key>cdhash</key>
+			<data>
+			HFuvd21O0rJcRf86dVrd59rdTHI=
+			</data>
+			<key>requirement</key>
+			<string>identifier libde265 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libexpat.1.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			dLuC91y03B+t4DkeadqIfAgQMHY=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libexpat.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libffi.8.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			MBcN6qt/2Q5JKrzgDABZcJQl2Wg=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libffi.8" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libfreetype.6.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libfreetype.6.dylib</string>
+			<key>cdhash</key>
+			<data>
+			ZcmtYu9iA6auRbDoINUR5/Ph+gk=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libfreetype.6" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libharfbuzz.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libharfbuzz.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			tQTJIB6uYK5yns1mU4S0hOruhFQ=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libharfbuzz.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libheif.1.23.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pillow_heif/.dylibs/libheif.1.23.7.dylib</string>
+			<key>cdhash</key>
+			<data>
+			+itkFFDBxno22eAxhG89/pxs8hA=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libheif.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libiomp5.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			+E4cPIMaV+PD2V7/uGSETzWDOT4=
+			</data>
+			<key>requirement</key>
+			<string>identifier libiomp5 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libjpeg.62.4.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libjpeg.62.4.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			DKiDPu5BnCAqTuO3+SJ9jQzg7Kg=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libjpeg.62" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/liblcms2.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/liblcms2.2.dylib</string>
+			<key>cdhash</key>
+			<data>
+			dE/PWtUdt+4wsJsIoMND0fnvLDs=
+			</data>
+			<key>requirement</key>
+			<string>identifier liblcms2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/liblzma.5.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/liblzma.5.dylib</string>
+			<key>cdhash</key>
+			<data>
+			YSew4Pesjha04WrwjtrgA/DJsQg=
+			</data>
+			<key>requirement</key>
+			<string>identifier "liblzma.5" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libmp3lame.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libmp3lame.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			GhxlBrSIldpJM4/nuDuW1m/1yck=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libmp3lame.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libmpdec.4.dylib</key>
 		<dict>
@@ -4383,63 +5050,147 @@
 		</dict>
 		<key>Frameworks/libmupdf.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pymupdf/libmupdf.dylib</string>
+			<key>cdhash</key>
+			<data>
+			YHZdT7cskrmgaZFkn9BsfGZTwRQ=
+			</data>
+			<key>requirement</key>
+			<string>identifier libmupdf and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libmupdfcpp.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>pymupdf/libmupdfcpp.so</string>
+			<key>cdhash</key>
+			<data>
+			SGr1pFqDe5J8Niz9hyQ1iyZzMFU=
+			</data>
+			<key>requirement</key>
+			<string>identifier libmupdfcpp and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libncursesw.6.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			KDFGnK6NyWZ8/Uc0MrMDQ20i5XE=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libncursesw.6" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libogg.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libogg.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			1fKJ06JD9oYiddv5ymuYYMcD/gE=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libogg.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libopencore-amrnb.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopencore-amrnb.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			+TscrCE/fVWoVb9YmxfixS86lL8=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libopencore-amrnb.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libopencore-amrwb.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopencore-amrwb.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			AJEumHufFIOHml/qzHa6SlSsD3Y=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libopencore-amrwb.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libopenh264.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopenh264.7.dylib</string>
+			<key>cdhash</key>
+			<data>
+			z4Yk2BT0RqskZPauwtPc1cj7+vw=
+			</data>
+			<key>requirement</key>
+			<string>identifier libopenh264 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libopenjp2.2.5.4.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libopenjp2.2.5.4.dylib</string>
+			<key>cdhash</key>
+			<data>
+			SQ0sPjirxmAFUreuK/2cAplK+KQ=
+			</data>
+			<key>requirement</key>
+			<string>identifier libopenjp2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libopus.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopus.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			KmtURQRBvvaRN0c+duIc/bGv7LY=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libopus.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libpng16.16.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libpng16.16.dylib</string>
+			<key>cdhash</key>
+			<data>
+			u+X7igV367Bk5OBAd62Ayn7N3aI=
+			</data>
+			<key>requirement</key>
+			<string>identifier libpng16 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libpython3.12.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			hHEcQpwQWfcNXTQ3w6BrGAVMtQ0=
+			</data>
+			<key>requirement</key>
+			<string>identifier libpython3 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libreadline.8.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			UuSr4KFFT7MuALjcUAkBXG2B8xY=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libreadline.8" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libsharpyuv.0.1.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libsharpyuv.0.1.1.dylib</string>
+			<key>cdhash</key>
+			<data>
+			LW2SRlm0qR6CeOOXurN7bao/o4Q=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libsharpyuv.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libsharpyuv.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libsharpyuv.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			cXUBKVdHQ/Norn1IKvifqcnOsr4=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libsharpyuv.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libspeex.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libspeex.1.dylib</string>
+			<key>cdhash</key>
+			<data>
+			FOG7NjIwvsAXUY8jztekasuXhuo=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libspeex.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libsqlite3.0.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			E764O+AYwj0xR+z96JzX5TD5SBw=
+			</data>
+			<key>requirement</key>
+			<string>identifier libsqlite3 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libsqlite3.dylib</key>
 		<dict>
@@ -4461,83 +5212,165 @@
 		</dict>
 		<key>Frameworks/libswresample.6.1.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libswresample.6.1.100.dylib</string>
+			<key>cdhash</key>
+			<data>
+			SbH4g5Wxn3UuYDrcQInp7EKkKZ8=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libswresample.6" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libswscale.9.1.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libswscale.9.1.100.dylib</string>
+			<key>cdhash</key>
+			<data>
+			/BmI6/H964NwIexUMds6E3yYb2c=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libswscale.9" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libtiff.6.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libtiff.6.dylib</string>
+			<key>cdhash</key>
+			<data>
+			2rOH+UDb1DS/Eg+OMDl2egInxB4=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libtiff.6" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libtinfow.6.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			Z15jYFYVHDA9hex3yUNFiDQ1dZM=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libtinfow.6" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libvorbis.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libvorbis.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			2JCRp4EA7hEJxGRVJo5xa0VJN5Q=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libvorbis.0" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libvorbisenc.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libvorbisenc.2.dylib</string>
+			<key>cdhash</key>
+			<data>
+			FCxQQ5GGER7RgCpayTdueh3CGoI=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libvorbisenc.2" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libvpx.11.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libvpx.11.dylib</string>
+			<key>cdhash</key>
+			<data>
+			1hTf40MIzlTEdpHlopigMZ6IpdM=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libvpx.11" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libwebp.7.1.10.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libwebp.7.1.10.dylib</string>
+			<key>cdhash</key>
+			<data>
+			QV/GiFGGZtJp7B8hRnwDJ+AkUMc=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libwebp.7" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libwebp.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libwebp.7.dylib</string>
+			<key>cdhash</key>
+			<data>
+			/QPzc8qtSnQRDM8IWD3Af3jhteo=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libwebp.7" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libwebpdemux.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libwebpdemux.2.dylib</string>
+			<key>cdhash</key>
+			<data>
+			4B+/pTeJRVkgUVVYA8flefZVA7w=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libwebpdemux.2" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libwebpmux.3.1.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libwebpmux.3.1.1.dylib</string>
+			<key>cdhash</key>
+			<data>
+			tyniPaj0WuZfXmu+XYVPFy7bZk4=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libwebpmux.3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libwebpmux.3.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libwebpmux.3.dylib</string>
+			<key>cdhash</key>
+			<data>
+			WvpqN1wuYUfdwgC2N8pXldvP7c4=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libwebpmux.3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libx264.165.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libx264.165.dylib</string>
+			<key>cdhash</key>
+			<data>
+			97Z2poZyC3PkoCbARh94DbuFyIc=
+			</data>
+			<key>requirement</key>
+			<string>identifier libx264 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libx265.215.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libx265.215.dylib</string>
+			<key>cdhash</key>
+			<data>
+			jSoTpOQNPdUMEfc3oLDk6P93NRA=
+			</data>
+			<key>requirement</key>
+			<string>identifier libx265 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libx265.217.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pillow_heif/.dylibs/libx265.217.dylib</string>
+			<key>cdhash</key>
+			<data>
+			/mgZVtQ4zJRETza9zCFVQ6aDQQY=
+			</data>
+			<key>requirement</key>
+			<string>identifier libx265 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libxcb.1.1.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libxcb.1.1.0.dylib</string>
+			<key>cdhash</key>
+			<data>
+			ekcWNhCjlz8vtKdMZjL8tb4s1sE=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libxcb.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/libz.1.3.1.zlib-ng.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libz.1.3.1.zlib-ng.dylib</string>
+			<key>cdhash</key>
+			<data>
+			m2WL1jbEk9U79NIb8t/rWQgXCOo=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libz.1.3.1.zlib-ng" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libz.1.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			XOn2D3J7xVTDltNe0R3KOlL+dBQ=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libz.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
 		<key>Frameworks/markupsafe-3.0.4.dist-info</key>
 		<dict>
@@ -4793,6 +5626,15 @@
 			<key>symlink</key>
 			<string>../../Resources/onnxruntime/ThirdPartyNotices.txt</string>
 		</dict>
+		<key>Frameworks/onnxruntime/capi/libonnxruntime.1.23.2.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			mzM7G+O80Besr0JVbht0nXfzuQY=
+			</data>
+			<key>requirement</key>
+			<string>identifier "libonnxruntime.1" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
 		<key>Frameworks/onnxruntime/capi/libonnxruntime.1.32.0.dylib</key>
 		<dict>
 			<key>cdhash</key>
@@ -4896,7 +5738,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			I5QJJ43KH1c4nM1Xsa2bcCdWXgA=
+			4baU35RHKpxDvAcO/S1vv8wbDqA=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_psutil_osx.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -4920,7 +5762,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			VE8foQawHWLZIMRbs30zCLQhfk4=
+			HrGeYkM9Co+Y7KWra70aMSblqDA=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_binding.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -5223,6 +6065,15 @@
 			<key>requirement</key>
 			<string>identifier "_json.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
+		<key>Frameworks/python3__dot__12/lib-dynload/_lsprof.cpython-312-darwin.so</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			Me0fWt1LwrMSD4gi36tRx2fMwGg=
+			</data>
+			<key>requirement</key>
+			<string>identifier "_lsprof.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
 		<key>Frameworks/python3__dot__12/lib-dynload/_lzma.cpython-312-darwin.so</key>
 		<dict>
 			<key>cdhash</key>
@@ -5421,6 +6272,15 @@
 			<key>requirement</key>
 			<string>identifier "binascii.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
+		<key>Frameworks/python3__dot__12/lib-dynload/cmath.cpython-312-darwin.so</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			xSWa8YsPHllVoL4WddUlyHvhUaA=
+			</data>
+			<key>requirement</key>
+			<string>identifier "cmath.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
 		<key>Frameworks/python3__dot__12/lib-dynload/fcntl.cpython-312-darwin.so</key>
 		<dict>
 			<key>cdhash</key>
@@ -5576,7 +6436,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			ohVRaWX2TOorVNKXeNMQn00+8lc=
+			SC2ESJMgl6CuuV91aXpbhEA2WS0=
 			</data>
 			<key>requirement</key>
 			<string>identifier "speedups.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -5590,7 +6450,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			T5mvzjUm+c3ha++bA8WEX2uUbb8=
+			vNDXDdpWR3Al1ltoDkDNp1IVfeU=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_wcwidth_c.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -5661,43 +6521,59 @@
 		</dict>
 		<key>Resources/PIL/_avif.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_avif.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			b48zkixrEFB8Znzgtm/4byaVCcXZSGNnWfXZH+gRZsA=
+			</data>
 		</dict>
 		<key>Resources/PIL/_imaging.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_imaging.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			POunjhedfsl83HjovhwuUhuO1Veq0Hs9GyWHZLdJyHw=
+			</data>
 		</dict>
 		<key>Resources/PIL/_imagingcms.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_imagingcms.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			2uAVH6Uj6bp0EyEseTVnclzlzdB+jRe3JaGA2EYW0ZU=
+			</data>
 		</dict>
 		<key>Resources/PIL/_imagingft.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_imagingft.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			TJ6/y/zEimDF0I5OmSBE8ZriBqmS1p6sUuYk/plGBqI=
+			</data>
 		</dict>
 		<key>Resources/PIL/_imagingmath.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_imagingmath.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			68O4zAD0CxbAYNgCTeTPi/gTwpdOg0bMm9Zvfn8jFbo=
+			</data>
 		</dict>
 		<key>Resources/PIL/_imagingmorph.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_imagingmorph.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			iU2mJ3DdzzPntkrYaxEtiHIul0+7dHmBE2F7QCmbAKw=
+			</data>
 		</dict>
 		<key>Resources/PIL/_imagingtk.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_imagingtk.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			tGCn25KJcpbrO5WC5SwtRzxEsiVe8zTIQuLpDxI+fbg=
+			</data>
 		</dict>
 		<key>Resources/PIL/_webp.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/PIL/_webp.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			1lBMyx9dWDDSLMGwqoOubLi8ZroZLD3GC7U86l+i7Y0=
+			</data>
 		</dict>
 		<key>Resources/PIL/py.typed</key>
 		<dict>
@@ -5725,7 +6601,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			hdq1MtTNIpm0T3cxU9dzRt/9uQsZ16Z8SKRZiA81mE8=
+			nj9ZS6Ln0slVsuBIHSkFREBHOP3cJE5uGzS6RdUWLzA=
 			</data>
 		</dict>
 		<key>Resources/Vision</key>
@@ -5740,18 +6616,24 @@
 		</dict>
 		<key>Resources/_brotli.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../Frameworks/_brotli.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			0fh8JdZF1Uozs9wsvsgIxw7ZhZakSNqx7Nr7aGViYTw=
+			</data>
 		</dict>
 		<key>Resources/_cffi_backend.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../Frameworks/_cffi_backend.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			kZL8Ub7d2VRdY3SOlgGB7nlSEh/DBLxmKwb75lrbFoM=
+			</data>
 		</dict>
 		<key>Resources/_pillow_heif.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../Frameworks/_pillow_heif.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			ibHTBpszCNHhd2OVTCHowneV0M4Nza2qh+xLUy2a23g=
+			</data>
 		</dict>
 		<key>Resources/aioquic</key>
 		<dict>
@@ -5919,8 +6801,10 @@
 		</dict>
 		<key>Resources/av/_core.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/_core.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			lqsYOFX/B8R0QloIlYl+CIY3ZmYniaDl7SUckslWwdo=
+			</data>
 		</dict>
 		<key>Resources/av/_core.pyx</key>
 		<dict>
@@ -5938,8 +6822,10 @@
 		</dict>
 		<key>Resources/av/audio/codeccontext.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/codeccontext.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			NxyVBc4CtfvnXdodvU3VoQ7KDvQ+ZDSY3+ZiuPNWiFA=
+			</data>
 		</dict>
 		<key>Resources/av/audio/codeccontext.pxd</key>
 		<dict>
@@ -5950,8 +6836,10 @@
 		</dict>
 		<key>Resources/av/audio/fifo.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/fifo.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			bLDMq0Zc03nikIFZiBJaprnNXGqRCRXJzv3LuNj/erg=
+			</data>
 		</dict>
 		<key>Resources/av/audio/fifo.pxd</key>
 		<dict>
@@ -5969,8 +6857,10 @@
 		</dict>
 		<key>Resources/av/audio/format.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/format.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			6vZa1vIeFZjLtIECAoAL/jj7HB6tOleF5w3HZwZP9SU=
+			</data>
 		</dict>
 		<key>Resources/av/audio/format.pxd</key>
 		<dict>
@@ -5981,8 +6871,10 @@
 		</dict>
 		<key>Resources/av/audio/frame.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/frame.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			pen1FnYnw/Nhimx6CUxx7AL/SqdC5a4lrdm6zKG8ego=
+			</data>
 		</dict>
 		<key>Resources/av/audio/frame.pxd</key>
 		<dict>
@@ -5993,8 +6885,10 @@
 		</dict>
 		<key>Resources/av/audio/layout.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/layout.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			WI3wgQCbP4jk114d5zHDTuWumL1yXlhd7Gl8+UAOvZI=
+			</data>
 		</dict>
 		<key>Resources/av/audio/layout.pxd</key>
 		<dict>
@@ -6012,8 +6906,10 @@
 		</dict>
 		<key>Resources/av/audio/plane.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/plane.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			ipYZ6ujxAOsVIkojUr88s3iT/7ckqY3yYTtmLgTBVUE=
+			</data>
 		</dict>
 		<key>Resources/av/audio/plane.pxd</key>
 		<dict>
@@ -6024,8 +6920,10 @@
 		</dict>
 		<key>Resources/av/audio/resampler.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/resampler.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			snuwQIBXflylSv/2o3LUYv4D80sA3dmPWB5UxAsefUM=
+			</data>
 		</dict>
 		<key>Resources/av/audio/resampler.pxd</key>
 		<dict>
@@ -6036,8 +6934,10 @@
 		</dict>
 		<key>Resources/av/audio/stream.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/audio/stream.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			caLR+9BW6Fi/yf0Yy4yC2VFcd2prt/e1BFbbqxu4Tmw=
+			</data>
 		</dict>
 		<key>Resources/av/audio/stream.pxd</key>
 		<dict>
@@ -6048,8 +6948,10 @@
 		</dict>
 		<key>Resources/av/bitstream.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/bitstream.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			RmKZGIr0RFsI3E/Sfh+LfOREMLSwf75Bflhz+5dE/tI=
+			</data>
 		</dict>
 		<key>Resources/av/bitstream.pxd</key>
 		<dict>
@@ -6067,8 +6969,10 @@
 		</dict>
 		<key>Resources/av/buffer.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/buffer.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			dToik5Q5htwipEqFjkEVKDPg35ewTfuIy2TcjSxBCUY=
+			</data>
 		</dict>
 		<key>Resources/av/buffer.pxd</key>
 		<dict>
@@ -6086,8 +6990,10 @@
 		</dict>
 		<key>Resources/av/bytesource.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/bytesource.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			IoljWBfv9d3xf7S4oJOv6FFvdXia7Ijc/rPbwcSMyyM=
+			</data>
 		</dict>
 		<key>Resources/av/bytesource.pxd</key>
 		<dict>
@@ -6112,8 +7018,10 @@
 		</dict>
 		<key>Resources/av/codec/codec.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/codec/codec.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			IH4nvGIFR7U3r34c4rhJ/4CNhPEI9o2qQHcDzW0jp2U=
+			</data>
 		</dict>
 		<key>Resources/av/codec/codec.pxd</key>
 		<dict>
@@ -6131,8 +7039,10 @@
 		</dict>
 		<key>Resources/av/codec/context.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/codec/context.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			Kwax+0vswEWy2AECzDYjsnjS009vzYhvWkXFXMX/iPY=
+			</data>
 		</dict>
 		<key>Resources/av/codec/context.pxd</key>
 		<dict>
@@ -6150,8 +7060,10 @@
 		</dict>
 		<key>Resources/av/codec/hwaccel.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/codec/hwaccel.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			urVZh3PM7ehZM2yUJCq3awkUv7dEaWF3UcTp1BQrn34=
+			</data>
 		</dict>
 		<key>Resources/av/codec/hwaccel.pxd</key>
 		<dict>
@@ -6176,8 +7088,10 @@
 		</dict>
 		<key>Resources/av/container/core.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/container/core.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			iOSDG9U2UVsWR2CA4jRmVV2mCnsjPysg/pJv/Koz0ew=
+			</data>
 		</dict>
 		<key>Resources/av/container/core.pxd</key>
 		<dict>
@@ -6195,8 +7109,10 @@
 		</dict>
 		<key>Resources/av/container/input.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/container/input.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			soO3TykA4ZxKvZNfpSsLE8taass3J1f+lFEQLb3B2ho=
+			</data>
 		</dict>
 		<key>Resources/av/container/input.pxd</key>
 		<dict>
@@ -6214,8 +7130,10 @@
 		</dict>
 		<key>Resources/av/container/output.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/container/output.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			pUnu2Kvz5HRCKnG6LQwEJ2HQR4Xalh0oNMqZP9Wvh1s=
+			</data>
 		</dict>
 		<key>Resources/av/container/output.pxd</key>
 		<dict>
@@ -6226,8 +7144,10 @@
 		</dict>
 		<key>Resources/av/container/pyio.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/container/pyio.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			fQu9wiD7eyqj0DUCFgq/lJVbh6CvKyf0K5bqqptLJS4=
+			</data>
 		</dict>
 		<key>Resources/av/container/pyio.pxd</key>
 		<dict>
@@ -6245,8 +7165,10 @@
 		</dict>
 		<key>Resources/av/container/streams.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/container/streams.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			xq1lAZUvG50NYMA54aZwlJ4/VrDfpHw4I+ouk+JVcmI=
+			</data>
 		</dict>
 		<key>Resources/av/container/streams.pxd</key>
 		<dict>
@@ -6264,8 +7186,10 @@
 		</dict>
 		<key>Resources/av/descriptor.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/descriptor.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			LzNUhgrW5P1RFcr9PF/l45mYnEp0xxHdcj3jAgINZK0=
+			</data>
 		</dict>
 		<key>Resources/av/descriptor.pxd</key>
 		<dict>
@@ -6283,8 +7207,10 @@
 		</dict>
 		<key>Resources/av/dictionary.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/dictionary.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			CYajRan+F0p8TW7JjXJ8QBATBrzgboAnhsbK+K3Ad7U=
+			</data>
 		</dict>
 		<key>Resources/av/dictionary.pxd</key>
 		<dict>
@@ -6302,8 +7228,10 @@
 		</dict>
 		<key>Resources/av/error.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/error.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			Fen+4kIVcTEdJOeg2WIs6BQwc2evW26X9/OU3e8OpII=
+			</data>
 		</dict>
 		<key>Resources/av/error.pxd</key>
 		<dict>
@@ -6328,8 +7256,10 @@
 		</dict>
 		<key>Resources/av/filter/context.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/filter/context.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			4kZG4oMfjgEAJWvRg8BjFp/icgFUxEpo0NpwZ4l9PIk=
+			</data>
 		</dict>
 		<key>Resources/av/filter/context.pxd</key>
 		<dict>
@@ -6347,8 +7277,10 @@
 		</dict>
 		<key>Resources/av/filter/filter.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/filter/filter.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			6UNbTUBBpxpnCb75NS7wNqSBQk2F8kjZYzJz/cXyno0=
+			</data>
 		</dict>
 		<key>Resources/av/filter/filter.pxd</key>
 		<dict>
@@ -6366,8 +7298,10 @@
 		</dict>
 		<key>Resources/av/filter/graph.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/filter/graph.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			6hXQ07k35dS04BHbpvEOPkq9Rf1YbBcPnckOqa8o5zg=
+			</data>
 		</dict>
 		<key>Resources/av/filter/graph.pxd</key>
 		<dict>
@@ -6385,8 +7319,10 @@
 		</dict>
 		<key>Resources/av/filter/link.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/filter/link.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			sk9sU3gSCVTTMUyuzvfb6p/+LSvuJEqm8KRjWS/Tyk4=
+			</data>
 		</dict>
 		<key>Resources/av/filter/link.pxd</key>
 		<dict>
@@ -6404,8 +7340,10 @@
 		</dict>
 		<key>Resources/av/filter/loudnorm.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/filter/loudnorm.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			TlxRkjmAJBN3BK2+Fj0ZK3v1Q1dy8Oi1bkZicRwAdLY=
+			</data>
 		</dict>
 		<key>Resources/av/filter/loudnorm.pxd</key>
 		<dict>
@@ -6430,8 +7368,10 @@
 		</dict>
 		<key>Resources/av/format.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/format.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			NwiCjkm3dHWd3TiIKcZUVZBqkvxgY9tGJql9vOsJwXw=
+			</data>
 		</dict>
 		<key>Resources/av/format.pxd</key>
 		<dict>
@@ -6449,8 +7389,10 @@
 		</dict>
 		<key>Resources/av/frame.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/frame.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			Z3ctP77dLZzugha0WWkAQeHVPq/xRY/TOsO5J54j6Gg=
+			</data>
 		</dict>
 		<key>Resources/av/frame.pxd</key>
 		<dict>
@@ -6461,8 +7403,10 @@
 		</dict>
 		<key>Resources/av/logging.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/logging.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			Fv/0AuyRhm1cWFNoH+/sKPpQdOelprT4uJGyssGIQjQ=
+			</data>
 		</dict>
 		<key>Resources/av/logging.pxd</key>
 		<dict>
@@ -6480,8 +7424,10 @@
 		</dict>
 		<key>Resources/av/opaque.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/opaque.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			rWf7yJ7pFHBF46lQzxtlLmOwcjM+H/EerXsXDQXuBUA=
+			</data>
 		</dict>
 		<key>Resources/av/opaque.pxd</key>
 		<dict>
@@ -6499,8 +7445,10 @@
 		</dict>
 		<key>Resources/av/option.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/option.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			1IgCIWbtXW7LySNP5U6ShElIF1D2VCbzb+mJX/lBkNk=
+			</data>
 		</dict>
 		<key>Resources/av/option.pxd</key>
 		<dict>
@@ -6518,8 +7466,10 @@
 		</dict>
 		<key>Resources/av/packet.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/packet.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			l1XkbUEyGpKeXG2RUtuOxPq57MO+MREm+DMsq2iPXJ0=
+			</data>
 		</dict>
 		<key>Resources/av/packet.pxd</key>
 		<dict>
@@ -6530,8 +7480,10 @@
 		</dict>
 		<key>Resources/av/plane.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/plane.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			0v3prz/fNXY6eE2HKPS6Ic62dkKQbytAl5HqkZJvCUI=
+			</data>
 		</dict>
 		<key>Resources/av/plane.pxd</key>
 		<dict>
@@ -6563,8 +7515,10 @@
 		</dict>
 		<key>Resources/av/sidedata/encparams.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/sidedata/encparams.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			31FDUUClZKeScHXhr2Myp2utOeRlwolXxW6xFGeZf/g=
+			</data>
 		</dict>
 		<key>Resources/av/sidedata/encparams.pxd</key>
 		<dict>
@@ -6582,8 +7536,10 @@
 		</dict>
 		<key>Resources/av/sidedata/motionvectors.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/sidedata/motionvectors.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			x0yLtdytuxAc1DMk0noeXrrNY3sTdw7VYcc+yS67poc=
+			</data>
 		</dict>
 		<key>Resources/av/sidedata/motionvectors.pxd</key>
 		<dict>
@@ -6601,8 +7557,10 @@
 		</dict>
 		<key>Resources/av/sidedata/sidedata.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/sidedata/sidedata.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			PUf78Z0Wz9Jv13ITFRzKbUI4pTnP7kEZG9wzrRhobrY=
+			</data>
 		</dict>
 		<key>Resources/av/sidedata/sidedata.pxd</key>
 		<dict>
@@ -6620,8 +7578,10 @@
 		</dict>
 		<key>Resources/av/stream.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/stream.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			VEerpazRXPmlHsomwGIyvVQw1lO+OhGLrKljUvJ9CwM=
+			</data>
 		</dict>
 		<key>Resources/av/stream.pxd</key>
 		<dict>
@@ -6639,8 +7599,10 @@
 		</dict>
 		<key>Resources/av/subtitles/codeccontext.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/subtitles/codeccontext.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			q/CI2DtUyFj8jEOD3OEETCJ6UgsOYRp8o/GBulWliGU=
+			</data>
 		</dict>
 		<key>Resources/av/subtitles/codeccontext.pxd</key>
 		<dict>
@@ -6651,8 +7613,10 @@
 		</dict>
 		<key>Resources/av/subtitles/stream.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/subtitles/stream.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			MJVlD5nOf9d/N87R9zmf4qYZ/33FadaS1e5M2XWaOT0=
+			</data>
 		</dict>
 		<key>Resources/av/subtitles/stream.pxd</key>
 		<dict>
@@ -6663,8 +7627,10 @@
 		</dict>
 		<key>Resources/av/subtitles/subtitle.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/subtitles/subtitle.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			IOCrQEhaFCHSkxu6qUrrwb9KBRbKPwsUAAwX9STO6BI=
+			</data>
 		</dict>
 		<key>Resources/av/subtitles/subtitle.pxd</key>
 		<dict>
@@ -6675,8 +7641,10 @@
 		</dict>
 		<key>Resources/av/utils.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/av/utils.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			MHyFq+/TN6YcY2c+V0NWKLQPHayrIEXgAj6mCM0bnFk=
+			</data>
 		</dict>
 		<key>Resources/av/utils.pxd</key>
 		<dict>
@@ -6694,8 +7662,10 @@
 		</dict>
 		<key>Resources/av/video/codeccontext.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/video/codeccontext.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			Bu1++RlLRT29u79Tn03ixLIJaBuNK3341EoGF0SuTFw=
+			</data>
 		</dict>
 		<key>Resources/av/video/codeccontext.pxd</key>
 		<dict>
@@ -6713,8 +7683,10 @@
 		</dict>
 		<key>Resources/av/video/format.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/video/format.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			kl7HKqS6odi+8s6ivXXqt6yuejUJ1mn6r2g3uv1eo+U=
+			</data>
 		</dict>
 		<key>Resources/av/video/format.pxd</key>
 		<dict>
@@ -6732,8 +7704,10 @@
 		</dict>
 		<key>Resources/av/video/frame.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/video/frame.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			nAuR9nVnl3gljhMWdtCpOJQGrNfI8rNfPPgsxm2o9dY=
+			</data>
 		</dict>
 		<key>Resources/av/video/frame.pxd</key>
 		<dict>
@@ -6744,8 +7718,10 @@
 		</dict>
 		<key>Resources/av/video/plane.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/video/plane.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			f+/LhJcysuFEv9NWg/NlOhlHppAwbUl/e4u7Tm7UNU4=
+			</data>
 		</dict>
 		<key>Resources/av/video/plane.pxd</key>
 		<dict>
@@ -6763,8 +7739,10 @@
 		</dict>
 		<key>Resources/av/video/reformatter.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/video/reformatter.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			kynWB3ot0djGjew91VQK8uvm89IhADCcJIX6o/O+tCE=
+			</data>
 		</dict>
 		<key>Resources/av/video/reformatter.pxd</key>
 		<dict>
@@ -6782,8 +7760,10 @@
 		</dict>
 		<key>Resources/av/video/stream.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/av/video/stream.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			cKq1aU1Tlelvi+kDkJfrF0OOfTiOyzNny72/gqhl6RY=
+			</data>
 		</dict>
 		<key>Resources/av/video/stream.pxd</key>
 		<dict>
@@ -6801,7 +7781,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			kEI0KkCSnoZYnwUyEFozojRzcfk9qKutAk06wGRy1LY=
+			fA3epETY/ftMth34By9YSA+nSPOi0sUmysMNAzUL75k=
 			</data>
 		</dict>
 		<key>Resources/bcj</key>
@@ -6921,8 +7901,10 @@
 		</dict>
 		<key>Resources/cramjam/cramjam.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/cramjam/cramjam.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			TcX76MdOi5PsrUk4DFrew05h9xhMwjQx9cP/TB7DTjI=
+			</data>
 		</dict>
 		<key>Resources/cramjam/py.typed</key>
 		<dict>
@@ -6994,7 +7976,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			nWKdACOr1ATpljihKmqK42bkUsl8LHUolwFwAKkQjHs=
+			EyqRYRLz6afNiBKww5ypNVkcXoL46yAyjWdMEun9suE=
 			</data>
 		</dict>
 		<key>Resources/extension/endpoint.js</key>
@@ -7050,7 +8032,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			eoKTCAbotrkGCq/jcNAr8bVA5LTQwmVrZhBtxJNPUhE=
+			NyNN1BhIO5WY+/MfuIU637pkQtFPvK+Cpff2CGuyoVc=
 			</data>
 		</dict>
 		<key>Resources/extension/popup.html</key>
@@ -7169,14 +8151,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			suCBka9xlqls8T8sZ5Dn7JewAoA7WbZDqvW1O8cBK00=
+			TL5OHqSZ2VWl6HFTd7e3PvGxyx5FWm0lQGO7CKAcm6M=
 			</data>
 		</dict>
 		<key>Resources/gateway_guard_config.json</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Np49jt/tDrhVkB5L2jjbGl6xwj049LHMx9kx2n8/BYA=
+			g3W97byvmnFx7pGzuFjgSz7UXFZ9Azal6FuNgYj3otw=
 			</data>
 		</dict>
 		<key>Resources/gateway_proxy_parts/MANIFEST.txt</key>
@@ -7190,7 +8172,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			18EN2ZO53FJxC1igM2/U3Br98Dit+aZO8uRgnF0Ubd4=
+			Q1IZtXNGVgM/04faiA//NSQN5a1/0OGjLB+0wwLC/+0=
 			</data>
 		</dict>
 		<key>Resources/google_re2-1.1.20251105.dist-info/INSTALLER</key>
@@ -7366,113 +8348,185 @@
 		</dict>
 		<key>Resources/libSvtAv1Enc.3.1.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libSvtAv1Enc.3.1.2.dylib</string>
+			<key>hash2</key>
+			<data>
+			goSG3QkFhLl7MFM5NXm62aKBiE6COeoG0vRJ1mwIpe0=
+			</data>
 		</dict>
 		<key>Resources/libXau.6.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libXau.6.dylib</string>
+			<key>hash2</key>
+			<data>
+			ucZT2XAX4+mh1sqFc5Q0pQ7Vp2FN0JqWZSg6ZiDzhDg=
+			</data>
 		</dict>
 		<key>Resources/libaom.3.13.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libaom.3.13.1.dylib</string>
+			<key>hash2</key>
+			<data>
+			O8IB7/Q4PiahHx31/kcwlyoN1kAHXfrz3O1cSpJBOpE=
+			</data>
 		</dict>
 		<key>Resources/libavcodec.62.11.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavcodec.62.11.100.dylib</string>
+			<key>hash2</key>
+			<data>
+			AY6QmjErOzUignivZXWN2aQuUeqYapIZ6AWUtCQfv6I=
+			</data>
 		</dict>
 		<key>Resources/libavdevice.62.1.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavdevice.62.1.100.dylib</string>
+			<key>hash2</key>
+			<data>
+			/h9MOhBzdE3v+oGFfOPHRNZZS1YCLjg3DuDdAn84Djo=
+			</data>
 		</dict>
 		<key>Resources/libavfilter.11.4.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavfilter.11.4.100.dylib</string>
+			<key>hash2</key>
+			<data>
+			oaFTbnVLEQm+RP3sQWNYJs9xxXvWghCyhSL2OodpIOQ=
+			</data>
 		</dict>
 		<key>Resources/libavformat.62.3.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavformat.62.3.100.dylib</string>
+			<key>hash2</key>
+			<data>
+			GJ1Wk6cZfrR6jKPLbn9C76zAyN7twD1DYzxkNabwVUM=
+			</data>
 		</dict>
 		<key>Resources/libavif.16.4.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libavif.16.4.2.dylib</string>
+			<key>hash2</key>
+			<data>
+			oAHnU/HjCjcuz96RT2xFf7zU5Sv3g+f4+9Vt8OqGhEk=
+			</data>
 		</dict>
 		<key>Resources/libavutil.60.8.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libavutil.60.8.100.dylib</string>
+			<key>hash2</key>
+			<data>
+			+mCc9d7YkyjES2A4AtBnQ/wGrVJENcswvm+fnod1QUo=
+			</data>
 		</dict>
 		<key>Resources/libbrotlicommon.1.2.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libbrotlicommon.1.2.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			MBNFxAba+FcM0/+zYAxaU1A6DjxsVXUVKuz/eLQhFMg=
+			</data>
 		</dict>
 		<key>Resources/libbrotlidec.1.2.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libbrotlidec.1.2.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			2mFBOxgF5zJ84aAyDqL+CatPCJfVI9qy6PWQ7TNtxCw=
+			</data>
+		</dict>
+		<key>Resources/libbz2.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			MTh6wicgdX93oRZ7vYr0s2ckRRVNfflWDTdnNULAImM=
+			</data>
 		</dict>
 		<key>Resources/libcrypto.3.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>../Frameworks/libcrypto.3.dylib</string>
+			<key>hash2</key>
+			<data>
+			UxCg6S57JnjAx3RBJwGiy87s/2UJW8MAswzSzRkqQ4o=
+			</data>
 		</dict>
 		<key>Resources/libctranslate2.4.9.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>ctranslate2/.dylibs/libctranslate2.4.9.1.dylib</string>
+			<key>hash2</key>
+			<data>
+			HYSrn7ywV4v4vfobteT0bYs49yomJCzajifXN6jdU1E=
+			</data>
 		</dict>
 		<key>Resources/libdav1d.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libdav1d.7.dylib</string>
+			<key>hash2</key>
+			<data>
+			Kz+CxhR9TjI8iz4X6MzxHPTie89I8vZe9i0s9qS0ONU=
+			</data>
 		</dict>
 		<key>Resources/libde265.0.2.3.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pillow_heif/.dylibs/libde265.0.2.3.dylib</string>
+			<key>hash2</key>
+			<data>
+			Yh936m5QyNLsTaR8deTGTQIU19QoIqt4BDpEvUdy2bM=
+			</data>
+		</dict>
+		<key>Resources/libexpat.1.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			VyI9ogTRppbYyciU4+7p2A02B7ArsCmozzbR5gIMqRg=
+			</data>
+		</dict>
+		<key>Resources/libffi.8.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			0TN3A5I5ypxKkKksG/lMf63naizFYs3OqK7RpCc4Q2A=
+			</data>
 		</dict>
 		<key>Resources/libfreetype.6.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libfreetype.6.dylib</string>
+			<key>hash2</key>
+			<data>
+			uNtwKEnptwP48/qqhVAPr2eVTkCAmL8mv+H943Z0V6E=
+			</data>
 		</dict>
 		<key>Resources/libharfbuzz.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libharfbuzz.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			1Zi9pjRaeDbX6x3GGy0t15CExO7n8onH65bHLNYtyJs=
+			</data>
 		</dict>
 		<key>Resources/libheif.1.23.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pillow_heif/.dylibs/libheif.1.23.7.dylib</string>
+			<key>hash2</key>
+			<data>
+			liXXwC/CF4z4puJJn3NFv5ITcBU3Qoy+fEC/sSzGqbI=
+			</data>
+		</dict>
+		<key>Resources/libiomp5.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			myMkSwLkc6yIERQS82sY0vD2sEF9UzEgXHpjXUqsXCw=
+			</data>
 		</dict>
 		<key>Resources/libjpeg.62.4.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libjpeg.62.4.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			5mQEMRFC/9W8TfFfSOSoyfj5e/FcZ2Z1b18by43oC+8=
+			</data>
 		</dict>
 		<key>Resources/liblcms2.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/liblcms2.2.dylib</string>
+			<key>hash2</key>
+			<data>
+			DnJujZElvBff7RF6krbxqtdeeC/SVpuq/v0xFcLhpj4=
+			</data>
 		</dict>
 		<key>Resources/liblzma.5.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/liblzma.5.dylib</string>
+			<key>hash2</key>
+			<data>
+			5WVNi2egfmyOcNdCgIW0+u4HIKqCbR6sqxlNgZKe20w=
+			</data>
 		</dict>
 		<key>Resources/libmp3lame.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libmp3lame.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			8qHUr1cMpRkfNVV7ZnRYZQ5TfBFPGtFFW85A9Tl2t+s=
+			</data>
 		</dict>
 		<key>Resources/libmpdec.4.dylib</key>
 		<dict>
@@ -7481,63 +8535,115 @@
 		</dict>
 		<key>Resources/libmupdf.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pymupdf/libmupdf.dylib</string>
+			<key>hash2</key>
+			<data>
+			f6xGU1lbCBUo9Eng3lVwaCy848LHehs7T+ItleLqPMY=
+			</data>
 		</dict>
 		<key>Resources/libmupdfcpp.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>pymupdf/libmupdfcpp.so</string>
+			<key>hash2</key>
+			<data>
+			P1EGV2aWQ7cyHhRyvnEzIk8x0Vp+NQsfNwbkDSml9Mo=
+			</data>
+		</dict>
+		<key>Resources/libncursesw.6.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			9O69NtGoA0IGhN/q5LHm8teI3uzdUPV2eYACBdHPXaI=
+			</data>
 		</dict>
 		<key>Resources/libogg.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libogg.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			Vlpn0LxoUYNHxc7g3V4mPvLIdWSKWSyn4GgzoqYY7M4=
+			</data>
 		</dict>
 		<key>Resources/libopencore-amrnb.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopencore-amrnb.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			asbGNMBBnwqblBzrSaVRK6AvROpqDkKmGzP9q+Ldg4E=
+			</data>
 		</dict>
 		<key>Resources/libopencore-amrwb.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopencore-amrwb.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			keHOkzxO1to9RSlsJRkiXnKP7HLOOC30eNK0S4Sl/3g=
+			</data>
 		</dict>
 		<key>Resources/libopenh264.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopenh264.7.dylib</string>
+			<key>hash2</key>
+			<data>
+			GhJ7QJ1Cb6+kNs8T6nVCJMv5EhDMBH5mUDOskCcqhOs=
+			</data>
 		</dict>
 		<key>Resources/libopenjp2.2.5.4.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libopenjp2.2.5.4.dylib</string>
+			<key>hash2</key>
+			<data>
+			9l7OIYYpFklnSRsfORLqmL0W6+54XJRfY0PJSZQQsPM=
+			</data>
 		</dict>
 		<key>Resources/libopus.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libopus.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			kwP6elSnW0YJ5km16JbVu+BtPoNyGcJLhNny1EshEhk=
+			</data>
 		</dict>
 		<key>Resources/libpng16.16.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libpng16.16.dylib</string>
+			<key>hash2</key>
+			<data>
+			rhUtKEwEkVFWMYlIs6pCIL0HIzrEeNBXvuBgef42xXA=
+			</data>
+		</dict>
+		<key>Resources/libpython3.12.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			Z0tehC7P3zw//MngEfUFwi5SescyHMFc46s8lUno9Ow=
+			</data>
+		</dict>
+		<key>Resources/libreadline.8.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			Q8twc63fF+GgT3SNhYq3EHc0waUMa5ftAIlwNovDeCM=
+			</data>
 		</dict>
 		<key>Resources/libsharpyuv.0.1.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libsharpyuv.0.1.1.dylib</string>
+			<key>hash2</key>
+			<data>
+			+fBibpOmdyRDev0CZp5CiNhCTvKm1idwb5HPlqZfS7E=
+			</data>
 		</dict>
 		<key>Resources/libsharpyuv.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libsharpyuv.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			Blhn2NGWLkuq+79XlNzUtRFDwvqCs683yoswCA1QN6k=
+			</data>
 		</dict>
 		<key>Resources/libspeex.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libspeex.1.dylib</string>
+			<key>hash2</key>
+			<data>
+			FXAviHbEYm+sC+LGqs/rWbNygzQnx4JR5tc9FkBh6/8=
+			</data>
+		</dict>
+		<key>Resources/libsqlite3.0.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			xSrI7Ve/RMZQKf6+1rnX0gD687ZYLUKt12YY6HAZfAw=
+			</data>
 		</dict>
 		<key>Resources/libsqlite3.dylib</key>
 		<dict>
@@ -7546,88 +8652,136 @@
 		</dict>
 		<key>Resources/libssl.3.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>../Frameworks/libssl.3.dylib</string>
+			<key>hash2</key>
+			<data>
+			yH1ithuZwuXyZ2W6FPm8hYUpGVrUz2AvvkIuw5zG5c4=
+			</data>
 		</dict>
 		<key>Resources/libswresample.6.1.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libswresample.6.1.100.dylib</string>
+			<key>hash2</key>
+			<data>
+			fQ/aUATFALn6UAyPdW57goiodaFjVgzaKWGSJMh4JVk=
+			</data>
 		</dict>
 		<key>Resources/libswscale.9.1.100.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libswscale.9.1.100.dylib</string>
+			<key>hash2</key>
+			<data>
+			C2mW1+KUFZKhWSXCYnlK+hCFIYRyvG+KWdK8Q5rstoo=
+			</data>
 		</dict>
 		<key>Resources/libtiff.6.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libtiff.6.dylib</string>
+			<key>hash2</key>
+			<data>
+			NUdLaTGAUBB/rmdcFtoWYf/tWnG1RmHcIe/56PMwkeU=
+			</data>
+		</dict>
+		<key>Resources/libtinfow.6.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			OdKeTrzNOn7vgp2H9n8R29GkhEAVU5ZMtzVvoBnKjEg=
+			</data>
 		</dict>
 		<key>Resources/libvorbis.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libvorbis.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			ZFTyfTsgsqpI2RdoR+KlElHzdbnKqV/rqt0jfjTRs2M=
+			</data>
 		</dict>
 		<key>Resources/libvorbisenc.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libvorbisenc.2.dylib</string>
+			<key>hash2</key>
+			<data>
+			FdwnmrHRv1bMLta6uFKUkWT/KB0Np+aSGpVJyR/GIFs=
+			</data>
 		</dict>
 		<key>Resources/libvpx.11.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libvpx.11.dylib</string>
+			<key>hash2</key>
+			<data>
+			3RDr52iGCxTKM6X7KloWrul4SKkmzt1Rxv0c7zBOyxQ=
+			</data>
 		</dict>
 		<key>Resources/libwebp.7.1.10.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libwebp.7.1.10.dylib</string>
+			<key>hash2</key>
+			<data>
+			VmuN2fyRRvA4k3mLEnqBUQqiu7Z82vInKLv0H7TjBq4=
+			</data>
 		</dict>
 		<key>Resources/libwebp.7.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libwebp.7.dylib</string>
+			<key>hash2</key>
+			<data>
+			/SfKQYPpy+PNJCxMMgytsy4ID2ps0DVKye6I9Rs6a3A=
+			</data>
 		</dict>
 		<key>Resources/libwebpdemux.2.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libwebpdemux.2.dylib</string>
+			<key>hash2</key>
+			<data>
+			Ns1z092FmQI+D5F9XYl2dPt4+lUo8LVsSJkIBL6fXB8=
+			</data>
 		</dict>
 		<key>Resources/libwebpmux.3.1.1.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libwebpmux.3.1.1.dylib</string>
+			<key>hash2</key>
+			<data>
+			izFZQ95KtmOo/ER0kAsjrL5bUqXUcCyQgUGNhR/cReU=
+			</data>
 		</dict>
 		<key>Resources/libwebpmux.3.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libwebpmux.3.dylib</string>
+			<key>hash2</key>
+			<data>
+			y1woIN05vOLEEMIDwH+9k5UtXIr7PRTL4Q0sNTYjCpA=
+			</data>
 		</dict>
 		<key>Resources/libx264.165.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libx264.165.dylib</string>
+			<key>hash2</key>
+			<data>
+			O472TVAzKnQ/MvuTz4hIjoi6lLj7BceZM8CYOVCwzQw=
+			</data>
 		</dict>
 		<key>Resources/libx265.215.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>av/.dylibs/libx265.215.dylib</string>
+			<key>hash2</key>
+			<data>
+			o57la4mAh452FLk64j0/XnucXuWeqE16WhhKeJfCVME=
+			</data>
 		</dict>
 		<key>Resources/libx265.217.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>pillow_heif/.dylibs/libx265.217.dylib</string>
+			<key>hash2</key>
+			<data>
+			rU0KwvXgXLLoIF/bVJM7nmEMb7RYZAsAT77FzmQM0tQ=
+			</data>
 		</dict>
 		<key>Resources/libxcb.1.1.0.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libxcb.1.1.0.dylib</string>
+			<key>hash2</key>
+			<data>
+			1/VTiMVS4KwXHGpzdWjVh3gPb3l3Q/1p8KwLGbIfZWg=
+			</data>
 		</dict>
 		<key>Resources/libz.1.3.1.zlib-ng.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>PIL/.dylibs/libz.1.3.1.zlib-ng.dylib</string>
+			<key>hash2</key>
+			<data>
+			O4roTYEvmoN3KnNN2sBgx39NCcAvUnNhTaMCH006gK4=
+			</data>
+		</dict>
+		<key>Resources/libz.1.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			8x7FTsqs8yFtkdfn0dlfl8i+IThyqbuNPfIxtmrjMZQ=
+			</data>
 		</dict>
 		<key>Resources/markupsafe</key>
 		<dict>
@@ -8000,8 +9154,10 @@
 		</dict>
 		<key>Resources/mitmproxy_rs/mitmproxy_rs.abi3.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/mitmproxy_rs/mitmproxy_rs.abi3.so</string>
+			<key>hash2</key>
+			<data>
+			PNMM+XtvaSdfGjZnLDDuqHxXzls1x9SmrFSzdobpAW8=
+			</data>
 		</dict>
 		<key>Resources/mitmproxy_rs/process_info.pyi</key>
 		<dict>
@@ -8550,8 +9706,10 @@
 		</dict>
 		<key>Resources/psd_tools/compression/_rle.cpython-312-darwin.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../../Frameworks/psd_tools/compression/_rle.cpython-312-darwin.so</string>
+			<key>hash2</key>
+			<data>
+			sGbNYRMz4Y5ofMxnDHyMU6+Z1ZlUQUWIOQPQZwKDZaA=
+			</data>
 		</dict>
 		<key>Resources/psd_tools/py.typed</key>
 		<dict>
@@ -8719,8 +9877,10 @@
 		</dict>
 		<key>Resources/pymupdf/_extra.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/pymupdf/_extra.so</string>
+			<key>hash2</key>
+			<data>
+			0AMXVRT1jMGeeenvGpbMduxZ1VWbbenxP+rRnbjAy5o=
+			</data>
 		</dict>
 		<key>Resources/pymupdf/_features.so</key>
 		<dict>
@@ -8729,8 +9889,10 @@
 		</dict>
 		<key>Resources/pymupdf/_mupdf.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/pymupdf/_mupdf.so</string>
+			<key>hash2</key>
+			<data>
+			PVYoOrReGk98rZi0gkjGeENJmx4kq+hCgD0TyAOoPOk=
+			</data>
 		</dict>
 		<key>Resources/pymupdf/_tgif.so</key>
 		<dict>
@@ -8879,13 +10041,17 @@
 		</dict>
 		<key>Resources/pymupdf/libmupdf.dylib</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/pymupdf/libmupdf.dylib</string>
+			<key>hash2</key>
+			<data>
+			f6xGU1lbCBUo9Eng3lVwaCy848LHehs7T+ItleLqPMY=
+			</data>
 		</dict>
 		<key>Resources/pymupdf/libmupdfcpp.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/pymupdf/libmupdfcpp.so</string>
+			<key>hash2</key>
+			<data>
+			P1EGV2aWQ7cyHhRyvnEzIk8x0Vp+NQsfNwbkDSml9Mo=
+			</data>
 		</dict>
 		<key>Resources/pymupdf/mupdf-devel/include/mupdf/classes.h</key>
 		<dict>
@@ -9947,8 +11113,10 @@
 		</dict>
 		<key>Resources/tokenizers/tokenizers.abi3.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/tokenizers/tokenizers.abi3.so</string>
+			<key>hash2</key>
+			<data>
+			fhMQU3w8bKLKaySWf52j/e/M/D+PLgdb2qr8Af3KrvQ=
+			</data>
 		</dict>
 		<key>Resources/tokenizers/tools/visualizer-styles.css</key>
 		<dict>
@@ -10013,8 +11181,10 @@
 		</dict>
 		<key>Resources/wcwidth/_wcwidth_c.abi3.so</key>
 		<dict>
-			<key>symlink</key>
-			<string>../../Frameworks/wcwidth/_wcwidth_c.abi3.so</string>
+			<key>hash2</key>
+			<data>
+			O7Ofq5qIShaklONa7WR/L0asnMuK/qqmgoiReX9ICRQ=
+			</data>
 		</dict>
 		<key>Resources/wcwidth/_wcwidth_c.pyi</key>
 		<dict>

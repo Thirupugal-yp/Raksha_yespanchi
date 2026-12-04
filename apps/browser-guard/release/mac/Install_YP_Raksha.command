@@ -215,7 +215,7 @@ done
 if [[ -z "$CERT" ]]; then
   # Fallback: brief start so Guard creates ~/.mitmproxy, then ensure again
   open -g -j -a "$DEST" 2>/dev/null || true
-  sleep 4
+  sleep 2
   "$BIN" --ensure-ca >/dev/null 2>&1 || true
   for c in "$HOME/.mitmproxy/mitmproxy-ca-cert.pem" "$USER_DATA/mitmproxy-ca-cert.pem"; do
     if [[ -f "$c" ]]; then CERT="$c"; break; fi
@@ -224,18 +224,18 @@ fi
 if [[ -n "$CERT" && -f "$CERT" ]]; then
   cp -f "$CERT" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
   # Do NOT write into the signed .app bundle (breaks codesign seal). CA lives in USER_DATA.
-  # Always (re)trust System keychain at install — purge stale mitmproxy CAs first so
-  # Chrome/Safari/Claude never show NET::ERR_CERT / privacy errors from an old CA.
-  echo "Trusting YP Raksha CA in System keychain (admin password once — required, zero cert errors)..."
-  if [[ -x "$DIR/Trust_Certificate.command" ]]; then
-    # Do not swallow trust failure — fleet install must hard-fail below if verify fails.
-    bash "$DIR/Trust_Certificate.command" || true
+  # ONE admin password only (quiet Trust_Certificate) — no multi yes/no, no extra dialogs.
+  echo "Trusting YP Raksha CA in System keychain (one admin password — fast)..."
+  if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
+    echo "CA already trusted — skip admin prompt."
+  elif [[ -x "$DIR/Trust_Certificate.command" ]]; then
+    GATEWAY_GUARD_QUIET=1 GATEWAY_GUARD_SILENT_CA=1 bash "$DIR/Trust_Certificate.command" || true
   else
     osascript <<EOF || true
 do shell script "security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain $(printf %q "$CERT")" with administrator privileges
 EOF
   fi
-  # Force agent trust path too (LaunchAgent CA env + status file).
+  # Status / Node CA env only — never re-prompt (SILENT_CA + allow_ui path skipped when trusted).
   GATEWAY_GUARD_SILENT_CA=1 "$BIN" --trust-ca >/dev/null 2>&1 || true
   # Node/Claude Code / Cursor / ChatGPT Electron need session CA env.
   STABLE_CERT="$USER_DATA/mitmproxy-ca-cert.pem"
@@ -293,6 +293,11 @@ if [[ -n "$MDM_PROFILE" ]]; then
     || echo "NOTE: open $MDM_PROFILE once (or deploy via MDM) so Chrome/Edge/Brave/Opera disable QUIC."
   echo "Safari: keep iCloud Private Relay OFF so searches follow system PAC."
 fi
+
+# Lock app against Finder/rm delete before start — uninstall key required to remove.
+# Guard heartbeat also re-applies this lock if someone clears chflags manually.
+echo "Locking install against unauthorized delete..."
+chflags -R uchg "$DEST" 2>/dev/null || true
 
 # Silent start: LaunchAgent KeepAlive only — no dialogs, no Safari/open mid-update
 echo "Starting YP Raksha silently at $DEST ..."
