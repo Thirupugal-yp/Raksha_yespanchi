@@ -73,7 +73,7 @@ export default function OAuthGrantsPage() {
 	};
 
 	return (
-		<div className="mx-auto flex h-[calc(100dvh-50px)] w-full max-w-7xl flex-col">
+		<div className="flex h-[calc(100dvh-50px)] w-full max-w-full min-w-0 flex-col">
 			<RevokeGrantDialog
 				open={pendingDelete !== null}
 				onOpenChange={(open) => !open && setPendingDelete(null)}

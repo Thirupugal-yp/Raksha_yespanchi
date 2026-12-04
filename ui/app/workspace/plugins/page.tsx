@@ -105,7 +105,7 @@ export default function PluginsPage() {
 
 	if (catalogError && !catalogLoading) {
 		return (
-			<div className="mx-auto flex min-h-[50vh] w-full max-w-7xl flex-col items-center justify-center gap-3 text-center">
+			<div className="flex min-h-[50vh] w-full max-w-full min-w-0 flex-col items-center justify-center gap-3 text-center">
 				<p className="text-destructive text-sm font-medium">Failed to load plugins</p>
 				{error ? <p className="text-muted-foreground max-w-md text-xs">{getErrorMessage(error)}</p> : null}
 				<Button
@@ -127,7 +127,7 @@ export default function PluginsPage() {
 
 	if (visiblePlugins.length === 0 && !catalogLoading) {
 		return (
-			<div className="mx-auto w-full max-w-7xl">
+			<div className="w-full max-w-full min-w-0">
 				<PluginsEmptyState onCreateClick={handleAddNew} canCreate={hasCreatePluginAccess} />
 				<AddNewPluginSheet
 					open={isSheetOpen}
@@ -141,7 +141,7 @@ export default function PluginsPage() {
 	}
 
 	return (
-		<div className="mx-auto w-full max-w-7xl">
+		<div className="w-full max-w-full min-w-0">
 			<div className="flex flex-row gap-4">
 				<div className="flex min-w-[250px] flex-col gap-2 pb-10">
 					<div className="rounded-md bg-zinc-50/50 p-4 dark:bg-zinc-800/20">

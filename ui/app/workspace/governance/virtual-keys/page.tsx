@@ -154,7 +154,7 @@ export default function GovernanceVirtualKeysPage() {
 	};
 
 	return (
-		<div className="no-padding-parent mx-auto flex h-[calc(100dvh-1rem)] min-h-0 w-full flex-col overflow-hidden p-4">
+		<div className="no-padding-parent flex h-[calc(100dvh-1rem)] min-w-0 max-w-full min-h-0 w-full flex-col overflow-hidden p-4">
 			{vkError || teamsError || customersError ? (
 				<div className="mb-3">
 					<QueryErrorBanner

@@ -12,7 +12,7 @@ export default function ModelCatalogView() {
 	}
 
 	return (
-		<div className="no-padding-parent mx-auto flex h-[calc(100dvh-1rem)] min-h-0 w-full max-w-7xl flex-col overflow-hidden p-4">
+		<div className="no-padding-parent flex h-[calc(100dvh-1rem)] min-h-0 w-full max-w-full min-w-0 flex-col overflow-hidden p-4">
 			<Tabs defaultValue="overview" className="flex min-h-0 grow flex-col gap-4">
 				<TabsList className="shrink-0">
 					<TabsTrigger value="overview" data-testid="model-catalog-tab-overview">

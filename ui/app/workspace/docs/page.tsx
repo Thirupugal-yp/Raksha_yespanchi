@@ -81,7 +81,7 @@ const featuredDocs = [
 export default function DocsPage() {
 	return (
 		<div className="dark:bg-card bg-white">
-			<div className="mx-auto max-w-7xl">
+			<div className="w-full max-w-full min-w-0">
 				<div className="space-y-8">
 					{/* Header */}
 					<div className="space-y-4 text-center">

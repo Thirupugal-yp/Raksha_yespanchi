@@ -4328,7 +4328,7 @@ export default function BrowserAiPage() {
 	const agentTotalPages = Math.ceil(totalAgents / agentPageLimit) || 1;
 
 	return (
-		<div className={`text-foreground w-full ${activeTab === "overview" ? "space-y-3 p-2 md:p-4" : "space-y-6 p-2 md:p-6"}`}>
+		<div className={`text-foreground min-w-0 w-full max-w-full ${activeTab === "overview" ? "space-y-3" : "space-y-4"}`}>
 			{/* Header View — logs, search-logs, agents, overview toolbar (not needed for Browser Settings/Policies) */}
 			{activeTab !== "settings" ? (
 				<div className={`flex flex-col sm:flex-row justify-end items-start sm:items-center gap-3 border-b border-border w-full ${activeTab === "overview" ? "pb-2" : "pb-5 gap-4"}`}>
@@ -4540,7 +4540,7 @@ export default function BrowserAiPage() {
 			) : null}
 
 			{/* Section content — nav is sidebar dropdown (Observability / Models style) */}
-			<Tabs value={activeTab} onValueChange={setActiveTab} className={`w-full ${activeTab === "overview" ? "space-y-2" : "space-y-6"}`}>
+			<Tabs value={activeTab} onValueChange={setActiveTab} className={`w-full min-w-0 max-w-full ${activeTab === "overview" ? "space-y-2" : "space-y-6"}`}>
 
 				{/* TAB 1: OVERVIEW */}
 				<TabsContent value="overview" className="w-full mt-0 space-y-0">
@@ -4556,9 +4556,9 @@ export default function BrowserAiPage() {
 				</TabsContent>
 
 				{/* TAB 2: PROMPT LOGS */}
-				<TabsContent value="logs" className="w-full space-y-4">
-					<Card className="bg-card border-border w-full">
-						<CardHeader className="pb-4">
+				<TabsContent value="logs" className="w-full min-w-0 max-w-full space-y-4">
+					<Card className="bg-card border-border w-full min-w-0">
+						<CardHeader className="px-4 pb-4">
 							<div>
 								<CardTitle className="text-lg">Prompt & Chat History</CardTitle>
 								<CardDescription>Live intercepted requests passing through the proxy</CardDescription>
@@ -4628,7 +4628,7 @@ export default function BrowserAiPage() {
 							</div>
 						</CardHeader>
 
-						<CardContent>
+						<CardContent className="px-4">
 							<div className="rounded-md border border-border overflow-x-auto">
 								<Table className="table-fixed w-full" style={{ minWidth: 120 + promptLogCols.minWidth }}>
 									<TableHeader>
@@ -4823,11 +4823,11 @@ export default function BrowserAiPage() {
 				</TabsContent>
 
 				{/* TAB: SEARCH LOGS */}
-				<TabsContent value="search-logs" className="w-full space-y-4">
+				<TabsContent value="search-logs" className="w-full min-w-0 max-w-full space-y-4">
 					{/* KPI Summary Cards */}
 					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription className="flex items-center gap-1.5">
 									<Search className="h-3.5 w-3.5 text-muted-foreground" /> Total Searches Monitored
 								</CardDescription>
@@ -4839,7 +4839,7 @@ export default function BrowserAiPage() {
 						</Card>
 
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription className="flex items-center gap-1.5">
 									<EyeOff className="h-3.5 w-3.5 text-purple-400" /> Incognito &amp; InPrivate
 								</CardDescription>
@@ -4851,7 +4851,7 @@ export default function BrowserAiPage() {
 						</Card>
 
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription className="flex items-center gap-1.5">
 									<FileText className="h-3.5 w-3.5 text-emerald-400" /> Search Queries Logged
 								</CardDescription>
@@ -4863,7 +4863,7 @@ export default function BrowserAiPage() {
 						</Card>
 
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription className="flex items-center gap-1.5">
 									<ExternalLink className="h-3.5 w-3.5 text-blue-400" /> Result Links Clicked
 								</CardDescription>
@@ -4877,7 +4877,7 @@ export default function BrowserAiPage() {
 
 					{/* Main Search Logs Card */}
 					<Card className="bg-card border-border">
-						<CardHeader className="pb-4">
+						<CardHeader className="pb-4 px-4">
 							<div>
 								<CardTitle className="text-lg flex items-center gap-2">
 									<Search className="h-5 w-5 text-emerald-400" />
@@ -4970,7 +4970,7 @@ export default function BrowserAiPage() {
 							</div>
 						</CardHeader>
 
-						<CardContent>
+						<CardContent className="px-4">
 							<div className="rounded-md border border-border overflow-x-auto">
 								<Table className="w-full" style={{ minWidth: 40 + searchLogCols.minWidth }}>
 									<TableHeader>
@@ -5183,8 +5183,8 @@ export default function BrowserAiPage() {
 				</TabsContent>
 
 				{/* TAB 3: GUARD RULES */}
-				<TabsContent value="rules" className="w-full space-y-4">
-					<div className="flex min-h-[70vh] w-full gap-3">
+				<TabsContent value="rules" className="w-full min-w-0 max-w-full space-y-4">
+					<div className="flex min-h-[70vh] w-full min-w-0 max-w-full items-stretch gap-2">
 						<BrowserAiScopeSidebar selection={governanceScope} onSelectionChange={setGovernanceScope} />
 						<div className="min-w-0 flex-1 space-y-4">
 					<div
@@ -5205,8 +5205,8 @@ export default function BrowserAiPage() {
 							</span>
 						) : null}
 					</div>
-					<Card className="bg-card border-border w-full">
-						<CardHeader>
+					<Card className="bg-card border-border w-full min-w-0">
+						<CardHeader className="px-4">
 							<div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 w-full">
 								<div className="min-w-0 flex-1">
 									<CardTitle className="text-lg">DLP Guard Rules ({scopedRules.length} in scope)</CardTitle>
@@ -5552,7 +5552,7 @@ export default function BrowserAiPage() {
 								<Input placeholder="Search guard rules..." value={ruleSearch} onChange={(e) => setRuleSearch(e.target.value)} className="pl-9 bg-background border-border" />
 							</div>
 						</CardHeader>
-						<CardContent>
+						<CardContent className="px-4">
 							<div className="space-y-3">
 								{pagedRules.map((rule) => (
 									<div
@@ -5739,7 +5739,7 @@ export default function BrowserAiPage() {
 
 				{/* TAB: BROWSER SETTINGS (Upload Policy, Clipboard, Drag-and-Drop & Download Data Governance) */}
 				<TabsContent value="settings" className="w-full space-y-6">
-					<div className="flex min-h-[70vh] w-full gap-3">
+					<div className="flex min-h-[70vh] w-full min-w-0 max-w-full items-stretch gap-2">
 						<BrowserAiScopeSidebar selection={governanceScope} onSelectionChange={setGovernanceScope} />
 						<div className="min-w-0 flex-1 space-y-6">
 					<div
@@ -6885,8 +6885,8 @@ export default function BrowserAiPage() {
 				</TabsContent>
 
 				{/* TAB 4: TARGET WEBSITES */}
-				<TabsContent value="targets" className="w-full space-y-4">
-					<div className="flex min-h-[70vh] w-full gap-3">
+				<TabsContent value="targets" className="w-full min-w-0 max-w-full space-y-4">
+					<div className="flex min-h-[70vh] w-full min-w-0 max-w-full items-stretch gap-2">
 						<BrowserAiScopeSidebar selection={governanceScope} onSelectionChange={setGovernanceScope} />
 						<div className="min-w-0 flex-1 space-y-4">
 					<div
@@ -6907,8 +6907,8 @@ export default function BrowserAiPage() {
 							</span>
 						) : null}
 					</div>
-					<Card className="bg-card border-border w-full">
-						<CardHeader>
+					<Card className="bg-card border-border w-full min-w-0">
+						<CardHeader className="px-4">
 							<div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 w-full">
 								<div className="min-w-0 flex-1">
 									<CardTitle className="text-lg">Target Web AI Platforms ({scopedTargets.length} in scope)</CardTitle>
@@ -7109,7 +7109,7 @@ export default function BrowserAiPage() {
 								/>
 							</div>
 						</CardHeader>
-						<CardContent>
+						<CardContent className="px-4">
 							<div className="rounded-md border border-border overflow-x-auto">
 								<Table className="table-fixed min-w-[1120px]">
 									<TableHeader>
@@ -7787,37 +7787,37 @@ export default function BrowserAiPage() {
 
 					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription>Total registered</CardDescription>
 								<CardTitle className="text-2xl">{totalAgents}</CardTitle>
 							</CardHeader>
 						</Card>
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription>Active (Live)</CardDescription>
 								<CardTitle className="text-2xl text-emerald-400">{activeAgentsCount}</CardTitle>
 							</CardHeader>
 						</Card>
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription>Offline</CardDescription>
 								<CardTitle className="text-2xl text-slate-400">{offlineAgentsCount}</CardTitle>
 							</CardHeader>
 						</Card>
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription>Paused (Standby)</CardDescription>
 								<CardTitle className="text-2xl text-amber-400">{pausedAgentsCount}</CardTitle>
 							</CardHeader>
 						</Card>
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription>Uninstalled</CardDescription>
 								<CardTitle className="text-2xl text-slate-400">{uninstalledAgentsCount}</CardTitle>
 							</CardHeader>
 						</Card>
 						<Card className="bg-card border-border">
-							<CardHeader className="pb-2">
+							<CardHeader className="pb-2 px-4">
 								<CardDescription>Uninstall key</CardDescription>
 								<CardTitle className="text-lg">
 									{agentSettings?.key_configured ? "Configured · Always required" : "Not set · Set key first"}
@@ -9000,7 +9000,7 @@ export default function BrowserAiPage() {
 
 					{/* Main Telemetry Table Card */}
 					<Card className="bg-card border-border">
-						<CardHeader className="pb-4 border-b border-border">
+						<CardHeader className="pb-4 border-b border-border px-4">
 							<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
 								<div>
 									<CardTitle className="text-lg font-bold flex items-center gap-2">

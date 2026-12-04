@@ -26,7 +26,7 @@ export function LoggingDisabledView() {
 	}, [gatewayConfig, updateCoreConfig]);
 
 	return (
-		<div className={cn("flex flex-col items-center justify-center gap-4 text-center mx-auto w-full max-w-7xl min-h-[80vh]")}>
+		<div className={cn("flex flex-col items-center justify-center gap-4 text-center w-full max-w-full min-w-0 min-h-[80vh]")}>
 			<div className="text-muted-foreground">
 				<ScrollText className="h-10 w-10" />
 			</div>

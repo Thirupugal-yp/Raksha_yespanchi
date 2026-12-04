@@ -2,7 +2,7 @@ import AlertChannelsView from "@enterprise/components/alert-channels/alertChanne
 
 export default function AlertChannelsPage() {
 	return (
-		<div className="mx-auto w-full max-w-7xl">
+		<div className="w-full max-w-full min-w-0">
 			<AlertChannelsView />
 		</div>
 	);

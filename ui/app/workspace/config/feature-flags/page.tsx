@@ -2,7 +2,7 @@ import FeatureFlagsView from "../views/featureFlagsView";
 
 export default function FeatureFlagsPage() {
 	return (
-		<div className="mx-auto flex w-full max-w-7xl">
+		<div className="flex w-full max-w-full min-w-0">
 			<FeatureFlagsView />
 		</div>
 	);

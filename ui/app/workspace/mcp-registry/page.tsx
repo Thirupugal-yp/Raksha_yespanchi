@@ -141,7 +141,7 @@ export default function MCPServersPage() {
 
 	if (isError) {
 		return (
-			<div className="mx-auto flex h-[calc(100dvh-50px)] w-full max-w-7xl flex-col items-center justify-center gap-3 text-center">
+			<div className="flex h-[calc(100dvh-50px)] w-full max-w-full min-w-0 flex-col items-center justify-center gap-3 text-center">
 				<p className="text-destructive text-sm font-medium">Failed to load MCP servers</p>
 				{error ? <p className="text-muted-foreground max-w-md text-xs">{getErrorMessage(error)}</p> : null}
 				<button type="button" className="text-sm underline" data-testid="mcp-registry-retry-btn" onClick={() => refetch()}>
@@ -175,7 +175,7 @@ export default function MCPServersPage() {
 	// Onboarding empty state: no servers at all and no active filters/search.
 	// Render full-width without the filter sidebar (the table renders the CTA).
 	if (totalCount === 0 && !filtersActive && !debouncedSearch && !urlState.server) {
-		return <div className="mx-auto flex h-[calc(100dvh-50px)] w-full max-w-7xl flex-col">{table}</div>;
+		return <div className="flex h-[calc(100dvh-50px)] w-full max-w-full min-w-0 flex-col">{table}</div>;
 	}
 
 	return (

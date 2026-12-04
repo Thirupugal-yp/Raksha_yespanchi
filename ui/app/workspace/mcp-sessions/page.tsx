@@ -53,7 +53,7 @@ export default function MCPSessionsPage() {
 
 	if (isError) {
 		return (
-			<div className="mx-auto w-full max-w-7xl">
+			<div className="w-full max-w-full min-w-0">
 				<div className="border-destructive bg-destructive/10 text-destructive rounded-lg border p-6 text-sm">
 					Failed to load MCP sessions: {getErrorMessage(error)}
 				</div>
@@ -77,7 +77,7 @@ export default function MCPSessionsPage() {
 	const handleClearFilters = () => setUrlState({ q: null, kind: null, status: null, auth_mode: null, mcp_client_id: null, identity: null, offset: 0 });
 
 	return (
-		<div className="mx-auto flex h-[calc(100dvh-50px)] w-full max-w-7xl flex-col">
+		<div className="flex h-[calc(100dvh-50px)] w-full max-w-full min-w-0 flex-col">
 			<SessionsTable
 				sessions={data?.sessions ?? []}
 				totalCount={totalCount}

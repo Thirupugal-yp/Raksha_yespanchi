@@ -106,7 +106,7 @@ export default function ModelSettingsView() {
 	};
 
 	return (
-		<div className="mx-auto w-full max-w-7xl space-y-4" data-testid="model-settings-view">
+		<div className="w-full max-w-full min-w-0 space-y-4" data-testid="model-settings-view">
 			<form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
 				<div>
 					<h2 className="text-lg font-semibold tracking-tight">Model Settings</h2>

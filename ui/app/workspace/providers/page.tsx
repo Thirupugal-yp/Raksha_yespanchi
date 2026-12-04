@@ -130,7 +130,7 @@ export default function Providers() {
 
 	if (providersFailed) {
 		return (
-			<div className="mx-auto flex w-full max-w-7xl flex-col gap-3 p-4">
+			<div className="flex w-full max-w-full min-w-0 flex-col gap-3 p-4">
 				<QueryErrorBanner
 					message={getErrorMessage(providersError) || "Failed to load providers."}
 					testId="providers-query-error"
@@ -163,7 +163,7 @@ export default function Providers() {
 
 	if (configuredProviders.length === 0) {
 		return (
-			<div className="mx-auto w-full max-w-7xl">
+			<div className="w-full max-w-full min-w-0">
 				<ProvidersEmptyState
 					addProviderDropdown={
 						<AddProviderDropdown

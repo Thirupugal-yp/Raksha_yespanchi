@@ -2,7 +2,7 @@ import AdaptiveRoutingView from "@enterprise/components/adaptive-routing/adaptiv
 
 export default function AdaptiveRoutingPage() {
 	return (
-		<div className="mx-auto w-full">
+		<div className="w-full min-w-0 max-w-full">
 			<AdaptiveRoutingView />
 		</div>
 	);

@@ -281,7 +281,7 @@ export default function MCPView() {
 	}, [gatewayConfig, localConfig, localValues, updateCoreConfig]);
 
 	return (
-		<div className="mx-auto w-full max-w-7xl space-y-4" data-testid="mcp-settings-view">
+		<div className="w-full max-w-full min-w-0 space-y-4" data-testid="mcp-settings-view">
 			<div>
 				<h2 className="text-lg font-semibold tracking-tight">MCP Settings</h2>
 				<p className="text-muted-foreground text-sm">Configure MCP (Model Context Protocol) agent and tool settings.</p>

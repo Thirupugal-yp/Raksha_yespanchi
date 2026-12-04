@@ -235,11 +235,14 @@ function ScopeSection({
 }
 
 export function BrowserAiScopeSidebar({ selection, onSelectionChange }: Props) {
-	const [collapsed, setCollapsed] = useState(false);
+	// Default collapsed so the main pane stays flush; expand only when needed.
+	const [collapsed, setCollapsed] = useState(true);
 
 	useEffect(() => {
 		if (typeof window === "undefined") return;
-		if (window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "true") setCollapsed(true);
+		const stored = window.localStorage.getItem(COLLAPSE_STORAGE_KEY);
+		if (stored === "false") setCollapsed(false);
+		if (stored === "true") setCollapsed(true);
 	}, []);
 
 	const toggleCollapsed = useCallback(() => {
@@ -260,14 +263,16 @@ export function BrowserAiScopeSidebar({ selection, onSelectionChange }: Props) {
 			<button
 				type="button"
 				onClick={toggleCollapsed}
-				className="bg-card group flex h-full w-10 shrink-0 cursor-pointer flex-col items-center gap-3 rounded-r-md py-4 text-sm font-medium"
+				className="bg-muted/60 hover:bg-muted group flex h-auto min-h-0 w-8 min-w-8 max-w-8 shrink-0 cursor-pointer flex-col items-center gap-2 overflow-hidden rounded-md border border-border py-3 text-sm font-medium"
 				title="Show governance scope"
 				aria-label="Show governance scope"
 			>
-				<PanelLeftOpen className="text-muted-foreground group-hover:text-foreground size-4 transition-colors" />
-				<span className="rotate-180 select-none [writing-mode:vertical-rl]">Scope</span>
+				<PanelLeftOpen className="text-muted-foreground group-hover:text-foreground size-3.5 shrink-0 transition-colors" />
+				<span className="text-muted-foreground select-none text-[10px] leading-none tracking-wide [writing-mode:vertical-rl]">
+					Scope
+				</span>
 				{activeCount > 0 && (
-					<span className="bg-primary/10 text-primary flex size-6 items-center justify-center rounded-full text-xs font-medium">
+					<span className="bg-primary/10 text-primary flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-medium">
 						{activeCount}
 					</span>
 				)}
@@ -276,7 +281,7 @@ export function BrowserAiScopeSidebar({ selection, onSelectionChange }: Props) {
 	}
 
 	return (
-		<div className="bg-card flex h-full w-64 shrink-0 flex-col rounded-r-md border-r">
+		<div className="bg-card flex h-full w-64 min-w-64 max-w-64 shrink-0 flex-col rounded-md border border-border">
 			<div className="flex h-11 items-center justify-between border-b pr-2 pl-5">
 				<span className="text-sm font-semibold">Governance</span>
 				<div className="flex items-center gap-1">

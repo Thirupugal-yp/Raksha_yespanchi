@@ -2,7 +2,7 @@ import MCPAuthConfigView from "@enterprise/components/mcp-auth-config/mcpAuthCon
 
 export default function MCPAuthConfigPage() {
 	return (
-		<div className="mx-auto flex w-full max-w-7xl">
+		<div className="flex w-full max-w-full min-w-0">
 			<MCPAuthConfigView />
 		</div>
 	);

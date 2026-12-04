@@ -17,7 +17,7 @@ export default function ProxyPage() {
 	}
 
 	return (
-		<div className="mx-auto flex w-full max-w-7xl">
+		<div className="flex w-full max-w-full min-w-0">
 			<ProxyView />
 		</div>
 	);

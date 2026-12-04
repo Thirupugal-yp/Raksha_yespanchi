@@ -103,7 +103,7 @@ export default function GovernanceCustomersPage() {
 	}
 
 	return (
-		<div className="no-padding-parent mx-auto flex h-[calc(100dvh-1rem)] w-full flex-col p-4">
+		<div className="no-padding-parent flex h-[calc(100dvh-1rem)] min-w-0 max-w-full w-full flex-col p-4">
 			{vkError || teamsError || customersError ? (
 				<div className="mb-3">
 					<QueryErrorBanner

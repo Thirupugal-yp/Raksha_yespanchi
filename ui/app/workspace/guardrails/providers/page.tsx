@@ -2,7 +2,7 @@ import GuardrailsProviderView from "@enterprise/components/guardrails/guardrails
 
 export default function GuardrailsProvidersPage() {
 	return (
-		<div className="mx-auto w-full max-w-7xl">
+		<div className="w-full max-w-full min-w-0">
 			<GuardrailsProviderView />
 		</div>
 	);
