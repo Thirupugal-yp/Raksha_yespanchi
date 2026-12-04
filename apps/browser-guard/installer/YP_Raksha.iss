@@ -5,6 +5,9 @@
 #define MyAppPublisher "Company"
 #endif
 
+; Fleet target: ONE Setup for every company Windows laptop brand (Dell/HP/Lenovo/ASUS/…)
+; on Windows 10/11 x64, and Windows 11 on ARM that runs x64 apps (Prism/emulation).
+; Not for 32-bit Windows. Native ARM64 binary is not required for install on ARM Win11.
 [Setup]
 AppId={{8F3C2A91-6B4E-4D2F-9A71-A1B2C3D4E5F6}
 AppName={#MyAppName}
@@ -15,6 +18,8 @@ DefaultGroupName={#MyAppName}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; Win10 1809+ / Win11 — covers all OEM models; no admin required for per-user install.
+MinVersion=10.0.17763
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Uninstallable=no
@@ -26,9 +31,9 @@ SetupIconFile=yp_raksha.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-VersionInfoVersion=1.5.14.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=YP Raksha Setup
+VersionInfoDescription=YP Raksha Setup (Windows 10/11 x64 — all OEM laptops)
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 
@@ -87,6 +92,21 @@ Filename: "{app}\YP_Raksha.exe"; Parameters: "--trust-ca"; WorkingDir: "{app}"; 
 Filename: "{app}\YP_Raksha.exe"; Description: "Launch YP Raksha"; WorkingDir: "{app}"; Flags: postinstall nowait
 
 [Code]
+function InitializeSetup(): Boolean;
+begin
+  { Inno ArchitecturesAllowed already blocks pure 32-bit; keep a clear message for support. }
+  if not IsWin64 then
+  begin
+    MsgBox('YP Raksha requires 64-bit Windows 10 or Windows 11.'#13#10#13#10 +
+      'This Setup works on all OEM laptop brands (Dell, HP, Lenovo, ASUS, etc.) with 64-bit Windows,'#13#10 +
+      'including Windows 11 on ARM that can run x64 apps.'#13#10#13#10 +
+      '32-bit Windows is not supported.', mbError, MB_OK);
+    Result := False;
+    exit;
+  end;
+  Result := True;
+end;
+
 function GuardStillRunning(): Boolean;
 var
   RC: Integer;

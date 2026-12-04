@@ -2,20 +2,26 @@ YP Raksha — rebuild Setup EXE (Windows PC only)
 ===============================================
 
 This Mac workspace cannot produce YP_Raksha.exe / YP_Raksha_Setup.exe.
-installer\staging\ is already filled with the latest engine + bats + extension.
+installer\staging\ (and release\windows\ engine files) hold the latest sync.
+
+ONE Setup for all company Windows laptops
+-----------------------------------------
+Inno: ArchitecturesAllowed=x64compatible + MinVersion=10.0.17763
+→ Dell/HP/Lenovo/ASUS/… + Win10/11 x64 + Win11 ARM (x64 apps). Not 32-bit.
 
 On a Windows build PC (Python 3.12 + Inno Setup 6 + deps):
 
+  cd <repo>
+  python configure_env.py
+  rem or:
   cd apps\browser-guard
   installer\build_installer.bat
 
 That runs: sync config → pack extension → encrypt .enc → PyInstaller EXE →
-Inno Setup → release\YP_Raksha_Setup.exe + release\YP_Raksha_Windows.zip
-and publishes YP_Raksha.exe under release\windows\.
+Inno Setup → release\windows\YP_Raksha_Setup.exe + YP_Raksha.exe (+ zip).
 
-Hot-deploy without EXE rebuild (already done here):
+Hot-deploy without EXE rebuild (already synced here):
   release\windows\gateway_guard_code.enc
   release\windows\gateway_proxy_parts.enc
-  release\windows\gateway_proxy_parts\gateway_proxy_parts.enc
   release\windows\extension\
 Copy those beside an installed Guard or re-run Setup after rebuild.

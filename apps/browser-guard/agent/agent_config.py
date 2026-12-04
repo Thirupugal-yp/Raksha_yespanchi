@@ -65,8 +65,8 @@ def _read_version_file(path: str) -> str:
 HEARTBEAT_SECONDS = 12
 HEALTH_SECONDS = 20
 _HEALTH_WHEN_PROXY_DOWN_SECONDS = 5
-# Overwritten after load_runtime_config() from pac_http_host / listen_host / .env
-PAC_HTTP_HOST = os.environ.get("PAC_HTTP_HOST", "127.0.0.1")
+# Overwritten after load_runtime_config() from pac_http_host / listen_host / .env — no port/host invent.
+PAC_HTTP_HOST = (os.environ.get("PAC_HTTP_HOST") or "").strip()
 _FIRST_RUN_FLAG = "first_run_done.flag"
 
 
@@ -440,7 +440,15 @@ PROXY_ADDR = _CFG["proxy_addr"]
 PAC_SYNC_SECONDS = _CFG["pac_sync_seconds"]
 SERVER_MODE = bool(_CFG.get("server_mode"))
 AGENT_TYPE = str(_CFG.get("agent_type") or "endpoint")
-LISTEN_HOST = str(_CFG.get("listen_host") or "127.0.0.1")
+LISTEN_HOST = str(_CFG.get("listen_host") or os.environ.get("PAC_HTTP_HOST") or "").strip()
+if not LISTEN_HOST or LISTEN_HOST in ("0.0.0.0", "*"):
+    # Bind-all is never advertised to browsers — require a concrete host from sync/.env.
+    LISTEN_HOST = (os.environ.get("PAC_HTTP_HOST") or "").strip()
+if not LISTEN_HOST or LISTEN_HOST in ("0.0.0.0", "*"):
+    raise RuntimeError(
+        "PAC_HTTP_HOST / listen_host missing — set PAC_HTTP_HOST in .env and run configure_env.py "
+        "(no hardcoded 127.0.0.1 invent)"
+    )
 PAC_ADVERTISE_ADDR = str(_CFG.get("pac_advertise_addr") or PROXY_ADDR)
 GATEWAY_GUARD_SECRET = str(
     _CFG.get("guard_secret")
@@ -457,16 +465,19 @@ if not _pac_port_raw.isdigit():
         "(run sync_config_from_env.py)"
     )
 PAC_HTTP_PORT = int(_pac_port_raw)
-# Prefer explicit pac_http_host from synced JSON, then listen_host, then env default
+# Prefer explicit pac_http_host from synced JSON, then listen_host, then env — never invent a host.
 _pac_host_cfg = str(
     _CFG.get("pac_http_host")
     or _CFG.get("listen_host")
     or os.environ.get("PAC_HTTP_HOST")
     or LISTEN_HOST
-    or "127.0.0.1"
+    or ""
 ).strip()
 if _pac_host_cfg in ("0.0.0.0", "*", ""):
-    _pac_host_cfg = "127.0.0.1"
+    raise RuntimeError(
+        "PAC_HTTP_HOST missing — set it in .env and run configure_env.py "
+        "(no hardcoded localhost fallback)"
+    )
 PAC_HTTP_HOST = _pac_host_cfg
 os.environ["PAC_HTTP_HOST"] = PAC_HTTP_HOST
 os.environ.setdefault("GATEWAY_GUARD_LOCAL_BASE", f"http://{PAC_HTTP_HOST}:{PAC_HTTP_PORT}")

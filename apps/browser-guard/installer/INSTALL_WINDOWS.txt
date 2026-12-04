@@ -3,6 +3,14 @@ YP Raksha — Windows Install Guide
 
 Company server: set in gateway_guard_config.json (from SERVER_DOMAIN / sync_config_from_env.py).
 
+Supported PCs (all OEM brands)
+------------------------------
+- Windows 10 (1809+) or Windows 11, 64-bit
+- Dell / HP / Lenovo / ASUS / Acer / Microsoft Surface / any OEM — brand does not matter
+- Intel or AMD x64 CPUs
+- Windows 11 on ARM laptops that can run x64 apps (Setup uses x64compatible)
+- NOT supported: 32-bit Windows
+
 Preferred: YP_Raksha_Setup.exe
 --------------------------------
 1. Extract this package completely (do not run Setup from inside the ZIP).

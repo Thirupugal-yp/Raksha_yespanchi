@@ -491,6 +491,36 @@ def verify_env_propagated(repo_root: Path, env_vars: dict[str, str]) -> list[str
             errors.append(f"{key} missing in .env")
     if not server_domain:
         errors.append("SERVER_DOMAIN / GATEWAY_BACKEND_URL missing in .env")
+
+    # Port uniqueness — clashes cause bind failures / Internal Server Error after Configure.
+    port_owners: dict[str, str] = {}
+    for key in (
+        "APP_PORT",
+        "UI_PORT",
+        "PAC_HTTP_PORT",
+        "PROXY_PORT",
+        "MITM_WEB_PORT",
+    ):
+        val = (env_vars.get(key) or "").strip()
+        if not val:
+            continue
+        if not val.isdigit():
+            errors.append(f"{key}={val!r} must be a number")
+            continue
+        if val in port_owners:
+            errors.append(f"port clash: {key}={val} same as {port_owners[val]} — set different ports in .env")
+        else:
+            port_owners[val] = key
+    # MitM listen port (host:port) must not collide with PAC / APP / UI either.
+    if ":" in proxy_addr:
+        mitm_port = proxy_addr.rsplit(":", 1)[-1].strip()
+        if mitm_port.isdigit():
+            if mitm_port in port_owners and port_owners[mitm_port] != "GATEWAY_PROXY_ADDR":
+                errors.append(
+                    f"port clash: GATEWAY_PROXY_ADDR port {mitm_port} same as {port_owners[mitm_port]}"
+                )
+            else:
+                port_owners[mitm_port] = "GATEWAY_PROXY_ADDR"
     return errors
 
 
