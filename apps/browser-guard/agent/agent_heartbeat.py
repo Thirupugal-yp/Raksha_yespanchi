@@ -333,7 +333,12 @@ def apply_admin_uninstall(agent_id: str) -> None:
     )
     from agent_lifecycle import unlock_install_dir_for_uninstall
     unlock_install_dir_for_uninstall()
-    stop_proxy_worker()
+    try:
+        from agent_proxy_engine import stop_proxy_worker
+
+        stop_proxy_worker()
+    except Exception:
+        pass
     clear_guard_runtime(clear_startup=True)
     try:
         from agent_proxy_failsafe import strip_dead_proxy_policies_best_effort

@@ -33,7 +33,9 @@ def test(name: str, cond: bool, detail: str = "") -> None:
         print(f"  FAIL  {name}  {detail}")
 
 
-PROXY = os.environ.get("GATEWAY_PROXY_ADDR") or "127.0.0.1:18104"
+PROXY = (os.environ.get("GATEWAY_PROXY_ADDR") or "").strip()
+if not PROXY:
+    raise SystemExit("GATEWAY_PROXY_ADDR is not set in .env")
 TARGETS = ["chatgpt.com", "claude.ai", "perplexity.ai"]
 ALLOWLISTED_TARGET = "cursor.com"  # admin added it, but it must still be DIRECT
 

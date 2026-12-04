@@ -20,6 +20,37 @@ from agent_pac_content import (
 from agent_pac_server import pac_http_url
 from guard_platform import clear_autostart, data_dir
 
+# While True, MitM is down / Guard unhealthy — sync_pac_loop must NOT overwrite the
+# fail-open PAC with a fail-closed Target PAC (that broke chatgpt/claude for users).
+_AVAILABILITY_FAIL_OPEN = False
+_AVAILABILITY_LOCK = threading.Lock()
+
+
+def set_availability_fail_open(active: bool) -> None:
+    global _AVAILABILITY_FAIL_OPEN
+    with _AVAILABILITY_LOCK:
+        _AVAILABILITY_FAIL_OPEN = bool(active)
+
+
+def availability_fail_open_active() -> bool:
+    with _AVAILABILITY_LOCK:
+        return bool(_AVAILABILITY_FAIL_OPEN)
+
+
+def _mitm_proxy_listening() -> bool:
+    """True when local Guard MitM port accepts connections."""
+    try:
+        from agent_config import proxy_listen_port
+        import socket
+
+        port = int(proxy_listen_port())
+        if not (1 <= port <= 65535):
+            return False
+        with socket.create_connection(("127.0.0.1", port), timeout=0.35):
+            return True
+    except Exception:
+        return False
+
 
 def flush_pending_search_logs_from_disk() -> int:
     """POST any disk-queued Search Logs (agent-safe; no mitmproxy / responses_addon import).
@@ -232,11 +263,13 @@ def pac_fail_open_direct(reason: str = "") -> None:
     proxy_addr = (PROXY_ADDR or os.environ.get("GATEWAY_PROXY_ADDR") or "").strip()
     if not proxy_addr:
         print("[Gateway Guard ERROR] GATEWAY_PROXY_ADDR / PROXY_ADDR missing — cannot write fail-open PAC")
+        set_availability_fail_open(True)
         _fail_open_clear_hard_proxy_paths()
         return
     # Always PROXY; DIRECT for EVERY host while Guard itself is unhealthy.
     # Do not rebuild a fail-closed Target PAC here — that breaks sites when the
     # EXE/proxy/server path is down (user-facing outage on chatgpt.com / claude.ai / …).
+    set_availability_fail_open(True)
     set_search_mitm_healthy(False)
     try:
         flush_pending_search_logs_from_disk()
@@ -256,6 +289,7 @@ def pac_fail_open_direct(reason: str = "") -> None:
 
 def pac_restore_strict_proxy() -> None:
     # MitM is listening again — search hosts PROXY-only so browsers cannot sticky-bypass.
+    set_availability_fail_open(False)
     set_search_mitm_healthy(True)
     pac = fetch_proxy_pac()
     if pac:
@@ -341,6 +375,12 @@ def sync_pac_loop(stop_event: threading.Event) -> None:
                 break
         except Exception:
             pass
+        # Never overwrite fail-open / dead-MitM PAC with a fail-closed Target list —
+        # that is what made all Target sites + desktop die during network/proxy errors.
+        if availability_fail_open_active() or not _mitm_proxy_listening():
+            agent_policy_sync.pac_nudge.wait(agent_config.PAC_SYNC_SECONDS)
+            agent_policy_sync.pac_nudge.clear()
+            continue
         pac = fetch_proxy_pac()
         if pac and pac != last:
             write_local_pac(pac)

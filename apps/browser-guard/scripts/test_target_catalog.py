@@ -83,7 +83,9 @@ for d in domains:
     parent = next((o for o in domains if o != d and d.endswith("." + o)), "")
     test(f"not nested under another entry: {d}", not parent, parent)
 
-proxy = os.environ.get("GATEWAY_PROXY_ADDR") or "127.0.0.1:18104"
+proxy = (os.environ.get("GATEWAY_PROXY_ADDR") or "").strip()
+if not proxy:
+    raise SystemExit("GATEWAY_PROXY_ADDR is not set in .env")
 os.environ.pop("GATEWAY_PAC_TARGETS_FAIL_CLOSED", None)
 pac_lines = pc._strict_target_pac_lines(domains, proxy)
 pac_body = "\n".join(

@@ -2137,13 +2137,29 @@ class BrowserAIInterceptor:
         prompt = (prompt or "").strip()
         if not prompt:
             return
-        # Hard gate: Prompt Logs + predict only for admin Target Websites.
+        # Hard gate: Browser Monitor Target OR (desktop app + Apps Monitor ON).
+        # Apps Monitor alone must NOT treat browser tabs as monitored Targets.
+        try:
+            bind_client_ua(str(flow.request.headers.get("User-Agent", "") or ""))
+        except Exception:
+            bind_client_ua("")
+        try:
+            from extract_office_backend import classify_client_monitor
+            from config_caches_rules import is_apps_monitor_enabled
+
+            mon = classify_client_monitor(domain or host or "")
+        except Exception:
+            mon = "browser"
         try:
             is_t, canon, _plat = detect_target(domain or host or "")
-            if not is_t:
-                return
             if canon:
                 domain = canon
+            if mon == "app":
+                if not is_apps_monitor_enabled(domain or host or ""):
+                    return
+                # Desktop Apps Monitor ON — predict even when Browser Monitor is OFF.
+            elif not is_t:
+                return
         except Exception:
             return
         if self._is_search_engine_host((host or "").lower().strip(".")):
@@ -2152,22 +2168,6 @@ class BrowserAIInterceptor:
         if is_typeahead_channel(host, flow.request.path or ""):
             # Keystroke autosuggest ("h", "hi", …) — the real Send gets its own row.
             return
-        try:
-            bind_client_ua(str(flow.request.headers.get("User-Agent", "") or ""))
-        except Exception:
-            bind_client_ua("")
-        # Desktop EXE + Apps Monitor OFF → skip MitM prompt path (Browser Monitor alone ≠ Apps).
-        try:
-            from extract_office_backend import classify_client_monitor
-            from config_caches_rules import is_apps_monitor_enabled
-            mon = classify_client_monitor(domain)
-            if mon == "app" and not is_apps_monitor_enabled(domain):
-                return
-            # Browser Target Prompts: MitM ALWAYS evaluates (proxy-owned Prompt Logs).
-            # Extension ON may pre-check UI; evaluate_prompt_coalesced reuses
-            # recent_extension_evals so we do not double-log — never hard-skip here.
-        except Exception:
-            pass
         # Same-text browser double-fire: reuse decision (never silent skip).
         if is_duplicate_event(domain, prompt, ttl=DEDUPE_TTL, mark=False):
             self._apply_duplicate_http_prompt(flow, domain, platform, prompt, client_ip, raw_text)

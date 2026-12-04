@@ -1,5 +1,5 @@
 /* YP-Raksha Extension Content Script (Isolated World)
- * Manages communication between page hook, local agent (port 18195), and local storage cache.
+ * Manages communication between page hook, local agent (PAC_HTTP_PORT from .env / endpoint.js), and local storage cache.
  * Implements anti-tamper nonces and offline rule persistence.
  */
 (function () {

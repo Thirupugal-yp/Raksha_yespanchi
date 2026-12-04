@@ -764,13 +764,15 @@ def _apply_targets_from_data(data: dict) -> None:
         else:
             # Legacy disk cache: status BLOCKED = full-site lock only.
             block_site = str(t.get("status") or "").upper() == "BLOCKED"
-        # Apps Monitor ON → domain must be on MitM map (desktop apps via Guard PROXY).
+        # Apps Monitor ON → desktop only (never put host on browser monitor map).
+        # Browser Monitor OFF + Apps ON used to still MitM-predict gemini.google.com tabs.
         apps_on = bool(t.get("apps_monitor_enabled")) if "apps_monitor_enabled" in t else False
         platform = t.get("platform_name") or domain or "AI Platform"
         role = (t.get("host_role") or "").strip().lower()
         if role not in ("ui", "chat", "file"):
             role = ""
-        if domain and (monitored or block_site or apps_on):
+        # Browser DLP / Prompt Logs / site policy: Target "Monitored" or full-site Block only.
+        if domain and (monitored or block_site):
             new_map[domain] = platform
             new_roles[domain] = role
         if domain and block_site:
@@ -792,13 +794,17 @@ def _apply_targets_from_data(data: dict) -> None:
         "content-alkalicore-pa.googleapis.com", "aitk.googleapis.com",
     )
     def _target_hit(needles: tuple[str, ...], *, apps_only: bool = False) -> str:
-        """Match Target host. apps_only=True → only domains with Apps Monitor ON."""
+        """Match Target host. apps_only=True → Apps Monitor ON (even when Browser Monitor OFF)."""
+        if apps_only:
+            # Browser map may omit apps-only Targets — still match new_apps for API companions.
+            for a in new_apps:
+                al = (a or "").lower()
+                for n in needles:
+                    if al == n or al.endswith("." + n) or n.endswith("." + al):
+                        return al
+            return ""
         for d, plat in new_map.items():
             dl = (d or "").lower()
-            if apps_only and dl not in new_apps and not any(
-                dl == a or dl.endswith("." + a) or a.endswith("." + dl) for a in new_apps
-            ):
-                continue
             for n in needles:
                 if dl == n or dl.endswith("." + n):
                     return plat or d
@@ -1455,7 +1461,11 @@ def make_site_blocked_response(flow: http.HTTPFlow, domain: str, platform: str) 
 
 
 def is_monitored_ai_site(host: str) -> tuple[bool, str, str]:
-    """Return (is_monitored, canonical_domain, platform) if host matches any monitored target domain."""
+    """Browser Target Monitored / site-block map only — never Apps-Monitor-only hosts.
+
+    Apps Monitor ON alone must not make gemini.google.com / chatgpt.com browser tabs
+    look "monitored". Desktop traffic uses is_apps_monitor_enabled() + classify=app.
+    """
     get_target_domains()
     host_lower = _normalize_domain(host)
     if not host_lower:
@@ -2389,11 +2399,16 @@ def _evaluate_prompt_coalesced_raw(
     platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str,
 ) -> tuple[bool, str, str, str, str]:
     """One evaluate per domain+prompt; parallel ChatGPT retries reuse the same decision."""
-    # Desktop app traffic: Apps Monitor OFF → no DLP / no Prompt Log (Browser Monitor must not
-    # pull Electron apps into MitM policy). Browser tabs still evaluate normally.
+    # Desktop app traffic: Apps Monitor OFF → no DLP / no Prompt Log.
+    # Browser tabs: Browser Monitor Target only (Apps ON alone must not run rules).
     try:
         from extract_office_backend import classify_client_monitor
-        if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
+
+        mon = classify_client_monitor(domain)
+        if mon == "app":
+            if not is_apps_monitor_enabled(domain):
+                return True, "", "Allowed", prompt, ""
+        elif not is_monitored_ai_site(domain)[0]:
             return True, "", "Allowed", prompt, ""
     except Exception:
         pass
@@ -3290,7 +3305,12 @@ def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, ur
         return
     try:
         from extract_office_backend import classify_client_monitor
-        if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
+
+        mon = classify_client_monitor(domain)
+        if mon == "app":
+            if not is_apps_monitor_enabled(domain):
+                return
+        elif not is_monitored_ai_site(domain)[0]:
             return
     except Exception:
         pass

@@ -22,13 +22,14 @@ automatically compiles, encrypts, updates, and synchronizes EVERYTHING:
  14. Rebuilds & refreshes Gateway Go HTTP server (gateway-http.exe)
  15. Verifies backend bootstrap and health endpoints
 
-Usage (single entry point — do NOT use a root build_all.py wrapper):
-    python configure_env.py
-    python env.py
-    configure_env.bat
+Usage (single entry point — company deploys change ONLY root .env):
+    python configure_env.py --sync-only   # sync Guard + extension from .env (no rebuild)
+    python configure_env.py --verify     # check configs match .env (fail on drift)
+    python configure_env.py              # sync + build packages + refresh Go backend
+    configure_env.bat                    # Windows helper
 
-This script syncs .env into all configs, then runs apps/browser-guard/build_all.py
-to rebuild Guard packages, then refreshes the Go backend.
+No hardcoded ports/domains — APP_PORT / GATEWAY_PROXY_ADDR / PAC_HTTP_* / SERVER_DOMAIN
+must be set in .env. Windows EXE/Setup full rebuild requires running on Windows.
 ==============================================================================
 """
 
@@ -102,12 +103,16 @@ def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
 
     guard_secret = (env_vars.get("GATEWAY_GUARD_SECRET") or "").strip()
     pac_url = f"{server_domain}/api/browser-ai/pac"
-    listen_host = (env_vars.get("APP_HOST") or env_vars.get("PAC_HTTP_HOST") or "").strip()
-    if listen_host in ("0.0.0.0", ""):
-        # Guard EXE binds loopback; APP_HOST=0.0.0.0 is for the server container only.
-        listen_host = (env_vars.get("PAC_HTTP_HOST") or "").strip()
-        if not listen_host or listen_host == "0.0.0.0":
-            raise ValueError("PAC_HTTP_HOST is not set in .env (needed for Guard listen_host)")
+    # Guard laptop bind host comes from PAC_HTTP_HOST only — never APP_HOST (server 0.0.0.0).
+    listen_host = (env_vars.get("PAC_HTTP_HOST") or "").strip()
+    if not listen_host or listen_host in ("0.0.0.0", "*"):
+        raise ValueError("PAC_HTTP_HOST is not set in .env (needed for Guard listen_host)")
+
+    pac_route_mode = (env_vars.get("GATEWAY_PAC_ROUTE_MODE") or "targets").strip().lower()
+    if pac_route_mode in ("all", "everything", "full"):
+        pac_route_mode = "all"
+    else:
+        pac_route_mode = "targets"
 
     bg_dir = repo_root / "apps" / "browser-guard"
 
@@ -181,8 +186,9 @@ def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
             "agent_type": existing_data.get("agent_type", "endpoint"),
             "listen_host": listen_host,
             "pac_http_host": listen_host,
-            "pac_advertise_addr": existing_data.get("pac_advertise_addr", ""),
+            "pac_advertise_addr": proxy_addr,
             "pac_http_port": pac_http_port,
+            "pac_route_mode": pac_route_mode,
             "pac_url": pac_url,
             "guard_secret": guard_secret or existing_data.get("guard_secret", ""),
             "_comment": "Auto-synchronized from root .env by configure_env.py",
@@ -419,10 +425,80 @@ def resolve_guard_python(repo_root: Path) -> str:
     return sys.executable
 
 
+def run_sync_config_from_env(repo_root: Path) -> None:
+    """Canonical sweep: all Guard JSONs, docs, endpoint.js (same as make sync-guard-config)."""
+    sync_py = repo_root / "apps" / "browser-guard" / "scripts" / "sync_config_from_env.py"
+    if not sync_py.is_file():
+        raise FileNotFoundError(f"missing {sync_py}")
+    py = resolve_guard_python(repo_root)
+    res = subprocess.run([py, str(sync_py)], cwd=str(repo_root))
+    if res.returncode != 0:
+        raise RuntimeError("sync_config_from_env.py failed — fix .env required keys and retry")
+
+
+def verify_env_propagated(repo_root: Path, env_vars: dict[str, str]) -> list[str]:
+    """Return list of mismatch errors (empty = OK). Ports/domain must match .env everywhere."""
+    errors: list[str] = []
+    server_domain = (env_vars.get("SERVER_DOMAIN") or env_vars.get("GATEWAY_BACKEND_URL") or "").rstrip("/")
+    proxy_addr = (env_vars.get("GATEWAY_PROXY_ADDR") or "").strip()
+    pac_port = (env_vars.get("PAC_HTTP_PORT") or "").strip()
+    pac_host = (env_vars.get("PAC_HTTP_HOST") or "").strip()
+    guard_base = f"http://{pac_host}:{pac_port}"
+    local_base = (env_vars.get("GATEWAY_GUARD_LOCAL_BASE") or "").strip().rstrip("/")
+    if local_base:
+        guard_base = local_base
+
+    bg = repo_root / "apps" / "browser-guard"
+    json_paths = [
+        bg / "config" / "gateway_guard_config.json",
+        bg / "agent" / "gateway_guard_config.json",
+        bg / "release" / "gateway_guard_config.json",
+        bg / "release" / "windows" / "gateway_guard_config.json",
+        bg / "release" / "mac" / "gateway_guard_config.json",
+    ]
+    for path in json_paths:
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except Exception as e:
+            errors.append(f"{path}: invalid JSON ({e})")
+            continue
+        if str(data.get("backend_url") or "").rstrip("/") != server_domain:
+            errors.append(f"{path}: backend_url != SERVER_DOMAIN")
+        if str(data.get("proxy_addr") or "") != proxy_addr:
+            errors.append(f"{path}: proxy_addr != GATEWAY_PROXY_ADDR")
+        if str(data.get("pac_http_port") or "") != pac_port:
+            errors.append(f"{path}: pac_http_port != PAC_HTTP_PORT")
+        if str(data.get("pac_advertise_addr") or "") not in ("", proxy_addr):
+            if str(data.get("pac_advertise_addr") or "") != proxy_addr:
+                errors.append(f"{path}: pac_advertise_addr != GATEWAY_PROXY_ADDR")
+
+    endpoint = bg / "extension" / "endpoint.js"
+    if endpoint.is_file():
+        text = endpoint.read_text(encoding="utf-8", errors="ignore")
+        if guard_base not in text:
+            errors.append(f"{endpoint}: GATEWAY_GUARD_BASE missing {guard_base}")
+    else:
+        errors.append(f"missing {endpoint}")
+
+    secret = (env_vars.get("GATEWAY_GUARD_SECRET") or "").strip()
+    if len(secret.encode("utf-8")) < 32:
+        errors.append("GATEWAY_GUARD_SECRET must be at least 32 bytes in .env")
+
+    for key in ("APP_PORT", "SERVER_DOMAIN", "GATEWAY_PROXY_ADDR", "PAC_HTTP_HOST", "PAC_HTTP_PORT"):
+        if not (env_vars.get(key) or "").strip() and key != "SERVER_DOMAIN":
+            errors.append(f"{key} missing in .env")
+    if not server_domain:
+        errors.append("SERVER_DOMAIN / GATEWAY_BACKEND_URL missing in .env")
+    return errors
+
+
 def run_master_build_pipeline(repo_root: Path) -> bool:
     """Run apps/browser-guard/build_all.py (PyInstaller, Inno, macOS zip, Decoupled Suite).
 
     Root build_all.py was removed — configure_env.py is the only entry point.
+    Windows EXE/Setup only fully rebuild on Windows; macOS packages on Darwin.
     """
     build_all_py = repo_root / "apps" / "browser-guard" / "build_all.py"
     if not build_all_py.is_file():
@@ -432,6 +508,7 @@ def run_master_build_pipeline(repo_root: Path) -> bool:
     py = resolve_guard_python(repo_root)
     print("\n[*] Running Master Build Pipeline (apps/browser-guard/build_all.py)...")
     print(f"[*] Guard Python: {py}")
+    print(f"[*] Host OS: {sys.platform} (Windows installer rebuild requires win32)")
     res = subprocess.run(
         [py, str(build_all_py)],
         cwd=str(repo_root / "apps" / "browser-guard"),
@@ -675,8 +752,18 @@ def rebuild_and_restart_go_backend(repo_root: Path, env_vars: dict[str, str]) ->
     return True
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    sync_only = "--sync-only" in argv or "-s" in argv
+    verify_only = "--verify" in argv or "-v" in argv
+    skip_go = "--skip-go" in argv or sync_only
+    skip_build = sync_only or "--skip-build" in argv
+
     print_banner()
+    if sync_only:
+        print("[*] Mode: --sync-only (configs + extension from .env; no full rebuild)")
+    if verify_only:
+        print("[*] Mode: --verify (check only; no writes)")
     repo_root = get_repo_root()
 
     try:
@@ -685,18 +772,29 @@ def main() -> int:
         print(f"[x] FATAL: {e}")
         return 1
 
-    app_port = (env_vars.get("APP_PORT") or "").strip()
-    if not app_port:
-        raise ValueError("APP_PORT is not set in .env")
-    server_domain = (env_vars.get("SERVER_DOMAIN") or env_vars.get("GATEWAY_BACKEND_URL") or "").strip().rstrip("/")
-    if not server_domain:
-        raise ValueError("SERVER_DOMAIN or GATEWAY_BACKEND_URL is not set in .env")
-    proxy_addr = (env_vars.get("GATEWAY_PROXY_ADDR") or "").strip()
-    if not proxy_addr:
-        raise ValueError("GATEWAY_PROXY_ADDR is not set in .env")
-    pac_port = (env_vars.get("PAC_HTTP_PORT") or "").strip()
-    if not pac_port:
-        raise ValueError("PAC_HTTP_PORT is not set in .env")
+    try:
+        app_port = (env_vars.get("APP_PORT") or "").strip()
+        if not app_port:
+            raise ValueError("APP_PORT is not set in .env")
+        server_domain = (env_vars.get("SERVER_DOMAIN") or env_vars.get("GATEWAY_BACKEND_URL") or "").strip().rstrip("/")
+        if not server_domain:
+            raise ValueError("SERVER_DOMAIN or GATEWAY_BACKEND_URL is not set in .env")
+        proxy_addr = (env_vars.get("GATEWAY_PROXY_ADDR") or "").strip()
+        if not proxy_addr:
+            raise ValueError("GATEWAY_PROXY_ADDR is not set in .env")
+        pac_port = (env_vars.get("PAC_HTTP_PORT") or "").strip()
+        if not pac_port:
+            raise ValueError("PAC_HTTP_PORT is not set in .env")
+        pac_host = (env_vars.get("PAC_HTTP_HOST") or "").strip()
+        if not pac_host:
+            raise ValueError("PAC_HTTP_HOST is not set in .env")
+        secret = (env_vars.get("GATEWAY_GUARD_SECRET") or "").strip()
+        if len(secret.encode("utf-8")) < 32:
+            raise ValueError("GATEWAY_GUARD_SECRET must be at least 32 bytes in .env")
+    except ValueError as e:
+        print(f"[x] FATAL: {e}")
+        return 1
+
     db_host = (env_vars.get("DB_HOST") or "").strip() or "(not set)"
     db_port = (env_vars.get("DB_PORT") or "").strip() or "(not set)"
     db_name = (env_vars.get("DB_NAME") or "").strip() or "(not set)"
@@ -707,74 +805,112 @@ def main() -> int:
     print(f"    • SERVER_DOMAIN      : {server_domain}")
     print(f"    • APP_PORT           : {app_port}")
     print(f"    • GATEWAY_PROXY_ADDR : {proxy_addr}")
-    print(f"    • PAC_HTTP_PORT      : {pac_port}")
+    print(f"    • PAC_HTTP_HOST/PORT : {pac_host}:{pac_port}")
     print(f"    • UI_PORT            : {ui_port}")
     print(f"    • DATABASE           : {db_host}:{db_port}/{db_name}")
     print(f"    • OLLAMA_BASE_URL    : {ollama_url}")
     print("-" * 72)
 
-    # 1. Update Guard JSON configurations (Windows, Mac, Staging, AppData)
-    print("\n[1/6] Updating Guard JSON configs...")
+    if verify_only:
+        errs = verify_env_propagated(repo_root, env_vars)
+        if errs:
+            print("[x] VERIFY FAILED — mismatches / missing:")
+            for e in errs:
+                print(f"    - {e}")
+            return 1
+        print("[✓] VERIFY OK — Guard configs + extension match .env (no hardcoded drift).")
+        return 0
+
+    # 1. Canonical sync (docs + every Guard JSON + endpoint.js)
+    print("\n[1/7] Running sync_config_from_env.py (canonical .env → all Guard/extension files)...")
+    try:
+        run_sync_config_from_env(repo_root)
+    except Exception as e:
+        print(f"[x] FATAL sync: {e}")
+        return 1
+    print("[✓] Canonical sync complete.")
+
+    # 2. Update Guard JSON configurations (Windows, Mac, Staging, AppData)
+    print("\n[2/7] Updating Guard JSON configs...")
     jsons_updated = update_guard_config_jsons(repo_root, env_vars)
     print(f"[✓] Synchronized {jsons_updated} gateway_guard_config.json file(s).")
 
-    # 2. Update Browser Extension Source Files
-    print("\n[2/6] Updating Browser Extension sources (endpoint.js, background.js, popup.js, guard_base.js)...")
+    # 3. Update Browser Extension Source Files
+    print("\n[3/7] Updating Browser Extension sources (endpoint.js, background.js, popup.js, guard_base.js)...")
     ext_updated = update_extension_files(repo_root, env_vars)
     print(f"[✓] Updated {ext_updated} extension source file(s) with PAC_HTTP_PORT={pac_port}.")
 
-    # 3. Update Batch Script Helpers
-    print("\n[3/6] Synchronizing Batch script helpers (Turn_On_YP_Raksha.bat)...")
+    # 4. Update Batch Script Helpers
+    print("\n[4/7] Synchronizing Batch script helpers (Turn_On_YP_Raksha.bat)...")
     bats_updated = update_batch_helpers(repo_root, env_vars)
     print(f"[✓] Synchronized {bats_updated} batch helper file(s).")
 
-    # 4. Master Build Pipeline (PyInstaller EXE, Inno Setup, macOS zip, Decoupled Suite)
-    print("\n[4/6] Running Complete Master Build & Compilation Pipeline...")
-    build_ok = run_master_build_pipeline(repo_root)
-    if not build_ok:
-        print("[x] Master build pipeline failed — fix the error above and re-run configure_env.py")
+    # 5. Verify before build
+    print("\n[5/7] Verifying .env propagation (no hardcoded port/domain drift)...")
+    errs = verify_env_propagated(repo_root, env_vars)
+    if errs:
+        print("[x] VERIFY FAILED after sync:")
+        for e in errs:
+            print(f"    - {e}")
         return 1
+    print("[✓] Verify OK.")
 
-    # 5. Clean up release directory (no duplicates, refresh timestamps)
-    print("\n[5/6] Cleaning duplicate artifacts & refreshing timestamps...")
-    clean_release_directory(repo_root)
-    print("[✓] Release directory verified: zero duplicates, fresh timestamps.")
+    if skip_build:
+        print("\n[6/7] Skipping master build (--sync-only / --skip-build).")
+        print("[*] On Windows for fresh EXE/Setup: python configure_env.py")
+        print("[*] On Mac for .app/zip: python configure_env.py   (or make build-guard-mac)")
+    else:
+        print("\n[6/7] Running Complete Master Build & Compilation Pipeline...")
+        build_ok = run_master_build_pipeline(repo_root)
+        if not build_ok:
+            print("[x] Master build pipeline failed — fix the error above and re-run configure_env.py")
+            print("[*] Tip: sync-only first: python configure_env.py --sync-only")
+            return 1
+        print("\n[*] Cleaning duplicate artifacts & refreshing timestamps...")
+        clean_release_directory(repo_root)
+        print("[✓] Release directory verified: zero duplicates, fresh timestamps.")
+        rel_dir = repo_root / "apps" / "browser-guard" / "release"
+        sync_sources = [
+            rel_dir / "windows" / "YP_Raksha_Setup.exe",
+            rel_dir / "windows" / "YP_Raksha.exe",
+            rel_dir / "YP_Raksha_Decoupled_Suite.zip",
+            rel_dir / "extension" / "yp-raksha.crx",
+            rel_dir / "windows" / "Turn_Off_YP_Raksha.bat",
+            rel_dir / "windows" / "Turn_On_YP_Raksha.bat",
+        ]
+        for src in sync_sources:
+            if src.is_file():
+                for target_dir in (repo_root, repo_root.parent):
+                    try:
+                        if target_dir.is_dir():
+                            shutil.copy2(src, target_dir / src.name)
+                            if src.name == "YP_Raksha_Setup.exe":
+                                print(f"[✓] Deployed updated installer -> {target_dir / src.name}")
+                    except Exception:
+                        pass
 
-    # 5b. Sync Setup EXE and distribution artifacts to root and parent desktop folders
-    rel_dir = repo_root / "apps" / "browser-guard" / "release"
-    sync_sources = [
-        rel_dir / "windows" / "YP_Raksha_Setup.exe",
-        rel_dir / "windows" / "YP_Raksha.exe",
-        rel_dir / "YP_Raksha_Decoupled_Suite.zip",
-        rel_dir / "extension" / "yp-raksha.crx",
-        rel_dir / "windows" / "Turn_Off_YP_Raksha.bat",
-        rel_dir / "windows" / "Turn_On_YP_Raksha.bat",
-    ]
-    for src in sync_sources:
-        if src.is_file():
-            for target_dir in (repo_root, repo_root.parent):
-                try:
-                    if target_dir.is_dir():
-                        shutil.copy2(src, target_dir / src.name)
-                        if src.name == "YP_Raksha_Setup.exe":
-                            print(f"[✓] Deployed updated installer -> {target_dir / src.name}")
-                except Exception:
-                    pass
-
-    # 6. Rebuild & Restart Go Backend Daemon
-    print("\n[6/6] Rebuilding & Refreshing Gateway HTTP backend server...")
-    rebuild_and_restart_go_backend(repo_root, env_vars)
+    if skip_go:
+        print("\n[7/7] Skipping Go backend rebuild (--sync-only / --skip-go).")
+        print(f"[*] Restart Gateway yourself if APP_PORT/UI changed (health: http://127.0.0.1:{app_port}/health).")
+    else:
+        print("\n[7/7] Rebuilding & Refreshing Gateway HTTP backend server...")
+        rebuild_and_restart_go_backend(repo_root, env_vars)
 
     print("\n" + "=" * 72)
-    print("       ALL COMPONENTS FULLY CONFIGURED & SYNCHRONIZED FROM .ENV!")
+    print("       ALL COMPONENTS CONFIGURED & SYNCHRONIZED FROM .ENV")
     print("=" * 72)
     print(f"  • Backend URL         : {server_domain} (Port: {app_port})")
+    print(f"  • Guard MitM          : {proxy_addr}")
+    print(f"  • Extension / PAC     : http://{pac_host}:{pac_port}")
     print(f"  • Windows Standalone  : release/windows/YP_Raksha.exe")
     print(f"  • Windows Setup       : release/windows/YP_Raksha_Setup.exe")
-    print(f"  • Windows Package     : release/windows/YP_Raksha_Windows.zip")
     print(f"  • macOS Package       : release/mac/YP_Raksha_macOS.zip")
     print(f"  • Chrome Extension    : release/extension/yp-raksha.crx & yp-raksha.zip")
-    print(f"  • Master All-In-One   : release/YP_Raksha_Decoupled_Suite.zip")
+    print("=" * 72)
+    print("Usage:")
+    print("  python configure_env.py --sync-only   # company .env change → configs/extension")
+    print("  python configure_env.py --verify      # check drift")
+    print("  python configure_env.py               # sync + build + refresh backend")
     print("=" * 72 + "\n")
     return 0
 

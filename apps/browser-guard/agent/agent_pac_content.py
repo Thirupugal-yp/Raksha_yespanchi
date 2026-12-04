@@ -772,22 +772,30 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
     if not isinstance(targets, list):
         return None
 
+    # Browser Target Monitored / Block → fail-closed primary PAC hosts.
+    # Apps Monitor ON alone must NOT add the UI host (gemini.google.com tabs stayed
+    # MitM'd after Browser Monitor OFF). Desktop uses API companions + EXE firewall.
     hosts: list[str] = []
+    apps_only_hosts: list[str] = []
     seen: set[str] = set()
+    apps_seen: set[str] = set()
     for t in targets:
         if not isinstance(t, dict):
             continue
         monitored = bool(t.get("monitored")) or str(t.get("status") or "").upper() in ("MONITORED", "BLOCKED")
         block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED"
-        # Apps Monitor ON alone must PROXY that domain (desktop ChatGPT/Claude/Gemini Ask).
         apps_on = bool(t.get("apps_monitor_enabled")) if "apps_monitor_enabled" in t else False
-        if not monitored and not block_site and not apps_on:
-            continue
         d = _normalize_domain(str(t.get("domain") or ""))
-        if not d or d in seen:
+        if not d:
             continue
-        seen.add(d)
-        hosts.append(d)
+        if monitored or block_site:
+            if d not in seen:
+                seen.add(d)
+                hosts.append(d)
+        elif apps_on:
+            if d not in apps_seen:
+                apps_seen.add(d)
+                apps_only_hosts.append(d)
 
     hosts.sort()
     # Collapse children covered by a parent already in the list (no product hardcoding).
@@ -882,6 +890,28 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         for h in expanded
         if h.lower().strip(".") not in primary_set and h.lower().strip(".") not in hard_set
     ]
+    # Apps Monitor ON + Browser Monitor OFF: soft-PROXY chat API siblings only.
+    # Never add the UI host (gemini.google.com / chatgpt.com) — that made browser
+    # tabs keep MitM after Target Monitored was turned OFF.
+    ui_block = {
+        "gemini.google.com",
+        "bard.google.com",
+        "chatgpt.com",
+        "chat.openai.com",
+        "claude.ai",
+        "copilot.microsoft.com",
+        "copilot.com",
+        "www.chatgpt.com",
+        "www.claude.ai",
+    }
+    if apps_only_hosts:
+        apps_expanded = _expand_ai_companion_hosts(list(apps_only_hosts))
+        for h in apps_expanded:
+            hl = h.lower().strip(".")
+            if not hl or hl in primary_set or hl in hard_set or hl in ui_block:
+                continue
+            if hl not in {c.lower().strip(".") for c in companion_hosts}:
+                companion_hosts.append(hl)
 
     mode = _pac_route_mode()
     lines = [

@@ -266,12 +266,13 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
                 # all-DIRECT PAC: Chrome caches DIRECT-only and stays off the proxy.
                 if (not proxy_up) or fail_streak >= 3:
                     if not proxy_up:
-                        # Proxy port down: "PROXY; DIRECT" already falls back to DIRECT and,
-                        # unlike an all-DIRECT PAC, Chrome does not stay stuck on DIRECT
-                        # after the proxy returns (website Prompt/Search Logs kept working).
-                        from agent_pac_orchestration import pac_fail_open_direct
+                        # Proxy port down: apply fail-open ONCE per outage (not every tick —
+                        # repeated ?v= rebinds themselves flap ChatGPT/Claude tunnels).
+                        if not offline_pac_applied:
+                            from agent_pac_orchestration import pac_fail_open_direct
 
-                        pac_fail_open_direct("local proxy down")
+                            pac_fail_open_direct("local proxy down")
+                            offline_pac_applied = True
                     elif not offline_pac_applied:
                         # Backend cut but Guard's own proxy is up: keep checking Target AI
                         # sites with the CACHED Target list + rules (local regex runs in the
@@ -306,30 +307,39 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
                 if fail_streak > 0 or proxy_was_down:
                     # Network/proxy back: refresh policy + PAC even if server PAC body is empty.
                     try:
-                        import agent_policy_sync
+                        from agent_pac_orchestration import pac_restore_strict_proxy
 
-                        agent_policy_sync.refresh_now()
-                    except Exception as sync_ex:
-                        print(f"[Gateway Guard WARNING] post-outage policy refresh: {sync_ex}")
-                    pac = fetch_proxy_pac()
-                    if not pac:
+                        pac_restore_strict_proxy()
+                    except Exception:
                         try:
-                            import agent_config as _cfg
-                            from agent_pac_content import build_pac_from_targets
+                            import agent_policy_sync
 
-                            advertise = (_cfg.PAC_ADVERTISE_ADDR or _cfg.PROXY_ADDR or "").strip()
-                            pac = build_pac_from_targets(advertise or _cfg.PROXY_ADDR)
-                        except Exception as build_ex:
-                            print(f"[Gateway Guard WARNING] recovery PAC rebuild failed: {build_ex}")
-                    if pac:
-                        write_local_pac(pac)
-                    apply_pac_with_bust(silent=True, force_new=True)
-                    try:
-                        from agent_pac_orchestration import _restore_hard_proxy_paths_when_healthy
+                            agent_policy_sync.refresh_now()
+                        except Exception as sync_ex:
+                            print(f"[Gateway Guard WARNING] post-outage policy refresh: {sync_ex}")
+                        pac = fetch_proxy_pac()
+                        if not pac:
+                            try:
+                                import agent_config as _cfg
+                                from agent_pac_content import build_pac_from_targets
 
-                        _restore_hard_proxy_paths_when_healthy()
-                    except Exception as restore_ex:
-                        print(f"[Gateway Guard WARNING] restore desktop proxy after health: {restore_ex}")
+                                advertise = (_cfg.PAC_ADVERTISE_ADDR or _cfg.PROXY_ADDR or "").strip()
+                                pac = build_pac_from_targets(advertise or _cfg.PROXY_ADDR)
+                            except Exception as build_ex:
+                                print(f"[Gateway Guard WARNING] recovery PAC rebuild failed: {build_ex}")
+                        if pac:
+                            write_local_pac(pac)
+                        apply_pac_with_bust(silent=True, force_new=True)
+                        try:
+                            from agent_pac_orchestration import (
+                                _restore_hard_proxy_paths_when_healthy,
+                                set_availability_fail_open,
+                            )
+
+                            set_availability_fail_open(False)
+                            _restore_hard_proxy_paths_when_healthy()
+                        except Exception as restore_ex:
+                            print(f"[Gateway Guard WARNING] restore desktop proxy after health: {restore_ex}")
                     print("[Gateway Guard] Proxy healthy again — PAC restored (forced browser refetch).")
                     proxy_was_down = False
                     offline_pac_applied = False
