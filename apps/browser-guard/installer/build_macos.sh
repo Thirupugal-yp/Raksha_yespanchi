@@ -390,6 +390,28 @@ chmod +x release/mac/Install_YP_Raksha.command release/mac/Uninstall_YP_Raksha.c
 chmod +x release/mac/Turn_On_YP_Raksha.command release/mac/Turn_Off_YP_Raksha.command 2>/dev/null || true
 chmod +x release/mac/Trust_Certificate.command release/mac/Update_YP_Raksha_macOS.command 2>/dev/null || true
 
+# If Intel app already exists, merge into ONE universal app + refresh zip/pkg for all Macs.
+if [[ -d "$ROOT/release/mac-intel/YP_Raksha.app/Contents/MacOS" ]]; then
+  echo ""
+  echo "7) Universal merge (arm64 + x86_64) for all Mac models…"
+  if python3 "$ROOT/installer/merge_universal_macos_app.py"; then
+    if [[ -x "$ROOT/installer/build_pkg_macos.sh" ]]; then
+      bash "$ROOT/installer/build_pkg_macos.sh" || true
+    fi
+    # Refresh zip so employees get universal binary
+    if [[ -f "$ZIP_OUT" ]]; then
+      echo "  (re-zip after universal merge — run: bash installer/package_universal_macos.sh)"
+    fi
+    echo "  Tip: bash installer/package_universal_macos.sh  → zip+pkg with universal app"
+  else
+    echo "WARNING: universal merge failed — Silicon-only app remains. Fix Intel/arm trees and re-run."
+  fi
+else
+  echo ""
+  echo "NOTE: release/mac-intel/YP_Raksha.app missing — shipping Silicon-only."
+  echo "  For all Macs: ./build_macos_intel.sh && bash installer/package_universal_macos.sh"
+fi
+
 echo ""
 echo "============================================================"
 echo " SUCCESS — YP Raksha ${VERSION} (macOS)"
@@ -402,3 +424,5 @@ echo "  Docs:    release/mac/INSTALL_MACOS.txt + Safari_Extension_README.txt"
 echo "============================================================"
 ls -la release/mac/YP_Raksha.app release/mac/YP_Raksha_macOS.zip 2>/dev/null || true
 ls -la "release/mac/YP-Raksha Safari.app" 2>/dev/null || true
+file release/mac/YP_Raksha.app/Contents/MacOS/YP_Raksha 2>/dev/null || true
+lipo -info release/mac/YP_Raksha.app/Contents/MacOS/YP_Raksha 2>/dev/null || true

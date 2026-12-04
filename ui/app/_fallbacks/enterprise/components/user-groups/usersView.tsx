@@ -969,17 +969,47 @@ export default function UsersView() {
 				}
 			}
 			if (canAssignTeam(role)) {
-				await syncUserTeam(selectedUser.id, teamId, initialTeamId);
+				try {
+					await syncUserTeam(selectedUser.id, teamId, initialTeamId);
+				} catch (teamErr) {
+					toast.warning(`User saved, but team assign failed: ${getErrorMessage(teamErr)}`);
+					setIsEditOpen(false);
+					resetForm();
+					return;
+				}
 			} else if (initialTeamId) {
-				await syncUserTeam(selectedUser.id, "", initialTeamId);
+				try {
+					await syncUserTeam(selectedUser.id, "", initialTeamId);
+				} catch (teamErr) {
+					toast.warning(`User saved, but team remove failed: ${getErrorMessage(teamErr)}`);
+					setIsEditOpen(false);
+					resetForm();
+					return;
+				}
 			}
 			if (canAssignBillingAndPromptScope(role)) {
-				await syncUserVirtualKey(selectedUser.id, virtualKeyId, initialVirtualKeyId);
+				try {
+					await syncUserVirtualKey(selectedUser.id, virtualKeyId, initialVirtualKeyId);
+				} catch (vkErr) {
+					toast.warning(
+						`User saved, but Virtual Key assign failed: ${getErrorMessage(vkErr)}. Assign under Virtual Keys.`,
+					);
+					setIsEditOpen(false);
+					resetForm();
+					return;
+				}
 				if (!virtualKeyId && inheritedVirtualKeys.length === 0) {
 					toast.warning("Saved without a Virtual Key — Prompt Repository chat stays blocked until you assign one.");
 				}
 			} else if (initialVirtualKeyId) {
-				await syncUserVirtualKey(selectedUser.id, "", initialVirtualKeyId);
+				try {
+					await syncUserVirtualKey(selectedUser.id, "", initialVirtualKeyId);
+				} catch (vkErr) {
+					toast.warning(`User saved, but Virtual Key remove failed: ${getErrorMessage(vkErr)}`);
+					setIsEditOpen(false);
+					resetForm();
+					return;
+				}
 			}
 			if (guardAgentId) {
 				try {

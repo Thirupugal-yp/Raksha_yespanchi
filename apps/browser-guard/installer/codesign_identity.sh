@@ -67,9 +67,25 @@ raksha_sign_app() {
   if [[ "$ok" == 1 ]]; then
     echo "Signed $(basename "$app") with stable identity $id"
   elif [[ ${#extra[@]} -gt 0 ]]; then
-    echo "ERROR: Developer ID signing of $(basename "$app") failed 10x — not falling back to ad-hoc."
-    codesign --force --deep --sign "$id" ${extra[@]+"${extra[@]}"} "$app"  # show the real error
-    return 1
+    # Timestamp server often flakes; keep Developer ID + hardened runtime WITHOUT --timestamp
+    # so TCC identity stays stable and packaging can finish (notarize later when network OK).
+    echo "WARNING: Developer ID+timestamp failed 10x — retrying without --timestamp"
+    if codesign --force --deep --sign "$id" --options runtime \
+      --entitlements "$(dirname "${BASH_SOURCE[0]}")/raksha_entitlements.plist" \
+      "$app" >/dev/null 2>&1; then
+      echo "Signed $(basename "$app") with $id (no secure timestamp — notarize later)"
+      ok=1
+    elif [[ "${RAKSHA_ALLOW_ADHOC_SIGN:-}" == "1" ]]; then
+      echo "WARNING: Developer ID failed — RAKSHA_ALLOW_ADHOC_SIGN=1 → ad-hoc"
+      codesign --force --deep --sign - "$app" >/dev/null
+      echo "Signed $(basename "$app") ad-hoc"
+      ok=1
+    else
+      echo "ERROR: Developer ID signing of $(basename "$app") failed — not falling back to ad-hoc."
+      echo "  Fix Apple timestamp / network, or set RAKSHA_ALLOW_ADHOC_SIGN=1 for a local-only package."
+      codesign --force --deep --sign "$id" ${extra[@]+"${extra[@]}"} "$app"  # show the real error
+      return 1
+    fi
   else
     [[ "$id" != "-" ]] && echo "WARNING: signing with $id failed — falling back to ad-hoc (TCC grants will NOT survive rebuilds)"
     codesign --force --deep --sign - "$app" >/dev/null

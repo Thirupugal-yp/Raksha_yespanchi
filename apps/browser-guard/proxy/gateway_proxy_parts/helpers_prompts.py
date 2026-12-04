@@ -987,7 +987,19 @@ def looks_like_user_prompt(text: str) -> bool:
 # Extra product hosts are not auto-applied. Admin must add them in Target Websites.
 
 def detect_target(host: str) -> tuple[bool, str, str]:
-    """Check if host matches any monitored domain. Returns (is_target, domain, platform)."""
+    """Browser Target Monitored / site-block only — same gate as Prompt predict.
+
+    Uses ``is_monitored_ai_site`` (domains + family companions) so MitM does not
+    miss Target Sends that land on a family host while the UI host is Monitored.
+    Apps-Monitor-only hosts stay False (desktop Apps path handles those).
+    """
+    try:
+        ok, domain, platform = is_monitored_ai_site(host)
+        if ok and domain:
+            return True, domain, platform or domain
+    except Exception:
+        pass
+    # Fallback when caches import failed — primary map only (no invent).
     domains_map = get_target_domains()
     h = (host or "").lower().strip(".")
     if "://" in h:

@@ -179,9 +179,15 @@ fi
 if [[ -n "$SIGN_ID" ]]; then
   SIGNED="$ROOT/release/mac/YP_Raksha_Setup-signed.pkg"
   echo "Signing with: $SIGN_ID"
-  productsign --sign "$SIGN_ID" "$OUT_PKG" "$SIGNED"
-  mv -f "$SIGNED" "$OUT_PKG"
-  raksha_notarize "$OUT_PKG"
+  if productsign --sign "$SIGN_ID" "$OUT_PKG" "$SIGNED" 2>/dev/null; then
+    mv -f "$SIGNED" "$OUT_PKG"
+    raksha_notarize "$OUT_PKG"
+  else
+    # Timestamp authority often fails offline — keep productbuild unsigned pkg (still installs).
+    echo "WARNING: productsign failed (often Apple timestamp). Shipping unsigned $OUT_PKG"
+    echo "  Employees: Right-click → Open. Re-sign later when timestamp server is reachable."
+    rm -f "$SIGNED"
+  fi
 else
   echo "NOTE: unsigned .pkg (no Developer ID Installer cert). Employees may need Right-click → Open."
 fi

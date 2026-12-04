@@ -50,3 +50,45 @@ func TestLoadClientConfigKeepsUISettingsAcrossFirstRestart(t *testing.T) {
 		t.Fatalf("restart #1 reverted UI setting: got %d, want 222", cfg2.ClientConfig.LogRetentionDays)
 	}
 }
+
+// Regression: GORM column default:365 used to replace an explicit 0 on INSERT, so
+// Dashboard Auto-delete OFF (log_retention_days=0) flipped back ON after reboot.
+func TestLoadClientConfigKeepsAutoDeleteOffAcrossRestart(t *testing.T) {
+	SetLogger(gateway.NewDefaultLogger(schemas.LogLevelError))
+	ctx := context.Background()
+	store, err := configstore.NewConfigStore(ctx, &configstore.Config{
+		Enabled: true,
+		Type:    configstore.ConfigStoreTypeSQLite,
+		Config:  &configstore.SQLiteConfig{Path: filepath.Join(t.TempDir(), "config.db")},
+	}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	newFile := func() *ConfigData {
+		return &ConfigData{Client: &configstore.ClientConfig{LogRetentionDays: 365}}
+	}
+
+	cfg1 := &Config{ConfigStore: store}
+	loadClientConfig(ctx, cfg1, newFile())
+
+	edited := *cfg1.ClientConfig
+	edited.LogRetentionDays = 0 // Auto-delete OFF
+	if err := store.UpdateClientConfig(ctx, &edited); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := store.GetClientConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.LogRetentionDays != 0 {
+		t.Fatalf("DB did not keep Auto-delete OFF: got %+v", got)
+	}
+
+	cfg2 := &Config{ConfigStore: store}
+	loadClientConfig(ctx, cfg2, newFile())
+	if cfg2.ClientConfig.LogRetentionDays != 0 {
+		t.Fatalf("restart re-enabled Auto-delete: got %d, want 0", cfg2.ClientConfig.LogRetentionDays)
+	}
+}

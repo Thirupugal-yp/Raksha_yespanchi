@@ -1,6 +1,14 @@
 YP Raksha — macOS Install (turn ON)
 ===================================
 
+Supported Macs (ONE package)
+----------------------------
+- Apple Silicon (M1 / M2 / M3 / M4 …) — native arm64
+- Intel Mac — native x86_64
+- macOS 12 Monterey or newer
+- All Mac models that run macOS 12+ (brand / year does not matter)
+- NOT supported: macOS 11 and older
+
 Company server: https://ypraksha.yespanchi.com
 (If IT gave you a different URL, use the config packaged in this ZIP. Synced from root .env.)
 

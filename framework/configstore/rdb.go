@@ -311,9 +311,11 @@ func (s *RDBConfigStore) UpdateClientConfig(ctx context.Context, config *ClientC
 		}
 		// GORM substitutes the column default for zero values on INSERT, so an explicit
 		// false / 0 for columns whose default is non-zero must be written separately.
+		// log_retention_days default is 365; 0 means Auto-delete OFF and must persist.
 		return tx.Model(&tables.TableClientConfig{}).Where("id = ?", dbConfig.ID).UpdateColumns(map[string]any{
 			"enforce_auth_on_inference": config.EnforceAuthOnInference,
 			"mcp_tool_sync_interval":    config.MCPToolSyncInterval,
+			"log_retention_days":        config.LogRetentionDays,
 		}).Error
 	})
 }

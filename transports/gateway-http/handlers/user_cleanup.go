@@ -98,7 +98,8 @@ func purgeUserRelations(ctx context.Context, cs configstore.ConfigStore, lifecyc
 		// Browser AI Target Domains / Guard Rules / Browser Settings assigned to this user.
 		if _, err := logstore.PurgeBrowserAIGovernanceScope(ctx, tx, logstore.ScopeUser,
 			logstore.UserScopePurgeIDs(user.ID, user.Email, user.Username)...); err != nil {
-			return fmt.Errorf("delete user's browser AI assignments: %w", err)
+			// Missing tables / partial schema must not block Governance → Users delete.
+			logLifecycleError("delete user's browser AI assignments for %s: %v (continuing delete)", user.ID, err)
 		}
 		if err := purgeUserAuthArtifacts(ctx, tx, user.ID); err != nil {
 			return err

@@ -1348,16 +1348,13 @@ func (h *SessionHandler) createUser(ctx *fasthttp.RequestCtx) {
 		}
 		if payload.AutoCreatePrompt != nil {
 			if err := setPromptAutoCreatePreference(ctx, h.configStore, existing.ID, autoCreatePrompt); err != nil {
+				// User already activated — preference sync must not fail Create.
 				logger.Error("failed to persist prompt auto-create preference for user=%s: %v", existing.ID, err)
-				SendError(ctx, fasthttp.StatusInternalServerError, "User was saved, but the Prompt Repository preference could not be saved: "+err.Error())
-				return
 			}
 		}
 		if h.promptLifecycle != nil {
 			if err := h.promptLifecycle.OnUserCreated(ctx, existing, autoCreatePrompt); err != nil {
 				logger.Error("failed to sync Prompt Repository for user=%s: %v", existing.ID, err)
-				SendError(ctx, fasthttp.StatusInternalServerError, "User was saved, but Prompt Repository setup failed: "+err.Error())
-				return
 			}
 		}
 		existing.Password = ""
@@ -1415,16 +1412,13 @@ func (h *SessionHandler) createUser(ctx *fasthttp.RequestCtx) {
 
 	if payload.AutoCreatePrompt != nil {
 		if err := setPromptAutoCreatePreference(ctx, h.configStore, user.ID, autoCreatePrompt); err != nil {
+			// User already created — preference sync must not fail Create.
 			logger.Error("failed to persist prompt auto-create preference for user=%s: %v", user.ID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was saved, but the Prompt Repository preference could not be saved: "+err.Error())
-			return
 		}
 	}
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnUserCreated(ctx, user, autoCreatePrompt); err != nil {
 			logger.Error("failed to sync Prompt Repository for user=%s: %v", user.ID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was saved, but Prompt Repository setup failed: "+err.Error())
-			return
 		}
 	}
 
@@ -2022,10 +2016,8 @@ func (h *SessionHandler) scheduleDemo(ctx *fasthttp.RequestCtx) {
 	)
 
 	smtpRow, _ := h.configStore.GetSMTPConfig(ctx)
-	adminRecipient := ""
-	if smtpRow != nil && smtpRow.Username != "" {
-		adminRecipient = smtpRow.Username
-	}
+	// Notify Settings → Security From Email / Outlook mailbox only — never SMTP auth username.
+	adminRecipient := demoAdminNotifyEmail(smtpRow)
 	adminSubject := ""
 	adminBody := ""
 	if adminRecipient != "" && !strings.EqualFold(adminRecipient, req.Email) {
@@ -2109,6 +2101,18 @@ func demoNotes(value string, max int) string {
 		}
 	}
 	return value
+}
+
+// demoAdminNotifyEmail returns the Settings → Security mailbox for demo lead alerts.
+// Uses From Email (SMTP) or Outlook mailbox — never the SMTP auth username.
+func demoAdminNotifyEmail(row *tables.TableSMTPConfig) string {
+	if row == nil {
+		return ""
+	}
+	if row.OutlookEnabled || row.EmailProvider == "outlook" {
+		return strings.TrimSpace(row.OutlookEmail)
+	}
+	return strings.TrimSpace(row.FromEmail)
 }
 
 // resetPassword verifies a signed reset_token (from verify-otp) and sets a new password.
@@ -2620,22 +2624,17 @@ func (h *SessionHandler) updateUser(ctx *fasthttp.RequestCtx) {
 	}
 
 	if h.promptLifecycle != nil {
+		// User row already committed — prompt sync must not turn Edit into a 500.
 		if err := h.promptLifecycle.OnUserUpdated(ctx, existingUser, prevEmail, prevUsername); err != nil {
 			logger.Error("user update persisted but Prompt Repository sync failed id=%s: %v", existingUser.ID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was updated, but Prompt Repository sync failed: "+err.Error())
-			return
 		}
 		if prevApproved && !existingUser.IsApproved() {
 			if err := h.promptLifecycle.OnUserDeleted(ctx, existingUser); err != nil {
 				logger.Error("user deactivation persisted but Prompt Repository archive failed id=%s: %v", existingUser.ID, err)
-				SendError(ctx, fasthttp.StatusInternalServerError, "User was updated, but Prompt Repository sync failed: "+err.Error())
-				return
 			}
 		} else if !prevApproved && existingUser.IsApproved() {
 			if err := h.promptLifecycle.OnUserCreated(ctx, existingUser, false); err != nil {
 				logger.Error("user activation persisted but Prompt Repository restore failed id=%s: %v", existingUser.ID, err)
-				SendError(ctx, fasthttp.StatusInternalServerError, "User was updated, but Prompt Repository sync failed: "+err.Error())
-				return
 			}
 		}
 	}
@@ -3013,16 +3012,13 @@ func (h *SessionHandler) approveUser(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if err := h.assignRequestedTeam(ctx, user); err != nil {
+		// Approval already committed — keep Accept successful and log side-effect failures.
 		logger.Error("failed to assign approved user %s to requested team: %v", user.Username, err)
-		SendError(ctx, fasthttp.StatusInternalServerError, "User was approved, but team assignment failed: "+err.Error())
-		return
 	}
 	h.syncUserGovernanceMemory(ctx, user)
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnUserCreated(ctx, user, true); err != nil {
 			logger.Error("failed to sync Prompt Repository for approved user=%s: %v", user.ID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was approved, but Prompt Repository setup failed: "+err.Error())
-			return
 		}
 	}
 	emailSent, emailErr := trySendRegistrationDecisionEmail(h.configStore, ctx, user.Username, user.Email, "approved")
@@ -3197,9 +3193,8 @@ func (h *SessionHandler) unblockUser(ctx *fasthttp.RequestCtx) {
 	h.syncUserGovernanceMemory(ctx, user)
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnUserCreated(ctx, user, false); err != nil {
+			// Unblock already committed — do not surface prompt-folder sync as Internal Server Error.
 			logger.Error("user unblock persisted but Prompt Repository restore failed id=%s: %v", user.ID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was unblocked, but Prompt Repository sync failed: "+err.Error())
-			return
 		}
 	}
 	userEmail := strings.TrimSpace(user.Email)

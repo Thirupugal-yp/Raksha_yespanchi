@@ -2395,6 +2395,41 @@ def _blocked_eval_is_masked_send(prompt: str, eval_rec: dict, local) -> bool:
         return False
 
 
+def _ext_eval_wait_seconds() -> float:
+    """Max time MitM yields for extension page_hook before owning Target Domain predict.
+
+    Default 0.35s — enough to dedupe Prompt Logs when the extension is live, short
+    enough that sticky Connected + missing eval cannot time out browser Sends.
+    Override with GATEWAY_EXT_EVAL_WAIT (capped 0.05–1.2).
+    """
+    try:
+        raw = float(os.getenv("GATEWAY_EXT_EVAL_WAIT", "0.35") or "0.35")
+    except Exception:
+        raw = 0.35
+    return max(0.05, min(raw, 1.2))
+
+
+def _poll_extension_eval(domain: str, prompt: str):
+    """Peek for extension/desktop eval. Extension Off → near-instant; ON → short poll."""
+    rec = get_extension_eval_record(domain, prompt)
+    if rec is not None:
+        return rec
+    try:
+        if is_guard_extension_active():
+            deadline = time.monotonic() + _ext_eval_wait_seconds()
+            while time.monotonic() < deadline:
+                rec = get_extension_eval_record(domain, prompt)
+                if rec is not None:
+                    return rec
+                time.sleep(0.04)
+        else:
+            time.sleep(0.015)
+            return get_extension_eval_record(domain, prompt)
+    except Exception:
+        return get_extension_eval_record(domain, prompt)
+    return get_extension_eval_record(domain, prompt)
+
+
 def _evaluate_prompt_coalesced_raw(
     platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str,
 ) -> tuple[bool, str, str, str, str]:
@@ -2424,9 +2459,9 @@ def _evaluate_prompt_coalesced_raw(
             return local
 
     # 2. Extension already evaluated (same eval_id / preview) → reuse, no 2nd Prompt Log.
-    # Extension ON may pre-check UI and write recent_extension_evals; MitM still owns
-    # wire enforcement and waits briefly so we do not double-log. Missing → Guard proxy.
-    # Desktop app traffic: no extension wait (faster proxy-owned Prompt predict).
+    # Browser Target Domains: MitM owns wire predict. Peek briefly for extension eval
+    # so we do not double-log — never park a chat Send for seconds on sticky Connected.
+    # Desktop app traffic: no extension wait (proxy-owned Prompt predict).
     eval_rec = get_extension_eval_record(domain, prompt)
     if eval_rec is None:
         try:
@@ -2436,20 +2471,10 @@ def _evaluate_prompt_coalesced_raw(
             _desktop = False
         if not _desktop:
             try:
-                # Extension ON (or sticky Connected after wake): poll until page_hook
-                # lands its eval — 40ms missed first Send after SW cold start.
-                # Extension clearly Off → tiny wait then MitM owns predict.
-                if is_guard_extension_active():
-                    _ext_wait = float(os.getenv("GATEWAY_EXT_EVAL_WAIT", "1.8") or "1.8")
-                    _deadline = time.monotonic() + max(0.2, min(_ext_wait, 3.0))
-                    while time.monotonic() < _deadline:
-                        eval_rec = get_extension_eval_record(domain, prompt)
-                        if eval_rec is not None:
-                            break
-                        time.sleep(0.05)
-                else:
-                    time.sleep(0.015)
-                    eval_rec = get_extension_eval_record(domain, prompt)
+                # Brief yield only. Long GATEWAY_EXT_EVAL_WAIT (old default 1.8s) + a
+                # second wait inside evaluate_prompt caused intermittent Target predict
+                # misses / browser timeouts when the extension was sticky Connected.
+                eval_rec = _poll_extension_eval(domain, prompt)
             except Exception:
                 pass
             if eval_rec is None:
@@ -2559,19 +2584,9 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
             _log_proxy_block_once(platform, domain, prompt, client_ip, url, method)
             return local
 
-    # 2. Check if the browser extension / desktop app evaluated this prompt
+    # 2. Extension / desktop eval — peek only. Coalesced path already waited once;
+    # a second multi-second wait here double-parked Target Domain Sends (~3.6s).
     eval_rec = get_extension_eval_record(domain, prompt)
-    if eval_rec is None and is_guard_extension_active():
-        try:
-            _ext_wait = float(os.getenv("GATEWAY_EXT_EVAL_WAIT", "1.8") or "1.8")
-            _deadline = time.monotonic() + max(0.2, min(_ext_wait, 3.0))
-            while time.monotonic() < _deadline:
-                eval_rec = get_extension_eval_record(domain, prompt)
-                if eval_rec is not None:
-                    break
-                time.sleep(0.05)
-        except Exception:
-            pass
     if eval_rec is not None:
         ev_act = str(eval_rec.get("action") or "").strip().lower()
         b_rule = str(eval_rec.get("rule") or "Client Security Rule")

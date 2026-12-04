@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scrollArea";
 import { TagInput } from "@/components/ui/tagInput";
-import { DOCS } from "@/lib/constants/docs";
 import { getErrorMessage } from "@/lib/store";
 import {
 	useGetComplexityAnalyzerConfigQuery,
@@ -30,7 +29,7 @@ import {
 import { cn } from "@/lib/utils";
 import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ExternalLink, GitBranch, LoaderCircle, RotateCcw, Save } from "lucide-react";
+import { GitBranch, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -355,12 +354,6 @@ export default function ComplexityRouterPage() {
 								<GitBranch className="size-3.5" />
 								Routing Rules
 							</Link>
-						</Button>
-						<Button asChild variant="outline" size="sm" className="w-fit shrink-0" data-testid="complexity-router-docs-link">
-							<a href={DOCS.complexityRouter} target="_blank" rel="noopener noreferrer">
-								<ExternalLink className="size-3.5" />
-								Docs
-							</a>
 						</Button>
 					</div>
 				</div>
