@@ -1,0 +1,120 @@
+flowchart TB
+  subgraph Clients["Clients"]
+    SDK["Client SDK / REST / OpenAI-compat"]
+    AdminUI["Admin UI — Next/Vite<br/>ui/ · :3100"]
+    Ext["Browser Extension<br/>Chrome / Safari"]
+    DesktopAI["Desktop AI apps<br/>ChatGPT / Claude / Gemini targets"]
+  end
+
+  subgraph Endpoint["Endpoint — Browser Guard<br/>apps/browser-guard/"]
+    Agent["Guard Agent<br/>PAC · heartbeat · lifecycle"]
+    LocalMitM["Local MitM Proxy<br/>proxy/ · GATEWAY_PROXY_ADDR"]
+    Ext --> Agent
+    DesktopAI --> LocalMitM
+    Agent --> LocalMitM
+  end
+
+  subgraph NetProxy["Optional — network-proxy profile"]
+    SharedMitM["gateway_browser_ai_proxy<br/>mitmdump + browser_ai_proxy.py"]
+  end
+
+  subgraph Gateway["gateway_tech container · docker-compose"]
+    direction TB
+
+    subgraph Transport["transports/gateway-http"]
+      HTTP["HTTP / WS server<br/>handlers · integrations"]
+      StaticUI["Serves baked UI"]
+    end
+
+    subgraph Core["core/ — Gateway engine"]
+      GW["gateway.go<br/>request orchestration"]
+      Prov["providers/<br/>OpenAI Anthropic Bedrock<br/>Vertex Gemini Azure"]
+      MCPCore["mcp/<br/>SSE · Stdio · tools"]
+      Schemas["schemas · keyselectors · network"]
+    end
+
+    subgraph Pipeline["Request pipeline"]
+      Auth["Login / Session / MFA"]
+      GovHook["Governance + Virtual Keys<br/>RBAC · budgets · SCIM"]
+      InGuard["Input Guardrails / DLP"]
+      PromptInj["Prompt + Skills injection"]
+      Route["CEL routing · Adaptive LB<br/>Complexity router"]
+      CB["Circuit Breaker"]
+      PreLLM["PreLLMHook plugins"]
+      Exec["Upstream LLM or MCP tool"]
+      PostLLM["PostLLMHook plugins"]
+      OutGuard["Output Guardrails / redaction"]
+      Trace["LogStore · tracing · metrics"]
+    end
+
+    subgraph Plugins["plugins/ — hook lifecycle"]
+      PGov["governance"]
+      PGuard["guardrails"]
+      PPrompt["prompts"]
+      PLog["logging"]
+      PCache["semanticcache"]
+      POtel["otel · telemetry"]
+      POther["compat · connectors<br/>mocker · maxim"]
+    end
+
+    subgraph Framework["framework/"]
+      Config["configstore · modelcatalog"]
+      RBAC["rbac · oauth2 · temptoken"]
+      RouteFW["routing · loadbalancer"]
+      Cluster["cluster · sync · HA"]
+      Stores["kvstore · logstore<br/>vectorstore · objectstore"]
+      CB_FW["circuitbreaker · alerts"]
+      DB["postgres / mysql / oracle / sqlserver"]
+      PluginLoader["plugins/ .so loader"]
+    end
+
+    HTTP --> Auth
+    Auth --> GovHook
+    GovHook --> InGuard
+    InGuard --> PromptInj
+    PromptInj --> Route
+    Route --> CB
+    CB --> PreLLM
+    PreLLM --> Exec
+    Exec --> PostLLM
+    PostLLM --> OutGuard
+    OutGuard --> Trace
+    Trace --> HTTP
+
+    GW --> Pipeline
+    Exec --> Prov
+    Exec --> MCPCore
+    Plugins --> PluginLoader
+    PluginLoader --> PreLLM
+    PluginLoader --> PostLLM
+    Framework --> Core
+    StaticUI -.-> AdminUI
+  end
+
+  subgraph Data["Persistence and config"]
+    PG[("Postgres / DB_TYPE")]
+    Configs["configs/<br/>config.json · pricing<br/>mcp-library · model-params"]
+    DataVol["data/ · APP_DIR"]
+    Release["apps/browser-guard/release/<br/>Guard installers"]
+  end
+
+  subgraph Upstream["Upstream"]
+    LLMs["LLM Providers<br/>OpenAI · Anthropic · Bedrock<br/>Vertex · Azure"]
+    MCPSrv["External MCP servers<br/>SSE / Stdio"]
+    WebAI["Public Web AI<br/>chatgpt.com · claude.ai"]
+  end
+
+  SDK --> HTTP
+  AdminUI --> HTTP
+  LocalMitM -->|"prompt audit · DLP · rules"| HTTP
+  LocalMitM --> WebAI
+  SharedMitM -.->|"lab/office PAC"| HTTP
+  SharedMitM -.-> WebAI
+
+  Prov --> LLMs
+  MCPCore --> MCPSrv
+
+  Config --> Configs
+  DB --> PG
+  Stores --> DataVol
+  HTTP --> Release
