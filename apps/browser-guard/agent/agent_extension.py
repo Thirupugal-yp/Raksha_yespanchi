@@ -1585,20 +1585,31 @@ def _publish_extension_predict_logs(
         if isinstance(files_list, list) and files_list:
             n = len(files_list)
             for i, f in enumerate(files_list):
-                fn = (f.get("name") if isinstance(f, dict) else str(f) or "").strip() or "attachment"
-                f_act = str(fv.get(fn) or act or "Allowed").strip() or "Allowed"
+                if isinstance(f, dict):
+                    # Prefer original picker name (Gemini/site rename must not replace Prompt Log label).
+                    fn = (
+                        str(f.get("originalName") or f.get("original_name") or f.get("name") or "").strip()
+                        or "attachment"
+                    )
+                else:
+                    fn = (str(f) or "").strip() or "attachment"
+                f_act = str(fv.get(fn) or (fv.get(str((f or {}).get("name") or "")) if isinstance(f, dict) else "") or act or "Allowed").strip() or "Allowed"
                 if fn in viol and f_act.lower() in ("allowed", ""):
                     f_act = act if act.lower() != "allowed" else "Blocked"
                 label = f"{fn}({i + 1}/{n})" if n > 1 else fn
-                body = f"{label} -- {(prompt or '').strip()}" if (prompt or "").strip() else label
-                rows.append((body[:40_000], f_act, rule_s))
+                cap = (prompt or "").strip()
+                body = f"{label} -- {cap}" if cap else label
+                rows.append((body[:40_000], f_act, rule_s, fn, cap))
         elif (prompt or "").strip():
-            rows.append(((prompt or "").strip()[:40_000], act, rule_s))
+            rows.append(((prompt or "").strip()[:40_000], act, rule_s, "", (prompt or "").strip()))
         if not rows:
             return
         now = time.monotonic()
         posts: list[dict] = []
-        for body, f_act, f_rule in rows:
+        for row in rows:
+            body, f_act, f_rule = row[0], row[1], row[2]
+            fn_meta = row[3] if len(row) > 3 else ""
+            cap_meta = row[4] if len(row) > 4 else ""
             # Hash of the FULL row text: long file names sharing a 120-char prefix must not collide
             # (a collided row was silently dropped from the Prompt Log).
             dedupe = f"{clean_h}|{(f_act or '').lower()}|{hashlib.sha1(body.encode('utf-8', 'ignore')).hexdigest()}"
@@ -1616,6 +1627,10 @@ def _publish_extension_predict_logs(
                 "action": f_act,
                 "rule": f_rule,
                 "status": f"{f_act} ({f_rule})" if f_rule else f_act,
+                # Same ChatGPT/MitM markers so Prompt Logs UI shows: caption (filename) + paperclip.
+                "upload_scan": bool(fn_meta),
+                "file_name": fn_meta or "",
+                "user_caption": cap_meta or "",
             }
             # Correlation id so Guard/proxy can skip a second Prompt Log for the same predict.
             eid = str(eval_id or "").strip()
@@ -4332,24 +4347,25 @@ def _check_prompt_raw(
         _mw = list(matched_words_all)[:20]
         _rule_out = rule or (matched_rule_dict.get("name") if matched_rule_dict else "")
         _msg_out = block_message or ("Blocked by security policy." if blocked_out else "")
-        # Prompt Logs on attach/predict (every file + caption) — fast background store.
+        # Prompt Logs: ONLY on real Send (send_log). Attach/predict (eval_only + files,
+        # empty caption) used to persist a filename-only orphan row beside the later
+        # Send row ("Screenshot…" + "ok da (Screenshot…)"). Verdicts still return to
+        # the extension; MitM / ask() Send path owns the single Prompt Log row.
         try:
-            _publish_extension_predict_logs(
-                host=host,
-                url=url,
-                prompt=prompt or original_prompt or "",
-                files_list=files_list,
-                action=str(act_out or "Allowed"),
-                rule=str(_rule_out or ""),
-                message=str(_msg_out or ""),
-                file_verdicts=file_verdicts,
-                violating_files=all_violating,
-                eval_id=str(eval_id or ""),
-                # File rows MUST hit Prompt Log (check→extract→rules). Attach predict with
-                # files used to be evaluation_only → MitM skipped as "already handled" with
-                # no stored row. Persist whenever files are present OR this is a real Send.
-                persist=bool(send_log) or bool(files_list),
-            )
+            if send_log:
+                _publish_extension_predict_logs(
+                    host=host,
+                    url=url,
+                    prompt=prompt or original_prompt or "",
+                    files_list=files_list,
+                    action=str(act_out or "Allowed"),
+                    rule=str(_rule_out or ""),
+                    message=str(_msg_out or ""),
+                    file_verdicts=file_verdicts,
+                    violating_files=all_violating,
+                    eval_id=str(eval_id or ""),
+                    persist=True,
+                )
             _record_extension_eval(
                 host=host,
                 prompt=prompt or original_prompt or "",
@@ -4359,7 +4375,7 @@ def _check_prompt_raw(
                 action=str(act_out or "Allowed"),
                 rule=str(_rule_out or ""),
                 message=str(_msg_out or ""),
-                logged=bool(send_log) or bool(files_list),
+                logged=bool(send_log),
             )
         except Exception:
             pass
@@ -4660,7 +4676,13 @@ def _check_prompt_raw(
                     _RECENT_FILE_CAPTIONS[norm_cap] = time.time()
         n_total_files = len(files_list)
         for f_idx, f in enumerate(files_list):
-            fn = (f.get("name") if isinstance(f, dict) else str(f)).strip() or "attachment"
+            if isinstance(f, dict):
+                fn = (
+                    str(f.get("originalName") or f.get("original_name") or f.get("name") or "").strip()
+                    or "attachment"
+                )
+            else:
+                fn = (str(f) or "").strip() or "attachment"
             f_label = f"{fn}({f_idx + 1}/{n_total_files})" if n_total_files > 1 else fn
             f_prompt = f"{f_label} -- {user_caption}" if user_caption else f_label
 

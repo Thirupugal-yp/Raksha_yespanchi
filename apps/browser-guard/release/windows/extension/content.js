@@ -1,5 +1,5 @@
 /* YP-Raksha Extension Content Script (Isolated World)
- * Manages communication between page hook, local agent (port 18195), and local storage cache.
+ * Manages communication between page hook, local agent (PAC_HTTP_PORT from .env / endpoint.js), and local storage cache.
  * Implements anti-tamper nonces and offline rule persistence.
  */
 (function () {
@@ -390,11 +390,10 @@
   // it holds the guard key and its host permission is not blocked by the page's CORS.
   function directInterceptFallback(payload) {
     // Predict / attach (eval_only without send_log) must not write a Prompt Log row —
-    // EXCEPT when files are attached (file check→extract→rules must reach Prompt Log).
-    // Real Enter/Send uses send_log=true even with eval_only echo — always log those.
+    // including file attaches (those used to create filename-only orphan rows).
+    // Real Enter/Send uses send_log=true — only those persist to Prompt Logs.
     if (!payload) return;
-    var hasFiles = (payload.files && payload.files.length) || (payload.upload_images && payload.upload_images.length);
-    if (payload.eval_only && !payload.send_log && !hasFiles) return;
+    if (payload.eval_only && !payload.send_log) return;
     try {
       if (isExtensionValid() && chrome.runtime && chrome.runtime.sendMessage) {
         chrome.runtime.sendMessage({ type: "direct_intercept", payload: payload }, function () {

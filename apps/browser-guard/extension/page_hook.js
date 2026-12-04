@@ -143,10 +143,12 @@
         sf._prev_verdict_rule = sf.verdict_rule || "";
         sf._prev_verdict_message = sf.verdict_message || "";
         sf._prev_extract_ok = sf.extract_ok;
-        sf.verdict = "";
-        sf.verdict_rule = "";
-        sf.verdict_message = "";
-        sf.is_blocked = false;
+        var wasHard = (sf._prev_verdict === "blocked" || sf._prev_verdict === "redacted" || !!sf.is_blocked);
+        // Keep Block/Redact lock during re-extract — clearing it let Send escape after toast dismiss.
+        sf.verdict = wasHard ? sf._prev_verdict : "";
+        sf.verdict_rule = wasHard ? (sf._prev_verdict_rule || sf.verdict_rule || "") : "";
+        sf.verdict_message = wasHard ? (sf._prev_verdict_message || sf.verdict_message || "") : "";
+        sf.is_blocked = wasHard;
         sf.is_warned = false;
         sf.scan_pending = true;
         sf._extract_t0 = Date.now();
@@ -401,7 +403,7 @@
   // must NEVER show on attach / + menu / other composer clicks.
   var _sendUiActive = false;
   var _sendUiActiveUntil = 0;
-  // True while Blocked/Redact files are being dropped / swapped for masked copies.
+  // Legacy flag (masked-file swap path removed). Kept so concurrent Send events stay gated if ever set.
   var _sendGuardSwapping = false;
   var EXCLUDE_TTL_MS = 60000;       // blocked/removed file name memory (was 120s)
   // File predict wait ceiling — never strand Send forever; then fail-closed (Safari parity).
@@ -686,9 +688,8 @@
     item.verdict_rule = rule || "";
     item.verdict_message = message || "";
     item.scan_pending = false;
-    // Maskable Redact is soft (masked copy will be sent) — not a hard composer lock.
-    var notSent = (item.verdict === "blocked")
-      || (item.verdict === "redacted" && !_fileIsMaskableRedacted(item));
+    // Block OR Redact → hard stop (even if other files are Allowed). User must remove it.
+    var notSent = (item.verdict === "blocked") || (item.verdict === "redacted");
     item.is_blocked = notSent;
     item.is_warned = (item.verdict === "warned");
     if (notSent) {
@@ -705,37 +706,77 @@
   // hosts (Gemini / DeepSeek) chip ✕ is not always detected, so the entry used to stay
   // forever and blocked every later prompt. Drop it only when no chip for that file is in
   // the composer and no file input still holds it (fail-closed: unknown = still attached).
+  function _stagedNameList(sf) {
+    var names = [];
+    try {
+      if (sf && sf.name) names.push(sf.name);
+      if (sf && sf.originalName && names.indexOf(sf.originalName) < 0) names.push(sf.originalName);
+      var al = (sf && sf._aliases) || [];
+      for (var ai = 0; ai < al.length; ai++) {
+        if (al[ai] && names.indexOf(al[ai]) < 0) names.push(al[ai]);
+      }
+    } catch (_) {}
+    return names;
+  }
+
+  function _nameMatchesPill(name, pills) {
+    if (!name || !pills || !pills.length) return false;
+    var cleanName = _normMatchText(name);
+    var baseName = cleanName.split("/").pop().split("\\").pop();
+    var ak = "";
+    try { ak = _aliasKey(name); } catch (_) { ak = ""; }
+    for (var i = 0; i < pills.length; i++) {
+      var pt = pills[i];
+      if (!pt) continue;
+      if (pt.indexOf(cleanName) >= 0 || pt.indexOf(baseName) >= 0) return true;
+      if (ak && pt.indexOf(ak) >= 0) return true;
+    }
+    return false;
+  }
+
   function _blockedStagedStillAttached(sf) {
     try {
       if (!sf || !sf.name) return false;
-      if (_findChipCardsForFile(sf.name).length) return true;
+      var names = _stagedNameList(sf);
+      for (var ni = 0; ni < names.length; ni++) {
+        if (_findChipCardsForFile(names[ni]).length) return true;
+      }
+      // Match THIS file in file inputs (not "any file present").
       var fin = querySelectorAllDeep("input[type='file']");
       for (var i = 0; i < fin.length; i++) {
-        if (fin[i].files && fin[i].files.length) return true;
-      }
-      // Fail-closed: "no chip found" alone is NOT proof the file was removed. Chips in shadow DOM
-      // or thumbnail-only image chips are invisible to _findChipCardsForFile, and pruning the
-      // verdict then let a Blocked/Redacted file be sent. Prune only with positive evidence:
-      //  (a) the chip detector demonstrably works (it still finds another staged file's chip), or
-      //  (b) the deep composer scan finds no attachment of any kind.
-      for (var oi = 0; oi < stagedFiles.length; oi++) {
-        var other = stagedFiles[oi];
-        if (!other || other === sf || !other.name) continue;
-        if (_findChipCardsForFile(other.name).length) return false;
+        var fl = fin[i] && fin[i].files;
+        if (!fl) continue;
+        for (var q = 0; q < fl.length; q++) {
+          var fn = fl[q] && fl[q].name;
+          if (!fn) continue;
+          for (var n2 = 0; n2 < names.length; n2++) {
+            if (_fileKey(fn) === _fileKey(names[n2]) || _aliasKey(fn) === _aliasKey(names[n2])) return true;
+          }
+        }
       }
       if (sf._dataUrl && stagedImages && stagedImages.indexOf(sf._dataUrl) >= 0) return true;
+
+      // Readable fileish pills: this hard file stays only if its name appears among them.
+      // (Sibling chip visible ≠ this file still attached — that old check created ghosts.)
       if (typeof queryDOMAttachmentPillNames === "function") {
-        // Only pills that look like a file (name.ext) count; generic "Upload" buttons must not
-        // keep a removed file's verdict alive forever.
         var anyPill = queryDOMAttachmentPillNames() || [];
+        var fileish = [];
         for (var pi = 0; pi < anyPill.length; pi++) {
-          if (/\.[a-z0-9]{2,6}(?![a-z0-9])/i.test(anyPill[pi])) return true;
+          var pt0 = _normMatchText(anyPill[pi]);
+          if (pt0 && /\.[a-z0-9]{2,8}\b/i.test(pt0)) fileish.push(pt0);
+        }
+        if (fileish.length > 0) {
+          for (var n3 = 0; n3 < names.length; n3++) {
+            if (_nameMatchesPill(names[n3], fileish)) return true;
+          }
+          return false; // pills visible, this file not among them → ghost, drop
         }
       }
     } catch (_) {
       return true;
     }
-    return false;
+    // Pills unreadable → fail-closed keep (never unlock Send on flaky DOM).
+    return true;
   }
 
   // Is an attachment with this name still in the composer? Unknown = yes (fail-closed).
@@ -763,15 +804,14 @@
 
   function pruneDetachedBlockedStaged() {
     if (!stagedFiles || !stagedFiles.length) return;
-    if (!(typeof isHardGuardChatHost === "function" && isHardGuardChatHost())) return;
     var now = Date.now();
     var before = stagedFiles.length;
     stagedFiles = stagedFiles.filter(function (sf) {
       if (!sf || !sf.name) return false;
-      var v = String(sf.verdict || "").toLowerCase();
+      var v = String(sf.verdict || sf._prev_verdict || "").toLowerCase();
       var isHard = v === "blocked" || v === "redacted" || !!sf.is_blocked;
       if (!isHard) return true;
-      if (now - (sf.timestamp || 0) < 2000) return true; // DOM settle grace
+      if (now - (sf.timestamp || 0) < 2500) return true; // DOM settle grace
       return _blockedStagedStillAttached(sf);
     });
     if (stagedFiles.length !== before) {
@@ -796,9 +836,10 @@
         var sf = stagedFiles[i];
         if (!sf || !sf.name) continue;
         var v = String(sf.verdict || "").toLowerCase();
-        // Maskable Redact files are swapped for a masked copy on Send — not a hard stop.
-        if (v === "redacted" && _fileIsMaskableRedacted(sf)) continue;
+        var prev = String(sf._prev_verdict || "").toLowerCase();
+        // Any Blocked/Redacted (incl. sticky prev during re-scan) blocks Send until removed.
         if (v === "blocked" || v === "redacted" || sf.is_blocked) return sf;
+        if (sf.scan_pending && (prev === "blocked" || prev === "redacted")) return sf;
       }
     } catch (_) {}
     return null;
@@ -1032,7 +1073,7 @@
     if (old) old.remove();
     var hard = b.length > 0 || r.length > 0;
     var warnOnly = !hard && w.length > 0;
-    // Maskable Redact (masked copy sent) = same blue Redacted toast as text mask-and-send.
+    // Legacy masked-send toast path (file Redact is now hard-stop; mk stays empty on Send).
     var maskedOnly = !hard && mk.length > 0;
     var redactHardOnly = !b.length && r.length > 0;
     var maskRule = "";
@@ -1067,11 +1108,17 @@
     var closeBtn = document.createElement("button");
     closeBtn.textContent = "✕";
     closeBtn.style.cssText = "background:none;border:none;color:#9ca3af;font-size:12px;cursor:pointer;padding:0 2px;line-height:1;";
-    closeBtn.onclick = function () { _fileSummaryUntil = 0; dismissAlertCard(); };
+    function _dismissFileSummaryKeepLock() {
+      _fileSummaryUntil = 0;
+      dismissAlertCard();
+      // Dismissing the toast must NOT unlock Send while Block/Redact files remain.
+      try { scheduleComposerSendLockSync(); } catch (_) {}
+    }
+    closeBtn.onclick = function () { _dismissFileSummaryKeepLock(); };
     var okBtn = document.createElement("button");
     okBtn.textContent = "OK";
     okBtn.style.cssText = "background:" + accent + ";border:none;color:#fff;font-size:11px;font-weight:700;cursor:pointer;padding:3px 10px;border-radius:6px;line-height:1.2;";
-    okBtn.onclick = function () { _fileSummaryUntil = 0; dismissAlertCard(); };
+    okBtn.onclick = function () { _dismissFileSummaryKeepLock(); };
     var hdrRight = document.createElement("div");
     hdrRight.style.cssText = "display:flex;align-items:center;gap:8px;";
     hdrRight.appendChild(okBtn);
@@ -1165,7 +1212,10 @@
     if (_bubbleDismissTimer) clearTimeout(_bubbleDismissTimer);
     // Maskable file Redact matches text toast timing (4s); hard file-check stays slightly longer.
     var dismissMs = (maskedOnly || redactHardOnly) ? 4000 : Math.max(_BUBBLE_DISMISS_MS, _FILE_SUMMARY_MS);
-    _bubbleDismissTimer = setTimeout(function () { dismissAlertCard(); }, dismissMs);
+    _bubbleDismissTimer = setTimeout(function () {
+      dismissAlertCard();
+      try { scheduleComposerSendLockSync(); } catch (_) {}
+    }, dismissMs);
   }
 
   // Per-file extract % on the file chip name only — NO big Processing popup card.
@@ -1496,10 +1546,18 @@
         prompt: caption || "",
         // Send the file content too, so the EXE extracts it and the Prompt Log row shows
         // the real text + View for Blocked / Redacted files (was name only: 17-24 tokens).
-        files: list.map(function (f) {
+        files: _filesForPromptLog(list.map(function (f) {
           var st = f.staged || {};
-          return { name: f.name, size: f.size || st.size || 0, type: f.type || st.type || "", text: st.text || "", base64: st.base64 || "" };
-        }),
+          return {
+            name: f.name,
+            originalName: st.originalName || f.originalName || f.name,
+            size: f.size || st.size || 0,
+            type: f.type || st.type || "",
+            text: st.text || "",
+            base64: st.base64 || "",
+            staged: st
+          };
+        })),
         upload_images: [],
         host: location.hostname,
         url: location.href,
@@ -2191,6 +2249,27 @@
     }, delay);
   }
 
+  // Prompt Log / ask payloads: always prefer the user's original picker name (site may rename).
+  function _filesForPromptLog(list) {
+    if (!list || !list.length) return [];
+    return list.map(function (f) {
+      if (!f || typeof f !== "object") return f;
+      var orig = f.originalName || f.original_name || (f.staged && (f.staged.originalName || f.staged.name)) || "";
+      var out = {};
+      for (var k in f) {
+        if (Object.prototype.hasOwnProperty.call(f, k) && k !== "staged") out[k] = f[k];
+      }
+      if (orig && String(orig).trim()) {
+        if (out.name && _fileKey(out.name) !== _fileKey(orig)) {
+          out._aliases = (out._aliases || []).concat([out.name]);
+        }
+        out.originalName = orig;
+        out.name = orig;
+      }
+      return out;
+    });
+  }
+
   function logGeminiPromptDecision(text, effectiveFiles, action, rule, extra) {
     // Always write Prompt Logs on real Gemini send attempts (ChatGPT parity).
     try {
@@ -2200,7 +2279,7 @@
         id: "gem_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2),
         eval_id: "gem_" + Date.now().toString(36),
         prompt: text || "",
-        files: effectiveFiles || [],
+        files: _filesForPromptLog(effectiveFiles || []),
         upload_images: stagedImages || [],
         host: location.hostname,
         url: location.href,
@@ -2230,11 +2309,14 @@
     var nowHg = Date.now();
     var hgKey = String(text || "").slice(0, 240) + "#" + String((effectiveFiles || []).length) + "#" + String((stagedImages || []).length);
     if (nowHg < _hardGuardBusyUntil && hgKey === _hardGuardBusyKey) {
+      // Same Send gesture debounce — keep native killed. Never open _passUntil here:
+      // that let a later Enter skip our keydown guard and send Blocked files.
       return true;
     }
     _hardGuardBusyKey = hgKey;
     _hardGuardBusyUntil = nowHg + 1800;
-    _passUntil = Math.max(_passUntil, nowHg + 1800);
+    // Do NOT set _passUntil until Allowed/Warn synthetic resend (geminiSyntheticResend).
+    // Setting it on Block/Redact hard-stop made the next Send bypass keydown/click guards.
     if (sessionBlocked) {
       if (!_corpBannerActive && !_corpLogoutInitiated && !document.getElementById("yp-corp-policy-banner")) {
         showBubble(sessionBlockedReason || "Corporate policy restricts personal accounts. Please sign in with your corporate account.", "Corporate Policy Block", "block");
@@ -2250,34 +2332,36 @@
     if (!filesNow.length && stagedFiles && stagedFiles.length) {
       filesNow = stagedFiles.filter(function (f) { return f && f.name; }).slice();
     }
-    if (filesNow.length > 0) {
-      var _gfs = guardFilesBeforeSend(e, text, filesNow, function () {
-        try { reconcileStagedFilesWithDOM(); } catch (_) {}
-        var again = mergeStagedAndDomFiles();
-        if (!again.length && stagedFiles && stagedFiles.length) {
-          again = stagedFiles.filter(function (f) { return f && f.name; }).slice();
-        }
-        geminiHardGuardSend(
-          {
-            preventDefault: function () {},
-            stopPropagation: function () {},
-            stopImmediatePropagation: function () {}
-          },
-          text,
-          again,
-          btn
-        );
-      });
-      if (_gfs.handled) return true;
-      effectiveFiles = _gfs.files || [];
-      // Keep names for Prompt Log even when guard filters sendable set empty (hard stop already returned).
-      if (!effectiveFiles.length && filesNow.length) effectiveFiles = filesNow;
+    // Always run file guard — even with empty filesNow — so Block/Redact after toast dismiss still stops.
+    var _gfs = guardFilesBeforeSend(e, text, filesNow, function () {
+      try { reconcileStagedFilesWithDOM(); } catch (_) {}
+      var again = mergeStagedAndDomFiles();
+      if (!again.length && stagedFiles && stagedFiles.length) {
+        again = stagedFiles.filter(function (f) { return f && f.name; }).slice();
+      }
+      geminiHardGuardSend(
+        {
+          preventDefault: function () {},
+          stopPropagation: function () {},
+          stopImmediatePropagation: function () {}
+        },
+        text,
+        again,
+        btn
+      );
+    });
+    if (_gfs.handled) {
+      try { _passUntil = 0; } catch (_) {}
+      return true;
     }
+    effectiveFiles = _gfs.files || [];
+    if (!effectiveFiles.length && filesNow.length) effectiveFiles = filesNow;
 
     // Same Browser Settings file gates as the generic Send path (upload block + file types).
     if (effectiveFiles && effectiveFiles.length > 0) {
       var hgFileCheck = checkMultipleFilesAllowed(effectiveFiles);
       if (!hgFileCheck.allowed) {
+        try { _passUntil = 0; } catch (_) {}
         showBubble(hgFileCheck.message, hgFileCheck.rule, "block");
         var hgViol = hgFileCheck.violating_files || [];
         for (var hv = 0; hv < hgViol.length; hv++) {
@@ -2293,6 +2377,7 @@
         return true;
       }
     } else if (govBlockUpload && isControlActiveForSite(govUploadTargetWebsites) && stagedImages && stagedImages.length > 0) {
+      try { _passUntil = 0; } catch (_) {}
       showBubble(govUploadWarning || "File uploads and attachments to this AI platform are blocked by corporate policy.", "File Upload Policy", "block");
       clearAllStagedFiles();
       markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: "File Upload Policy" });
@@ -2553,8 +2638,20 @@
     if (isAttachOrPlusControl(btn)) return;
     if (!isSendLikeControl(btn) && !(btn && btn.getAttribute && btn.getAttribute("data-yp-send-locked") === "1")) return;
 
-    // While a prior Send is being rewritten/resend, keep stopping native follow-ups.
+    // While a prior Allowed/Warn resend is in flight, keep stopping native follow-ups.
+    // If Blocked/Redact files are still attached, clear any stray pass window and hard-stop.
     if (Date.now() < _passUntil || Date.now() < _hardGuardBusyUntil) {
+      if (hasHardBlockedStagedFiles()) {
+        try { _passUntil = 0; } catch (_) {}
+        stopSendEvent(e);
+        swallowNativeSendFollowUp(btn);
+        try {
+          var _hfPtr = hasHardBlockedStagedFiles();
+          setComposerSendLocked(true, (_hfPtr && (_hfPtr.verdict_rule || _hfPtr.blocked_reason)) || "File Security Policy");
+          showFileSendSummary(_stagedGroupsForSummary());
+        } catch (_) {}
+        return;
+      }
       stopSendEvent(e);
       swallowNativeSendFollowUp(btn);
       return;
@@ -2685,6 +2782,28 @@
       try { e.stopImmediatePropagation(); } catch (_) {}
       return { handled: true, files: [] };
     }
+    function _stopForHardFile(hf) {
+      try { e.preventDefault(); } catch (_) {}
+      try { e.stopPropagation(); } catch (_) {}
+      try { e.stopImmediatePropagation(); } catch (_) {}
+      // Toast dismiss / OK is NOT file remove — never open a Send passthrough window.
+      try { _passUntil = 0; passClick = false; passKey = false; } catch (_) {}
+      try {
+        setComposerSendLocked(true, (hf && (hf.verdict_rule || hf.blocked_reason)) || "File Security Policy");
+      } catch (_) {}
+      try {
+        var lgEarly = _stagedGroupsForSummary();
+        postExcludedFilesLog(lgEarly.blocked, "blocked", text || "");
+        postExcludedFilesLog(lgEarly.redacted, "redacted", text || "");
+        showFileSendSummary(lgEarly);
+      } catch (_) {}
+      return { handled: true, files: [] };
+    }
+    // Toast dismiss / empty effectiveFiles must NOT let Send through while Block/Redact remains.
+    var hardEarly = null;
+    try { hardEarly = hasHardBlockedStagedFiles(); } catch (_) {}
+    if (hardEarly) return _stopForHardFile(hardEarly);
+
     var res = { handled: false, files: (effectiveFiles || []).filter(function (f) { return f && f.name && !isFileExcluded(f.name); }) };
     if (!res.files.length) return res;
 
@@ -2865,29 +2984,19 @@
       }
     } catch (_) {}
 
-    // Split Redact: maskable → swap to masked copy + send; unmaskable → hard stop.
-    var maskableRedacted = [];
-    var hardRedacted = [];
-    for (var ri = 0; ri < groups.redacted.length; ri++) {
-      var re = groups.redacted[ri];
-      if (_fileIsMaskableRedacted(re && re.staged)) maskableRedacted.push(re);
-      else hardRedacted.push(re);
-    }
-
+    // Any Blocked or Redacted file → FULL STOP for the whole Send (Allowed siblings wait).
+    // User must remove Block/Redact attachment(s), then Send again. No masked-file auto-send.
+    var hardRedacted = groups.redacted.slice();
     var sendable = groups.allowed.map(function (a) { return a.file || a; }).concat(
       groups.warned.map(function (w) { return w.file; })
     ).filter(Boolean);
-    var sentEntries = groups.allowed.concat(groups.warned).filter(function (e) {
-      var n = e && e.name;
-      return n && !/^upload_attachment$/i.test(String(n));
-    });
     var hardStop = groups.blocked.length > 0 || hardRedacted.length > 0;
 
-    // 2a. Blocked / unmaskable Redact → FULL STOP. Nothing sent until user removes them.
     if (hardStop) {
       stopEvent();
       res.handled = true;
       res.files = [];
+      try { _passUntil = 0; passClick = false; passKey = false; } catch (_) {}
       try {
         var lockRule = (groups.blocked[0] && (groups.blocked[0].rule || (groups.blocked[0].staged && groups.blocked[0].staged.verdict_rule)))
           || (hardRedacted[0] && (hardRedacted[0].rule || (hardRedacted[0].staged && hardRedacted[0].staged.verdict_rule)))
@@ -2907,66 +3016,7 @@
       return res;
     }
 
-    // 2b. Maskable Redact only → drop originals, attach masked copies, toast, then re-Send
-    //     (same idea as text Block→mask: sensitive values hidden, message still goes out).
-    if (maskableRedacted.length) {
-      stopEvent();
-      res.handled = true;
-      res.files = [];
-      if (_sendGuardSwapping) return res;
-      _sendGuardSwapping = true;
-      try { setComposerSendLocked(false, ""); } catch (_) {}
-      var maskRule = (maskableRedacted[0] && (maskableRedacted[0].rule || (maskableRedacted[0].staged && maskableRedacted[0].staged.verdict_rule))) || "Data Redaction";
-      try {
-        for (var mx = 0; mx < maskableRedacted.length; mx++) {
-          var mn = (maskableRedacted[mx] && maskableRedacted[mx].name) || "";
-          if (mn) excludeStagedFile(mn, "redacted");
-        }
-      } catch (_) {}
-      try { recordExcludedOnly(maskableRedacted.map(function (e) { return e.name; }).filter(Boolean), "Redacted"); } catch (_) {}
-      attachMaskedFiles(maskableRedacted, function (ok) {
-        _sendGuardSwapping = false;
-        if (ok) {
-          // Same OK+✕ blue Redacted toast as text mask-and-send (title + body in showFileSendSummary).
-          try {
-            showFileSendSummary({
-              blocked: [],
-              redacted: [],
-              warned: groups.warned,
-              allowed: groups.allowed.slice(),
-              masked: maskableRedacted.map(function (e) {
-                return {
-                  name: e.maskedName || _maskedFileName(e.name),
-                  rule: e.rule || maskRule,
-                  extract_ms: e.extract_ms,
-                  extract_ok: e.extract_ok,
-                  extract_pct: e.extract_pct,
-                  staged: e.staged
-                };
-              }),
-              sent: sentEntries
-            });
-          } catch (_) {}
-          try { resendFn(); } catch (_) {}
-        } else {
-          // Could not attach masked copy → fail-closed (same as hard Redact).
-          try {
-            setComposerSendLocked(true, maskRule);
-            showFileSendSummary({
-              blocked: [],
-              redacted: maskableRedacted,
-              warned: groups.warned,
-              allowed: groups.allowed.slice(),
-              masked: [],
-              sent: []
-            });
-          } catch (_) {}
-        }
-      });
-      return res;
-    }
-
-    // 3. Warn + Allowed OR Allowed-only: Do NOT show summary prematurely here.
+    // Warn + Allowed OR Allowed-only: Do NOT show summary prematurely here.
     // The actual send check (ask) has not finished yet. Allowed summary will be shown
     // by handleDecision once ask() verifies that the prompt + files are truly allowed!
     res.files = sendable;
@@ -7870,7 +7920,7 @@
           nonce: guardNonce,
           id: id,
           prompt: prompt || "",
-          files: files || [],
+          files: _filesForPromptLog(files || []),
           upload_images: images || [],
           host: location.hostname,
           url: location.href,
@@ -8179,7 +8229,7 @@
           nonce: guardNonce,
           id: id,
           prompt: prompt || "",
-          files: files || [],
+          files: _filesForPromptLog(files || []),
           upload_images: images || [],
           host: location.hostname,
           url: location.href,
@@ -10472,8 +10522,8 @@
         stagedItem.matched_words = mw.split(",").map(function (x) { return String(x || "").trim(); }).filter(Boolean).slice(0, 20);
       }
     } catch (_) {}
-    // Upload stays untouched: NO remove, NO block bubble here. Only remember the verdict;
-    // Send drops Blocked/Redact files and warns for Warn files (see guardFilesBeforeSend).
+    // Upload stays: remember verdict only. Send: any Blocked/Redacted file stops the whole
+    // Send until removed (Allowed siblings do not go out alone). Warn files may still send.
     // Never overwrite a local read-failure Blocked with a later Allowed.
     if (stagedItem && stagedItem._read_failed) {
       setFileVerdict(stagedItem, "blocked", "File Verification Failed", "Could not read this file. Not allowed.");
@@ -10487,7 +10537,7 @@
     }
     var verdict = verdictFromDecision(dec, stagedItem.name);
     if (verdict === "redacted") {
-      // Prefill mask payloads BEFORE setFileVerdict so Send-lock treats maskable Redact as soft.
+      // Keep masked payloads for Prompt Logs / UI only — Send still hard-stops until removed.
       stagedItem.masked_b64 = _pickByName(dec.redacted_files_b64, stagedItem.name) || "";
       var mt = _pickByName(dec.redacted_files, stagedItem.name);
       stagedItem.masked_text = (!stagedItem.masked_b64 && typeof mt === "string" && mt.trim()) ? mt : "";
@@ -10499,10 +10549,6 @@
       }
     }
     setFileVerdict(stagedItem, verdict, dec.rule || "", dec.message || "");
-    if (verdict === "redacted" && _fileIsMaskableRedacted(stagedItem)) {
-      // Soft: Send will swap to masked copy (same idea as text Block→mask).
-      stagedItem.is_blocked = false;
-    }
     pushStagedFile(stagedItem);
     try {
       console.log("[YP-Raksha] File checked on upload: " + stagedItem.name + " -> " + verdict + (dec.rule ? " (" + dec.rule + ")" : ""));
@@ -10585,6 +10631,8 @@
 
     var stagedItem = {
       name: name,
+      // Keep picker/original name for Prompt Logs even if the site renames the chip later.
+      originalName: name,
       size: size,
       type: type,
       text: "",
@@ -10949,10 +10997,9 @@
 
 
 
-  // ── Import gate: decide EVERY file before the page receives it ──────────────
-  // Blocked files are removed (the rest are still attached), text files that hit a
-  // REDACT rule are replaced by their masked copy, warned files go through with a
-  // warning. Works for the file picker, drag-drop and paste.
+  // ── Import gate: stage EVERY file before the page receives it ───────────────
+  // Files attach normally; verdict is stored. On Send: any Blocked/Redacted file
+  // hard-stops the whole Send until removed. Warn files may send with a warning.
 
   function _gwReadB64(file) {
     return new Promise(function (resolve) {
@@ -12990,9 +13037,35 @@
 
   function reconcileStagedFilesWithDOM(force) {
     if (!stagedFiles || stagedFiles.length === 0) return;
-    // Gemini/DeepSeek Material chips are unreliable — never destructively reconcile here.
-    // Chip ✕ still goes through removeStagedFile; Send uses filesForHardGuardSend snapshot.
+    // Gemini/DeepSeek: still drop GHOST hard files when readable pills prove they are gone
+    // (Document 3.pdf stuck after chip removed was locking every later Send).
     if (typeof isHardGuardChatHost === "function" && isHardGuardChatHost()) {
+      try { pruneDetachedBlockedStaged(); } catch (_) {}
+      try {
+        var hgPills = (queryDOMAttachmentPillNames() || []).map(_normMatchText);
+        var hgFileish = hgPills.filter(function (pt) { return pt && /\.[a-z0-9]{1,8}\b/i.test(pt); });
+        if (hgFileish.length) {
+          _attachmentPillsEverSeen = true;
+          var hgBefore = stagedFiles.length;
+          stagedFiles = stagedFiles.filter(function (sf) {
+            if (!sf || !sf.name) return false;
+            var hv = String(sf.verdict || sf._prev_verdict || "").toLowerCase();
+            if (hv === "blocked" || hv === "redacted" || sf.is_blocked) {
+              return _blockedStagedStillAttached(sf);
+            }
+            var names = _stagedNameList(sf);
+            for (var hi = 0; hi < names.length; hi++) {
+              if (_nameMatchesPill(names[hi], hgFileish)) return true;
+            }
+            if (sf.scan_pending && (Date.now() - (sf.timestamp || 0) < _CHIP_GRACE_MS)) return true;
+            return false;
+          });
+          if (stagedFiles.length !== hgBefore) {
+            clearDecisionCaches();
+            try { scheduleComposerSendLockSync(); } catch (_) {}
+          }
+        }
+      } catch (_) {}
       return;
     }
     var pillTexts = queryDOMAttachmentPillNames().map(_normMatchText);
@@ -13009,6 +13082,7 @@
         } catch (_) {}
         if (!hasInputs) {
           var before = stagedFiles.length;
+          // Composer has no readable chips and no file inputs — clear staging (incl. hard ghosts).
           stagedFiles = stagedFiles.filter(function (sf) {
             if (!sf || !sf.name) return false;
             if (sf.scan_pending && !sf.verdict && (now - (sf.timestamp || 0) < _CHIP_GRACE_MS)) return true;
@@ -13045,6 +13119,11 @@
     var beforeN = stagedFiles.length;
     stagedFiles = stagedFiles.filter(function (sf) {
       if (!sf || !sf.name) return false;
+      var hvKeep = String(sf.verdict || sf._prev_verdict || "").toLowerCase();
+      // Block/Redact: keep only while still attached (ghost PDF must not lock later Sends).
+      if (hvKeep === "blocked" || hvKeep === "redacted" || sf.is_blocked) {
+        return _blockedStagedStillAttached(sf);
+      }
       if (sf.scan_pending && !sf.verdict) return true;
       if (now - (sf.timestamp || 0) < _CHIP_GRACE_MS) return true;
       var cleanName = _normMatchText(sf.name);
@@ -13338,7 +13417,21 @@
 
   document.addEventListener("keydown", function (e) {
 
-    if (!armed || passKey || passClick || Date.now() < _passUntil) return;
+    if (!armed || passKey || passClick) return;
+    // _passUntil = Allowed/Warn synthetic resend only. Blocked files still attached → never skip.
+    if (Date.now() < _passUntil) {
+      if (hasHardBlockedStagedFiles()) {
+        try { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); } catch (_) {}
+        try { _passUntil = 0; } catch (_) {}
+        try {
+          var _hk = hasHardBlockedStagedFiles();
+          setComposerSendLocked(true, (_hk && (_hk.verdict_rule || _hk.blocked_reason)) || "File Security Policy");
+          showFileSendSummary(_stagedGroupsForSummary());
+        } catch (_) {}
+        return;
+      }
+      return;
+    }
 
     if (e.key !== "Enter" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
 
@@ -13737,7 +13830,20 @@
 
   document.addEventListener("click", function (e) {
 
-    if (!armed || passClick || passKey || Date.now() < _passUntil) return;
+    if (!armed || passClick || passKey) return;
+    if (Date.now() < _passUntil) {
+      if (hasHardBlockedStagedFiles()) {
+        try { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); } catch (_) {}
+        try { _passUntil = 0; } catch (_) {}
+        try {
+          var _hkC = hasHardBlockedStagedFiles();
+          setComposerSendLocked(true, (_hkC && (_hkC.verdict_rule || _hkC.blocked_reason)) || "File Security Policy");
+          showFileSendSummary(_stagedGroupsForSummary());
+        } catch (_) {}
+        return;
+      }
+      return;
+    }
 
     var actualEl = (e.composedPath && e.composedPath()[0]) || e.target;
 
@@ -14280,7 +14386,20 @@
 
   document.addEventListener("submit", function (e) {
 
-    if (!armed || passClick || passKey || Date.now() < _passUntil) return;
+    if (!armed || passClick || passKey) return;
+    if (Date.now() < _passUntil) {
+      if (hasHardBlockedStagedFiles()) {
+        try { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); } catch (_) {}
+        try { _passUntil = 0; } catch (_) {}
+        try {
+          var _hkS = hasHardBlockedStagedFiles();
+          setComposerSendLocked(true, (_hkS && (_hkS.verdict_rule || _hkS.blocked_reason)) || "File Security Policy");
+          showFileSendSummary(_stagedGroupsForSummary());
+        } catch (_) {}
+        return;
+      }
+      return;
+    }
 
     if (window !== window.top) return;
 
