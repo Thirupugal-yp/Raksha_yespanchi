@@ -2,14 +2,12 @@ import { PRODUCT_NAME } from "@/lib/constants/config";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { COMPANY_LOGO, COMPANY_NAME, DEFAULT_FOOTER_TEXT } from "@/lib/constants/config";
 import { useBranding } from "@/lib/hooks/useBranding";
 import { getApiBaseUrl } from "@/lib/utils/port";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
 	ArrowLeft,
 	ArrowRight,
-	CheckCircle,
 	ChevronDown,
 	Clock,
 	Cpu,
@@ -60,6 +58,18 @@ export default function SignupPage() {
 		});
 	};
 	const navigate = useNavigate();
+
+	useEffect(() => {
+		const id = "yp-auth-fonts";
+		if (!document.getElementById(id)) {
+			const link = document.createElement("link");
+			link.id = id;
+			link.rel = "stylesheet";
+			link.href =
+				"https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Sora:wght@500;600;700&display=swap";
+			document.head.appendChild(link);
+		}
+	}, []);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -230,118 +240,100 @@ export default function SignupPage() {
 	};
 
 	return (
-		<div className="relative flex min-h-screen flex-col overflow-x-hidden bg-[#f6f8fd] font-sans text-slate-600 selection:bg-blue-500/20 selection:text-[#0b1b3a]">
-			<div className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_70%_80%_at_50%_-20%,#d9e6ff_0%,rgba(246,248,253,0)_70%)]" />
+		<div
+			className="yp-auth relative flex min-h-screen flex-col overflow-x-hidden text-slate-600 antialiased selection:bg-[#2f6bff]/20 selection:text-[#0b1b3a]"
+			style={{
+				fontFamily: '"DM Sans", ui-sans-serif, system-ui, sans-serif',
+				background: "#f3f6fb",
+			}}
+		>
+			<style>{`
+				.yp-auth h1, .yp-auth h2, .yp-auth h3, .yp-auth .yp-display {
+					font-family: "Sora", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+				}
+			`}</style>
+			<div className="pointer-events-none absolute inset-0">
+				<div className="absolute inset-x-0 top-0 h-[480px] bg-[radial-gradient(ellipse_80%_70%_at_50%_-10%,#c9dbff_0%,rgba(243,246,251,0)_72%)]" />
+				<div className="absolute left-[-8%] top-24 h-64 w-64 rounded-full bg-[#9ec0ff]/20 blur-3xl" />
+				<div className="absolute right-[-6%] top-40 h-72 w-72 rounded-full bg-[#b9d4ff]/25 blur-3xl" />
+			</div>
 
-			{/* Fixed Top Navigation Header */}
-			<header className="relative z-20 flex-shrink-0 mx-auto flex w-full max-w-[1400px] items-center justify-between px-6 py-4">
-				<div className="flex min-w-0 items-center gap-4">
-					<button
-						type="button"
-						onClick={() => navigate({ to: "/" })}
-						className="group inline-flex shrink-0 items-center gap-2 rounded-full border border-[#e3ebf8] bg-white px-4 py-1.5 text-xs font-medium text-[#0b1b3a] transition-all hover:border-[#2f6bff]/40 hover:text-[#2f6bff] cursor-pointer shadow-sm"
-						title="Return to Landing Page"
-					>
-						<ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-1 text-[#2f6bff]" />
-						<span>Back to Home</span>
-					</button>
-					<div className="hidden h-5 w-px shrink-0 bg-[#dbe4f5] sm:block" />
-					<div className="flex min-w-0 items-center gap-2.5">
+			<header className="relative z-20 shrink-0 border-b border-[#e0e8f4]/80 bg-white/70 backdrop-blur-xl">
+				<div className="mx-auto flex h-16 w-full max-w-[1440px] items-center justify-between px-5 sm:px-6 lg:px-10">
+					<div className="flex min-w-0 items-center gap-3">
+						<button
+							type="button"
+							onClick={() => navigate({ to: "/" })}
+							className="group inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#dbe4f5] bg-white px-3 py-1.5 text-xs font-semibold text-[#0b1b3a] transition hover:border-[#2f6bff]/40 hover:text-[#2f6bff]"
+							title="Return to Landing Page"
+						>
+							<ArrowLeft className="h-3.5 w-3.5 text-[#2f6bff] transition-transform group-hover:-translate-x-0.5" />
+							<span className="hidden sm:inline">Home</span>
+						</button>
+						<div className="hidden h-5 w-px bg-[#dbe4f5] sm:block" />
 						<img
 							src={branding.companyLogo}
 							alt={branding.companyName}
-							className="h-10 w-auto max-w-[180px] object-contain"
+							className="h-8 w-auto max-w-[170px] object-contain sm:h-9"
+							onError={(e) => {
+								const t = e.currentTarget;
+								if (!t.src.endsWith("/yp-raksha-logo.png")) t.src = "/yp-raksha-logo.png";
+							}}
 						/>
-						<span className="truncate text-lg font-extrabold tracking-tight text-[#0b1b3a]">Raksha</span>
-						<span className="relative flex h-2 w-2 shrink-0">
-							<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-							<span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-						</span>
 					</div>
-				</div>
-
-				<div className="flex items-center gap-3">
-					<span className="hidden text-xs text-slate-400 md:inline">Already have an account?</span>
-					<Button
-						type="button"
-						size="sm"
-						onClick={() => navigate({ to: "/login" })}
-						className="h-8.5 rounded-full border-[#2f6bff] bg-[#2f6bff] px-4 text-xs font-semibold text-white hover:bg-[#2457d6] transition-all cursor-pointer shadow-sm"
-					>
-						Sign In
-						<ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-					</Button>
+					<div className="flex items-center gap-2 sm:gap-3">
+						<span className="hidden text-xs text-slate-500 md:inline">Already registered?</span>
+						<Button
+							type="button"
+							size="sm"
+							onClick={() => navigate({ to: "/login" })}
+							className="h-9 rounded-xl bg-[#2f6bff] px-4 text-xs font-semibold text-white shadow-[0_8px_20px_rgba(47,107,255,0.25)] hover:bg-[#2457d6]"
+						>
+							Sign In
+							<ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+						</Button>
+					</div>
 				</div>
 			</header>
 
-			{/* Main Center Content - only this area scrolls */}
 			<main className="relative z-10 flex-1">
-			<div className="mx-auto flex w-full max-w-[1440px] items-start justify-center px-6 lg:px-10 py-8">
+			<div className="mx-auto flex w-full max-w-[1440px] items-start justify-center px-5 py-8 sm:px-6 lg:px-10">
 					<div className="grid w-full items-start gap-10 lg:grid-cols-2 lg:gap-12">
-					<section className="hidden flex-col justify-center space-y-5 lg:flex">
-						<div className="space-y-4">
-							<div className="inline-flex items-center gap-2 rounded-full border border-[#d5e2ff] bg-white px-3.5 py-1 text-xs font-semibold tracking-wide text-[#2f6bff] shadow-sm">
-								<span className="h-2 w-2 rounded-full bg-[#2f6bff]" />
-								<span>Join the Modern AI Gateway</span>
-							</div>
-
-							<h1 className="text-4xl font-extrabold tracking-tight text-[#0b1b3a] sm:text-5xl leading-[1.08]">
-								Get Started with{" "}
-								<span className="bg-gradient-to-r from-[#2f6bff] to-[#7a5cff] bg-clip-text text-transparent">
-									{PRODUCT_NAME} Platform.
-								</span>
+					<section className="hidden flex-col justify-center lg:flex lg:pt-6">
+						<div className="space-y-5">
+							<p className="yp-display text-[12px] font-semibold tracking-[0.2em] text-[#2f6bff] uppercase">
+								{branding.brandName || PRODUCT_NAME}
+							</p>
+							<h1 className="max-w-lg text-[2.35rem] font-semibold tracking-[-0.04em] text-[#0b1b3a] leading-[1.08]">
+								Create your account. Join the control plane.
 							</h1>
-
-							<p className="max-w-lg text-sm text-slate-400 leading-relaxed">
-								Deploy unified LLM access, versioned Prompt Repositories with ChatGPT-style vision support, team workspace governance, and spending budgets in minutes.
+							<p className="max-w-md text-sm leading-relaxed text-slate-600">
+								Request access for gateway routing, Browser Guard visibility, team workspaces, and spend controls — an admin approves before you sign in.
 							</p>
 						</div>
 
-						{/* Benefits List */}
-						<div className="space-y-3.5 max-w-lg">
-							<div className="flex items-start gap-3.5 rounded-xl border border-[#e6edf8] bg-white p-4 shadow-sm transition-colors hover:border-[#2f6bff]/30">
-								<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#eef3ff] text-[#2f6bff]">
-									<Cpu className="h-5 w-5" />
+						<div className="mt-8 max-w-md space-y-3">
+							{[
+								{ icon: <Cpu className="h-4 w-4" />, title: "OpenAI-compatible gateway", desc: "Point your SDK at one base URL — caching, quotas, and failover included." },
+								{ icon: <Sparkles className="h-4 w-4" />, title: "Team prompt workspaces", desc: "Share prompts, run sessions, and keep audit history in one place." },
+								{ icon: <Shield className="h-4 w-4" />, title: "Private by design", desc: "Self-hosted options, RBAC, and budget waterfalls for every team." },
+							].map((item) => (
+								<div key={item.title} className="flex items-start gap-3.5 border-t border-[#d7e0ee] pt-3.5">
+									<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#eaf0ff] text-[#2f6bff]">
+										{item.icon}
+									</div>
+									<div>
+										<h3 className="text-sm font-semibold text-[#0b1b3a]">{item.title}</h3>
+										<p className="mt-0.5 text-xs leading-relaxed text-slate-500">{item.desc}</p>
+									</div>
 								</div>
-								<div>
-									<h3 className="text-sm font-semibold text-[#0b1b3a]">Unified OpenAI-Compatible Endpoint</h3>
-									<p className="text-xs text-slate-400 leading-relaxed mt-0.5">
-										Plug-and-play with your existing OpenAI SDK, LangChain, or curl scripts with a 1-line base URL switch.
-									</p>
-								</div>
-							</div>
-
-							<div className="flex items-start gap-3.5 rounded-xl border border-[#e6edf8] bg-white p-4 shadow-sm transition-colors hover:border-[#2f6bff]/30">
-								<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">
-									<Sparkles className="h-5 w-5" />
-								</div>
-								<div>
-									<h3 className="text-sm font-semibold text-[#0b1b3a]">Prompt Repository & Team Folders</h3>
-									<p className="text-xs text-slate-400 leading-relaxed mt-0.5">
-										Collaborate on prompts, run live chat experiments with multimodal image attachments, and track audit history.
-									</p>
-								</div>
-							</div>
-
-							<div className="flex items-start gap-3.5 rounded-xl border border-[#e6edf8] bg-white p-4 shadow-sm transition-colors hover:border-[#2f6bff]/30">
-								<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">
-									<Shield className="h-5 w-5" />
-								</div>
-								<div>
-									<h3 className="text-sm font-semibold text-[#0b1b3a]">Zero-Telemetry & Privacy</h3>
-									<p className="text-xs text-slate-400 leading-relaxed mt-0.5">
-										Self-hosted architecture with local database storage, RBAC governance, and user budget waterfalls.
-									</p>
-								</div>
-							</div>
+							))}
 						</div>
 					</section>
 
-					{/* Right Column: Sign Up Form Card */}
 					<section className="flex items-start justify-center">
-						<div className="w-full max-w-[480px] rounded-3xl border border-[#e6edf8] bg-white p-6 sm:p-7 shadow-[0_24px_60px_rgba(47,107,255,0.10)]">
+						<div className="w-full max-w-[440px] rounded-2xl border border-[#d5deed] bg-white/95 p-6 shadow-[0_28px_70px_rgba(15,23,42,0.08)] sm:p-7">
 							{needsCode ? (
-								/* Email OTP Verification Step */
 								<div className="space-y-6">
 									<div className="flex items-center justify-between">
 										<button
@@ -351,19 +343,19 @@ export default function SignupPage() {
 												setErrorMessage("");
 												setCode("");
 											}}
-											className="group inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-[#2f6bff] transition-colors cursor-pointer"
+											className="group inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-[#2f6bff]"
 										>
-											<ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-1" />
+											<ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
 											<span>Back to Form</span>
 										</button>
-										<Link to="/login" className="text-xs text-[#2f6bff] hover:underline font-medium">
+										<Link to="/login" className="text-xs font-semibold text-[#2f6bff] hover:underline">
 											Sign In
 										</Link>
 									</div>
 
 									<div className="space-y-1.5">
-										<h2 className="text-2xl font-bold tracking-tight text-[#0b1b3a]">Verify Your Email</h2>
-										<p className="text-xs text-slate-400 leading-relaxed">{codeInfo || "Enter the 6-digit code sent to your email."}</p>
+										<h2 className="text-2xl font-semibold tracking-tight text-[#0b1b3a]">Verify Your Email</h2>
+										<p className="text-xs leading-relaxed text-slate-500">{codeInfo || "Enter the 6-digit code sent to your email."}</p>
 									</div>
 
 									{errorMessage && (
@@ -411,7 +403,7 @@ export default function SignupPage() {
 										<Button
 											type="submit"
 											disabled={isLoading}
-											className="h-11 w-full rounded-xl bg-[#2f6bff] hover:bg-[#2457d6] font-bold text-white shadow-[0_0_24px_rgba(69,243,255,0.25)] hover:brightness-105 transition-all cursor-pointer disabled:opacity-40"
+											className="h-11 w-full rounded-xl bg-[#2f6bff] font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6] disabled:opacity-40"
 										>
 											{isLoading ? "Verifying..." : "Verify & Complete"}
 										</Button>
@@ -450,12 +442,11 @@ export default function SignupPage() {
 									</div>
 								</div>
 							) : !isSubmitted ? (
-								/* Standard Signup Form */
 								<div className="space-y-6">
 									<div className="space-y-1.5">
-										<h2 className="text-2xl font-bold tracking-tight text-[#0b1b3a]">Create Account</h2>
-										<p className="text-xs text-slate-400 leading-relaxed">
-											Request a user account. An existing admin will review and approve your account.
+										<h2 className="text-2xl font-semibold tracking-tight text-[#0b1b3a]">Create Account</h2>
+										<p className="text-xs leading-relaxed text-slate-500">
+											Request a user account. An admin will review and approve before you can sign in.
 										</p>
 									</div>
 
@@ -663,40 +654,39 @@ export default function SignupPage() {
 										<Button
 											type="submit"
 											disabled={isLoading}
-											className="mt-2 h-11 w-full rounded-xl bg-[#2f6bff] hover:bg-[#2457d6] font-bold text-white shadow-[0_0_24px_rgba(69,243,255,0.25)] hover:shadow-[0_0_32px_rgba(69,243,255,0.4)] hover:brightness-105 transition-all cursor-pointer disabled:opacity-40"
+											className="mt-2 h-11 w-full rounded-xl bg-[#2f6bff] font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6] disabled:opacity-40"
 										>
 											{isLoading ? "Creating account..." : "Create Account"}
 										</Button>
 									</form>
 
-									<div className="pt-1 text-center text-xs text-slate-400">
+									<div className="pt-1 text-center text-xs text-slate-500">
 										<span>Already have an account? </span>
 										<button
 											type="button"
 											onClick={() => navigate({ to: "/login" })}
-											className="font-medium text-[#2f6bff] hover:underline cursor-pointer"
+											className="font-semibold text-[#2f6bff] hover:underline"
 										>
 											Sign In
 										</button>
 									</div>
 								</div>
 							) : (
-								/* Request Submitted Success Step */
 								<div className="space-y-6 text-center animate-in fade-in duration-300">
-									<div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-400 border border-amber-500/20 shadow-[0_0_24px_rgba(245,158,11,0.15)]">
-										<Clock className="h-8 w-8" />
+									<div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-200 bg-amber-50 text-amber-600">
+										<Clock className="h-7 w-7" />
 									</div>
 
 									<div className="space-y-2">
-										<h2 className="text-2xl font-bold tracking-tight text-[#0b1b3a]">Submitted for Admin Approval</h2>
-										<p className="mx-auto max-w-sm text-xs leading-relaxed text-slate-400">
-											Your request for user <span className="font-semibold text-[#0b1b3a]">{username}</span> was successfully received. An administrator must approve your account on the Users Governance tab before you can sign in.
+										<h2 className="text-2xl font-semibold tracking-tight text-[#0b1b3a]">Submitted for approval</h2>
+										<p className="mx-auto max-w-sm text-xs leading-relaxed text-slate-500">
+											Your request for <span className="font-semibold text-[#0b1b3a]">{username}</span> was received. An administrator must approve your account before you can sign in.
 										</p>
 									</div>
 
 									<Button
 										onClick={() => navigate({ to: "/login" })}
-										className="h-11 px-6 rounded-xl bg-[#2f6bff] hover:bg-[#2457d6] font-bold text-white shadow-lg shadow-[#45f3ff]/20 hover:brightness-105 transition-all cursor-pointer inline-flex items-center gap-2"
+										className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#2f6bff] px-6 font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6]"
 									>
 										<span>Continue to Sign In</span>
 										<ArrowRight className="h-4 w-4" />
@@ -709,9 +699,10 @@ export default function SignupPage() {
 			</div>
 			</main>
 
-			{/* Minimal Sleek Footer */}
-			<footer className="relative z-10 mx-auto mt-auto w-full max-w-[1400px] border-t border-[#e6edf8] bg-[#f6f8fd] px-6 py-4 text-center text-xs text-slate-500">
-				<span>{branding.footerText}</span>
+			<footer className="relative z-10 mt-auto w-full border-t border-[#e0e8f4]">
+				<div className="mx-auto max-w-[1440px] px-5 py-4 text-center text-[11px] text-slate-500 sm:px-6 lg:px-10">
+					<span>{branding.footerText}</span>
+				</div>
 			</footer>
 		</div>
 	);

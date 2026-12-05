@@ -1,7 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { COMPANY_LOGO, COMPANY_NAME, DEFAULT_FOOTER_TEXT } from "@/lib/constants/config";
 import { useBranding } from "@/lib/hooks/useBranding";
 import {
 	getErrorMessage,
@@ -134,6 +133,18 @@ export default function LoginView() {
 			return next;
 		});
 	};
+
+	useEffect(() => {
+		const id = "yp-auth-fonts";
+		if (!document.getElementById(id)) {
+			const link = document.createElement("link");
+			link.id = id;
+			link.rel = "stylesheet";
+			link.href =
+				"https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Sora:wght@500;600;700&display=swap";
+			document.head.appendChild(link);
+		}
+	}, []);
 
 	useEffect(() => {
 		if (resendCooldown <= 0) return;
@@ -479,117 +490,99 @@ export default function LoginView() {
 	};
 
 	return (
-		<div className="relative flex h-screen flex-col overflow-hidden bg-[#f6f8fd] font-sans text-slate-600 selection:bg-blue-500/20 selection:text-[#0b1b3a]">
-			<div className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_70%_80%_at_50%_-20%,#d9e6ff_0%,rgba(246,248,253,0)_70%)]" />
+		<div
+			className="yp-auth relative flex h-screen flex-col overflow-hidden text-slate-600 antialiased selection:bg-[#2f6bff]/20 selection:text-[#0b1b3a]"
+			style={{
+				fontFamily: '"DM Sans", ui-sans-serif, system-ui, sans-serif',
+				background: "#f3f6fb",
+			}}
+		>
+			<style>{`
+				.yp-auth h1, .yp-auth h2, .yp-auth h3, .yp-auth .yp-display {
+					font-family: "Sora", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+				}
+			`}</style>
+			<div className="pointer-events-none absolute inset-0">
+				<div className="absolute inset-x-0 top-0 h-[480px] bg-[radial-gradient(ellipse_80%_70%_at_50%_-10%,#c9dbff_0%,rgba(243,246,251,0)_72%)]" />
+				<div className="absolute left-[-8%] top-24 h-64 w-64 rounded-full bg-[#9ec0ff]/20 blur-3xl" />
+				<div className="absolute right-[-6%] top-40 h-72 w-72 rounded-full bg-[#b9d4ff]/25 blur-3xl" />
+			</div>
 
-			{/* Fixed Top Navigation Header */}
-			<header className="relative z-20 flex-shrink-0 mx-auto flex w-full max-w-[1400px] items-center justify-between px-6 py-4">
-				<div className="flex min-w-0 items-center gap-4">
-					<button
-						type="button"
-						onClick={() => window.location.assign("/")}
-						className="group inline-flex shrink-0 items-center gap-2 rounded-full border border-[#e3ebf8] bg-white px-4 py-1.5 text-xs font-medium text-[#0b1b3a] transition-all hover:border-[#2f6bff]/40 hover:text-[#2f6bff] cursor-pointer shadow-sm"
-						title="Return to Landing Page"
-					>
-						<ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-1 text-[#2f6bff]" />
-						<span>Back to Home</span>
-					</button>
-					<div className="hidden h-5 w-px shrink-0 bg-[#dbe4f5] sm:block" />
-					<div className="flex min-w-0 items-center gap-2.5">
+			<header className="relative z-20 shrink-0 border-b border-[#e0e8f4]/80 bg-white/70 backdrop-blur-xl">
+				<div className="mx-auto flex h-16 w-full max-w-[1440px] items-center justify-between px-5 sm:px-6 lg:px-10">
+					<div className="flex min-w-0 items-center gap-3">
+						<button
+							type="button"
+							onClick={() => window.location.assign("/")}
+							className="group inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#dbe4f5] bg-white px-3 py-1.5 text-xs font-semibold text-[#0b1b3a] transition hover:border-[#2f6bff]/40 hover:text-[#2f6bff]"
+							title="Return to Landing Page"
+						>
+							<ArrowLeft className="h-3.5 w-3.5 text-[#2f6bff] transition-transform group-hover:-translate-x-0.5" />
+							<span className="hidden sm:inline">Home</span>
+						</button>
+						<div className="hidden h-5 w-px bg-[#dbe4f5] sm:block" />
 						<img
 							src={branding.companyLogo}
 							alt={branding.companyName}
-							className="h-10 w-auto max-w-[180px] object-contain"
+							className="h-8 w-auto max-w-[170px] object-contain sm:h-9"
+							onError={(e) => {
+								const t = e.currentTarget;
+								if (!t.src.endsWith("/yp-raksha-logo.png")) t.src = "/yp-raksha-logo.png";
+							}}
 						/>
-						<span className="truncate text-lg font-extrabold tracking-tight text-[#0b1b3a]">Raksha</span>
-						<span className="relative flex h-2 w-2 shrink-0">
-							<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-							<span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-						</span>
 					</div>
-				</div>
-
-				<div className="flex items-center gap-3">
-					<span className="hidden text-xs text-slate-400 md:inline">Don't have an account?</span>
-					<Button
-						type="button"
-						size="sm"
-						onClick={() => window.location.assign("/signup")}
-						className="h-8.5 rounded-full border-[#2f6bff] bg-[#2f6bff] px-4 text-xs font-semibold text-white hover:bg-[#2457d6] transition-all cursor-pointer shadow-sm"
-					>
-						Sign Up
-						<ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-					</Button>
+					<div className="flex items-center gap-2 sm:gap-3">
+						<span className="hidden text-xs text-slate-500 md:inline">New here?</span>
+						<Button
+							type="button"
+							size="sm"
+							onClick={() => window.location.assign("/signup")}
+							className="h-9 rounded-xl bg-[#2f6bff] px-4 text-xs font-semibold text-white shadow-[0_8px_20px_rgba(47,107,255,0.25)] hover:bg-[#2457d6]"
+						>
+							Create account
+							<ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+						</Button>
+					</div>
 				</div>
 			</header>
 
-			{/* Main Center Content - only this area scrolls */}
 			<main className="relative z-10 flex-1 overflow-y-auto">
-				<div className="mx-auto flex w-full max-w-[1300px] min-h-full items-center justify-center px-6 py-8">
-					<div className="grid w-full items-center gap-12 lg:grid-cols-12 lg:gap-14">
-					{/* Left Column: Enterprise Highlights */}
-					<section className="hidden flex-col justify-center space-y-8 lg:col-span-6 lg:flex">
-						<div className="space-y-4">
-							<div className="inline-flex items-center gap-2 rounded-full border border-[#d5e2ff] bg-white px-3.5 py-1 text-xs font-semibold tracking-wide text-[#2f6bff] shadow-sm">
-								<span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-								<span>Gateway Active • Zero-Trust Control Plane</span>
-							</div>
-
-							<h1 className="text-4xl font-extrabold tracking-tight text-[#0b1b3a] sm:text-5xl leading-[1.08]">
-								Enterprise AI,{" "}
-								<span className="bg-gradient-to-r from-[#2f6bff] to-[#7a5cff] bg-clip-text text-transparent">
-									Governed & Unified.
-								</span>
+				<div className="mx-auto flex min-h-full w-full max-w-[1440px] items-center justify-center px-5 py-8 sm:px-6 lg:px-10">
+					<div className="grid w-full items-center gap-10 lg:grid-cols-12 lg:gap-12">
+					<section className="hidden flex-col justify-center lg:col-span-6 lg:flex">
+						<div className="space-y-5">
+							<p className="yp-display text-[12px] font-semibold tracking-[0.2em] text-[#2f6bff] uppercase">
+								{branding.brandName || "Control plane"}
+							</p>
+							<h1 className="max-w-lg text-[2.35rem] font-semibold tracking-[-0.04em] text-[#0b1b3a] leading-[1.08]">
+								Sign in to govern every AI session.
 							</h1>
-
-							<p className="max-w-lg text-sm text-slate-400 leading-relaxed">
-								Access your centralized AI control plane. Orchestrate 100+ LLMs, manage Prompt Repositories with multimodal image support, enforce token budgets, and monitor live audit logs.
+							<p className="max-w-md text-sm leading-relaxed text-slate-600">
+								One workspace for Browser Guard policy, gateway routing, virtual keys, and audit — secured for your org.
 							</p>
 						</div>
 
-						{/* Feature Benefit Cards */}
-						<div className="space-y-3.5 max-w-lg">
-							<div className="flex items-start gap-3.5 rounded-xl border border-[#e6edf8] bg-white p-4 shadow-sm transition-colors hover:border-[#2f6bff]/30">
-								<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#eef3ff] text-[#2f6bff]">
-									<Cpu className="h-5 w-5" />
+						<div className="mt-8 max-w-md space-y-3">
+							{[
+								{ icon: <Cpu className="h-4 w-4" />, title: "Unified LLM gateway", desc: "OpenAI-compatible routing across 100+ models with cache and failover." },
+								{ icon: <Sparkles className="h-4 w-4" />, title: "Prompt & team workspaces", desc: "Shared prompts, sessions, and governance without tool sprawl." },
+								{ icon: <Shield className="h-4 w-4" />, title: "Budgets & guardrails", desc: "Spend caps, PII redaction, and compliance-ready audit trails." },
+							].map((item) => (
+								<div key={item.title} className="flex items-start gap-3.5 border-t border-[#d7e0ee] pt-3.5">
+									<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#eaf0ff] text-[#2f6bff]">
+										{item.icon}
+									</div>
+									<div>
+										<h3 className="text-sm font-semibold text-[#0b1b3a]">{item.title}</h3>
+										<p className="mt-0.5 text-xs leading-relaxed text-slate-500">{item.desc}</p>
+									</div>
 								</div>
-								<div>
-									<h3 className="text-sm font-semibold text-[#0b1b3a]">Unified LLM Gateway</h3>
-									<p className="text-xs text-slate-400 leading-relaxed mt-0.5">
-										Route dynamically through OpenAI, Claude, Gemini, DeepSeek, and local models with a single API key.
-									</p>
-								</div>
-							</div>
-
-							<div className="flex items-start gap-3.5 rounded-xl border border-[#e6edf8] bg-white p-4 shadow-sm transition-colors hover:border-[#2f6bff]/30">
-								<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">
-									<Sparkles className="h-5 w-5" />
-								</div>
-								<div>
-									<h3 className="text-sm font-semibold text-[#0b1b3a]">Prompt Repository & Vision</h3>
-									<p className="text-xs text-slate-400 leading-relaxed mt-0.5">
-										ChatGPT-style multimodal image support, folder-based team access, and persistent chat sessions.
-									</p>
-								</div>
-							</div>
-
-							<div className="flex items-start gap-3.5 rounded-xl border border-[#e6edf8] bg-white p-4 shadow-sm transition-colors hover:border-[#2f6bff]/30">
-								<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">
-									<Shield className="h-5 w-5" />
-								</div>
-								<div>
-									<h3 className="text-sm font-semibold text-[#0b1b3a]">Zero-Trust Guardrails & Budgets</h3>
-									<p className="text-xs text-slate-400 leading-relaxed mt-0.5">
-										Enforce personal user and team spending limits, real-time PII redaction, and compliance auditing.
-									</p>
-								</div>
-							</div>
+							))}
 						</div>
 					</section>
 
-					{/* Right Column: Sleek Authentication Card */}
 					<section className="flex items-center justify-center lg:col-span-6">
-						<div className="w-full max-w-[440px] rounded-3xl border border-[#e6edf8] bg-white p-8 shadow-[0_24px_60px_rgba(47,107,255,0.10)]">
+						<div className="w-full max-w-[420px] rounded-2xl border border-[#d5deed] bg-white/95 p-7 shadow-[0_28px_70px_rgba(15,23,42,0.08)] sm:p-8">
 							{mode !== "login" && (
 								<button
 									type="button"
@@ -606,15 +599,15 @@ export default function LoginView() {
 										setNewPassword("");
 										setConfirmPassword("");
 									}}
-									className="group mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-[#2f6bff] transition-colors cursor-pointer"
+									className="group mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-[#2f6bff]"
 								>
-									<ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-1" />
+									<ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
 									<span>{mode === "reset" ? "Back to forgot password" : "Back to Sign In"}</span>
 								</button>
 							)}
 
 							<div className="mb-6 space-y-1.5">
-								<h2 className="text-2xl font-bold tracking-tight text-[#0b1b3a]">
+								<h2 className="text-2xl font-semibold tracking-tight text-[#0b1b3a]">
 									{mode === "login"
 										? "Sign In"
 										: mode === "forgot"
@@ -625,16 +618,16 @@ export default function LoginView() {
 													? "Set New Password"
 													: "Reset Password"}
 								</h2>
-								<p className="text-xs leading-relaxed text-slate-400">
+								<p className="text-xs leading-relaxed text-slate-500">
 									{mode === "login"
-										? "Enter your credentials to access your organization's AI control plane."
+										? "Enter your credentials to open the AI control plane."
 										: mode === "forgot"
-											? "Enter your registered email or username. We'll send a one-time verification code."
+											? "Enter your email or username. We'll send a one-time verification code."
 											: mode === "forgot_username"
-												? "Enter your registered email address to retrieve your username."
+												? "Enter your registered email to retrieve your username."
 												: mode === "force_change_password"
-													? "You logged in with a temporary password. Please set your new permanent password to continue."
-													: "Enter the OTP sent to your email, verify it, and choose a new password."}
+													? "You signed in with a temporary password. Set a permanent password to continue."
+													: "Verify the code from your email, then choose a new password."}
 								</p>
 							</div>
 
@@ -1067,7 +1060,7 @@ export default function LoginView() {
 
 								<Button
 									type="submit"
-									className="mt-2 h-11 w-full rounded-full bg-[#2f6bff] hover:bg-[#2457d6] font-bold text-white shadow-[0_10px_24px_rgba(47,107,255,0.28)] transition-all cursor-pointer disabled:opacity-40"
+									className="mt-2 h-11 w-full rounded-xl bg-[#2f6bff] font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6] disabled:opacity-40"
 									disabled={
 										isLoading ||
 										isLoggingIn ||
@@ -1124,9 +1117,10 @@ export default function LoginView() {
 				</div>
 			</main>
 
-			{/* Minimal Sleek Footer */}
-			<footer className="relative z-10 mx-auto w-full max-w-[1400px] border-t border-[#e6edf8] px-6 py-4 text-center text-xs text-slate-500">
-				<span>{branding.footerText}</span>
+			<footer className="relative z-10 w-full border-t border-[#e0e8f4]">
+				<div className="mx-auto max-w-[1440px] px-5 py-4 text-center text-[11px] text-slate-500 sm:px-6 lg:px-10">
+					<span>{branding.footerText}</span>
+				</div>
 			</footer>
 		</div>
 	);
