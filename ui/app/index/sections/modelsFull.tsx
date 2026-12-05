@@ -1,4 +1,5 @@
 import { Key, RefreshCw, Code2, CheckCircle2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { SUPPORTED_MODELS } from "../landingData";
 import { PageHero } from "./pageHero";
 import { FinalCta } from "./finalCta";
@@ -24,7 +25,15 @@ const BENEFITS = [
 	},
 ];
 
+const FILTERS = ["All", "OpenAI", "Anthropic", "Google", "DeepSeek", "Meta", "Mistral"] as const;
+
 export function ModelsFull() {
+	const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
+	const models = useMemo(
+		() => (filter === "All" ? SUPPORTED_MODELS : SUPPORTED_MODELS.filter((m) => m.provider === filter)),
+		[filter],
+	);
+
 	return (
 		<>
 			<PageHero
@@ -35,22 +44,41 @@ export function ModelsFull() {
 
 			<section className="border-b border-[#e4ebf5] bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-14">
 				<div className="mx-auto max-w-[1440px]">
-					<div className="max-w-2xl">
-						<p className="text-[11px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">Providers</p>
-						<h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#0b1b3a] sm:text-2xl">
-							Supported model families
-						</h2>
-						<p className="mt-2 text-sm leading-relaxed text-slate-600">
-							Route to each family through one OpenAI-compatible endpoint.
-						</p>
+					<div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+						<div className="max-w-2xl">
+							<p className="text-[11px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">Providers</p>
+							<h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#0b1b3a] sm:text-2xl">
+								Supported model families
+							</h2>
+						</div>
+						<div className="flex flex-wrap gap-1.5">
+							{FILTERS.map((f) => (
+								<button
+									key={f}
+									type="button"
+									onClick={() => setFilter(f)}
+									className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+										filter === f ? "bg-[#2f6bff] text-white" : "bg-[#eef3fb] text-slate-600 hover:bg-[#e4ebf5]"
+									}`}
+								>
+									{f}
+								</button>
+							))}
+						</div>
 					</div>
 					<div className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-						{SUPPORTED_MODELS.map((m) => (
+						{models.map((m) => (
 							<div
 								key={m.name}
-								className="flex h-full flex-col rounded-xl border border-[#e4ebf5] bg-[#f8fafc] px-5 py-5 transition-colors hover:border-[#d5deed] hover:bg-white"
+								className="yp-card-lift flex h-full flex-col rounded-xl border border-[#e4ebf5] bg-[#f8fafc] px-5 py-5"
 							>
-								<h3 className="text-sm font-semibold text-[#0b1b3a]">{m.name}</h3>
+								<div className="flex items-center justify-between gap-2">
+									<h3 className="text-sm font-semibold text-[#0b1b3a]">{m.name}</h3>
+									<span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
+										{m.provider}
+									</span>
+								</div>
+								<p className="mt-1 text-[11px] font-medium text-[#2f6bff]">{m.modality}</p>
 								<p className="mt-1.5 text-sm leading-relaxed text-slate-600">{m.note}</p>
 							</div>
 						))}
@@ -58,7 +86,6 @@ export function ModelsFull() {
 				</div>
 			</section>
 
-			{/* Why it matters — full separate block, never clipped */}
 			<section className="border-b border-[#e4ebf5] bg-[#eef3fb] px-5 py-14 sm:px-6 lg:px-10 lg:py-16">
 				<div className="mx-auto max-w-[1440px]">
 					<div className="max-w-2xl">
@@ -70,12 +97,11 @@ export function ModelsFull() {
 							Stop juggling provider consoles. Govern models, spend, and failover from a single control plane.
 						</p>
 					</div>
-
 					<div className="mt-8 grid gap-5 md:grid-cols-3">
 						{BENEFITS.map((item) => (
 							<article
 								key={item.title}
-								className="flex h-full flex-col rounded-2xl border border-[#d5deed] bg-white p-6 shadow-[0_14px_36px_rgba(15,23,42,0.05)]"
+								className="yp-card-lift flex h-full flex-col rounded-2xl border border-[#d5deed] bg-white p-6 shadow-[0_14px_36px_rgba(15,23,42,0.05)]"
 							>
 								<div className="flex size-11 items-center justify-center rounded-xl bg-[#eaf0ff] text-[#2f6bff]">
 									<item.icon className="h-5 w-5" />

@@ -24,7 +24,7 @@ export function ProductsPreview() {
 				</div>
 
 				<div className="mt-8 grid gap-5 md:grid-cols-2">
-					<article className="group relative overflow-hidden rounded-2xl border border-[#d5deed] bg-white p-7 shadow-[0_16px_40px_rgba(15,23,42,0.04)] transition-all hover:-translate-y-0.5 hover:shadow-[0_24px_60px_rgba(15,23,42,0.1)] sm:p-8">
+					<article className="yp-card-lift group relative overflow-hidden rounded-2xl border border-[#d5deed] bg-white p-7 shadow-[0_16px_40px_rgba(15,23,42,0.04)] sm:p-8">
 						<div className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-[#2f6bff]/10 blur-2xl" />
 						<div className="relative flex items-center justify-between">
 							<div className="flex size-11 items-center justify-center rounded-xl bg-[#2f6bff] text-white shadow-[0_10px_24px_rgba(47,107,255,0.28)]">
@@ -56,7 +56,7 @@ export function ProductsPreview() {
 						</Link>
 					</article>
 
-					<article className="group relative overflow-hidden rounded-2xl border border-[#d5deed] bg-white p-7 shadow-[0_16px_40px_rgba(15,23,42,0.04)] transition-all hover:-translate-y-0.5 hover:shadow-[0_24px_60px_rgba(15,23,42,0.1)] sm:p-8">
+					<article className="yp-card-lift group relative overflow-hidden rounded-2xl border border-[#d5deed] bg-white p-7 shadow-[0_16px_40px_rgba(15,23,42,0.04)] sm:p-8">
 						<div className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-[#0b1b3a]/10 blur-2xl" />
 						<div className="relative flex items-center justify-between">
 							<div className="flex size-11 items-center justify-center rounded-xl bg-[#0b1b3a] text-white">

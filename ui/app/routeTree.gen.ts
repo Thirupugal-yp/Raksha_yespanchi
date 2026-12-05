@@ -11,13 +11,16 @@
 import { Route as rootRouteImport } from './__root'
 import { Route as WorkspaceLayoutRouteImport } from './workspace/layout'
 import { Route as SignupLayoutRouteImport } from './signup/layout'
+import { Route as SecurityLayoutRouteImport } from './security/layout'
 import { Route as ProductsLayoutRouteImport } from './products/layout'
+import { Route as PricingLayoutRouteImport } from './pricing/layout'
 import { Route as PprofLayoutRouteImport } from './pprof/layout'
 import { Route as ModelsLayoutRouteImport } from './models/layout'
 import { Route as LoginLayoutRouteImport } from './login/layout'
 import { Route as FaqLayoutRouteImport } from './faq/layout'
 import { Route as DevelopersLayoutRouteImport } from './developers/layout'
 import { Route as CapabilitiesLayoutRouteImport } from './capabilities/layout'
+import { Route as BookDemoLayoutRouteImport } from './book-demo/layout'
 import { Route as IndexLayoutRouteImport } from './index/layout'
 import { Route as WorkspaceVirtualKeysLayoutRouteImport } from './workspace/virtual-keys/layout'
 import { Route as WorkspaceSkillsRepoLayoutRouteImport } from './workspace/skills-repo/layout'
@@ -100,9 +103,19 @@ const SignupLayoutRoute = SignupLayoutRouteImport.update({
   path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SecurityLayoutRoute = SecurityLayoutRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProductsLayoutRoute = ProductsLayoutRouteImport.update({
   id: '/products',
   path: '/products',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PricingLayoutRoute = PricingLayoutRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PprofLayoutRoute = PprofLayoutRouteImport.update({
@@ -133,6 +146,11 @@ const DevelopersLayoutRoute = DevelopersLayoutRouteImport.update({
 const CapabilitiesLayoutRoute = CapabilitiesLayoutRouteImport.update({
   id: '/capabilities',
   path: '/capabilities',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BookDemoLayoutRoute = BookDemoLayoutRouteImport.update({
+  id: '/book-demo',
+  path: '/book-demo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IndexLayoutRoute = IndexLayoutRouteImport.update({
@@ -554,13 +572,16 @@ const WorkspaceAdaptiveRoutingSettingsLayoutRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexLayoutRoute
+  '/book-demo': typeof BookDemoLayoutRoute
   '/capabilities': typeof CapabilitiesLayoutRoute
   '/developers': typeof DevelopersLayoutRoute
   '/faq': typeof FaqLayoutRoute
   '/login': typeof LoginLayoutRoute
   '/models': typeof ModelsLayoutRoute
   '/pprof': typeof PprofLayoutRoute
+  '/pricing': typeof PricingLayoutRoute
   '/products': typeof ProductsLayoutRoute
+  '/security': typeof SecurityLayoutRoute
   '/signup': typeof SignupLayoutRoute
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
@@ -636,13 +657,16 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexLayoutRoute
+  '/book-demo': typeof BookDemoLayoutRoute
   '/capabilities': typeof CapabilitiesLayoutRoute
   '/developers': typeof DevelopersLayoutRoute
   '/faq': typeof FaqLayoutRoute
   '/login': typeof LoginLayoutRoute
   '/models': typeof ModelsLayoutRoute
   '/pprof': typeof PprofLayoutRoute
+  '/pricing': typeof PricingLayoutRoute
   '/products': typeof ProductsLayoutRoute
+  '/security': typeof SecurityLayoutRoute
   '/signup': typeof SignupLayoutRoute
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
@@ -719,13 +743,16 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexLayoutRoute
+  '/book-demo': typeof BookDemoLayoutRoute
   '/capabilities': typeof CapabilitiesLayoutRoute
   '/developers': typeof DevelopersLayoutRoute
   '/faq': typeof FaqLayoutRoute
   '/login': typeof LoginLayoutRoute
   '/models': typeof ModelsLayoutRoute
   '/pprof': typeof PprofLayoutRoute
+  '/pricing': typeof PricingLayoutRoute
   '/products': typeof ProductsLayoutRoute
+  '/security': typeof SecurityLayoutRoute
   '/signup': typeof SignupLayoutRoute
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
@@ -803,13 +830,16 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/book-demo'
     | '/capabilities'
     | '/developers'
     | '/faq'
     | '/login'
     | '/models'
     | '/pprof'
+    | '/pricing'
     | '/products'
+    | '/security'
     | '/signup'
     | '/workspace'
     | '/oauth/consent'
@@ -885,13 +915,16 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/book-demo'
     | '/capabilities'
     | '/developers'
     | '/faq'
     | '/login'
     | '/models'
     | '/pprof'
+    | '/pricing'
     | '/products'
+    | '/security'
     | '/signup'
     | '/workspace'
     | '/oauth/consent'
@@ -967,13 +1000,16 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/book-demo'
     | '/capabilities'
     | '/developers'
     | '/faq'
     | '/login'
     | '/models'
     | '/pprof'
+    | '/pricing'
     | '/products'
+    | '/security'
     | '/signup'
     | '/workspace'
     | '/oauth/consent'
@@ -1050,13 +1086,16 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexLayoutRoute: typeof IndexLayoutRoute
+  BookDemoLayoutRoute: typeof BookDemoLayoutRoute
   CapabilitiesLayoutRoute: typeof CapabilitiesLayoutRoute
   DevelopersLayoutRoute: typeof DevelopersLayoutRoute
   FaqLayoutRoute: typeof FaqLayoutRoute
   LoginLayoutRoute: typeof LoginLayoutRoute
   ModelsLayoutRoute: typeof ModelsLayoutRoute
   PprofLayoutRoute: typeof PprofLayoutRoute
+  PricingLayoutRoute: typeof PricingLayoutRoute
   ProductsLayoutRoute: typeof ProductsLayoutRoute
+  SecurityLayoutRoute: typeof SecurityLayoutRoute
   SignupLayoutRoute: typeof SignupLayoutRoute
   WorkspaceLayoutRoute: typeof WorkspaceLayoutRouteWithChildren
   OauthConsentLayoutRoute: typeof OauthConsentLayoutRoute
@@ -1078,11 +1117,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignupLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/security': {
+      id: '/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SecurityLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/products': {
       id: '/products'
       path: '/products'
       fullPath: '/products'
       preLoaderRoute: typeof ProductsLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pricing': {
+      id: '/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof PricingLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pprof': {
@@ -1125,6 +1178,13 @@ declare module '@tanstack/react-router' {
       path: '/capabilities'
       fullPath: '/capabilities'
       preLoaderRoute: typeof CapabilitiesLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/book-demo': {
+      id: '/book-demo'
+      path: '/book-demo'
+      fullPath: '/book-demo'
+      preLoaderRoute: typeof BookDemoLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/': {
@@ -1940,13 +2000,16 @@ const WorkspaceLayoutRouteWithChildren = WorkspaceLayoutRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexLayoutRoute: IndexLayoutRoute,
+  BookDemoLayoutRoute: BookDemoLayoutRoute,
   CapabilitiesLayoutRoute: CapabilitiesLayoutRoute,
   DevelopersLayoutRoute: DevelopersLayoutRoute,
   FaqLayoutRoute: FaqLayoutRoute,
   LoginLayoutRoute: LoginLayoutRoute,
   ModelsLayoutRoute: ModelsLayoutRoute,
   PprofLayoutRoute: PprofLayoutRoute,
+  PricingLayoutRoute: PricingLayoutRoute,
   ProductsLayoutRoute: ProductsLayoutRoute,
+  SecurityLayoutRoute: SecurityLayoutRoute,
   SignupLayoutRoute: SignupLayoutRoute,
   WorkspaceLayoutRoute: WorkspaceLayoutRouteWithChildren,
   OauthConsentLayoutRoute: OauthConsentLayoutRoute,

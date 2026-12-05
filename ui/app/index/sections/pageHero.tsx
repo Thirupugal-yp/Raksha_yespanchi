@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import { useLanding } from "../landingShell";
 
@@ -5,10 +6,12 @@ export function PageHero({
 	eyebrow,
 	title,
 	subtitle,
+	showCta = true,
 }: {
 	eyebrow: string;
 	title: string;
 	subtitle: string;
+	showCta?: boolean;
 }) {
 	const { openDemo } = useLanding();
 
@@ -24,16 +27,24 @@ export function PageHero({
 					{title}
 				</h1>
 				<p className="yp-rise-3 mt-3 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-[15px]">{subtitle}</p>
-				<div className="yp-rise-3 mt-6">
-					<button
-						type="button"
-						onClick={openDemo}
-						className="yp-btn-shine inline-flex h-10 items-center gap-2 rounded-xl bg-[#2f6bff] px-5 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6]"
-					>
-						Schedule Demo
-						<ArrowRight className="h-4 w-4" />
-					</button>
-				</div>
+				{showCta ? (
+					<div className="yp-rise-3 mt-6 flex flex-wrap gap-2.5">
+						<button
+							type="button"
+							onClick={openDemo}
+							className="yp-btn-shine inline-flex h-10 items-center gap-2 rounded-xl bg-[#2f6bff] px-5 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6]"
+						>
+							Schedule Demo
+							<ArrowRight className="h-4 w-4" />
+						</button>
+						<Link
+							to="/book-demo"
+							className="inline-flex h-10 items-center rounded-xl border border-[#d5deed] bg-white px-4 text-sm font-semibold text-[#0b1b3a] hover:border-[#2f6bff]/40"
+						>
+							Full demo form
+						</Link>
+					</div>
+				) : null}
 			</div>
 		</section>
 	);

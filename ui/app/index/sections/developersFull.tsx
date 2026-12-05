@@ -1,4 +1,5 @@
-import { Check, Copy, Terminal } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { BookOpen, Check, Copy, Terminal } from "lucide-react";
 import { useState } from "react";
 import { CODE_EXAMPLES } from "../landingData";
 import { PageHero } from "./pageHero";
@@ -40,6 +41,23 @@ export function DevelopersFull() {
 								</li>
 							))}
 						</ul>
+						<div className="mt-6 flex flex-wrap gap-2">
+							<a
+								href="https://platform.openai.com/docs/api-reference"
+								target="_blank"
+								rel="noreferrer"
+								className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#d5deed] bg-white px-4 text-sm font-semibold text-[#0b1b3a] hover:border-[#2f6bff]/40"
+							>
+								<BookOpen className="h-4 w-4 text-[#2f6bff]" />
+								OpenAPI-compatible reference
+							</a>
+							<Link
+								to="/signup"
+								className="inline-flex h-10 items-center rounded-xl bg-[#2f6bff] px-4 text-sm font-semibold text-white hover:bg-[#2457d6]"
+							>
+								Get API access
+							</Link>
+						</div>
 					</div>
 
 					<div className="min-w-0 overflow-hidden rounded-2xl border border-[#152033] bg-[#070d18] shadow-[0_28px_60px_rgba(7,13,24,0.28)]">

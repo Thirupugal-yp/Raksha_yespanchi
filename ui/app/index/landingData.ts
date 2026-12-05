@@ -1,17 +1,68 @@
-export type LandingNavId = "home" | "products" | "capabilities" | "developers" | "models" | "faq";
+export type LandingNavId =
+	| "home"
+	| "products"
+	| "capabilities"
+	| "developers"
+	| "models"
+	| "pricing"
+	| "security"
+	| "faq"
+	| "book-demo";
 
 export const NAV_ITEMS: {
 	id: LandingNavId;
 	label: string;
-	to: "/" | "/products" | "/capabilities" | "/developers" | "/models" | "/faq";
+	to: "/" | "/products" | "/capabilities" | "/developers" | "/models" | "/pricing" | "/security" | "/faq";
 }[] = [
 	{ id: "home", label: "Home", to: "/" },
 	{ id: "products", label: "Products", to: "/products" },
 	{ id: "capabilities", label: "Capabilities", to: "/capabilities" },
 	{ id: "developers", label: "Developers", to: "/developers" },
 	{ id: "models", label: "Models", to: "/models" },
+	{ id: "pricing", label: "Pricing", to: "/pricing" },
 	{ id: "faq", label: "FAQ", to: "/faq" },
 ];
+
+export const PAGE_META: Record<LandingNavId, { title: string; description: string }> = {
+	home: {
+		title: "YP-RAKSHA — Secure every AI session",
+		description: "Endpoint protection for employee AI tools and a governed gateway for production LLMs.",
+	},
+	products: {
+		title: "Products — Browser Guard & Universal Gateway | YP-RAKSHA",
+		description: "Endpoint DLP for consumer AI tools and an OpenAI-compatible production LLM gateway.",
+	},
+	capabilities: {
+		title: "Capabilities | YP-RAKSHA",
+		description: "Redaction, semantic caching, virtual keys, audit, agents, and model failover.",
+	},
+	developers: {
+		title: "Developers — OpenAI-compatible quickstart | YP-RAKSHA",
+		description: "Point your base URL at the gateway. Caching, quotas, and failover without SDK rewrites.",
+	},
+	models: {
+		title: "Models | YP-RAKSHA",
+		description: "One virtual key across OpenAI, Anthropic, Gemini, DeepSeek, Llama, and Mistral.",
+	},
+	pricing: {
+		title: "Pricing | YP-RAKSHA",
+		description: "Cloud sandbox, enterprise, and on-prem deployment options for security and platform teams.",
+	},
+	security: {
+		title: "Security & Compliance | YP-RAKSHA",
+		description: "SOC 2 ready controls, HIPAA/GDPR patterns, and on-prem or private VPC deployment.",
+	},
+	faq: {
+		title: "FAQ | YP-RAKSHA",
+		description: "Answers on Browser Guard, gateway spend, and fleet rollout.",
+	},
+	"book-demo": {
+		title: "Book a Demo | YP-RAKSHA",
+		description: "Schedule a 20-minute architecture walkthrough of Browser Guard and the Universal AI Gateway.",
+	},
+};
+
+export const TRUST_LOGOS = ["Northwind Bank", "Helix Health", "Apex Cloud", "Meridian Legal", "Orbit Systems", "Vertex Labs"];
 
 export const LIVE_EVENTS = [
 	{ t: "14:02:11", msg: "PII redacted · chatgpt.com", tone: "ok" as const },
@@ -26,6 +77,61 @@ export const PROOF_STATS = [
 	{ value: "<0.8ms", label: "Inspection overhead" },
 	{ value: "85%", label: "API spend saved" },
 	{ value: "99.99%", label: "Availability" },
+];
+
+export const ROI_POINTS = [
+	{ value: "85%", label: "Typical LLM spend reduction", detail: "Semantic cache hits return in under 10 ms with zero provider tokens." },
+	{ value: "14.2k", label: "Risky prompts blocked / day", detail: "Secrets, PII, and policy violations stopped before they leave the perimeter." },
+	{ value: "1 week", label: "Average fleet rollout", detail: "Silent macOS/Windows agents via Intune, Jamf, Kandji, or GPO." },
+];
+
+export const COMPARE_ROWS = [
+	{ feature: "Protect ChatGPT / Claude / Gemini / Grok", guard: true, gateway: false, both: true },
+	{ feature: "Prompt & attachment inspection", guard: true, gateway: false, both: true },
+	{ feature: "OpenAI-compatible production API", guard: false, gateway: true, both: true },
+	{ feature: "Semantic caching & spend caps", guard: false, gateway: true, both: true },
+	{ feature: "Virtual keys & team quotas", guard: false, gateway: true, both: true },
+	{ feature: "Unified audit & control plane", guard: true, gateway: true, both: true },
+];
+
+export const COMPLIANCE_ITEMS = [
+	{ title: "SOC 2 ready", text: "Control mapping for access, logging, change management, and vendor review." },
+	{ title: "HIPAA & GDPR patterns", text: "Redaction, retention, and residency options for regulated workloads." },
+	{ title: "On-prem / private VPC", text: "Go binary + PostgreSQL on Kubernetes, Docker, or air-gapped metal." },
+	{ title: "Audit trail", text: "Prompt metadata, tokens, latency, and policy events in one place." },
+];
+
+export const PRICING_PLANS = [
+	{
+		id: "sandbox",
+		name: "Cloud sandbox",
+		price: "Free trial",
+		blurb: "Evaluate gateway routing, caching, and virtual keys in a hosted sandbox.",
+		cta: "Start Free Trial",
+		href: "/signup" as const,
+		featured: false,
+		items: ["OpenAI-compatible API", "Semantic cache preview", "Shared tenant limits", "Community support"],
+	},
+	{
+		id: "enterprise",
+		name: "Enterprise",
+		price: "Custom",
+		blurb: "Browser Guard + Gateway with SSO, policies, and dedicated success.",
+		cta: "Contact Sales",
+		href: "/book-demo" as const,
+		featured: true,
+		items: ["Browser Guard fleet agents", "Hard spend & policy controls", "SSO / RBAC", "Priority SLA & onboarding"],
+	},
+	{
+		id: "onprem",
+		name: "On-prem / VPC",
+		price: "Custom",
+		blurb: "Air-gapped or private cloud deployment for regulated environments.",
+		cta: "Book Architecture Call",
+		href: "/book-demo" as const,
+		featured: false,
+		items: ["Self-hosted control plane", "Private model routes", "Custom retention", "Security review pack"],
+	},
 ];
 
 export const CODE_EXAMPLES = {
@@ -65,12 +171,12 @@ console.log(response.choices[0].message.content);`,
 };
 
 export const SUPPORTED_MODELS = [
-	{ name: "OpenAI GPT-4o", note: "Chat, tools, and vision on one route." },
-	{ name: "Anthropic Claude 3.7", note: "Long context and careful reasoning." },
-	{ name: "Google Gemini 2.0", note: "Multimodal requests on the same API." },
-	{ name: "DeepSeek R1", note: "Reasoning models without a second client." },
-	{ name: "Meta Llama 3.3", note: "Open models behind the same virtual key." },
-	{ name: "Mistral Large", note: "Additional providers on the same gateway." },
+	{ name: "OpenAI GPT-4o", provider: "OpenAI", modality: "Chat · Tools · Vision", note: "Chat, tools, and vision on one route." },
+	{ name: "Anthropic Claude 3.7", provider: "Anthropic", modality: "Chat · Long context", note: "Long context and careful reasoning." },
+	{ name: "Google Gemini 2.0", provider: "Google", modality: "Multimodal", note: "Multimodal requests on the same API." },
+	{ name: "DeepSeek R1", provider: "DeepSeek", modality: "Reasoning", note: "Reasoning models without a second client." },
+	{ name: "Meta Llama 3.3", provider: "Meta", modality: "Open weights", note: "Open models behind the same virtual key." },
+	{ name: "Mistral Large", provider: "Mistral", modality: "Chat", note: "Additional providers on the same gateway." },
 ];
 
 export const FAQS = [
@@ -124,6 +230,11 @@ export const LANDING_STYLE = `
 	from { opacity: 0; transform: translateY(-10px); }
 	to { opacity: 1; transform: translateY(0); }
 }
+@keyframes yp-tick {
+	0% { opacity: 0; transform: translateY(6px); }
+	12%, 88% { opacity: 1; transform: translateY(0); }
+	100% { opacity: 0; transform: translateY(-4px); }
+}
 .yp-rise { animation: yp-rise 750ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .yp-rise-2 { animation: yp-rise 800ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both; }
 .yp-rise-3 { animation: yp-rise 850ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both; }
@@ -131,12 +242,15 @@ export const LANDING_STYLE = `
 .yp-float { animation: yp-float 5s ease-in-out infinite; }
 .yp-float-delay { animation: yp-float 5.8s ease-in-out 0.6s infinite; }
 .yp-bar-in { animation: yp-bar-in 600ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.yp-card-lift { transition: transform 200ms ease, box-shadow 200ms ease; }
+.yp-card-lift:hover { transform: translateY(-3px); box-shadow: 0 20px 48px rgba(15, 23, 42, 0.1); }
 @media (prefers-reduced-motion: reduce) {
 	.yp-rise, .yp-rise-2, .yp-rise-3, .yp-soft, .yp-bar-in, .yp-float, .yp-float-delay {
 		animation: none !important;
 		opacity: 1 !important;
 		transform: none !important;
 	}
+	.yp-card-lift:hover { transform: none; }
 }
 .yp-live-dot { animation: yp-pulse 1.8s ease-in-out infinite; }
 .yp-btn-shine { position: relative; overflow: hidden; }
@@ -170,6 +284,13 @@ export const LANDING_STYLE = `
 	height: 2px;
 	border-radius: 999px;
 	background: #2f6bff;
+}
+.yp-sticky-demo {
+	position: fixed;
+	right: 1.25rem;
+	bottom: 1.25rem;
+	z-index: 40;
+	animation: yp-rise 500ms ease both;
 }
 .yp-landing .goog-te-banner-frame,
 .yp-landing #google_translate_element,

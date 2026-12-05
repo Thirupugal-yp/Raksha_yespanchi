@@ -12,7 +12,7 @@ import { Calendar, CheckCircle2, Loader2, Menu, X } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { getApiBaseUrl } from "@/lib/utils/port";
 import { useBranding } from "@/lib/hooks/useBranding";
-import { LANDING_STYLE, NAV_ITEMS, type LandingNavId } from "./landingData";
+import { LANDING_STYLE, NAV_ITEMS, PAGE_META, type LandingNavId } from "./landingData";
 
 type LandingCtx = {
 	isLoggedIn: boolean;
@@ -40,6 +40,7 @@ export function LandingShell({
 	const [isLoggedIn, setIsLoggedIn] = useState(false);
 	const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 	const [scrolled, setScrolled] = useState(false);
+	const [showStickyDemo, setShowStickyDemo] = useState(false);
 	const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
 	const [demoSubmitted, setDemoSubmitted] = useState(false);
 	const [isSubmittingDemo, setIsSubmittingDemo] = useState(false);
@@ -70,15 +71,31 @@ export function LandingShell({
 	}, []);
 
 	useEffect(() => {
-		const onScroll = () => setScrolled(window.scrollY > 8);
+		const onScroll = () => {
+			const y = window.scrollY;
+			setScrolled(y > 8);
+			setShowStickyDemo(y > 520 && activeNav !== "book-demo");
+		};
 		onScroll();
 		window.addEventListener("scroll", onScroll, { passive: true });
 		return () => window.removeEventListener("scroll", onScroll);
-	}, []);
+	}, [activeNav]);
 
 	useEffect(() => {
 		window.scrollTo({ top: 0, left: 0, behavior: "auto" });
 		setMobileMenuOpen(false);
+		const meta = PAGE_META[activeNav];
+		if (meta) {
+			document.title = meta.title;
+			const desc = document.querySelector('meta[name="description"]');
+			if (desc) desc.setAttribute("content", meta.description);
+			else {
+				const el = document.createElement("meta");
+				el.name = "description";
+				el.content = meta.description;
+				document.head.appendChild(el);
+			}
+		}
 	}, [activeNav]);
 
 	useEffect(() => {
@@ -322,41 +339,63 @@ export function LandingShell({
 									AI security for endpoints and production model traffic — built for security and platform teams.
 								</p>
 							</div>
-							<div className="grid grid-cols-2 gap-8 sm:grid-cols-3 sm:gap-12">
-							<div>
-								<div className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">Product</div>
-								<div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
-									<Link to="/" className="hover:text-[#2f6bff]">
-										Home
-									</Link>
-									<Link to="/products" className="hover:text-[#2f6bff]">
-										Products
-									</Link>
-									<Link to="/capabilities" className="hover:text-[#2f6bff]">
-										Capabilities
-									</Link>
-									<Link to="/models" className="hover:text-[#2f6bff]">
-										Models
-									</Link>
+							<div className="grid grid-cols-2 gap-8 sm:grid-cols-4 sm:gap-10">
+								<div>
+									<div className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">Product</div>
+									<div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
+										<Link to="/" className="hover:text-[#2f6bff]">
+											Home
+										</Link>
+										<Link to="/products" className="hover:text-[#2f6bff]">
+											Products
+										</Link>
+										<Link to="/capabilities" className="hover:text-[#2f6bff]">
+											Capabilities
+										</Link>
+										<Link to="/models" className="hover:text-[#2f6bff]">
+											Models
+										</Link>
+									</div>
 								</div>
-							</div>
 								<div>
 									<div className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">Developers</div>
 									<div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
 										<Link to="/developers" className="hover:text-[#2f6bff]">
 											Quickstart
 										</Link>
+										<a
+											href="https://platform.openai.com/docs/api-reference"
+											target="_blank"
+											rel="noreferrer"
+											className="hover:text-[#2f6bff]"
+										>
+											API reference
+										</a>
 										<Link to="/faq" className="hover:text-[#2f6bff]">
 											FAQ
 										</Link>
 									</div>
 								</div>
 								<div>
+									<div className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">Company</div>
+									<div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
+										<Link to="/pricing" className="hover:text-[#2f6bff]">
+											Pricing
+										</Link>
+										<Link to="/security" className="hover:text-[#2f6bff]">
+											Security
+										</Link>
+										<a href="mailto:sales@yp-raksha.com" className="hover:text-[#2f6bff]">
+											Contact sales
+										</a>
+									</div>
+								</div>
+								<div>
 									<div className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">Account</div>
 									<div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
-										<button type="button" onClick={openDemo} className="text-left hover:text-[#2f6bff]">
+										<Link to="/book-demo" className="hover:text-[#2f6bff]">
 											Book Demo
-										</button>
+										</Link>
 										<Link to="/login" className="hover:text-[#2f6bff]">
 											Sign In
 										</Link>
@@ -369,10 +408,23 @@ export function LandingShell({
 						</div>
 						<div className="mt-10 flex flex-col gap-2 border-t border-[#e8eef8] pt-6 text-[11px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
 							<span>{branding.footerText}</span>
-							<span className="tracking-wide text-slate-400 uppercase">Enterprise AI perimeter</span>
+							<span className="inline-flex items-center gap-2 tracking-wide text-slate-400 uppercase">
+								<span className="size-1.5 rounded-full bg-emerald-500" />
+								99.99% target · Enterprise AI perimeter
+							</span>
 						</div>
 					</div>
 				</footer>
+
+				{showStickyDemo ? (
+					<Link
+						to="/book-demo"
+						className="yp-sticky-demo yp-btn-shine inline-flex h-11 items-center gap-2 rounded-full bg-[#2f6bff] px-5 text-sm font-semibold text-white shadow-[0_16px_40px_rgba(47,107,255,0.35)] hover:bg-[#2457d6]"
+					>
+						<Calendar className="h-4 w-4" />
+						Book Demo
+					</Link>
+				) : null}
 
 				<Dialog open={isDemoModalOpen} onOpenChange={setIsDemoModalOpen}>
 					<DialogContent className="rounded-2xl border border-[#e3ebf8] bg-white p-6 text-slate-700 shadow-2xl sm:max-w-lg">
