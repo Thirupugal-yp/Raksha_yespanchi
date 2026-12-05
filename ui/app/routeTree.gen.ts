@@ -11,8 +11,13 @@
 import { Route as rootRouteImport } from './__root'
 import { Route as WorkspaceLayoutRouteImport } from './workspace/layout'
 import { Route as SignupLayoutRouteImport } from './signup/layout'
+import { Route as ProductsLayoutRouteImport } from './products/layout'
 import { Route as PprofLayoutRouteImport } from './pprof/layout'
+import { Route as ModelsLayoutRouteImport } from './models/layout'
 import { Route as LoginLayoutRouteImport } from './login/layout'
+import { Route as FaqLayoutRouteImport } from './faq/layout'
+import { Route as DevelopersLayoutRouteImport } from './developers/layout'
+import { Route as CapabilitiesLayoutRouteImport } from './capabilities/layout'
 import { Route as IndexLayoutRouteImport } from './index/layout'
 import { Route as WorkspaceVirtualKeysLayoutRouteImport } from './workspace/virtual-keys/layout'
 import { Route as WorkspaceSkillsRepoLayoutRouteImport } from './workspace/skills-repo/layout'
@@ -95,14 +100,39 @@ const SignupLayoutRoute = SignupLayoutRouteImport.update({
   path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProductsLayoutRoute = ProductsLayoutRouteImport.update({
+  id: '/products',
+  path: '/products',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PprofLayoutRoute = PprofLayoutRouteImport.update({
   id: '/pprof',
   path: '/pprof',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ModelsLayoutRoute = ModelsLayoutRouteImport.update({
+  id: '/models',
+  path: '/models',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginLayoutRoute = LoginLayoutRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FaqLayoutRoute = FaqLayoutRouteImport.update({
+  id: '/faq',
+  path: '/faq',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DevelopersLayoutRoute = DevelopersLayoutRouteImport.update({
+  id: '/developers',
+  path: '/developers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CapabilitiesLayoutRoute = CapabilitiesLayoutRouteImport.update({
+  id: '/capabilities',
+  path: '/capabilities',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IndexLayoutRoute = IndexLayoutRouteImport.update({
@@ -524,8 +554,13 @@ const WorkspaceAdaptiveRoutingSettingsLayoutRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexLayoutRoute
+  '/capabilities': typeof CapabilitiesLayoutRoute
+  '/developers': typeof DevelopersLayoutRoute
+  '/faq': typeof FaqLayoutRoute
   '/login': typeof LoginLayoutRoute
+  '/models': typeof ModelsLayoutRoute
   '/pprof': typeof PprofLayoutRoute
+  '/products': typeof ProductsLayoutRoute
   '/signup': typeof SignupLayoutRoute
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
@@ -601,8 +636,13 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexLayoutRoute
+  '/capabilities': typeof CapabilitiesLayoutRoute
+  '/developers': typeof DevelopersLayoutRoute
+  '/faq': typeof FaqLayoutRoute
   '/login': typeof LoginLayoutRoute
+  '/models': typeof ModelsLayoutRoute
   '/pprof': typeof PprofLayoutRoute
+  '/products': typeof ProductsLayoutRoute
   '/signup': typeof SignupLayoutRoute
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
@@ -679,8 +719,13 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexLayoutRoute
+  '/capabilities': typeof CapabilitiesLayoutRoute
+  '/developers': typeof DevelopersLayoutRoute
+  '/faq': typeof FaqLayoutRoute
   '/login': typeof LoginLayoutRoute
+  '/models': typeof ModelsLayoutRoute
   '/pprof': typeof PprofLayoutRoute
+  '/products': typeof ProductsLayoutRoute
   '/signup': typeof SignupLayoutRoute
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
@@ -758,8 +803,13 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/capabilities'
+    | '/developers'
+    | '/faq'
     | '/login'
+    | '/models'
     | '/pprof'
+    | '/products'
     | '/signup'
     | '/workspace'
     | '/oauth/consent'
@@ -835,8 +885,13 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/capabilities'
+    | '/developers'
+    | '/faq'
     | '/login'
+    | '/models'
     | '/pprof'
+    | '/products'
     | '/signup'
     | '/workspace'
     | '/oauth/consent'
@@ -912,8 +967,13 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/capabilities'
+    | '/developers'
+    | '/faq'
     | '/login'
+    | '/models'
     | '/pprof'
+    | '/products'
     | '/signup'
     | '/workspace'
     | '/oauth/consent'
@@ -990,8 +1050,13 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexLayoutRoute: typeof IndexLayoutRoute
+  CapabilitiesLayoutRoute: typeof CapabilitiesLayoutRoute
+  DevelopersLayoutRoute: typeof DevelopersLayoutRoute
+  FaqLayoutRoute: typeof FaqLayoutRoute
   LoginLayoutRoute: typeof LoginLayoutRoute
+  ModelsLayoutRoute: typeof ModelsLayoutRoute
   PprofLayoutRoute: typeof PprofLayoutRoute
+  ProductsLayoutRoute: typeof ProductsLayoutRoute
   SignupLayoutRoute: typeof SignupLayoutRoute
   WorkspaceLayoutRoute: typeof WorkspaceLayoutRouteWithChildren
   OauthConsentLayoutRoute: typeof OauthConsentLayoutRoute
@@ -1013,6 +1078,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignupLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/products': {
+      id: '/products'
+      path: '/products'
+      fullPath: '/products'
+      preLoaderRoute: typeof ProductsLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/pprof': {
       id: '/pprof'
       path: '/pprof'
@@ -1020,11 +1092,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PprofLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/models': {
+      id: '/models'
+      path: '/models'
+      fullPath: '/models'
+      preLoaderRoute: typeof ModelsLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/faq': {
+      id: '/faq'
+      path: '/faq'
+      fullPath: '/faq'
+      preLoaderRoute: typeof FaqLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/developers': {
+      id: '/developers'
+      path: '/developers'
+      fullPath: '/developers'
+      preLoaderRoute: typeof DevelopersLayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/capabilities': {
+      id: '/capabilities'
+      path: '/capabilities'
+      fullPath: '/capabilities'
+      preLoaderRoute: typeof CapabilitiesLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/': {
@@ -1840,8 +1940,13 @@ const WorkspaceLayoutRouteWithChildren = WorkspaceLayoutRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexLayoutRoute: IndexLayoutRoute,
+  CapabilitiesLayoutRoute: CapabilitiesLayoutRoute,
+  DevelopersLayoutRoute: DevelopersLayoutRoute,
+  FaqLayoutRoute: FaqLayoutRoute,
   LoginLayoutRoute: LoginLayoutRoute,
+  ModelsLayoutRoute: ModelsLayoutRoute,
   PprofLayoutRoute: PprofLayoutRoute,
+  ProductsLayoutRoute: ProductsLayoutRoute,
   SignupLayoutRoute: SignupLayoutRoute,
   WorkspaceLayoutRoute: WorkspaceLayoutRouteWithChildren,
   OauthConsentLayoutRoute: OauthConsentLayoutRoute,
