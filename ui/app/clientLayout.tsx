@@ -263,9 +263,9 @@ function ClientShell({ children }: { children: React.ReactNode }) {
 	return (
 		<RbacProvider skip={skipRbac}>
 			<AppContent shell={shell}>{children}</AppContent>
+			{/* Opt-in only: gateway must be built with `-tags dev` or /api/dev/pprof 404s. */}
 			{process.env.NODE_ENV === "development" &&
-				!process.env.GATEWAY_DISABLE_PROFILER &&
-				!process.env.GATEWAY_DISABLE_PROFILER && <DevProfiler />}
+				process.env.GATEWAY_ENABLE_PROFILER === "true" && <DevProfiler />}
 		</RbacProvider>
 	);
 }

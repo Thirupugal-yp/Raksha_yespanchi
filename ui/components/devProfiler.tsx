@@ -336,6 +336,10 @@ export function DevProfiler(): React.ReactNode {
 	const [expandedGoroutines, setExpandedGoroutines] = useState<Set<string>>(new Set());
 	const [skippedGoroutines, setSkippedGoroutines] = useState<Set<string>>(() => loadSkippedGoroutineFiles());
 
+	// Backend pprof is only registered when gateway is built with `-tags dev`.
+	// Production binaries return 404 — stop polling so the console stays clean.
+	const [pprofUnavailable, setPprofUnavailable] = useState(false);
+
 	// Sync skipped goroutines to localStorage
 	useEffect(() => {
 		saveSkippedGoroutineFiles(skippedGoroutines);
@@ -349,18 +353,24 @@ export function DevProfiler(): React.ReactNode {
 		saveBooleanToStorage(PROFILER_EXPANDED_KEY, isExpanded);
 	}, [isExpanded]);
 
-	// Only fetch in development mode and when not dismissed
-	const shouldFetch = isDevelopmentMode() && !isDismissed;
+	// Only fetch in development mode and when not dismissed / unavailable
+	const shouldFetch = isDevelopmentMode() && !isDismissed && !pprofUnavailable;
 
-	const { data, isLoading, error } = useGetDevPprofQuery(undefined, {
+	const { data, isLoading, error, isError } = useGetDevPprofQuery(undefined, {
 		pollingInterval: shouldFetch ? 10000 : 0, // Poll every 10 seconds
 		skip: !shouldFetch,
 	});
 
-	const { data: goroutineData } = useGetDevGoroutinesQuery(undefined, {
+	const { data: goroutineData, isError: isGoroutineError } = useGetDevGoroutinesQuery(undefined, {
 		pollingInterval: shouldFetch ? 10000 : 0, // Poll every 10 seconds
 		skip: !shouldFetch,
 	});
+
+	useEffect(() => {
+		if (isError || isGoroutineError) {
+			setPprofUnavailable(true);
+		}
+	}, [isError, isGoroutineError]);
 
 	// Memoize chart data transformation
 	const memoryChartData = useMemo(() => {
@@ -452,8 +462,8 @@ export function DevProfiler(): React.ReactNode {
 		setIsVisible((prev) => !prev);
 	}, []);
 
-	// Don't render in production mode or if dismissed
-	if (!isDevelopmentMode() || isDismissed) {
+	// Don't render in production mode, if dismissed, or if backend has no pprof routes
+	if (!isDevelopmentMode() || isDismissed || pprofUnavailable) {
 		return null;
 	}
 
