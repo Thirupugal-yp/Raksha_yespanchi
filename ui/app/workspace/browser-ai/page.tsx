@@ -1087,6 +1087,8 @@ export default function BrowserAiPage() {
 	const [licenseMessage, setLicenseMessage] = useState("");
 	const [licenseError, setLicenseError] = useState("");
 	const [agentSearch, setAgentSearch] = useState("");
+	// Browsers autofill the signed-in email into the first text field; unlock only on focus.
+	const [agentSearchAutofillLock, setAgentSearchAutofillLock] = useState(true);
 	const [agentStatusFilter, setAgentStatusFilter] = useState("all");
 	const [agentTypeFilter, setAgentTypeFilter] = useState("all");
 	const [agentPageOffset, setAgentPageOffset] = useState(0);
@@ -1869,6 +1871,18 @@ export default function BrowserAiPage() {
 	useEffect(() => {
 		setAgentPageOffset(0);
 	}, [agentSearch, agentStatusFilter, agentTypeFilter, agentPageLimit]);
+
+	// Wipe credential autofill (signed-in email) that Chrome/Safari may inject into the agents filter.
+	useEffect(() => {
+		if (activeTab !== "agents") return;
+		setAgentSearchAutofillLock(true);
+		setAgentSearch("");
+		const t = window.setTimeout(() => {
+			setAgentSearch("");
+			setAgentSearchAutofillLock(true);
+		}, 50);
+		return () => window.clearTimeout(t);
+	}, [activeTab]);
 
 	useEffect(() => {
 		if (ruleDialogOpen) {
@@ -4576,6 +4590,17 @@ export default function BrowserAiPage() {
 											setPageOffset(0);
 										}}
 										className="pl-9 bg-background border-border"
+										id="yp-prompt-log-filter"
+										name="yp-prompt-log-filter"
+										type="text"
+										role="searchbox"
+										autoComplete="new-password"
+										autoCorrect="off"
+										spellCheck={false}
+										data-lpignore="true"
+										data-1p-ignore="true"
+										data-bwignore="true"
+										data-form-type="other"
 									/>
 								</div>
 								<Select
@@ -4900,6 +4925,17 @@ export default function BrowserAiPage() {
 											setSearchLogPageOffset(0);
 										}}
 										className="pl-9 bg-background border-border text-xs"
+										id="yp-search-log-filter"
+										name="yp-search-log-filter"
+										type="text"
+										role="searchbox"
+										autoComplete="new-password"
+										autoCorrect="off"
+										spellCheck={false}
+										data-lpignore="true"
+										data-1p-ignore="true"
+										data-bwignore="true"
+										data-form-type="other"
 									/>
 								</div>
 								<Select
@@ -7700,16 +7736,22 @@ export default function BrowserAiPage() {
 							<Input
 								placeholder="Search hostname, user, IP, MAC, agent id..."
 								className="pl-9"
-								name="guard-agent-search"
-								type="search"
-								autoComplete="off"
+								id="yp-guard-agent-filter"
+								name="yp-guard-agent-filter"
+								type="text"
+								role="searchbox"
+								autoComplete="new-password"
 								autoCorrect="off"
 								autoCapitalize="off"
 								spellCheck={false}
+								inputMode="search"
+								readOnly={agentSearchAutofillLock}
 								data-lpignore="true"
 								data-1p-ignore="true"
+								data-bwignore="true"
 								data-form-type="other"
 								value={agentSearch}
+								onFocus={() => setAgentSearchAutofillLock(false)}
 								onChange={(e) => {
 									setAgentSearch(e.target.value);
 									setAgentPageOffset(0);
@@ -9025,6 +9067,17 @@ export default function BrowserAiPage() {
 											value={telemetrySearch}
 											onChange={(e) => setTelemetrySearch(e.target.value)}
 											className="pl-8 h-8 text-xs bg-background border-border"
+											id="yp-telemetry-filter"
+											name="yp-telemetry-filter"
+											type="text"
+											role="searchbox"
+											autoComplete="new-password"
+											autoCorrect="off"
+											spellCheck={false}
+											data-lpignore="true"
+											data-1p-ignore="true"
+											data-bwignore="true"
+											data-form-type="other"
 										/>
 									</div>
 
