@@ -2,14 +2,12 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2 } from "lucide-react";
 import { PRICING_PLANS } from "../landingData";
 import { PageHero } from "./pageHero";
-import { FinalCta } from "./finalCta";
 
 export function PricingFull() {
 	const navigate = useNavigate();
 
 	return (
 		<>
-			{/* Same PageHero pattern as Models */}
 			<PageHero
 				compact
 				eyebrow="Pricing"
@@ -17,7 +15,7 @@ export function PricingFull() {
 				subtitle="Start in the cloud, then scale to fleet agents and private deployments with the same control plane."
 			/>
 
-			{/* Models-page rhythm: plans fully in view, no mid-card cut */}
+			{/* White plans band fills rest of viewport — no dark FinalCta peek */}
 			<section className="border-b border-[#e4ebf5] bg-white px-5 py-8 sm:px-6 lg:px-10 lg:py-10">
 				<div className="mx-auto max-w-[1440px]">
 					<div className="max-w-2xl">
@@ -49,7 +47,7 @@ export function PricingFull() {
 									</div>
 								</div>
 								<p className="mt-1.5 text-sm leading-relaxed text-slate-600">{plan.blurb}</p>
-								<ul className="mt-3 space-y-1.5">
+								<ul className="mt-3 flex-1 space-y-1.5">
 									{plan.items.map((item) => (
 										<li key={item} className="flex items-start gap-2 text-[13px] text-slate-700">
 											<CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2f6bff]" />
@@ -61,22 +59,14 @@ export function PricingFull() {
 									<button
 										type="button"
 										onClick={() => navigate({ to: "/signup" })}
-										className={`mt-4 inline-flex h-9 items-center justify-center rounded-lg text-sm font-semibold ${
-											plan.featured
-												? "bg-[#2f6bff] text-white hover:bg-[#2457d6]"
-												: "border border-[#d5deed] bg-white text-[#0b1b3a] hover:border-[#2f6bff]/40"
-										}`}
+										className={`yp-btn yp-btn-block mt-4 ${plan.featured ? "yp-btn-primary" : "yp-btn-secondary"}`}
 									>
 										{plan.cta}
 									</button>
 								) : (
 									<Link
 										to={plan.href}
-										className={`mt-4 inline-flex h-9 items-center justify-center rounded-lg text-sm font-semibold ${
-											plan.featured
-												? "bg-[#2f6bff] text-white hover:bg-[#2457d6]"
-												: "border border-[#d5deed] bg-white text-[#0b1b3a] hover:border-[#2f6bff]/40"
-										}`}
+										className={`yp-btn yp-btn-block mt-4 ${plan.featured ? "yp-btn-primary" : "yp-btn-secondary"}`}
 									>
 										{plan.cta}
 									</Link>
@@ -84,11 +74,8 @@ export function PricingFull() {
 							</article>
 						))}
 					</div>
-
 				</div>
 			</section>
-
-			<FinalCta />
 		</>
 	);
 }

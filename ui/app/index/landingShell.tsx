@@ -1,4 +1,3 @@
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
 	Dialog,
@@ -236,39 +235,37 @@ export function LandingShell({
 							<button
 								type="button"
 								onClick={openDemo}
-								className={`inline-flex h-9 items-center rounded-xl px-3 text-xs font-semibold transition lg:px-3.5 ${
-									darkNav
-										? "border border-white/20 bg-white/5 text-white hover:bg-white/10"
-										: "border border-[#d5e0f2] bg-white text-[#0b1b3a] hover:border-[#2f6bff]/45 hover:text-[#2f6bff]"
-								}`}
+								className={`yp-btn yp-btn-sm ${darkNav ? "yp-btn-ghost" : "yp-btn-secondary"}`}
 							>
 								Book Demo
 							</button>
 							{isLoggedIn ? (
-								<Button
+								<button
+									type="button"
 									onClick={() => navigate({ to: "/workspace" })}
-									className="yp-btn-shine h-9 rounded-xl bg-[#2f6bff] px-4 text-xs font-semibold text-white shadow-[0_8px_20px_rgba(47,107,255,0.28)] hover:bg-[#2457d6]"
+									className="yp-btn yp-btn-sm yp-btn-primary yp-btn-shine"
 								>
 									Dashboard
-								</Button>
+								</button>
 							) : (
 								<>
 									<Link
 										to="/login"
-										className={`inline-flex h-9 items-center rounded-xl px-2.5 text-xs font-semibold transition-colors lg:px-3.5 ${
+										className={`yp-btn yp-btn-sm ${
 											darkNav
-												? "text-white/70 hover:bg-white/10 hover:text-white"
-												: "text-slate-600 hover:bg-white hover:text-[#0b1b3a]"
+												? "border-transparent bg-transparent text-white/70 hover:bg-white/10 hover:text-white"
+												: "border-transparent bg-transparent text-slate-600 hover:bg-white hover:text-[#0b1b3a]"
 										}`}
 									>
 										Sign In
 									</Link>
-									<Button
+									<button
+										type="button"
 										onClick={() => navigate({ to: "/signup" })}
-										className="yp-btn-shine h-9 rounded-xl bg-[#2f6bff] px-3.5 text-xs font-semibold text-white shadow-[0_8px_20px_rgba(47,107,255,0.28)] hover:bg-[#2457d6] lg:px-4"
+										className="yp-btn yp-btn-sm yp-btn-primary yp-btn-shine"
 									>
 										Get Started
-									</Button>
+									</button>
 								</>
 							)}
 						</div>
@@ -313,38 +310,40 @@ export function LandingShell({
 										setMobileMenuOpen(false);
 										openDemo();
 									}}
-									className="h-11 rounded-xl border border-[#d5e0f2] text-sm font-semibold text-[#0b1b3a]"
+									className="yp-btn yp-btn-secondary yp-btn-block"
 								>
 									Book Demo
 								</button>
 								{isLoggedIn ? (
-									<Button
+									<button
+										type="button"
 										onClick={() => {
 											setMobileMenuOpen(false);
 											navigate({ to: "/workspace" });
 										}}
-										className="h-11 rounded-xl bg-[#2f6bff] text-sm font-semibold text-white"
+										className="yp-btn yp-btn-primary yp-btn-block"
 									>
 										Dashboard
-									</Button>
+									</button>
 								) : (
 									<div className="grid grid-cols-2 gap-2">
 										<Link
 											to="/login"
 											onClick={() => setMobileMenuOpen(false)}
-											className="flex h-11 items-center justify-center rounded-xl border border-[#d5e0f2] text-sm font-semibold text-[#0b1b3a]"
+											className="yp-btn yp-btn-secondary"
 										>
 											Sign In
 										</Link>
-										<Button
+										<button
+											type="button"
 											onClick={() => {
 												setMobileMenuOpen(false);
 												navigate({ to: "/signup" });
 											}}
-											className="h-11 rounded-xl bg-[#2f6bff] text-sm font-semibold text-white"
+											className="yp-btn yp-btn-primary"
 										>
 											Get Started
-										</Button>
+										</button>
 									</div>
 								)}
 							</div>
@@ -443,7 +442,7 @@ export function LandingShell({
 				{showStickyDemo ? (
 					<Link
 						to="/book-demo"
-						className="yp-sticky-demo yp-btn-shine inline-flex h-11 items-center gap-2 rounded-full bg-[#2f6bff] px-5 text-sm font-semibold text-white shadow-[0_16px_40px_rgba(47,107,255,0.35)] hover:bg-[#2457d6]"
+						className="yp-sticky-demo yp-btn yp-btn-primary yp-btn-shine"
 					>
 						<Calendar className="h-4 w-4" />
 						Book Demo
@@ -469,9 +468,9 @@ export function LandingShell({
 								</div>
 								<h3 className="text-base font-semibold text-[#0b1b3a]">Invitation sent.</h3>
 								<div className="pt-2">
-									<Button onClick={resetDemoModal} className="h-8 rounded-lg bg-[#2f6bff] px-5 text-xs font-semibold text-white">
+									<button type="button" onClick={resetDemoModal} className="yp-btn yp-btn-sm yp-btn-primary">
 										Done
-									</Button>
+									</button>
 								</div>
 							</div>
 						) : (
@@ -561,20 +560,15 @@ export function LandingShell({
 									/>
 								</div>
 								<div className="flex items-center justify-end gap-2 pt-2">
-									<Button
+									<button
 										type="button"
-										variant="ghost"
 										disabled={isSubmittingDemo}
 										onClick={() => setIsDemoModalOpen(false)}
-										className="h-8 text-xs text-slate-500 hover:text-[#0b1b3a]"
+										className="yp-btn yp-btn-sm border-transparent bg-transparent text-slate-500 hover:text-[#0b1b3a]"
 									>
 										Cancel
-									</Button>
-									<Button
-										type="submit"
-										disabled={isSubmittingDemo}
-										className="h-8 rounded-lg bg-[#2f6bff] px-5 text-xs font-semibold text-white hover:bg-[#2457d6] disabled:opacity-50"
-									>
+									</button>
+									<button type="submit" disabled={isSubmittingDemo} className="yp-btn yp-btn-sm yp-btn-primary">
 										{isSubmittingDemo ? (
 											<span className="flex items-center gap-1.5">
 												<Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -583,7 +577,7 @@ export function LandingShell({
 										) : (
 											"Submit Request"
 										)}
-									</Button>
+									</button>
 								</div>
 							</form>
 						)}

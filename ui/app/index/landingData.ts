@@ -263,6 +263,51 @@ export const LANDING_STYLE = `
 	.yp-card-lift:hover { transform: none; }
 }
 .yp-live-dot { animation: yp-pulse 1.8s ease-in-out infinite; }
+/* Shared landing buttons — one size/radius/weight everywhere */
+.yp-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	height: 2.5rem;
+	padding: 0 1rem;
+	border-radius: 0.5rem;
+	border: 1px solid transparent;
+	font-size: 0.875rem;
+	font-weight: 600;
+	line-height: 1;
+	white-space: nowrap;
+	transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+	cursor: pointer;
+	text-decoration: none;
+}
+.yp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.yp-btn-sm { height: 2.25rem; padding: 0 0.875rem; font-size: 0.75rem; }
+.yp-btn-block { width: 100%; }
+.yp-btn-primary {
+	background: #2f6bff;
+	border-color: #2f6bff;
+	color: #ffffff;
+}
+.yp-btn-primary:hover { background: #2457d6; border-color: #2457d6; color: #ffffff; }
+.yp-btn-secondary {
+	background: #ffffff;
+	border-color: #d5deed;
+	color: #0b1b3a;
+}
+.yp-btn-secondary:hover { border-color: rgba(47, 107, 255, 0.45); color: #0b1b3a; }
+.yp-btn-ghost {
+	background: rgba(255, 255, 255, 0.06);
+	border-color: rgba(255, 255, 255, 0.22);
+	color: #ffffff;
+}
+.yp-btn-ghost:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.yp-btn-inverse {
+	background: #ffffff;
+	border-color: #ffffff;
+	color: #071225;
+}
+.yp-btn-inverse:hover { background: #eef3ff; border-color: #eef3ff; color: #071225; }
 .yp-btn-shine { position: relative; overflow: hidden; }
 .yp-btn-shine::after {
 	content: "";
@@ -270,6 +315,7 @@ export const LANDING_STYLE = `
 	inset: 0;
 	background: linear-gradient(105deg, transparent 40%, rgba(255,255,255,0.28) 50%, transparent 60%);
 	transform: translateX(-120%);
+	pointer-events: none;
 }
 .yp-btn-shine:hover::after { animation: yp-shine 700ms ease; }
 .yp-glass {

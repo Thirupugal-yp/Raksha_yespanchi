@@ -15,10 +15,7 @@ export function ProductsPreview() {
 							Same policies, audit trail, and rollout story — from laptop agents to production model traffic.
 						</p>
 					</div>
-					<Link
-						to="/products"
-						className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold text-[#2f6bff] transition-colors hover:text-[#2457d6]"
-					>
+					<Link to="/products" className="yp-btn yp-btn-secondary shrink-0">
 						View all products <ArrowRight className="h-3.5 w-3.5" />
 					</Link>
 				</div>
@@ -47,11 +44,8 @@ export function ProductsPreview() {
 								</li>
 							))}
 						</ul>
-						<Link
-							to="/products"
-							className="relative mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[#2f6bff] hover:text-[#2457d6]"
-						>
-							Explore Browser Guard <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+						<Link to="/products" className="yp-btn yp-btn-primary relative mt-6">
+							Explore Browser Guard <ArrowRight className="h-3.5 w-3.5" />
 						</Link>
 					</article>
 
@@ -78,11 +72,8 @@ export function ProductsPreview() {
 								</li>
 							))}
 						</ul>
-						<Link
-							to="/products"
-							className="relative mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[#2f6bff] hover:text-[#2457d6]"
-						>
-							Explore Gateway <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+						<Link to="/products" className="yp-btn yp-btn-primary relative mt-6">
+							Explore Gateway <ArrowRight className="h-3.5 w-3.5" />
 						</Link>
 					</article>
 				</div>

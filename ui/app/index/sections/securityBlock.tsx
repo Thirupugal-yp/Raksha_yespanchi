@@ -19,20 +19,17 @@ export function SecurityBlock({ compact = false }: { compact?: boolean }) {
 							Designed for security reviews, regulated data, and private deployment — with an OpenAI-compatible developer experience.
 						</p>
 					</div>
-					<div className="flex flex-wrap gap-2">
+					<div className="flex flex-wrap gap-2.5">
 						<a
 							href="/yp-raksha-security-overview.pdf"
-							className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#d5deed] bg-white px-4 text-sm font-semibold text-[#0b1b3a]"
+							className="yp-btn yp-btn-secondary"
 							onClick={(e) => e.preventDefault()}
 							title="Ask sales for the security pack"
 						>
 							<FileText className="h-4 w-4 text-[#2f6bff]" />
 							Security one-pager
 						</a>
-						<Link
-							to="/security"
-							className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b1b3a] px-4 text-sm font-semibold text-white hover:bg-[#152a4d]"
-						>
+						<Link to="/security" className="yp-btn yp-btn-primary">
 							Security details <ArrowRight className="h-3.5 w-3.5" />
 						</Link>
 					</div>

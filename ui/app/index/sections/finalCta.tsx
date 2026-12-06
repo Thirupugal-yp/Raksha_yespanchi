@@ -1,4 +1,3 @@
-import { Button } from "@/components/ui/button";
 import { Calendar } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useLanding } from "../landingShell";
@@ -19,29 +18,27 @@ export function FinalCta() {
 				<p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-white/60 sm:text-[15px]">
 					Talk with our team for a deployment plan, or start in the cloud sandbox today.
 				</p>
-				<div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-					<button
-						type="button"
-						onClick={openDemo}
-						className="yp-btn-shine inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-white px-7 text-sm font-semibold text-[#071225] transition hover:bg-blue-50 sm:w-auto"
-					>
+				<div className="mt-8 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
+					<button type="button" onClick={openDemo} className="yp-btn yp-btn-inverse yp-btn-shine w-full sm:w-auto">
 						<Calendar className="h-4 w-4 text-[#2f6bff]" />
 						Schedule a Demo
 					</button>
 					{isLoggedIn ? (
-						<Button
+						<button
+							type="button"
 							onClick={() => navigate({ to: "/workspace" })}
-							className="h-12 w-full rounded-xl border border-white/20 bg-white/8 px-7 text-sm font-semibold text-white hover:bg-white/12 sm:w-auto"
+							className="yp-btn yp-btn-ghost w-full sm:w-auto"
 						>
 							Go to Workspace
-						</Button>
+						</button>
 					) : (
-						<Button
+						<button
+							type="button"
 							onClick={() => navigate({ to: "/signup" })}
-							className="h-12 w-full rounded-xl border border-white/20 bg-white/8 px-7 text-sm font-semibold text-white hover:bg-white/12 sm:w-auto"
+							className="yp-btn yp-btn-ghost w-full sm:w-auto"
 						>
 							Get Started Free
-						</Button>
+						</button>
 					)}
 				</div>
 			</div>

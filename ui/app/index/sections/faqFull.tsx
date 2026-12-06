@@ -25,11 +25,7 @@ export function FaqFull() {
 							<p className="mt-3 max-w-sm text-sm leading-relaxed text-slate-600">
 								Common questions from security and platform teams evaluating YP-RAKSHA.
 							</p>
-							<button
-								type="button"
-								onClick={openDemo}
-								className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-[#2f6bff] transition-colors hover:text-[#2457d6]"
-							>
+							<button type="button" onClick={openDemo} className="yp-btn yp-btn-primary mt-5">
 								Still have questions? Book a demo
 								<ArrowRight className="h-3.5 w-3.5" />
 							</button>

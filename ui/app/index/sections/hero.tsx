@@ -27,18 +27,14 @@ export function HeroSection() {
 								Endpoint DLP for ChatGPT & Claude. OpenAI-compatible gateway for production LLMs. One control plane.
 							</p>
 							<div className="yp-rise-3 mt-5 flex flex-wrap items-center gap-2.5 sm:mt-6">
-								<button
-									type="button"
-									onClick={openDemo}
-									className="yp-btn-shine inline-flex h-11 items-center gap-2 rounded-lg bg-[#2f6bff] px-5 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.32)] transition hover:bg-[#2457d6]"
-								>
+								<button type="button" onClick={openDemo} className="yp-btn yp-btn-primary yp-btn-shine">
 									Book a walkthrough
 									<ArrowRight className="h-4 w-4" />
 								</button>
 								<button
 									type="button"
 									onClick={() => navigate({ to: isLoggedIn ? "/workspace" : "/signup" })}
-									className="inline-flex h-11 items-center rounded-lg border border-[#d0dae9] bg-white px-5 text-sm font-semibold text-[#0f1724] transition hover:border-[#0f1724]"
+									className="yp-btn yp-btn-secondary"
 								>
 									{isLoggedIn ? "Open control plane" : "Start free trial"}
 								</button>

@@ -55,18 +55,11 @@ export function PageHero({
 				</p>
 				{showCta ? (
 					<div className={`yp-rise-3 flex flex-wrap gap-2.5 ${compact ? "mt-4" : "mt-6"}`}>
-						<button
-							type="button"
-							onClick={openDemo}
-							className="yp-btn-shine inline-flex h-10 items-center gap-2 rounded-xl bg-[#2f6bff] px-5 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.35)] transition hover:bg-[#2457d6]"
-						>
+						<button type="button" onClick={openDemo} className="yp-btn yp-btn-primary yp-btn-shine">
 							Schedule Demo
 							<ArrowRight className="h-4 w-4" />
 						</button>
-						<Link
-							to="/book-demo"
-							className="inline-flex h-10 items-center rounded-xl border border-white/20 bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10"
-						>
+						<Link to="/book-demo" className="yp-btn yp-btn-ghost">
 							Full demo form
 						</Link>
 					</div>

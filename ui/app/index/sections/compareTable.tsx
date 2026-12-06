@@ -58,17 +58,11 @@ export function CompareTable({ showCta = true }: { showCta?: boolean }) {
 				</div>
 
 				{showCta ? (
-					<div className="mt-6 flex flex-wrap gap-3">
-						<Link
-							to="/products"
-							className="inline-flex h-10 items-center rounded-xl border border-[#d5deed] bg-white px-4 text-sm font-semibold text-[#0b1b3a] hover:border-[#2f6bff]/40"
-						>
+					<div className="mt-6 flex flex-wrap gap-2.5">
+						<Link to="/products" className="yp-btn yp-btn-secondary">
 							Explore products
 						</Link>
-						<Link
-							to="/pricing"
-							className="inline-flex h-10 items-center rounded-xl bg-[#2f6bff] px-4 text-sm font-semibold text-white hover:bg-[#2457d6]"
-						>
+						<Link to="/pricing" className="yp-btn yp-btn-primary">
 							View pricing
 						</Link>
 					</div>

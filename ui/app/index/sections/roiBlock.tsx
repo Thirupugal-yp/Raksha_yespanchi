@@ -16,7 +16,7 @@ export function RoiBlock() {
 							Typical results after Browser Guard fleet rollout and gateway caching are enabled.
 						</p>
 					</div>
-					<Link to="/book-demo" className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2f6bff] hover:text-[#2457d6]">
+					<Link to="/book-demo" className="yp-btn yp-btn-secondary">
 						Request a ROI walkthrough <ArrowRight className="h-3.5 w-3.5" />
 					</Link>
 				</div>

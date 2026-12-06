@@ -73,18 +73,15 @@ export function SecurityFull() {
 						<div className="text-sm font-semibold text-[#0b1b3a]">Request the security pack</div>
 						<p className="mt-1 text-sm text-slate-600">Architecture diagram, control mapping, and deployment checklist.</p>
 					</div>
-					<div className="flex flex-wrap gap-2">
+					<div className="flex flex-wrap gap-2.5">
 						<a
 							href="mailto:security@yp-raksha.com?subject=Security%20pack%20request"
-							className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#d5deed] bg-white px-4 text-sm font-semibold text-[#0b1b3a]"
+							className="yp-btn yp-btn-secondary"
 						>
 							<FileText className="h-4 w-4 text-[#2f6bff]" />
 							Email security
 						</a>
-						<Link
-							to="/book-demo"
-							className="inline-flex h-10 items-center rounded-xl bg-[#2f6bff] px-4 text-sm font-semibold text-white hover:bg-[#2457d6]"
-						>
+						<Link to="/book-demo" className="yp-btn yp-btn-primary">
 							Book review call
 						</Link>
 					</div>

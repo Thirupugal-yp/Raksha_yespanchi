@@ -1,4 +1,3 @@
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -197,11 +196,7 @@ export function BookDemoFull() {
 										placeholder="Current models, MDM, or security requirements..."
 									/>
 								</div>
-								<Button
-									type="submit"
-									disabled={isSubmittingDemo}
-									className="h-10 w-full rounded-xl bg-[#2f6bff] text-sm font-semibold text-white hover:bg-[#2457d6]"
-								>
+								<button type="submit" disabled={isSubmittingDemo} className="yp-btn yp-btn-primary yp-btn-block">
 									{isSubmittingDemo ? (
 										<span className="inline-flex items-center gap-1.5">
 											<Loader2 className="h-4 w-4 animate-spin" />
@@ -210,7 +205,7 @@ export function BookDemoFull() {
 									) : (
 										"Submit request"
 									)}
-								</Button>
+								</button>
 							</form>
 						)}
 					</div>
