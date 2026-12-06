@@ -23,7 +23,7 @@ export function RoiBlock() {
 				<div className="mt-8 grid gap-4 md:grid-cols-3">
 					{ROI_POINTS.map((item) => (
 						<article key={item.label} className="yp-card-lift rounded-2xl border border-[#d5deed] bg-white p-6 shadow-sm">
-							<div className="yp-display text-3xl font-semibold tracking-tight text-[#0b1b3a]">{item.value}</div>
+							<div className="yp-display font-mono text-3xl font-semibold tracking-tight text-[#0b1b3a]">{item.value}</div>
 							<div className="mt-2 text-sm font-semibold text-[#0b1b3a]">{item.label}</div>
 							<p className="mt-2 text-sm leading-relaxed text-slate-600">{item.detail}</p>
 						</article>

@@ -110,6 +110,8 @@ export function LandingShell({
 	}, []);
 
 	const openDemo = () => setIsDemoModalOpen(true);
+	/** Dark translucent nav over navy PageHero on inner routes — not on light home */
+	const darkNav = activeNav !== "home" && !scrolled && !mobileMenuOpen;
 
 	const ctx = useMemo(
 		() => ({ isLoggedIn, openDemo, productName }),
@@ -191,8 +193,11 @@ export function LandingShell({
 					className={`yp-bar-in fixed inset-x-0 top-0 z-50 transition-all duration-300 ${
 						scrolled
 							? "border-b border-[#d5deec] bg-white/92 shadow-[0_8px_30px_rgba(15,23,42,0.06)] backdrop-blur-xl"
-							: "border-b border-transparent bg-white/40 backdrop-blur-md"
+							: darkNav
+								? "border-b border-white/10 bg-[#070f1f]/55 backdrop-blur-md"
+								: "border-b border-transparent bg-white/55 backdrop-blur-md"
 					}`}
+					data-dark-nav={darkNav ? "true" : undefined}
 				>
 					<div className="mx-auto grid h-16 w-full max-w-[1440px] grid-cols-[1fr_auto] items-center gap-3 px-5 sm:px-6 md:grid-cols-[auto_1fr_auto] lg:gap-4 lg:px-10">
 						<Link to="/" className="flex shrink-0 items-center justify-self-start" aria-label={productName}>
@@ -213,7 +218,11 @@ export function LandingShell({
 									key={item.id}
 									to={item.to}
 									data-active={activeNav === item.id}
-									className="yp-nav-link px-2.5 py-2 text-[12px] font-medium text-slate-500 hover:text-[#0b1b3a] lg:px-3.5 lg:text-[13px]"
+									className={`yp-nav-link px-2.5 py-2 text-[12px] font-medium lg:px-3.5 lg:text-[13px] ${
+										darkNav
+											? "text-white/55 hover:text-white data-[active=true]:text-white"
+											: "text-slate-500 hover:text-[#0b1b3a]"
+									}`}
 								>
 									{item.label}
 								</Link>
@@ -224,7 +233,11 @@ export function LandingShell({
 							<button
 								type="button"
 								onClick={openDemo}
-								className="inline-flex h-9 items-center rounded-xl border border-[#d5e0f2] bg-white px-3 text-xs font-semibold text-[#0b1b3a] transition hover:border-[#2f6bff]/45 hover:text-[#2f6bff] lg:px-3.5"
+								className={`inline-flex h-9 items-center rounded-xl px-3 text-xs font-semibold transition lg:px-3.5 ${
+									darkNav
+										? "border border-white/20 bg-white/5 text-white hover:bg-white/10"
+										: "border border-[#d5e0f2] bg-white text-[#0b1b3a] hover:border-[#2f6bff]/45 hover:text-[#2f6bff]"
+								}`}
 							>
 								Book Demo
 							</button>
@@ -239,7 +252,11 @@ export function LandingShell({
 								<>
 									<Link
 										to="/login"
-										className="inline-flex h-9 items-center rounded-xl px-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-[#0b1b3a] lg:px-3.5"
+										className={`inline-flex h-9 items-center rounded-xl px-2.5 text-xs font-semibold transition-colors lg:px-3.5 ${
+											darkNav
+												? "text-white/70 hover:bg-white/10 hover:text-white"
+												: "text-slate-600 hover:bg-white hover:text-[#0b1b3a]"
+										}`}
 									>
 										Sign In
 									</Link>
@@ -256,7 +273,11 @@ export function LandingShell({
 						<button
 							type="button"
 							onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-							className="inline-flex size-10 items-center justify-center justify-self-end rounded-xl border border-[#dbe4f5] bg-white text-[#0b1b3a] shadow-sm md:hidden"
+							className={`inline-flex size-10 items-center justify-center justify-self-end rounded-xl shadow-sm md:hidden ${
+								darkNav
+									? "border border-white/20 bg-white/10 text-white"
+									: "border border-[#dbe4f5] bg-white text-[#0b1b3a]"
+							}`}
 							aria-label="Toggle menu"
 							aria-expanded={mobileMenuOpen}
 						>

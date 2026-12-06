@@ -235,6 +235,16 @@ export const LANDING_STYLE = `
 	12%, 88% { opacity: 1; transform: translateY(0); }
 	100% { opacity: 0; transform: translateY(-4px); }
 }
+@keyframes yp-film {
+	0% { transform: translateX(0); }
+	100% { transform: translateX(-50%); }
+}
+.yp-film-track {
+	animation: yp-film 42s linear infinite;
+}
+.yp-film-track:hover {
+	animation-play-state: paused;
+}
 .yp-rise { animation: yp-rise 750ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .yp-rise-2 { animation: yp-rise 800ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both; }
 .yp-rise-3 { animation: yp-rise 850ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both; }
@@ -245,7 +255,7 @@ export const LANDING_STYLE = `
 .yp-card-lift { transition: transform 200ms ease, box-shadow 200ms ease; }
 .yp-card-lift:hover { transform: translateY(-3px); box-shadow: 0 20px 48px rgba(15, 23, 42, 0.1); }
 @media (prefers-reduced-motion: reduce) {
-	.yp-rise, .yp-rise-2, .yp-rise-3, .yp-soft, .yp-bar-in, .yp-float, .yp-float-delay {
+	.yp-rise, .yp-rise-2, .yp-rise-3, .yp-soft, .yp-bar-in, .yp-float, .yp-float-delay, .yp-film-track {
 		animation: none !important;
 		opacity: 1 !important;
 		transform: none !important;
@@ -284,6 +294,15 @@ export const LANDING_STYLE = `
 	height: 2px;
 	border-radius: 999px;
 	background: #2f6bff;
+}
+[data-dark-nav="true"] .yp-nav-link[data-active="true"]::after {
+	background: #d4af37;
+}
+.yp-feed-row {
+	animation: yp-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+	.yp-feed-row { animation: none !important; opacity: 1 !important; transform: none !important; }
 }
 .yp-sticky-demo {
 	position: fixed;

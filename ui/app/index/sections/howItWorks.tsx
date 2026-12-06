@@ -23,32 +23,26 @@ const STEPS = [
 
 export function HowItWorks() {
 	return (
-		<section className="border-y border-[#e4ebf5] bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-16">
+		<section className="border-b border-[#e4ebf5] bg-[#f8fafc] px-5 py-12 sm:px-6 lg:px-10 lg:py-16">
 			<div className="mx-auto max-w-[1440px]">
 				<div className="max-w-3xl">
 					<p className="text-[11px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">How it works</p>
 					<h2 className="mt-2.5 text-[1.75rem] font-semibold tracking-[-0.035em] text-[#0b1b3a] sm:text-[2.2rem]">
-						Secure endpoints. Govern model calls.
+						Three steps to one control plane
 					</h2>
 					<p className="mt-2.5 text-sm leading-relaxed text-slate-600 sm:text-[15px]">
-						Three steps from unprotected AI usage to a single enterprise control plane.
+						From unprotected AI usage to governed endpoints and production model traffic.
 					</p>
 				</div>
 
-				<div className="mt-8 grid gap-4 lg:grid-cols-3 lg:gap-5">
-					{STEPS.map((step, i) => (
-						<div
-							key={step.n}
-							className="relative overflow-hidden rounded-2xl border border-[#e4ebf5] bg-[#f8fafc] p-6 transition-shadow hover:shadow-[0_16px_40px_rgba(15,23,42,0.05)]"
-						>
-							{i < STEPS.length - 1 ? (
-								<div className="pointer-events-none absolute top-10 right-[-12px] z-10 hidden h-px w-6 bg-[#d5deed] lg:block" />
-							) : null}
+				<div className="mt-8 grid gap-px overflow-hidden border border-[#d5deed] bg-[#d5deed] lg:grid-cols-3">
+					{STEPS.map((step) => (
+						<div key={step.n} className="bg-white p-6 sm:p-7">
 							<div className="flex items-center justify-between">
-								<div className="flex size-11 items-center justify-center rounded-xl bg-[#eaf0ff] text-[#2f6bff]">
-									<step.icon className="h-5 w-5" />
+								<div className="flex size-10 items-center justify-center bg-[#eaf0ff] text-[#2f6bff]">
+									<step.icon className="h-4 w-4" />
 								</div>
-								<span className="yp-display text-sm font-semibold text-slate-300">{step.n}</span>
+								<span className="font-mono text-sm font-semibold text-slate-300">{step.n}</span>
 							</div>
 							<h3 className="mt-5 text-[15px] font-semibold text-[#0b1b3a]">{step.title}</h3>
 							<p className="mt-2 text-sm leading-relaxed text-slate-600">{step.text}</p>
