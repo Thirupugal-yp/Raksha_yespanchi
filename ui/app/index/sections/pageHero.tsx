@@ -7,11 +7,13 @@ export function PageHero({
 	title,
 	subtitle,
 	showCta = true,
+	compact = false,
 }: {
 	eyebrow: string;
 	title: string;
 	subtitle: string;
 	showCta?: boolean;
+	compact?: boolean;
 }) {
 	const { openDemo, productName } = useLanding();
 
@@ -30,15 +32,29 @@ export function PageHero({
 					}}
 				/>
 			</div>
-			<div className="relative mx-auto max-w-[1440px] px-5 py-12 sm:px-6 lg:px-10 lg:py-16">
+			<div
+				className={`relative mx-auto max-w-[1440px] px-5 sm:px-6 lg:px-10 ${
+					compact ? "py-7 lg:py-8" : "py-12 lg:py-16"
+				}`}
+			>
 				<p className="yp-rise yp-display text-sm font-semibold tracking-[0.08em] text-[#d4af37]">{productName}</p>
-				<p className="yp-rise mt-3 text-[11px] font-semibold tracking-[0.18em] text-[#9cbcff] uppercase">{eyebrow}</p>
-				<h1 className="yp-rise-2 mt-3 max-w-3xl text-[1.85rem] font-semibold tracking-[-0.035em] text-white sm:text-[2.35rem] lg:text-[2.6rem]">
+				<p className={`yp-rise text-[11px] font-semibold tracking-[0.18em] text-[#9cbcff] uppercase ${compact ? "mt-2" : "mt-3"}`}>
+					{eyebrow}
+				</p>
+				<h1
+					className={`yp-rise-2 max-w-3xl font-semibold tracking-[-0.035em] text-white ${
+						compact
+							? "mt-2 text-[1.65rem] sm:text-[2rem] lg:text-[2.15rem]"
+							: "mt-3 text-[1.85rem] sm:text-[2.35rem] lg:text-[2.6rem]"
+					}`}
+				>
 					{title}
 				</h1>
-				<p className="yp-rise-3 mt-3 max-w-2xl text-sm leading-relaxed text-white/60 sm:text-[15px]">{subtitle}</p>
+				<p className={`yp-rise-3 max-w-2xl text-sm leading-relaxed text-white/60 sm:text-[15px] ${compact ? "mt-2" : "mt-3"}`}>
+					{subtitle}
+				</p>
 				{showCta ? (
-					<div className="yp-rise-3 mt-6 flex flex-wrap gap-2.5">
+					<div className={`yp-rise-3 flex flex-wrap gap-2.5 ${compact ? "mt-4" : "mt-6"}`}>
 						<button
 							type="button"
 							onClick={openDemo}

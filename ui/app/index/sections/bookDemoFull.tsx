@@ -3,9 +3,10 @@ import { Input } from "@/components/ui/input";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { getApiBaseUrl } from "@/lib/utils/port";
-import { PageHero } from "./pageHero";
+import { useLanding } from "../landingShell";
 
 export function BookDemoFull() {
+	const { productName } = useLanding();
 	const [demoSubmitted, setDemoSubmitted] = useState(false);
 	const [isSubmittingDemo, setIsSubmittingDemo] = useState(false);
 	const [demoError, setDemoError] = useState("");
@@ -62,41 +63,48 @@ export function BookDemoFull() {
 	};
 
 	return (
-		<>
-			<PageHero
-				eyebrow="Book demo"
-				title="Schedule an enterprise walkthrough"
-				subtitle="A 20-minute architecture session covering Browser Guard, Universal Gateway, and deployment options."
-				showCta={false}
-			/>
-			<section className="border-b border-[#e4ebf5] bg-white px-5 py-14 sm:px-6 lg:px-10 lg:py-16">
-				<div className="mx-auto grid max-w-[1440px] gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
-					<div>
-						<h2 className="text-xl font-semibold text-[#0b1b3a]">What we’ll cover</h2>
-						<ul className="mt-4 space-y-3">
+		<section className="relative -mt-16 flex min-h-[100svh] flex-col bg-white pt-16">
+			{/* Full-bleed split — no tall hero + mid-cut form card */}
+			<div className="relative flex min-h-0 flex-1 flex-col border-b border-[#d8e0ec] lg:flex-row">
+				{/* Left: agenda / pitch */}
+				<div className="relative flex flex-col justify-center bg-[#070f1f] px-5 py-8 text-white sm:px-6 lg:w-[42%] lg:px-10 lg:py-10">
+					<div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_70%_60%_at_70%_20%,rgba(47,107,255,0.28),transparent_58%)]" />
+					<div className="relative">
+						<p className="yp-rise yp-display text-[12px] font-semibold tracking-[0.08em] text-[#d4af37]">{productName}</p>
+						<p className="yp-rise mt-2 text-[11px] font-semibold tracking-[0.18em] text-[#9cbcff] uppercase">Book demo</p>
+						<h1 className="yp-rise-2 mt-2 max-w-md text-[1.55rem] font-semibold tracking-[-0.035em] text-white sm:text-[1.85rem] lg:text-[2rem] lg:leading-[1.15]">
+							Schedule an enterprise walkthrough
+						</h1>
+						<p className="yp-rise-3 mt-2.5 max-w-sm text-[13px] leading-relaxed text-white/55">
+							20 minutes on Browser Guard, Universal Gateway, and deployment options.
+						</p>
+						<ul className="yp-rise-3 mt-5 space-y-2.5">
 							{[
-								"Endpoint DLP coverage for consumer AI tools",
-								"Gateway routing, cache, and virtual keys",
+								"Endpoint DLP for consumer AI tools",
+								"Gateway routing, cache, virtual keys",
 								"On-prem / VPC deployment patterns",
-								"Security review checklist and rollout plan",
+								"Security review & rollout plan",
 							].map((item) => (
-								<li key={item} className="flex items-start gap-2 text-sm text-slate-700">
-									<CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2f6bff]" />
+								<li key={item} className="flex items-start gap-2 text-[13px] text-white/75">
+									<CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2f6bff]" />
 									{item}
 								</li>
 							))}
 						</ul>
-						<p className="mt-6 text-sm text-slate-500">
+						<p className="yp-rise-3 mt-5 text-[12px] text-white/40">
 							Prefer email?{" "}
-							<a className="font-semibold text-[#2f6bff]" href="mailto:sales@yp-raksha.com">
+							<a className="font-semibold text-[#9cbcff] hover:text-white" href="mailto:sales@yp-raksha.com">
 								sales@yp-raksha.com
 							</a>
 						</p>
 					</div>
+				</div>
 
-					<div className="rounded-2xl border border-[#d5deed] bg-[#f8fafc] p-6 shadow-sm sm:p-8">
+				{/* Right: form — full height, no floating cut card */}
+				<div className="flex flex-1 flex-col justify-center bg-white px-5 py-7 sm:px-6 lg:px-10 lg:py-8">
+					<div className="mx-auto w-full max-w-lg">
 						{demoSubmitted ? (
-							<div className="space-y-3 py-10 text-center">
+							<div className="space-y-3 py-6 text-center">
 								<div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/15 text-emerald-600">
 									<CheckCircle2 className="h-6 w-6" />
 								</div>
@@ -104,7 +112,11 @@ export function BookDemoFull() {
 								<p className="text-sm text-slate-600">Our team will follow up shortly with calendar options.</p>
 							</div>
 						) : (
-							<form onSubmit={handleDemoSubmit} className="space-y-4">
+							<form onSubmit={handleDemoSubmit} className="space-y-3">
+								<div>
+									<p className="text-[11px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">Request</p>
+									<h2 className="mt-1 text-lg font-semibold tracking-[-0.03em] text-[#0b1b3a]">Book your walkthrough</h2>
+								</div>
 								{demoError ? (
 									<div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">{demoError}</div>
 								) : null}
@@ -115,7 +127,7 @@ export function BookDemoFull() {
 											required
 											value={demoForm.fullName}
 											onChange={(e) => setDemoForm({ ...demoForm, fullName: e.target.value })}
-											className="h-10 rounded-lg border-[#e3ebf8] bg-white text-sm"
+											className="h-9 rounded-lg border-[#e3ebf8] bg-[#f8fafc] text-sm"
 										/>
 									</div>
 									<div className="space-y-1">
@@ -125,7 +137,7 @@ export function BookDemoFull() {
 											required
 											value={demoForm.email}
 											onChange={(e) => setDemoForm({ ...demoForm, email: e.target.value })}
-											className="h-10 rounded-lg border-[#e3ebf8] bg-white text-sm"
+											className="h-9 rounded-lg border-[#e3ebf8] bg-[#f8fafc] text-sm"
 										/>
 									</div>
 								</div>
@@ -135,7 +147,7 @@ export function BookDemoFull() {
 										<Input
 											value={demoForm.company}
 											onChange={(e) => setDemoForm({ ...demoForm, company: e.target.value })}
-											className="h-10 rounded-lg border-[#e3ebf8] bg-white text-sm"
+											className="h-9 rounded-lg border-[#e3ebf8] bg-[#f8fafc] text-sm"
 										/>
 									</div>
 									<div className="space-y-1">
@@ -143,7 +155,7 @@ export function BookDemoFull() {
 										<select
 											value={demoForm.teamSize}
 											onChange={(e) => setDemoForm({ ...demoForm, teamSize: e.target.value })}
-											className="h-10 w-full rounded-lg border border-[#e3ebf8] bg-white px-2.5 text-sm"
+											className="h-9 w-full rounded-lg border border-[#e3ebf8] bg-[#f8fafc] px-2.5 text-sm"
 										>
 											<option value="1-50">1 - 50</option>
 											<option value="50-250">50 - 250</option>
@@ -164,10 +176,10 @@ export function BookDemoFull() {
 												type="button"
 												key={opt.id}
 												onClick={() => setDemoForm({ ...demoForm, interest: opt.id })}
-												className={`rounded-lg border px-2 py-2 text-xs font-medium ${
+												className={`rounded-lg border px-2 py-1.5 text-xs font-medium ${
 													demoForm.interest === opt.id
 														? "border-[#2f6bff] bg-[#eef3ff] font-semibold text-[#2f6bff]"
-														: "border-[#e3ebf8] bg-white text-slate-500"
+														: "border-[#e3ebf8] bg-[#f8fafc] text-slate-500"
 												}`}
 											>
 												{opt.label}
@@ -178,17 +190,17 @@ export function BookDemoFull() {
 								<div className="space-y-1">
 									<label className="text-xs font-semibold text-slate-700">Notes</label>
 									<textarea
-										rows={3}
+										rows={2}
 										value={demoForm.notes}
 										onChange={(e) => setDemoForm({ ...demoForm, notes: e.target.value })}
-										className="w-full resize-none rounded-lg border border-[#e3ebf8] bg-white p-2.5 text-sm"
+										className="w-full resize-none rounded-lg border border-[#e3ebf8] bg-[#f8fafc] p-2.5 text-sm"
 										placeholder="Current models, MDM, or security requirements..."
 									/>
 								</div>
 								<Button
 									type="submit"
 									disabled={isSubmittingDemo}
-									className="h-11 w-full rounded-xl bg-[#2f6bff] text-sm font-semibold text-white hover:bg-[#2457d6]"
+									className="h-10 w-full rounded-xl bg-[#2f6bff] text-sm font-semibold text-white hover:bg-[#2457d6]"
 								>
 									{isSubmittingDemo ? (
 										<span className="inline-flex items-center gap-1.5">
@@ -203,7 +215,7 @@ export function BookDemoFull() {
 						)}
 					</div>
 				</div>
-			</section>
-		</>
+			</div>
+		</section>
 	);
 }
