@@ -295,6 +295,15 @@ export const LANDING_STYLE = `
 	border-radius: 999px;
 	background: #2f6bff;
 }
+[data-dark-nav="true"] .yp-nav-link {
+	color: rgba(255, 255, 255, 0.75) !important;
+}
+[data-dark-nav="true"] .yp-nav-link:hover {
+	color: #ffffff !important;
+}
+[data-dark-nav="true"] .yp-nav-link[data-active="true"] {
+	color: #ffffff !important;
+}
 [data-dark-nav="true"] .yp-nav-link[data-active="true"]::after {
 	background: #d4af37;
 }

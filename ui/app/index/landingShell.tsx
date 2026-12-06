@@ -219,10 +219,13 @@ export function LandingShell({
 									to={item.to}
 									data-active={activeNav === item.id}
 									className={`yp-nav-link px-2.5 py-2 text-[12px] font-medium lg:px-3.5 lg:text-[13px] ${
-										darkNav
-											? "text-white/55 hover:text-white data-[active=true]:text-white"
-											: "text-slate-500 hover:text-[#0b1b3a]"
+										darkNav ? "" : "text-slate-500 hover:text-[#0b1b3a]"
 									}`}
+									style={
+										darkNav
+											? { color: activeNav === item.id ? "#ffffff" : "rgba(255,255,255,0.75)" }
+											: undefined
+									}
 								>
 									{item.label}
 								</Link>
