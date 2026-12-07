@@ -1,21 +1,17 @@
 import { LandingShell } from "./landingShell";
-import { CompareTable } from "./sections/compareTable";
+import { FeaturesGrid } from "./sections/featuresGrid";
 import { FinalCta } from "./sections/finalCta";
 import { HeroSection } from "./sections/hero";
 import { HowItWorks } from "./sections/howItWorks";
 import { ProductsPreview } from "./sections/productsPreview";
-import { RoiBlock } from "./sections/roiBlock";
-import { SecurityBlock } from "./sections/securityBlock";
 
 export default function HomePage() {
 	return (
 		<LandingShell activeNav="home">
 			<HeroSection />
-			<ProductsPreview />
+			<FeaturesGrid />
 			<HowItWorks />
-			<RoiBlock />
-			<CompareTable />
-			<SecurityBlock />
+			<ProductsPreview />
 			<FinalCta />
 		</LandingShell>
 	);

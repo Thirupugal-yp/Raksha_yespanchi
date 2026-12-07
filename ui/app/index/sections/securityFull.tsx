@@ -8,12 +8,13 @@ export function SecurityFull() {
 	return (
 		<>
 			<PageHero
+				wave="security"
 				eyebrow="Security"
 				title="Controls built for enterprise reviews"
 				subtitle="Redaction, audit, residency options, and private deployment — ready for security and compliance stakeholders."
 			/>
 
-			<section className="border-b border-[#e4ebf5] bg-white px-5 py-14 sm:px-6 lg:px-10 lg:py-16">
+			<section className="bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-14">
 				<div className="mx-auto grid max-w-[1440px] gap-4 sm:grid-cols-2">
 					{COMPLIANCE_ITEMS.map((item) => (
 						<div key={item.title} className="rounded-2xl border border-[#d5deed] bg-[#f8fafc] p-6">
@@ -24,7 +25,7 @@ export function SecurityFull() {
 				</div>
 			</section>
 
-			<section className="border-b border-[#e4ebf5] bg-[#eef3fb] px-5 py-14 sm:px-6 lg:px-10 lg:py-16">
+			<section className="border-t border-[#e4ebf5] bg-[#eef3fb] px-5 py-12 sm:px-6 lg:px-10 lg:py-14">
 				<div className="mx-auto grid max-w-[1440px] gap-8 lg:grid-cols-2 lg:items-center">
 					<div>
 						<p className="text-[11px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">Architecture</p>
@@ -67,7 +68,7 @@ export function SecurityFull() {
 				</div>
 			</section>
 
-			<section className="bg-white px-5 py-12 sm:px-6 lg:px-10">
+			<section className="bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-14">
 				<div className="mx-auto flex max-w-[1440px] flex-col gap-4 rounded-2xl border border-[#d5deed] bg-[#f8fafc] p-6 sm:flex-row sm:items-center sm:justify-between">
 					<div>
 						<div className="text-sm font-semibold text-[#0b1b3a]">Request the security pack</div>
@@ -88,6 +89,7 @@ export function SecurityFull() {
 				</div>
 			</section>
 
+			<div className="h-8 bg-white sm:h-10" aria-hidden />
 			<FinalCta />
 		</>
 	);

@@ -12,6 +12,7 @@ export function FaqFull() {
 	return (
 		<>
 			<PageHero
+				wave="faq"
 				eyebrow="FAQ"
 				title="Questions teams ask first"
 				subtitle="Straight answers on Browser Guard, gateway spend, and fleet rollout."

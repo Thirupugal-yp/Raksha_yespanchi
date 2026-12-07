@@ -1,6 +1,5 @@
-import { ArrowRight, Shield, Zap } from "lucide-react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { LIVE_EVENTS, PROOF_STATS, TRUST_LOGOS } from "../landingData";
+import { ArrowRight } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useLanding } from "../landingShell";
 
 export function HeroSection() {
@@ -8,143 +7,71 @@ export function HeroSection() {
 	const navigate = useNavigate();
 
 	return (
-		<section className="relative -mt-16 flex min-h-[100svh] flex-col overflow-hidden bg-white pt-16">
-			<div className="pointer-events-none absolute inset-x-0 top-16 h-40 bg-[radial-gradient(ellipse_70%_80%_at_50%_0%,rgba(47,107,255,0.1),transparent_70%)]" />
-
-			{/* Full-bleed bands — no floating inset box */}
-			<div className="relative flex min-h-0 flex-1 flex-col">
-				<div className="relative flex min-h-0 flex-1 flex-col border-b border-[#d8e0ec]">
-					<div className="mx-auto grid min-h-0 w-full max-w-[1440px] flex-1 lg:grid-cols-12">
-						<div className="flex flex-col justify-center px-5 py-7 sm:px-6 sm:py-8 lg:col-span-7 lg:border-r lg:border-[#d8e0ec] lg:px-10 lg:py-9">
-							<p className="yp-rise yp-display text-[12px] font-semibold tracking-[0.18em] text-[#9a7b1a] uppercase sm:text-[13px]">
-								{productName}
-							</p>
-							<h1 className="yp-rise-2 mt-3 text-[1.65rem] font-semibold tracking-[-0.045em] text-[#0f1724] sm:mt-3.5 sm:text-[2.2rem] lg:text-[2.55rem] lg:leading-[1.07]">
-								Secure every AI session.
-								<span className="mt-1 block text-[#2f6bff]">Govern every model call.</span>
-							</h1>
-							<p className="yp-rise-3 mt-3 max-w-lg text-[13px] leading-relaxed text-slate-600 sm:text-[14px]">
-								Endpoint DLP for ChatGPT & Claude. OpenAI-compatible gateway for production LLMs. One control plane.
-							</p>
-							<div className="yp-rise-3 mt-5 flex flex-wrap items-center gap-2.5 sm:mt-6">
-								<button type="button" onClick={openDemo} className="yp-btn yp-btn-primary yp-btn-shine">
-									Book a walkthrough
-									<ArrowRight className="h-4 w-4" />
-								</button>
-								<button
-									type="button"
-									onClick={() => navigate({ to: isLoggedIn ? "/workspace" : "/signup" })}
-									className="yp-btn yp-btn-secondary"
-								>
-									{isLoggedIn ? "Open control plane" : "Start free trial"}
-								</button>
-							</div>
-							<div className="yp-rise-3 mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[10px] font-medium tracking-[0.14em] text-slate-400 uppercase">
-								<span className="inline-flex items-center gap-1.5">
-									<span className="size-1.5 rounded-full bg-emerald-500" />
-									SOC 2 ready
-								</span>
-								<span>HIPAA · GDPR</span>
-								<span>On-prem / VPC</span>
-							</div>
-						</div>
-
-						<div className="flex min-h-[220px] flex-col border-t border-[#d8e0ec] bg-[#0f1724] px-5 py-5 text-white sm:px-6 lg:min-h-0 lg:col-span-5 lg:border-t-0 lg:px-8 lg:py-8">
-							<div className="flex items-center justify-between">
-								<span className="text-[10px] font-semibold tracking-[0.16em] text-white/40 uppercase">Live activity</span>
-								<span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
-									<span className="yp-live-dot size-1.5 rounded-full bg-emerald-400" />
-									edge online
-								</span>
-							</div>
-							<ul className="mt-3 flex flex-1 flex-col justify-center lg:mt-4">
-								{LIVE_EVENTS.slice(0, 4).map((ev, i) => (
-									<li
-										key={ev.t + ev.msg}
-										className="yp-feed-row flex items-center gap-3 border-b border-white/10 py-2.5 last:border-0"
-										style={{ animationDelay: `${140 + i * 50}ms` }}
-									>
-										<span className="w-[52px] shrink-0 font-mono text-[10px] text-white/35">{ev.t}</span>
-										<span
-											className={`size-1.5 shrink-0 rounded-full ${
-												ev.tone === "block" ? "bg-rose-400" : ev.tone === "warn" ? "bg-amber-400" : "bg-emerald-400"
-											}`}
-										/>
-										<span className="min-w-0 truncate text-[13px] text-white/80">{ev.msg}</span>
-									</li>
-								))}
-							</ul>
-						</div>
-					</div>
+		<section className="yp-home-hero relative -mt-16 border-b border-[#e8eef6] bg-white pt-16">
+			<div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+				<div className="absolute inset-0 bg-[radial-gradient(ellipse_55%_40%_at_50%_20%,rgba(47,107,255,0.08),transparent_60%)]" />
+				<div className="absolute top-[20%] left-1/2 w-full max-w-[1200px] -translate-x-1/2 select-none text-center opacity-[0.045]">
+					<span className="yp-display text-[clamp(5rem,14vw,11rem)] font-semibold tracking-[-0.04em] text-[#0a1628] uppercase">
+						{productName}
+					</span>
 				</div>
+			</div>
 
-				<div className="shrink-0 border-b border-[#d8e0ec] bg-[#f7f9fc]">
-					<div className="mx-auto grid max-w-[1440px] grid-cols-2 md:grid-cols-4">
-						{PROOF_STATS.map((stat, i) => (
-							<div
-								key={stat.label}
-								className={`px-4 py-3.5 sm:px-6 sm:py-4 ${
-									i % 2 === 0 ? "border-r border-[#d8e0ec]" : ""
-								} ${i < 2 ? "border-b border-[#d8e0ec] md:border-b-0" : ""} md:border-r md:last:border-r-0`}
-							>
-								<div className="font-mono text-lg font-semibold tracking-tight text-[#0f1724] sm:text-xl">{stat.value}</div>
-								<div className="mt-0.5 text-[9px] font-medium tracking-[0.12em] text-slate-400 uppercase sm:text-[10px]">
-									{stat.label}
-								</div>
-							</div>
-						))}
-					</div>
+			{/* Centered main copy */}
+			<div className="relative z-10 mx-auto max-w-[1100px] px-5 pt-16 pb-12 text-center sm:px-6 sm:pt-20 sm:pb-14 lg:pt-24">
+				<p className="yp-rise text-[14px] font-semibold tracking-[0.22em] text-[#b8922a] uppercase sm:text-[15px]">
+					{productName}
+				</p>
+				<h1 className="yp-rise-2 mx-auto mt-5 max-w-[18ch] text-[2.85rem] font-semibold tracking-[-0.05em] text-[#0a1628] sm:text-[3.5rem] lg:text-[4.1rem] lg:leading-[1.04]">
+					Secure AI.
+					<span className="mt-2 block text-[#2f6bff]">Govern every model call.</span>
+				</h1>
+				<p className="yp-rise-3 mx-auto mt-5 max-w-2xl text-[17px] leading-relaxed text-slate-500 sm:text-[18px]">
+					Endpoint DLP for ChatGPT & Claude. OpenAI-compatible gateway for production LLMs. One control plane.
+				</p>
+				<div className="yp-rise-3 mt-9 flex flex-wrap items-center justify-center gap-3.5">
+					<button
+						type="button"
+						onClick={() => navigate({ to: isLoggedIn ? "/workspace" : "/signup" })}
+						className="yp-btn yp-btn-primary yp-btn-shine !h-12 !px-6 !text-[15px]"
+					>
+						Start Free Trial
+						<ArrowRight className="h-4 w-4" />
+					</button>
+					<button type="button" onClick={openDemo} className="yp-btn yp-btn-secondary !h-12 !px-6 !text-[15px]">
+						Book Demo
+					</button>
 				</div>
+			</div>
 
-				<div className="shrink-0 border-b border-[#d8e0ec] bg-white">
-					<div className="mx-auto grid max-w-[1440px] lg:grid-cols-2">
-						<Link
-							to="/products"
-							className="group flex items-start gap-3.5 border-b border-[#d8e0ec] px-5 py-4 transition hover:bg-[#f7f9fc] sm:px-6 sm:py-5 lg:border-r lg:border-b-0 lg:px-10"
+			{/* Full-bleed main line through the middle */}
+			<div className="relative z-10 w-full bg-[#0a1628]">
+				{/* Gold accent line across center top */}
+				<div className="h-px w-full bg-gradient-to-r from-transparent via-[#d4af37]/70 to-transparent" />
+				<div className="mx-auto grid max-w-[1440px] sm:grid-cols-3">
+					{[
+						{ label: "Browser Guard", value: "12.4k", detail: "Endpoints protected", accent: "bg-[#2f6bff]" },
+						{ label: "Gateway cache", value: "86%", detail: "Average hit rate", accent: "bg-emerald-400" },
+						{ label: "Policy engine", value: "148", detail: "Rules enforced live", accent: "bg-[#d4af37]" },
+					].map((cell, i) => (
+						<div
+							key={cell.label}
+							className={`px-6 py-10 text-center sm:px-8 sm:py-12 ${
+								i < 2 ? "border-b border-white/10 sm:border-r sm:border-b-0" : ""
+							}`}
 						>
-							<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#2f6bff] text-white">
-								<Shield className="h-4 w-4" />
+							<div className={`mx-auto mb-4 h-1 w-10 rounded-full ${cell.accent}`} />
+							<div className="text-[12px] font-semibold tracking-[0.16em] text-white/45 uppercase">
+								{cell.label}
 							</div>
-							<div className="min-w-0 flex-1">
-								<p className="text-[10px] font-semibold tracking-[0.16em] text-[#2f6bff] uppercase">01 · Browser Guard</p>
-								<p className="mt-1 text-sm font-semibold text-[#0f1724]">Endpoint DLP for consumer AI tools</p>
-								<p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-									ChatGPT · Claude · Gemini · Grok — redact, block, audit before egress.
-								</p>
+							<div className="yp-display mt-3 text-3xl font-semibold tracking-tight text-white sm:text-[2.4rem]">
+								{cell.value}
 							</div>
-							<ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2f6bff]" />
-						</Link>
-						<Link
-							to="/products"
-							className="group flex items-start gap-3.5 px-5 py-4 transition hover:bg-[#f7f9fc] sm:px-6 sm:py-5 lg:px-10"
-						>
-							<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#0f1724] text-white">
-								<Zap className="h-4 w-4" />
-							</div>
-							<div className="min-w-0 flex-1">
-								<p className="text-[10px] font-semibold tracking-[0.16em] text-[#2f6bff] uppercase">02 · Universal Gateway</p>
-								<p className="mt-1 text-sm font-semibold text-[#0f1724]">OpenAI-compatible production proxy</p>
-								<p className="mt-0.5 font-mono text-[11px] text-slate-500">base_url → gateway · cache 86% · virtual keys</p>
-							</div>
-							<ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2f6bff]" />
-						</Link>
-					</div>
-				</div>
-
-				<div className="mt-auto shrink-0 border-b border-[#d8e0ec] bg-white px-5 py-3.5 sm:px-6 lg:px-10">
-					<div className="mx-auto flex max-w-[1440px] flex-col items-center gap-2.5 sm:flex-row sm:justify-between">
-						<p className="shrink-0 text-[10px] font-semibold tracking-[0.16em] text-slate-400 uppercase">
-							Security & platform teams
-						</p>
-						<div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 sm:justify-end">
-							{TRUST_LOGOS.map((name) => (
-								<span key={name} className="yp-display text-[12px] font-semibold tracking-tight text-slate-300 sm:text-[13px]">
-									{name}
-								</span>
-							))}
+							<div className="mt-2 text-[15px] text-white/45">{cell.detail}</div>
 						</div>
-					</div>
+					))}
 				</div>
+				<div className="h-px w-full bg-gradient-to-r from-transparent via-[#2f6bff]/40 to-transparent" />
 			</div>
 		</section>
 	);

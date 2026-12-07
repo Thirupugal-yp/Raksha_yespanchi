@@ -18,11 +18,12 @@ export function DevelopersFull() {
 	return (
 		<>
 			<PageHero
+				wave="developers"
 				eyebrow="Developers"
 				title="One line to route every model"
 				subtitle="OpenAI-compatible. Point your base URL at the gateway to unlock caching, quotas, and multi-model failover — without SDK rewrites."
 			/>
-			<section className="border-b border-[#e4ebf5] bg-white px-5 py-14 sm:px-6 lg:px-10 lg:py-16">
+			<section className="bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-14">
 				<div className="mx-auto grid max-w-[1440px] items-start gap-8 lg:grid-cols-2 lg:items-center lg:gap-12">
 					<div>
 						<p className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">
@@ -93,6 +94,7 @@ export function DevelopersFull() {
 					</div>
 				</div>
 			</section>
+			<div className="h-8 bg-white sm:h-10" aria-hidden />
 			<FinalCta />
 		</>
 	);

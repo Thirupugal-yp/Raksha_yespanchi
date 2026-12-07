@@ -64,7 +64,7 @@ export function LandingShell({
 			link.id = id;
 			link.rel = "stylesheet";
 			link.href =
-				"https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Sora:wght@500;600;700&display=swap";
+				"https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Outfit:wght@500;600;700&display=swap";
 			document.head.appendChild(link);
 		}
 	}, []);
@@ -109,7 +109,7 @@ export function LandingShell({
 	}, []);
 
 	const openDemo = () => setIsDemoModalOpen(true);
-	/** Dark translucent nav over navy PageHero on inner routes — not on light home */
+	/** Dark translucent nav over navy PageHero on inner routes — home stays light */
 	const darkNav = activeNav !== "home" && !scrolled && !mobileMenuOpen;
 
 	const ctx = useMemo(
@@ -182,7 +182,7 @@ export function LandingShell({
 				style={
 					{
 						fontFamily: '"DM Sans", ui-sans-serif, system-ui, sans-serif',
-						background: "#f3f6fb",
+						background: "#ffffff",
 					} as CSSProperties
 				}
 			>
@@ -191,10 +191,10 @@ export function LandingShell({
 				<header
 					className={`yp-bar-in fixed inset-x-0 top-0 z-50 transition-all duration-300 ${
 						scrolled
-							? "border-b border-[#d5deec] bg-white/92 shadow-[0_8px_30px_rgba(15,23,42,0.06)] backdrop-blur-xl"
+							? "border-b border-[#e8eef6] bg-white/95 shadow-[0_8px_30px_rgba(15,23,42,0.06)] backdrop-blur-xl"
 							: darkNav
 								? "border-b border-white/10 bg-[#070f1f]/55 backdrop-blur-md"
-								: "border-b border-transparent bg-white/55 backdrop-blur-md"
+								: "border-b border-transparent bg-white/80 backdrop-blur-md"
 					}`}
 					data-dark-nav={darkNav ? "true" : undefined}
 				>

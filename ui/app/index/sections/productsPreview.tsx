@@ -1,81 +1,38 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, CheckCircle2, Shield, Zap } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 export function ProductsPreview() {
 	return (
-		<section className="border-b border-[#e4ebf5] bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-16">
-			<div className="mx-auto max-w-[1440px]">
-				<div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-					<div className="max-w-3xl">
-						<p className="text-[11px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">Platform</p>
-						<h2 className="mt-2.5 text-[1.75rem] font-semibold tracking-[-0.035em] text-[#0b1b3a] sm:text-[2.2rem]">
-							Built as one system
-						</h2>
-						<p className="mt-2.5 text-sm leading-relaxed text-slate-600 sm:text-[15px]">
-							Same policies, audit trail, and rollout story — from laptop agents to production model traffic.
-						</p>
-					</div>
-					<Link to="/products" className="yp-btn yp-btn-secondary shrink-0">
-						View all products <ArrowRight className="h-3.5 w-3.5" />
-					</Link>
+		<section className="bg-white px-5 py-20 sm:px-6 lg:px-10 lg:py-24">
+			<div className="mx-auto max-w-[1200px]">
+				<div className="mx-auto max-w-2xl text-center">
+					<p className="text-[13px] font-semibold tracking-[0.16em] text-[#2f6bff] uppercase">Products</p>
+					<h2 className="mt-4 text-[2rem] font-semibold tracking-[-0.035em] text-[#0a1628] sm:text-[2.45rem]">
+						One perimeter. Two products.
+					</h2>
 				</div>
 
-				<div className="mt-8 grid gap-5 md:grid-cols-2">
-					<article className="yp-card-lift group relative overflow-hidden border border-[#d5deed] bg-[#f8fafc] p-7 sm:p-8">
-						<div className="relative flex items-center justify-between">
-							<div className="flex size-11 items-center justify-center bg-[#2f6bff] text-white">
-								<Shield className="h-5 w-5" />
-							</div>
-							<span className="font-mono text-[11px] font-semibold tracking-wide text-slate-400">01</span>
-						</div>
-						<h3 className="relative mt-5 text-xl font-semibold text-[#0b1b3a]">Browser Guard</h3>
-						<p className="relative mt-2 text-sm leading-relaxed text-slate-600">
-							Endpoint DLP for macOS and Windows. Protects confidential IP when employees use ChatGPT, Claude, Grok, Gemini, and custom AI portals.
+				<div className="mt-14 grid gap-px overflow-hidden rounded-2xl border border-[#e2e8f0] bg-[#e2e8f0] lg:grid-cols-2">
+					<Link to="/products" className="group bg-white p-9 transition hover:bg-[#f8fafc] sm:p-12">
+						<p className="font-mono text-[13px] font-semibold tracking-wide text-slate-300">01</p>
+						<h3 className="mt-4 text-2xl font-semibold text-[#0a1628]">Browser Guard</h3>
+						<p className="mt-3 text-[16px] leading-relaxed text-slate-500">
+							Endpoint DLP for employee AI tools — ChatGPT, Claude, Gemini, Grok.
 						</p>
-						<ul className="relative mt-5 space-y-2.5">
-							{[
-								"Prompt redaction and policy blocking",
-								"Document and source-code upload inspection",
-								"Silent fleet rollout via Jamf, Intune, or GPO",
-							].map((item) => (
-								<li key={item} className="flex items-start gap-2 text-sm text-slate-700">
-									<CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2f6bff]" />
-									{item}
-								</li>
-							))}
-						</ul>
-						<Link to="/products" className="yp-btn yp-btn-primary relative mt-6">
-							Explore Browser Guard <ArrowRight className="h-3.5 w-3.5" />
-						</Link>
-					</article>
-
-					<article className="yp-card-lift group relative overflow-hidden border border-[#d5deed] bg-[#f8fafc] p-7 sm:p-8">
-						<div className="relative flex items-center justify-between">
-							<div className="flex size-11 items-center justify-center bg-[#0b1b3a] text-white">
-								<Zap className="h-5 w-5" />
-							</div>
-							<span className="font-mono text-[11px] font-semibold tracking-wide text-slate-400">02</span>
-						</div>
-						<h3 className="relative mt-5 text-xl font-semibold text-[#0b1b3a]">Universal Gateway</h3>
-						<p className="relative mt-2 text-sm leading-relaxed text-slate-600">
-							Production LLM reverse proxy. Unifies routing, semantic caching, rate limits, and team virtual keys behind one OpenAI-compatible API.
+						<span className="mt-7 inline-flex items-center gap-1.5 text-[15px] font-semibold text-[#2f6bff] transition group-hover:gap-2.5">
+							Explore <ArrowRight className="h-4 w-4" />
+						</span>
+					</Link>
+					<Link to="/products" className="group bg-white p-9 transition hover:bg-[#f8fafc] sm:p-12">
+						<p className="font-mono text-[13px] font-semibold tracking-wide text-slate-300">02</p>
+						<h3 className="mt-4 text-2xl font-semibold text-[#0a1628]">Universal Gateway</h3>
+						<p className="mt-3 text-[16px] leading-relaxed text-slate-500">
+							OpenAI-compatible proxy with caching, virtual keys, and failover.
 						</p>
-						<ul className="relative mt-5 space-y-2.5">
-							{[
-								"One-line SDK drop-in across languages",
-								"Semantic caching cuts token cost up to 85%",
-								"Automatic cross-provider failover",
-							].map((item) => (
-								<li key={item} className="flex items-start gap-2 text-sm text-slate-700">
-									<CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2f6bff]" />
-									{item}
-								</li>
-							))}
-						</ul>
-						<Link to="/products" className="yp-btn yp-btn-primary relative mt-6">
-							Explore Gateway <ArrowRight className="h-3.5 w-3.5" />
-						</Link>
-					</article>
+						<span className="mt-7 inline-flex items-center gap-1.5 text-[15px] font-semibold text-[#2f6bff] transition group-hover:gap-2.5">
+							Explore <ArrowRight className="h-4 w-4" />
+						</span>
+					</Link>
 				</div>
 			</div>
 		</section>

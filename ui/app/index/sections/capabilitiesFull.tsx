@@ -15,16 +15,17 @@ export function CapabilitiesFull() {
 	return (
 		<>
 			<PageHero
+				wave="capabilities"
 				eyebrow="Capabilities"
 				title="Enterprise-ready from day one"
 				subtitle="Security, spend control, and developer velocity in a single platform."
 			/>
-			<section className="border-b border-[#e4ebf5] bg-white px-5 py-14 sm:px-6 lg:px-10 lg:py-16">
+			<section className="bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-14">
 				<div className="mx-auto grid max-w-[1440px] gap-4 sm:grid-cols-2 lg:grid-cols-3">
 					{FEATURES.map((feature) => (
 						<div
 							key={feature.title}
-							className="flex h-full flex-col rounded-2xl border border-[#e4ebf5] bg-[#f8fafc] p-5 transition-shadow hover:shadow-[0_16px_40px_rgba(15,23,42,0.05)]"
+							className="yp-card-lift flex h-full flex-col rounded-2xl border border-[#d5deed] bg-[#f8fafc] p-5"
 						>
 							<div className="flex size-10 items-center justify-center rounded-lg bg-[#eaf0ff] text-[#2f6bff]">
 								<feature.icon className="h-5 w-5" />
@@ -35,6 +36,7 @@ export function CapabilitiesFull() {
 					))}
 				</div>
 			</section>
+			<div className="h-8 bg-white sm:h-10" aria-hidden />
 			<FinalCta />
 		</>
 	);

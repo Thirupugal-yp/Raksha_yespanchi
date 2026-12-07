@@ -204,7 +204,7 @@ export const FAQS = [
 
 export const LANDING_STYLE = `
 .yp-landing h1, .yp-landing h2, .yp-landing h3, .yp-landing .yp-display {
-	font-family: "Sora", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+	font-family: "Outfit", "DM Sans", ui-sans-serif, system-ui, sans-serif;
 }
 @keyframes yp-rise {
 	from { opacity: 0; transform: translateY(18px); }
@@ -239,11 +239,95 @@ export const LANDING_STYLE = `
 	0% { transform: translateX(0); }
 	100% { transform: translateX(-50%); }
 }
+@keyframes yp-hero-scan {
+	0% { transform: translateY(0); opacity: 0; }
+	8% { opacity: 0.7; }
+	50% { opacity: 0.35; }
+	100% { transform: translateY(100vh); opacity: 0; }
+}
+@keyframes yp-grid-drift {
+	0% { background-position: 0 0, 0 0; }
+	100% { background-position: 56px 56px, 56px 56px; }
+}
+@keyframes yp-orbit {
+	from { transform: rotate(0deg); }
+	to { transform: rotate(360deg); }
+}
+@keyframes yp-node-pulse {
+	0%, 100% { transform: scale(1); opacity: 1; }
+	50% { transform: scale(1.15); opacity: 0.75; }
+}
+@keyframes yp-wave-travel {
+	0% { stroke-dashoffset: 0; }
+	100% { stroke-dashoffset: -2200; }
+}
 .yp-film-track {
 	animation: yp-film 42s linear infinite;
 }
-.yp-film-track:hover {
+.yp-film-track-rev {
+	animation: yp-film 55s linear infinite reverse;
+}
+.yp-film-track:hover,
+.yp-film-track-rev:hover {
 	animation-play-state: paused;
+}
+.yp-brand-marquee {
+	mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+.yp-hero-stage {
+	animation: yp-soft 1000ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+}
+.yp-hero-scan {
+	animation: yp-hero-scan 7.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.yp-hero-grid {
+	animation: yp-grid-drift 28s linear infinite;
+}
+.yp-orbit {
+	animation: yp-orbit 48s linear infinite;
+}
+.yp-orbit-delay {
+	animation: yp-orbit 72s linear infinite reverse;
+}
+.yp-node {
+	animation: yp-node-pulse 2.8s ease-in-out infinite;
+}
+.yp-wave-base {
+	fill: none;
+	stroke-linecap: round;
+	opacity: 0.35;
+}
+.yp-wave-beam {
+	fill: none;
+	stroke-linecap: round;
+	stroke-dasharray: 120 2080;
+	filter: drop-shadow(0 0 6px rgba(212, 175, 55, 0.35));
+	animation: yp-wave-travel 9s linear infinite;
+}
+.yp-wave-beam-2 {
+	stroke-dasharray: 90 2110;
+	animation: yp-wave-travel 12s linear infinite reverse;
+	filter: drop-shadow(0 0 5px rgba(148, 163, 184, 0.35));
+}
+.yp-wave-beam-3 {
+	stroke-dasharray: 70 2130;
+	animation: yp-wave-travel 15s linear infinite;
+	filter: drop-shadow(0 0 4px rgba(212, 175, 55, 0.25));
+}
+.yp-wave-beam-4 {
+	stroke-dasharray: 100 2100;
+	animation: yp-wave-travel 11s linear infinite reverse;
+	filter: drop-shadow(0 0 5px rgba(100, 155, 255, 0.35));
+}
+.yp-wave-beam-fast {
+	stroke-dasharray: 100 2100;
+	animation: yp-wave-travel 6.5s linear infinite;
+	filter: drop-shadow(0 0 6px rgba(100, 155, 255, 0.45));
+}
+.yp-wave-beam-slow {
+	stroke-dasharray: 140 2060;
+	animation: yp-wave-travel 18s linear infinite;
+	filter: drop-shadow(0 0 5px rgba(212, 175, 55, 0.3));
 }
 .yp-rise { animation: yp-rise 750ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .yp-rise-2 { animation: yp-rise 800ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both; }
@@ -255,10 +339,12 @@ export const LANDING_STYLE = `
 .yp-card-lift { transition: transform 200ms ease, box-shadow 200ms ease; }
 .yp-card-lift:hover { transform: translateY(-3px); box-shadow: 0 20px 48px rgba(15, 23, 42, 0.1); }
 @media (prefers-reduced-motion: reduce) {
-	.yp-rise, .yp-rise-2, .yp-rise-3, .yp-soft, .yp-bar-in, .yp-float, .yp-float-delay, .yp-film-track {
+	.yp-rise, .yp-rise-2, .yp-rise-3, .yp-soft, .yp-bar-in, .yp-float, .yp-float-delay, .yp-film-track, .yp-film-track-rev, .yp-hero-scan, .yp-hero-grid, .yp-orbit, .yp-orbit-delay, .yp-node, .yp-hero-stage, .yp-wave-beam, .yp-wave-beam-2, .yp-wave-beam-3, .yp-wave-beam-4, .yp-wave-beam-fast, .yp-wave-beam-slow {
 		animation: none !important;
 		opacity: 1 !important;
 		transform: none !important;
+		stroke-dasharray: none !important;
+		filter: none !important;
 	}
 	.yp-card-lift:hover { transform: none; }
 }

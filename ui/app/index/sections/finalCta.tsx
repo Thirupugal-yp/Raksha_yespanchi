@@ -1,45 +1,35 @@
-import { Calendar } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useLanding } from "../landingShell";
 
 export function FinalCta() {
-	const { isLoggedIn, openDemo } = useLanding();
+	const { isLoggedIn, openDemo, productName } = useLanding();
 	const navigate = useNavigate();
 
 	return (
-		<section className="relative overflow-hidden bg-[#070f1f] px-5 py-16 sm:px-6 sm:py-20 lg:px-10 lg:py-24">
-			<div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_70%_80%_at_50%_-20%,rgba(47,107,255,0.35),transparent_55%)]" />
-			<div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#d4af37]/40 to-transparent" />
-			<div className="relative mx-auto max-w-[720px] text-center">
-				<p className="yp-display text-sm font-semibold tracking-[0.18em] text-[#d4af37] uppercase">YP-RAKSHA</p>
-				<h2 className="mt-3 text-3xl font-semibold tracking-[-0.035em] text-white sm:text-[2.5rem]">
-					Ready to standardize your AI perimeter?
-				</h2>
-				<p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-white/60 sm:text-[15px]">
-					Talk with our team for a deployment plan, or start in the cloud sandbox today.
+		<section className="border-t border-[#e8eef6] bg-[#0a1628] px-5 py-20 sm:px-6 lg:px-10 lg:py-24">
+			<div className="mx-auto max-w-[720px] text-center">
+				<p className="yp-display text-[14px] font-semibold tracking-[0.2em] text-[#d4af37] uppercase">
+					{productName}
 				</p>
-				<div className="mt-8 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
-					<button type="button" onClick={openDemo} className="yp-btn yp-btn-inverse yp-btn-shine w-full sm:w-auto">
-						<Calendar className="h-4 w-4 text-[#2f6bff]" />
-						Schedule a Demo
+				<h2 className="mt-5 text-[2rem] font-semibold tracking-[-0.035em] text-white sm:text-[2.5rem]">
+					Ready to secure your AI perimeter?
+				</h2>
+				<p className="mx-auto mt-4 max-w-lg text-[16px] leading-relaxed text-white/55">
+					Talk with our team, or start in the cloud sandbox today.
+				</p>
+				<div className="mt-10 flex flex-wrap items-center justify-center gap-3.5">
+					<button
+						type="button"
+						onClick={() => navigate({ to: isLoggedIn ? "/workspace" : "/signup" })}
+						className="yp-btn yp-btn-inverse yp-btn-shine !h-12 !px-6 !text-[15px]"
+					>
+						Get Started Free
+						<ArrowRight className="h-4 w-4" />
 					</button>
-					{isLoggedIn ? (
-						<button
-							type="button"
-							onClick={() => navigate({ to: "/workspace" })}
-							className="yp-btn yp-btn-ghost w-full sm:w-auto"
-						>
-							Go to Workspace
-						</button>
-					) : (
-						<button
-							type="button"
-							onClick={() => navigate({ to: "/signup" })}
-							className="yp-btn yp-btn-ghost w-full sm:w-auto"
-						>
-							Get Started Free
-						</button>
-					)}
+					<button type="button" onClick={openDemo} className="yp-btn yp-btn-ghost !h-12 !px-6 !text-[15px]">
+						Book Demo
+					</button>
 				</div>
 			</div>
 		</section>
