@@ -56,6 +56,30 @@ export const guardrailsApi = baseApi.injectEndpoints({
 			}),
 			invalidatesTags: ["Guardrails"],
 		}),
+		createGuardrailRule: builder.mutation<null, Partial<GuardrailRule>>({
+			query: (body) => ({ url: "/guardrails/rules", method: "POST", body }),
+			invalidatesTags: ["Guardrails"],
+		}),
+		updateGuardrailRuleById: builder.mutation<null, GuardrailRule>({
+			query: (body) => ({ url: `/guardrails/rules/${body.id}`, method: "PUT", body }),
+			invalidatesTags: ["Guardrails"],
+		}),
+		deleteGuardrailRuleById: builder.mutation<null, number>({
+			query: (id) => ({ url: `/guardrails/rules/${id}`, method: "DELETE" }),
+			invalidatesTags: ["Guardrails"],
+		}),
+		createGuardrailProvider: builder.mutation<null, Partial<GuardrailProvider>>({
+			query: (body) => ({ url: "/guardrails/providers", method: "POST", body }),
+			invalidatesTags: ["Guardrails"],
+		}),
+		updateGuardrailProviderById: builder.mutation<null, GuardrailProvider>({
+			query: (body) => ({ url: `/guardrails/providers/${body.id}`, method: "PUT", body }),
+			invalidatesTags: ["Guardrails"],
+		}),
+		deleteGuardrailProviderById: builder.mutation<null, number>({
+			query: (id) => ({ url: `/guardrails/providers/${id}`, method: "DELETE" }),
+			invalidatesTags: ["Guardrails"],
+		}),
 	}),
 });
 
@@ -64,4 +88,10 @@ export const {
 	useUpdateGuardrailsConfigMutation,
 	useUpdateGuardrailRulesMutation,
 	useUpdateGuardrailProvidersMutation,
+	useCreateGuardrailRuleMutation,
+	useUpdateGuardrailRuleByIdMutation,
+	useDeleteGuardrailRuleByIdMutation,
+	useCreateGuardrailProviderMutation,
+	useUpdateGuardrailProviderByIdMutation,
+	useDeleteGuardrailProviderByIdMutation,
 } = guardrailsApi;

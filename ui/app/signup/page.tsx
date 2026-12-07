@@ -22,6 +22,7 @@ import {
 	Sparkles,
 	User,
 	Users,
+	X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -605,24 +606,58 @@ export default function SignupPage() {
 										</div>
 
 										<div className="space-y-1.5">
-											<button
-												type="button"
-												onClick={() => setTeamsOpen((open) => !open)}
-												className="relative flex h-10 w-full items-center rounded-xl border border-[#e3ebf8] bg-[#f7f9ff] pl-10 pr-10 text-left text-sm cursor-pointer"
-											>
-												<Users className="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-500" />
+											<div className="relative">
+												<button
+													type="button"
+													onClick={() => setTeamsOpen((open) => !open)}
+													className="relative flex h-10 w-full items-center rounded-xl border border-[#e3ebf8] bg-[#f7f9ff] pl-10 pr-16 text-left text-sm cursor-pointer"
+													data-testid="signup-team-trigger"
+												>
+													<Users className="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-500" />
+													{teamID ? (
+														<span className="text-[#0b1b3a]">{teams.find((team) => team.id === teamID)?.name}</span>
+													) : (
+														<>
+															<span className="text-[#0b1b3a]">Teams</span>
+															<span className="ml-2 text-slate-400">Optional</span>
+														</>
+													)}
+													<ChevronDown className={`absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-slate-500 transition-transform ${teamsOpen ? "rotate-180" : ""}`} />
+												</button>
 												{teamID ? (
-													<span className="text-[#0b1b3a]">{teams.find((team) => team.id === teamID)?.name}</span>
-												) : (
-													<>
-														<span className="text-[#0b1b3a]">Teams</span>
-														<span className="ml-2 text-slate-400">Optional</span>
-													</>
-												)}
-												<ChevronDown className={`absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-slate-500 transition-transform ${teamsOpen ? "rotate-180" : ""}`} />
-											</button>
+													<button
+														type="button"
+														aria-label="Clear team selection"
+														data-testid="signup-team-clear"
+														className="absolute top-1/2 right-9 z-10 -translate-y-1/2 rounded-md p-1 text-slate-500 hover:bg-[#eef3ff] hover:text-[#0b1b3a]"
+														onClick={(e) => {
+															e.preventDefault();
+															e.stopPropagation();
+															setTeamID("");
+															setTeamsOpen(false);
+														}}
+													>
+														<X className="h-3.5 w-3.5" />
+													</button>
+												) : null}
+											</div>
 											{teamsOpen && (
 												<div id="signup-team" className="overflow-hidden rounded-xl border border-[#e3ebf8] bg-white">
+													<button
+														type="button"
+														data-testid="signup-team-none"
+														onClick={() => {
+															setTeamID("");
+															setTeamsOpen(false);
+														}}
+														className={`flex h-10 w-full items-center px-3.5 text-left text-sm cursor-pointer ${
+															!teamID
+																? "bg-[#eef3ff] font-medium text-[#2f6bff]"
+																: "text-slate-500 hover:bg-[#f7f9ff]"
+														}`}
+													>
+														No team
+													</button>
 													{teams.length === 0 ? (
 														<p className="flex h-10 items-center px-3.5 text-sm text-slate-400">No teams yet</p>
 													) : (
@@ -631,7 +666,7 @@ export default function SignupPage() {
 																key={team.id}
 																type="button"
 																onClick={() => {
-																	setTeamID((prev) => (prev === team.id ? "" : team.id));
+																	setTeamID(team.id);
 																	setTeamsOpen(false);
 																}}
 																className={`flex h-10 w-full items-center px-3.5 text-left text-sm cursor-pointer ${

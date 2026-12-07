@@ -147,6 +147,50 @@ func TestRegistrationReuseClearsPriorGrants(t *testing.T) {
 	}
 }
 
+func TestUnblockPendingUserRestoresPending(t *testing.T) {
+	store := setupTestStore(t)
+	handler := NewSessionHandler(store, nil)
+	adminToken := getAdminSessionToken(t, handler)
+
+	now := time.Now()
+	u := &tables.TableUser{
+		ID:        "pending-block-1",
+		Username:  "pending_block",
+		Email:     "pending.block@example.com",
+		Password:  "x",
+		Role:      "user",
+		Status:    tables.UserStatusPending,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := store.CreateUser(nil, u); err != nil {
+		t.Fatal(err)
+	}
+
+	blockCtx := makeFastHTTPCtx("POST", "/api/session/users/"+u.ID+"/block", nil, "192.168.1.1")
+	blockCtx.SetUserValue("id", u.ID)
+	blockCtx.Request.Header.Set("Authorization", "Bearer "+adminToken)
+	handler.blockUser(blockCtx)
+	if blockCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("block pending: %d %s", blockCtx.Response.StatusCode(), blockCtx.Response.Body())
+	}
+
+	unblockCtx := makeFastHTTPCtx("POST", "/api/session/users/"+u.ID+"/unblock", nil, "192.168.1.1")
+	unblockCtx.SetUserValue("id", u.ID)
+	unblockCtx.Request.Header.Set("Authorization", "Bearer "+adminToken)
+	handler.unblockUser(unblockCtx)
+	if unblockCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("unblock pending: %d %s", unblockCtx.Response.StatusCode(), unblockCtx.Response.Body())
+	}
+	got, err := store.GetUserByID(nil, u.ID)
+	if err != nil || got == nil {
+		t.Fatalf("user missing after unblock: %v", err)
+	}
+	if got.Status != tables.UserStatusPending {
+		t.Fatalf("expected pending after unblock, got %s", got.Status)
+	}
+}
+
 func TestApproveBlockedUntilEmailVerified(t *testing.T) {
 	store := setupTestStore(t)
 	handler := NewSessionHandler(store, nil)
@@ -181,5 +225,16 @@ func TestApproveBlockedUntilEmailVerified(t *testing.T) {
 	handler.rejectUser(denyCtx)
 	if denyCtx.Response.StatusCode() != fasthttp.StatusOK {
 		t.Fatalf("deny unverified should work, got %d %s", denyCtx.Response.StatusCode(), denyCtx.Response.Body())
+	}
+	// Incomplete sign-ups must be removed — not moved to rejected — so Accept cannot bypass OTP.
+	if got, _ := store.GetUserByID(nil, u.ID); got != nil {
+		t.Fatalf("unverified registration should be deleted on deny, still have status=%s", got.Status)
+	}
+	reApprove := makeFastHTTPCtx("POST", "/api/session/users/"+u.ID+"/approve", nil, "192.168.1.1")
+	reApprove.SetUserValue("id", u.ID)
+	reApprove.Request.Header.Set("Authorization", "Bearer "+adminToken)
+	handler.approveUser(reApprove)
+	if reApprove.Response.StatusCode() != fasthttp.StatusNotFound {
+		t.Fatalf("approve after unverified deny must not succeed, got %d %s", reApprove.Response.StatusCode(), reApprove.Response.Body())
 	}
 }

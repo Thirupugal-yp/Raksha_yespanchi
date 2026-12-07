@@ -302,7 +302,14 @@ const ClientForm: React.FC<ClientFormProps> = ({ open, onClose, onSaved }) => {
 				});
 			} else {
 				setIsLoading(false);
-				toast({ title: "Success", description: "Server created" });
+				if (response.status === "saved_disconnected") {
+					toast({
+						title: "Saved (disconnected)",
+						description: response.message || "Server saved, but the first connection failed. Use Reconnect when it is reachable.",
+					});
+				} else {
+					toast({ title: "Success", description: "Server created" });
+				}
 				if (data.allow_on_all_virtual_keys === false) {
 					toast({
 						title: "Attach virtual keys",

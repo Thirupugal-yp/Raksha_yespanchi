@@ -251,10 +251,10 @@ func readRequirement(path string) *PathRequirement {
 	case strings.HasPrefix(path, "/api/governance"):
 		return governanceRequirement(path, "View")
 	case strings.HasPrefix(path, "/api/guardrails"):
-		if path == "/api/guardrails/rules" {
+		if path == "/api/guardrails/rules" || strings.HasPrefix(path, "/api/guardrails/rules/") {
 			return &PathRequirement{Resource: "GuardrailRules", Operation: "View", AnyOfResources: []string{"GuardrailRules", "GuardrailsConfig"}}
 		}
-		if path == "/api/guardrails/providers" {
+		if path == "/api/guardrails/providers" || strings.HasPrefix(path, "/api/guardrails/providers/") {
 			return &PathRequirement{Resource: "GuardrailsProviders", Operation: "View", AnyOfResources: []string{"GuardrailsProviders", "GuardrailsConfig"}}
 		}
 		if path == "/api/guardrails/config" {
@@ -507,9 +507,9 @@ func writeRequirement(method, path string) *PathRequirement {
 		return governanceRequirement(path, "Update")
 	case strings.HasPrefix(path, "/api/governance"):
 		return governanceRequirement(path, op)
-	case path == "/api/guardrails/rules":
+	case path == "/api/guardrails/rules" || strings.HasPrefix(path, "/api/guardrails/rules/"):
 		return &PathRequirement{Resource: "GuardrailRules", Operation: op, AnyOfResources: []string{"GuardrailRules", "GuardrailsConfig"}}
-	case path == "/api/guardrails/providers":
+	case path == "/api/guardrails/providers" || strings.HasPrefix(path, "/api/guardrails/providers/"):
 		return &PathRequirement{Resource: "GuardrailsProviders", Operation: op, AnyOfResources: []string{"GuardrailsProviders", "GuardrailsConfig"}}
 	case strings.HasPrefix(path, "/api/guardrails"):
 		// The combined config blob carries both rules and providers.

@@ -2485,6 +2485,12 @@ func (h *SessionHandler) updateUser(ctx *fasthttp.RequestCtx) {
 		existingUser.Email = newEmail
 	}
 	if payload.Status != nil && (*payload.Status == tables.UserStatusApproved || *payload.Status == tables.UserStatusPending || *payload.Status == tables.UserStatusRejected || *payload.Status == tables.UserStatusDisabled) {
+		if *payload.Status == tables.UserStatusDisabled && existingUser.Status != tables.UserStatusDisabled {
+			existingUser.StatusBeforeDisable = existingUser.Status
+		}
+		if *payload.Status != tables.UserStatusDisabled {
+			existingUser.StatusBeforeDisable = ""
+		}
 		existingUser.Status = *payload.Status
 	}
 	tempPassword := ""
@@ -2765,11 +2771,6 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "Password must include "+strings.Join(failures, ", "))
 		return
 	}
-	// Count only requests that pass validation — weak/invalid payloads must not burn the IP quota.
-	if consumeRegistrationQuota(h.configStore, ctx) {
-		SendError(ctx, fasthttp.StatusTooManyRequests, "Too many registration requests from this network. Please try again later.")
-		return
-	}
 	// Public registration always assigns the default "user" role.
 	// Elevated/Admin privileges must be explicitly granted by an existing administrator.
 	payload.Role = "user"
@@ -2851,6 +2852,11 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 		if !h.assertEmailAvailable(ctx, payload.Email, existing.ID) {
 			return
 		}
+		// Count only accepted registrations — duplicate/conflict attempts must not lock out a new email.
+		if consumeRegistrationQuota(h.configStore, ctx) {
+			SendError(ctx, fasthttp.StatusTooManyRequests, "Too many registration requests from this network. Please try again later.")
+			return
+		}
 		existing.Email = payload.Email
 		existing.Password = hashedPassword
 		existing.Role = "user"
@@ -2872,6 +2878,11 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if h.rejectIfProductUsersFull(ctx) {
+		return
+	}
+	// Count only accepted registrations — duplicate/conflict attempts must not lock out a new email.
+	if consumeRegistrationQuota(h.configStore, ctx) {
+		SendError(ctx, fasthttp.StatusTooManyRequests, "Too many registration requests from this network. Please try again later.")
 		return
 	}
 
@@ -2996,7 +3007,7 @@ func (h *SessionHandler) approveUser(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	user, err := h.configStore.GetUserByID(ctx, id)
-	if err != nil {
+	if err != nil || user == nil {
 		SendError(ctx, fasthttp.StatusNotFound, "User not found")
 		return
 	}
@@ -3052,6 +3063,38 @@ func (h *SessionHandler) rejectUser(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if !h.reviewTargetGuard(ctx, user, false) {
+		return
+	}
+	// Never-verified sign-ups must not land in Rejected Users with Accept — that would
+	// bypass email OTP. Remove the incomplete registration instead of marking rejected.
+	if user.Status == tables.UserStatusEmailUnverified {
+		username := user.Username
+		userID := user.ID
+		if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
+			if err := h.configStore.DeleteSessionsByUsername(ctx, username, tx); err != nil {
+				return fmt.Errorf("revoke unverified user's sessions: %w", err)
+			}
+			if err := h.configStore.DeleteUser(ctx, userID, tx); err != nil {
+				return fmt.Errorf("delete unverified registration: %w", err)
+			}
+			return nil
+		}); err != nil {
+			logger.Error("failed to remove unverified registration id=%s: %v", userID, err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to remove unverified registration: "+err.Error())
+			return
+		}
+		GetAuthCache().InvalidateUserSessions(username)
+		h.evictUserGovernanceMemory(ctx, userID)
+		if h.promptLifecycle != nil {
+			if err := h.promptLifecycle.OnUserDeleted(ctx, user); err != nil {
+				logger.Error("unverified registration removed but Prompt Repository archive failed id=%s: %v", userID, err)
+			}
+		}
+		SendJSON(ctx, map[string]any{
+			"message": "Unverified registration removed",
+			"id":      userID,
+			"status":  "deleted",
+		})
 		return
 	}
 	now := time.Now()
@@ -3125,11 +3168,12 @@ func (h *SessionHandler) blockUser(ctx *fasthttp.RequestCtx) {
 			}
 		}
 	}
-	if user.Status != tables.UserStatusApproved && user.Status != tables.UserStatusRejected {
-		SendError(ctx, fasthttp.StatusBadRequest, "Only approved or denied accounts can be blocked")
+	if user.Status != tables.UserStatusApproved && user.Status != tables.UserStatusRejected && user.Status != tables.UserStatusPending {
+		SendError(ctx, fasthttp.StatusBadRequest, "Only approved, pending, or denied accounts can be blocked")
 		return
 	}
 	now := time.Now()
+	user.StatusBeforeDisable = user.Status
 	user.Status = tables.UserStatusDisabled
 	user.UpdatedAt = now
 	if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
@@ -3183,19 +3227,32 @@ func (h *SessionHandler) unblockUser(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	now := time.Now()
-	user.Status = tables.UserStatusApproved
+	restore := strings.TrimSpace(user.StatusBeforeDisable)
+	switch restore {
+	case tables.UserStatusPending, tables.UserStatusRejected, tables.UserStatusApproved:
+		user.Status = restore
+	default:
+		// Legacy rows blocked before status_before_disable existed.
+		user.Status = tables.UserStatusApproved
+	}
+	user.StatusBeforeDisable = ""
 	user.UpdatedAt = now
 	if err := h.configStore.UpdateUser(ctx, user); err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "Failed to unblock user: "+err.Error())
 		return
 	}
 	clearAccountLockouts(h.configStore, ctx, user.Username, user.Email)
-	h.syncUserGovernanceMemory(ctx, user)
-	if h.promptLifecycle != nil {
-		if err := h.promptLifecycle.OnUserCreated(ctx, user, false); err != nil {
-			// Unblock already committed — do not surface prompt-folder sync as Internal Server Error.
-			logger.Error("user unblock persisted but Prompt Repository restore failed id=%s: %v", user.ID, err)
+	if user.Status == tables.UserStatusApproved {
+		h.syncUserGovernanceMemory(ctx, user)
+		if h.promptLifecycle != nil {
+			if err := h.promptLifecycle.OnUserCreated(ctx, user, false); err != nil {
+				// Unblock already committed — do not surface prompt-folder sync as Internal Server Error.
+				logger.Error("user unblock persisted but Prompt Repository restore failed id=%s: %v", user.ID, err)
+			}
 		}
+	} else {
+		// Restored to pending/rejected — keep them out of live governance memory.
+		h.evictUserGovernanceMemory(ctx, user.ID)
 	}
 	userEmail := strings.TrimSpace(user.Email)
 	if userEmail == "" && strings.Contains(user.Username, "@") {

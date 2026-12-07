@@ -1,0 +1,157 @@
+YP Raksha — Login Module Test Cases,,,,,,,,,,,
+,,,,,,,,,,,
+Project / Application,YP Raksha,,,,,,,,,,
+Application URL,https://raksha.yespanchi.com,,,,,,,,,,
+Environment,Google Chrome / Windows 11,,,,,,,,,,
+Prepared by,Karthikeyan,,,,,,,,,,
+Reviewed by,,,,,,,,,,,
+Version / Date,1.4 / 01-Dec-2026,,,,,,,,,,
+,,,,,,,,,,,
+Test Case ID,Scenario ID,Module,Test Case / Test Condition,Preconditions,Test Steps,Test Data,Expected Result,Actual Result,Status,Bug ID / Remarks,Screenshot
+TC_LOGIN_013,TS_LOGIN_013,Authentication — Sign Up / Registration,Verify that an optional Team selection can be cleared after a team has been selected.,The YP Raksha Sign Up page is accessible and the Team field is optional.,"1. Open the Sign Up page.
+2. Locate the optional Team dropdown.
+3. Select a team.
+4. Reopen the dropdown.
+5. Look for an option or control to clear the selected team and return the field to an unselected state.",Team: DEVELOPER TEAM selected; available options shown in the dropdown.,The user should be able to clear the optional Team selection and return the field to its original unselected state.,"After DEVELOPER TEAM was selected, the dropdown was reopened and the available team options were displayed. No visible option to clear the selection or restore the empty state was present.",Fail — Bug,The screenshot supports the absence of a visible clearing option. Keyboard-based clearing or another non-visible interaction was not tested. The registration rate-limit warning visible in the screenshot is unrelated to this test case.,Embedded screenshot — SS-13 (redacted)
+TC_LOGIN_014,TS_LOGIN_014,Authentication — Sign Up / Registration,Verify whether a new registration can be submitted after repeated registration requests trigger a network request limit.,The YP Raksha Sign Up page is accessible. Registration attempts have previously been made using an email address that is already registered.,"1. Open the Sign Up page.
+2. Attempt registration repeatedly using an email address that is already registered.
+3. Observe the existing-account response.
+4. Enter a different username and a new email address.
+5. Attempt the new registration and observe the application response.",First attempts: already-registered email address. Subsequent attempt: different username and new email address.,"A legitimate registration using new account details should be processed if the applicable registration-request limit has not been reached. If a limit is reached, the application should communicate the restriction appropriately.",The application displayed “Too many registration requests from this network. Please try again later.” The new registration attempt was blocked even though different account details were entered.,Fail — Bug,"The registration restriction and blocked attempt were observed and recorded as a bug. The exact request threshold, restriction duration, recovery behaviour, and enforcement mechanism have not been verified. Do not assume the restriction is specifically IP-based.",Embedded screenshot — SS-14 (redacted)
+TC_LOGIN_019,TS_LOGIN_019,Authentication — Registration Approval / User Governance,Verify that a registration request that has not completed email OTP verification cannot be approved through the Rejected Users workflow.,A registration request has been submitted without completing email OTP verification. An administrator can access User Governance.,"1. Submit a registration request using a test account.
+2. Do not enter the email OTP.
+3. Open User Governance as an administrator.
+4. Attempt to accept the pending registration and observe the result.
+5. Reject the request.
+6. Open the Rejected Users section.
+7. Observe whether an Accept action is available for the same unverified request.",Test registration request submitted without completing email OTP verification.,The system should prevent an account from being approved or granted access until email verification has been completed. Rejecting the request should not create an alternate path around OTP verification.,"The administrator could not accept the request from the initial pending-approval workflow because OTP verification had not been completed. After rejecting the request, the Rejected Users section displayed an Accept action for the rejected account.",Fail — Bug,"Potential verification-workflow bypass. The screenshot confirms that Accept is available in Rejected Users; the Accept action was not executed, so successful restoration of access was not independently verified.",Embedded screenshot — SS-20
+TC_LOGIN_023,TS_LOGIN_023,Models — Provider Configuration / Network,Verify that the Timeout (seconds) field allows the existing numeric value to be cleared and replaced with a different valid value.,A provider configuration is open on the Network tab and the Timeout field contains its default value.,"1. Open Models ? Model Providers.
+2. Open a provider configuration and select the Network tab.
+3. Focus the Timeout (seconds) field.
+4. Attempt to select and delete the existing value.
+5. Enter a different valid value, such as 20.
+6. Observe whether the new value remains in the field.",Existing Timeout value: 300; replacement value: 20.,"The field should allow the existing value to be replaced normally, and the newly entered value should remain visible.","When the existing value was cleared or replaced, the previous value reappeared. Appending the new digits and removing the original digits was required to enter the intended value.",Fail — Bug,Numeric input editing behaviour prevents normal replacement of the current value.,Embedded screenshot — SS-24
+TC_LOGIN_026,TS_LOGIN_026,Models — Provider Configuration / Network,Verify that the Max Backoff (ms) field allows the existing numeric value to be cleared and replaced with a different valid value.,A provider configuration is open on the Network tab and the Max Backoff field contains its default value.,"1. Open a provider configuration and select the Network tab.
+2. Focus the Max Backoff (ms) field.
+3. Attempt to select and delete the existing value.
+4. Enter a different valid value.
+5. Observe whether the new value remains in the field.",Existing Max Backoff value: 5000; replacement value: a different valid numeric value.,The field should allow the existing value to be replaced normally and should retain the newly entered value.,"The existing value returned while the field was being cleared or replaced, preventing normal free-form editing.",Fail — Bug,Recorded as a separate field-level case because the defect was observed independently on this field.,Embedded screenshot — SS-27
+TC_LOGIN_030,TS_LOGIN_030,Routing Rules — Routing Tree / UI-UX,Verify that the mouse cursor remains visible and usable over the Routing Tree canvas in both Light Mode and Dark Mode.,The Routing Tree page is accessible and the application theme can be switched between Light Mode and Dark Mode.,"1. Open Models ? Routing Rules.
+2. View the Routing Tree in Light Mode.
+3. Move the mouse cursor over the routing canvas and observe its visibility.
+4. Switch to Dark Mode.
+5. Move the cursor over the same area and compare its visibility.",Application theme: Light Mode and Dark Mode; pointer positioned over the Routing Tree canvas.,The cursor should remain clearly visible against the canvas in both themes.,"The cursor became difficult or impossible to see over the Routing Tree canvas in Light Mode, while it remained visible in Dark Mode.",UI/UX Issue,"Recorded as a simple usability/visibility issue, not a major functional failure.",Embedded screenshot — SS-31
+TC_LOGIN_031,TS_LOGIN_031,MCP Gateway — MCP Catalog / Pagination,Verify that the Servers per page option can be changed from any catalog page,The MCP Server Library page contains enough records to display multiple pages.,"1. Open MCP Gateway ? MCP Library.
+2. Locate the Servers per page dropdown.
+3. While on the first page, attempt to change the page-size value from 24 to another available option.
+4. Observe whether the selection can be changed without navigating to the last page.",MCP server library with multiple pages; current page size: 24.,The Servers per page dropdown should allow the user to select an available page size from any page.,The page-size control remained locked at 24 on the first page. Changing the value required navigating to the last page.,Fail,UI/functional pagination issue reported during manual testing. Screenshot evidence shows the library page with 24 servers per page and multiple pages.,Screenshot evidence embedded
+TC_LOGIN_032,TS_LOGIN_032,MCP Gateway — MCP Catalog / Persistence,Verify that a newly created MCP server remains available after signing out and signing back in,The user has permission to create MCP servers in MCP Gateway.,"1. Sign in to YP Raksha.
+2. Open MCP Gateway ? MCP Catalog.
+3. Create a new MCP server with the required configuration.
+4. Confirm that the server appears in the catalog.
+5. Sign out of the application.
+6. Sign in again with the same account.
+7. Return to MCP Catalog and check whether the created server is still listed.",Test MCP server created during manual testing; server name shown in replacement evidence: testing_again.,The newly created MCP server should remain saved and visible in the MCP Catalog after a new login.,The newly created server appeared immediately after creation but disappeared from the catalog after signing out and signing back in. A subsequent check showed the `testing_again` entry and a connection-timeout notification.,Fail,"Persistence issue reported by the tester. Per request, this screenshot replaces the previous evidence for this existing MCP persistence issue; it is not a separate test case.",Screenshot evidence embedded
+TC_LOGIN_034,TS_LOGIN_034,MCP Gateway — MCP Settings / Numeric Input,Verify that the Max Agent Depth field retains the entered numeric value,MCP Settings is accessible and the Max Agent Depth field is editable.,"1. Open MCP Gateway ? MCP Settings.
+2. Locate the Max Agent Depth field.
+3. Enter a two-digit value such as 10.
+4. Move or lightly interact with the mouse/trackpad without intentionally changing the field value.
+5. Observe whether the entered value remains unchanged.",Max Agent Depth value: 10.,The field should retain the entered value unless the user explicitly changes it.,"A slight mousepad interaction caused the entered value 10 to change to 1, indicating overly sensitive numeric input or stepper interaction.",Fail,Input usability issue reported during manual testing. Screenshot evidence shows the Max Agent Depth control in MCP Settings.,Screenshot evidence embedded
+TC_LOGIN_035,TS_LOGIN_035,Models — Complexity Router / Documentation,Verify that the Docs link opens the Complexity Router documentation successfully,The Complexity Router page is accessible and an internet connection is available.,"1. Open Models ? Complexity Router.
+2. Locate the Docs link in the upper-right corner.
+3. Click Docs.
+4. Observe whether the documentation page opens and loads successfully.
+5. Repeat once to confirm the reported behaviour.",Complexity Router Docs link.,The Docs link should open the relevant documentation page without a timeout or server response error.,The documentation link did not load successfully and displayed a timeout/response error. A retry produced the same result.,Fail,Documentation navigation/accessibility issue reported and retested by the tester. Screenshot evidence shows the Docs link on the Complexity Router page.,Screenshot evidence embedded
+TC_LOGIN_036,TS_LOGIN_036,Models — Routing Rules / User Selection,Verify that deleted or rejected users are excluded from the Routing Rules user-selection list,Test user accounts have been deleted or rejected in User Governance and are no longer active users.,"1. Delete or reject a test user through User Governance.
+2. Open Models ? Routing Rules.
+3. Select the option to create a new routing rule.
+4. Open the user-selection list.
+5. Search or inspect the list for accounts that were previously deleted or rejected.
+6. Observe whether those accounts remain selectable.",Previously deleted or rejected test user accounts.,The user-selection list should contain only eligible users and should not display accounts that have been deleted or rejected.,"The Routing Rules user-selection list continued to display accounts associated with previous users, including users who had been rejected or removed.",Fail,Stale user entries reported in the Routing Rules user-selection list. Screenshot evidence shows the user-selection dropdown containing previously removed/rejected account entries.,Screenshot evidence embedded
+TC_LOGIN_037,TS_LOGIN_037,Plugins — Plugin Configuration / Removal Persistence,Verify that clicking Remove deletes the selected plugin JSON configuration.,The user is signed in and the Plugins page contains an existing plugin that can be removed.,"1. Open Plugins.
+2. Select a plugin that has a JSON configuration.
+3. Click Remove beside Configuration (JSON).
+4. Observe whether the JSON configuration is removed from the editor.
+5. Navigate to another plugin and return, if needed, to check whether the configuration remains.",Existing plugin selected for removal; example shown in the screenshot: otel.,The Remove action should remove the selected plugin JSON configuration and the removal should persist when navigating away and returning.,The JSON configuration could not be removed as intended using the Remove button.,Fail,Plugin removal persistence issue reported during manual testing. The screenshot shows the Plugins page and the Remove control for the selected built-in plugin.,Screenshot evidence embedded
+TC_LOGIN_038,TS_LOGIN_038,Plugins — Plugin Configuration / Status Indicator,Verify that the plugin-list status indicator matches the Enabled toggle.,The Plugins page is accessible and a built-in plugin with an editable Enabled toggle is available.,"1. Open Plugins.
+2. Select the `maxim` built-in plugin.
+3. Observe the Enabled toggle.
+4. Compare the toggle state with the status indicator beside `maxim` in the plugin list.
+5. Save changes and revisit the plugin to verify whether the indicator updates.",Plugin: maxim; Enabled toggle: ON; plugin-list status indicator: grey.,"When the plugin is enabled, its status indicator should show the corresponding enabled state.",The screenshot shows the Enabled toggle switched ON while the status indicator beside `maxim` appears grey. Persistence after saving has not yet been verified.,Needs Verification,,
+TC_LOGIN_039,TS_LOGIN_039,Dashboard — Auto-delete Settings / Persistence,Verify Auto-delete Setting Persistence After Navigation,The user is signed in and the Dashboard is accessible. Auto-delete is initially enabled.,"1. Open the Dashboard.
+2. Turn Auto-delete OFF.
+3. Navigate to another page in YP Raksha.
+4. Return to the Dashboard.
+5. Observe the Auto-delete toggle state.",Auto-delete setting: OFF before navigation.,The Auto-delete setting should retain the state selected and saved by the user after navigating away and returning.,"After Auto-delete was disabled and the user navigated away from the Dashboard, returning to the page showed Auto-delete enabled again.",Fail,"Setting-persistence failure reported by the tester. This is separate from TC_LOGIN_050, which covers toggle response time in Browser AI Prompt Logs.",Embedded screenshot — TC_LOGIN_039 evidence
+TC_LOGIN_041,TS_LOGIN_041,Governance — Users / Pending Approval and Blocked Accounts,Verify Pending Approval Status Is Retained After Unblocking a Pending User,An administrator is signed in. A newly registered user is present in Pending Approvals and can be blocked.,"1. Register a new user and confirm that the registration appears under Pending Approvals.
+2. Open Governance ? Users ? Pending Approvals.
+3. Block the newly registered user.
+4. Open Blocked Accounts and locate the user.
+5. Click Unblock.
+6. Return to the user lists and inspect the user's status and category.",A newly registered user whose approval is still pending.,Unblocking should remove the blocked state but should not approve the registration. The user should return to Pending Approvals until an administrator explicitly approves the account.,"After the account was unblocked, it appeared as an active User instead of returning to Pending Approvals.",Fail,Workflow/status-transition failure reported by the tester. The supplied screenshot shows the user in Blocked Accounts before unblocking; it does not visually show the post-unblock active status. Obtain post-unblock evidence if available. Email details are redacted in the embedded screenshot.,Embedded screenshot — TC_LOGIN_041 evidence (email redacted)
+TC_LOGIN_043,TS_LOGIN_043,Plugins — Plugin Configuration / Empty JSON Save Validation,Verify Saving Plugin Configuration After Clearing JSON Content,The Plugins page is accessible and an existing plugin configuration can be opened and edited.,"1. Open Plugins.
+2. Select a plugin with an existing JSON configuration.
+3. Click inside the Configuration (JSON) editor.
+4. Delete the existing JSON code so the editor is empty or displays an empty object.
+5. Click Save Changes.
+6. Observe the validation response.",Plugin configuration cleared; editor displays an empty JSON object ({}) after clearing.,"The application should handle an empty configuration according to the plugin's configuration requirements. If empty configuration is not permitted, it should identify the specific required configuration field or explain why saving is blocked.","After the JSON content was cleared and Save Changes was clicked, the application displayed “Please fix the form errors before submitting.” No specific missing configuration field was identified in the supplied screenshot.",Needs Verification,"Separate action from TC_LOGIN_037: this case concerns manually clearing the JSON editor and saving, not clicking the Remove button. Empty JSON ({}) is syntactically valid, but the product requirement for an empty plugin configuration has not been established; retain Needs Verification until expected behaviour is confirmed.",Embedded screenshot — TC_LOGIN_043 evidence
+TC_LOGIN_046,TS_LOGIN_046,Browser AI — Target Websites / Add Target Domain Modal,Verify Readability and Contrast of Warning Message in Add Target Domain Modal,Browser AI ? Target Websites is accessible and the Add Target Domain modal can be opened.,"1. Open Browser AI ? Target Websites.
+2. Click Add Target Domain.
+3. Observe the warning message displayed near the top of the modal.
+4. Check whether the warning text is clearly readable against its background.",Warning message: “Select a user on the left sidebar first — then this domain saves only for them.”,Warning and instructional text should have sufficient foreground/background contrast to remain clearly readable.,The warning text appears difficult to read because of insufficient contrast between the text and its background.,UI/UX Issue,Readability/colour-contrast issue reported from the supplied screenshot. The finding concerns the warning message in the Add Target Domain modal.,Embedded screenshot — TC_LOGIN_046 evidence
+TC_LOGIN_047,TS_LOGIN_047,Browser AI — Guard Rules / Create Guard Rule,Verify Cloud Provider Option Can Be Disabled After Being Enabled,Browser AI ? Guard Rules is accessible and the Create Guard Rule modal can be opened.,"1. Open Browser AI ? Guard Rules.
+2. Click Add Rule.
+3. Locate Option 1: Cloud Provider (API Key).
+4. Switch the Enabled toggle ON.
+5. Attempt to switch the same toggle OFF.
+6. Observe whether the toggle changes state.",Create Guard Rule ? Option 1: Cloud Provider (API Key); Enabled toggle.,"The Cloud Provider option should allow the user to switch it ON and OFF, unless the control is intentionally disabled by a documented rule.",The Cloud Provider toggle could not be switched OFF after Option 1 was enabled; it appeared locked in the ON state.,Fail,Toggle-state issue reported by the tester. The screenshot shows the Cloud Provider toggle in the ON state; the inability to turn it OFF was reported during interaction.,Embedded screenshot — TC_LOGIN_047 evidence
+TC_LOGIN_050,TS_LOGIN_050,Browser AI — Prompt Logs / Auto-delete Toggle Responsiveness,Verify Auto-delete Toggle Responsiveness in Prompt Logs,Browser AI ? Prompt Logs is accessible and the Auto-delete toggle is available.,"1. Open Browser AI ? Prompt Logs.
+2. Locate the Auto-delete toggle.
+3. Click the toggle to enable it and observe the time taken for the state to change.
+4. Click the toggle again to disable it.
+5. Observe the time taken for the state to change.",Auto-delete toggle; observed response time: approximately 3 seconds for enabling and disabling.,The Auto-delete toggle should respond promptly to user interaction without a noticeable delay.,An approximately 3-second delay occurred when enabling and disabling the Auto-delete toggle.,Fail,"UI responsiveness/performance issue reported by the tester. This is separate from TC_LOGIN_039, which tests whether the Dashboard Auto-delete setting persists after navigation. The screenshot shows the Prompt Logs page and Auto-delete control; the delay was measured/reported during interaction.",Embedded screenshot — TC_LOGIN_050 evidence
+TC_LOGIN_054,TS_LOGIN_054,Client Settings — Async Job Result TTL / Numeric Input,Verify Async Job Result TTL Field Allows Existing Numeric Value to Be Edited,Settings ? Client Settings is accessible and the Async Job Result TTL (seconds) field contains an existing numeric value.,"1. Open Settings ? Client Settings.
+2. Locate Async Job Result TTL (seconds).
+3. Focus the field and attempt to edit or replace the existing value.
+4. Enter the intended replacement value.
+5. Observe whether the field retains the entered value.",Existing value: 03600; intended replacement value: 024 (as entered during the reported test).,The numeric field should allow the existing value to be edited and should retain the intended replacement value without unexpectedly resetting to 0.,"While editing the existing value, the field unexpectedly changed to 0. Additional editing was required to enter the intended value (024).",Fail,Numeric-input editing issue reported during manual testing. The field behaviour was described as overly sensitive when modifying the existing value. Evidence note: the embedded screenshot shows the field displaying 03600; it does not visibly capture the unexpected reset/editing behaviour described in the Actual Result.,Embedded screenshot — TC_LOGIN_054 evidence
+TC_LOGIN_055,TS_LOGIN_055,Models — Routing Rules / Priority Numeric Input,Verify Priority Field Retains Its Numeric Value During Page Scrolling,Models ? Routing Rules is accessible and a routing rule with an editable Priority field is available.,"1. Open Models ? Routing Rules.
+2. Locate the Priority field for a routing rule.
+3. Enter 17 in the Priority field.
+4. Use the mousepad/scroll gesture to scroll down the page.
+5. Observe whether the Priority value remains unchanged.",Priority value entered: 17.,Scrolling the page should not unintentionally change the Priority field value. The entered value should remain 17 unless it is deliberately edited.,"After 17 was entered in the Priority field, scrolling with the mousepad caused the value to decrease unexpectedly until it reached 0.",Fail,"Numeric-input sensitivity issue. This is a separate field and module from TC_LOGIN_034 (Max Agent Depth), although the reported interaction pattern is similar. Evidence note: the embedded screenshot shows the Priority field displaying 17; it does not visibly capture the value decreasing during the scroll interaction.",Embedded screenshot — TC_LOGIN_055 evidence
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,
+,,,,,,,,,,,

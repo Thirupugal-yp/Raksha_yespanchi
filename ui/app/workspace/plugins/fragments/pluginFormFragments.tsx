@@ -127,8 +127,8 @@ export function PluginFormFragment({ form, isEditMode = false }: PluginFormFragm
 									size="sm"
 									onClick={() => {
 										setShowConfig(false);
-										form.setValue("hasConfig", false);
-										form.setValue("config", undefined);
+										form.setValue("hasConfig", false, { shouldDirty: true });
+										form.setValue("config", undefined, { shouldDirty: true });
 									}}
 									className="h-auto p-1 text-xs"
 								>

@@ -399,7 +399,7 @@ export function RoutingTreeView() {
 			zoomOnDoubleClick={false}
 			proOptions={{ hideAttribution: true }}
 		>
-			<Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--border)" />
+			<Background variant={BackgroundVariant.Dots} gap={20} size={1.5} color="var(--muted-foreground)" className="opacity-40 dark:opacity-100" />
 			<Controls showInteractive={false} />
 
 			<Panel position="top-left">

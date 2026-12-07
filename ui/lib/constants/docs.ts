@@ -13,6 +13,8 @@ export const DOCS = {
 	plugins: `${DOCS_BASE}/plugins/getting-started`,
 	unifiedInterface: `${DOCS_BASE}/features/unified-interface`,
 	dropInReplacement: `${DOCS_BASE}/features/drop-in-replacement`,
+	// Complexity Router is covered under governance docs; in-app Docs page is the offline-safe fallback.
 	complexityRouter: `${DOCS_BASE}/features/governance`,
 	virtualKeys: `${DOCS_BASE}/features/governance`,
+	inApp: "/workspace/docs",
 } as const;

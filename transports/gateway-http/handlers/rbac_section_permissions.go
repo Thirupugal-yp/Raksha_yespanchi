@@ -141,12 +141,12 @@ func isSectionGrantedForPath(granted, path string) bool {
 		return hasGrant("settings")
 
 	case strings.HasPrefix(path, "/api/guardrails"):
-		switch path {
-		case "/api/guardrails/rules":
+		switch {
+		case path == "/api/guardrails/rules" || strings.HasPrefix(path, "/api/guardrails/rules/"):
 			return hasGrant("guardrails/rules")
-		case "/api/guardrails/providers":
+		case path == "/api/guardrails/providers" || strings.HasPrefix(path, "/api/guardrails/providers/"):
 			return hasGrant("guardrails/providers")
-		case "/api/guardrails/config":
+		case path == "/api/guardrails/config":
 			return hasGrant("guardrails", "guardrails/rules", "guardrails/providers")
 		default:
 			return hasGrant("guardrails")

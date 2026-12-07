@@ -299,6 +299,8 @@ interface ComboboxSelectBaseProps {
 	hideClear?: boolean;
 	className?: string;
 	emptyMessage?: string;
+	/** Alias used by several sheets; same as emptyMessage. */
+	emptyIndicator?: React.ReactNode;
 	// compactTrigger swaps the multi-select trigger from a wrapping row of
 	// per-value badges to a single "N selected" summary. Useful in filter
 	// bars where the trigger has a fixed narrow width and a long badge list
@@ -453,7 +455,8 @@ function ComboboxSelect(props: ComboboxSelectProps) {
 		disabled = false,
 		disableSearch = false,
 		className,
-		emptyMessage = "No results found.",
+		emptyMessage,
+		emptyIndicator,
 		noPortal,
 		compactTrigger = false,
 		creatable = false,
@@ -464,6 +467,11 @@ function ComboboxSelect(props: ComboboxSelectProps) {
 		selectAllLabel = "(Select All)",
 		selectAllTriggerLabel,
 	} = props;
+	const resolvedEmptyMessage =
+		(typeof emptyMessage === "string" && emptyMessage) ||
+		(typeof emptyIndicator === "string" ? emptyIndicator : undefined) ||
+		(emptyIndicator != null ? String(emptyIndicator) : undefined) ||
+		"No results found.";
 	const selectedAllLabel = selectAllTriggerLabel || selectAllLabel;
 
 	const [open, setOpen] = React.useState(false);
@@ -544,7 +552,7 @@ function ComboboxSelect(props: ComboboxSelectProps) {
 									type="button"
 									aria-label="Clear all selections"
 									data-testid="combobox-select-clear-all"
-									className="rounded-sm opacity-50 hover:opacity-100 p-0.5"
+									className="text-muted-foreground hover:text-foreground rounded-sm p-0.5"
 									onClick={(e) => {
 										e.stopPropagation();
 										props.onValueChange?.([]);
@@ -638,7 +646,7 @@ function ComboboxSelect(props: ComboboxSelectProps) {
 								</CommandPrimitive.Item>
 							)}
 							{!disableSearch && filtered.length === 0 && !creatable && (
-								<div className="text-muted-foreground py-6 text-center text-sm">{emptyMessage}</div>
+								<div className="text-muted-foreground py-6 text-center text-sm">{resolvedEmptyMessage}</div>
 							)}
 						</CommandPrimitive.List>
 					</CommandPrimitive>
@@ -673,12 +681,12 @@ function ComboboxSelect(props: ComboboxSelectProps) {
 				>
 					<span className="truncate">{props.value === selectAllValue ? selectedAllLabel : selectedLabel || placeholder}</span>
 					<div className="ml-2 flex shrink-0 items-center gap-1">
-						{!props.hideClear && props.value && (
+						{!props.hideClear && props.value && props.value !== selectAllValue && (
 							<button
 								type="button"
 								aria-label="Clear selection"
 								data-testid="combobox-select-clear-button"
-								className="rounded-sm opacity-50 hover:opacity-100"
+								className="text-muted-foreground hover:text-foreground rounded-sm"
 								onClick={(e) => {
 									e.stopPropagation();
 									props.onValueChange?.(null);
@@ -763,7 +771,7 @@ function ComboboxSelect(props: ComboboxSelectProps) {
 							</CommandPrimitive.Item>
 						)}
 						{!disableSearch && filtered.length === 0 && !creatable && (
-							<div className="text-muted-foreground py-6 text-center text-sm">{emptyMessage}</div>
+							<div className="text-muted-foreground py-6 text-center text-sm">{resolvedEmptyMessage}</div>
 						)}
 					</CommandPrimitive.List>
 				</CommandPrimitive>

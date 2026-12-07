@@ -386,6 +386,23 @@ div.content-container:has(.no-border-parent) #trial-notification-banner {
 
 /* ReactFlow Controls — follow Gateway colour schema */
 
+/* Light mode: stronger canvas contrast so the pointer stays visible */
+html:not(.dark) .react-flow {
+	background-color: #e8eef5;
+}
+html:not(.dark) .react-flow__pane {
+	cursor: grab;
+}
+html:not(.dark) .react-flow__pane:active {
+	cursor: grabbing;
+}
+html:not(.dark) .react-flow__node {
+	cursor: grab;
+}
+html:not(.dark) .react-flow__background pattern circle {
+	fill: #64748b !important;
+}
+
 .react-flow__controls {
 	background-color: var(--card);
 	border: 1px solid var(--border);

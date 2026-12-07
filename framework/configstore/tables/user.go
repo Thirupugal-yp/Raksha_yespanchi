@@ -36,6 +36,9 @@ type TableUser struct {
 	RequestedTeamID    *string    `gorm:"type:varchar(255)" json:"requested_team_id,omitempty"`
 	MustChangePassword bool       `gorm:"default:false" json:"must_change_password"`
 	ExternalID         string     `gorm:"type:varchar(255);index" json:"external_id,omitempty"`
+	// StatusBeforeDisable remembers pending/rejected/approved so Unblock restores the prior state
+	// instead of always promoting the account to approved.
+	StatusBeforeDisable string    `gorm:"type:varchar(50)" json:"status_before_disable,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
 }

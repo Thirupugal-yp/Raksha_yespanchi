@@ -4530,23 +4530,28 @@ func (c *Config) GetRawConfigString() string {
 func loadGuardrailsConfig(ctx context.Context, config *Config, configData *ConfigData) *GuardrailsConfig {
 	ws, hasStore := configstore.AsWorkspaceStore(config.ConfigStore)
 	if hasStore && ws != nil {
+		if err := ws.EnsureGuardrailEntitiesMigrated(ctx); err != nil {
+			logger.Warn("guardrail entity migrate: %v", err)
+		}
+		if blob, ok, err := ws.LoadGuardrailsBlobFromEntities(ctx); err == nil && ok {
+			return guardrailsBlobToConfig(blob)
+		} else if err != nil {
+			logger.Warn("failed to load guardrail entities: %v", err)
+		}
 		row, err := ws.GetWorkspaceSetting(ctx, configstore.WorkspaceSettingGuardrailsConfig)
 		switch {
 		case err == nil && row != nil && strings.TrimSpace(row.Data) != "":
 			var cfg GuardrailsConfig
 			uerr := json.Unmarshal([]byte(row.Data), &cfg)
 			if uerr == nil {
+				_ = ws.SyncGuardrailsBlob(ctx, configToGuardrailsBlob(&cfg))
 				return &cfg
 			}
 			logger.Warn("failed to parse stored guardrails config, falling back to config file: %v", uerr)
 		case err != nil && !errors.Is(err, configstore.ErrNotFound):
 			logger.Warn("failed to read guardrails config from store, falling back to config file: %v", err)
 		case configData.GuardrailsConfig != nil:
-			if data, merr := json.Marshal(configData.GuardrailsConfig); merr == nil {
-				if serr := ws.UpsertWorkspaceSetting(ctx, configstore.WorkspaceSettingGuardrailsConfig, string(data)); serr != nil {
-					logger.Warn("failed to seed guardrails config into store: %v", serr)
-				}
-			}
+			_ = ws.SyncGuardrailsBlob(ctx, configToGuardrailsBlob(configData.GuardrailsConfig))
 		}
 	}
 	if configData.GuardrailsConfig != nil {
@@ -4555,16 +4560,59 @@ func loadGuardrailsConfig(ctx context.Context, config *Config, configData *Confi
 	return &GuardrailsConfig{}
 }
 
+func configToGuardrailsBlob(cfg *GuardrailsConfig) configstore.GuardrailsBlob {
+	if cfg == nil {
+		return configstore.GuardrailsBlob{}
+	}
+	blob := configstore.GuardrailsBlob{
+		GuardrailRules:     make([]configstore.GuardrailRuleBlob, 0, len(cfg.GuardrailRules)),
+		GuardrailProviders: make([]configstore.GuardrailProviderBlob, 0, len(cfg.GuardrailProviders)),
+	}
+	for _, r := range cfg.GuardrailRules {
+		blob.GuardrailRules = append(blob.GuardrailRules, configstore.GuardrailRuleBlob{
+			ID: r.ID, Name: r.Name, Description: r.Description, Enabled: r.Enabled,
+			CELExpression: r.CELExpression, ApplyTo: r.ApplyTo, SamplingRate: r.SamplingRate,
+			Timeout: r.Timeout, ProviderConfigIDs: append([]int(nil), r.ProviderConfigIDs...),
+			VirtualKeyIDs: append([]string(nil), r.VirtualKeyIDs...),
+		})
+	}
+	for _, p := range cfg.GuardrailProviders {
+		blob.GuardrailProviders = append(blob.GuardrailProviders, configstore.GuardrailProviderBlob{
+			ID: p.ID, ProviderName: p.ProviderName, PolicyName: p.PolicyName, Enabled: p.Enabled,
+			Timeout: p.Timeout, Config: p.Config,
+		})
+	}
+	return blob
+}
+
+func guardrailsBlobToConfig(blob configstore.GuardrailsBlob) *GuardrailsConfig {
+	cfg := &GuardrailsConfig{
+		GuardrailRules:     make([]GuardrailRule, 0, len(blob.GuardrailRules)),
+		GuardrailProviders: make([]GuardrailProvider, 0, len(blob.GuardrailProviders)),
+	}
+	for _, r := range blob.GuardrailRules {
+		cfg.GuardrailRules = append(cfg.GuardrailRules, GuardrailRule{
+			ID: r.ID, Name: r.Name, Description: r.Description, Enabled: r.Enabled,
+			CELExpression: r.CELExpression, ApplyTo: r.ApplyTo, SamplingRate: r.SamplingRate,
+			Timeout: r.Timeout, ProviderConfigIDs: append([]int(nil), r.ProviderConfigIDs...),
+			VirtualKeyIDs: append([]string(nil), r.VirtualKeyIDs...),
+		})
+	}
+	for _, p := range blob.GuardrailProviders {
+		cfg.GuardrailProviders = append(cfg.GuardrailProviders, GuardrailProvider{
+			ID: p.ID, ProviderName: p.ProviderName, PolicyName: p.PolicyName, Enabled: p.Enabled,
+			Timeout: p.Timeout, Config: p.Config,
+		})
+	}
+	return cfg
+}
+
 // PersistGuardrailsConfig saves guardrails to the config store (source of truth) and mirrors
 // it into config.json when that file exists, so file-based deployments stay in sync.
 func (c *Config) PersistGuardrailsConfig(cfg *GuardrailsConfig) error {
 	savedToStore := false
 	if ws, ok := configstore.AsWorkspaceStore(c.ConfigStore); ok && ws != nil {
-		data, err := json.Marshal(cfg)
-		if err != nil {
-			return fmt.Errorf("marshal guardrails config: %w", err)
-		}
-		if err := ws.UpsertWorkspaceSetting(context.Background(), configstore.WorkspaceSettingGuardrailsConfig, string(data)); err != nil {
+		if err := ws.SyncGuardrailsBlob(context.Background(), configToGuardrailsBlob(cfg)); err != nil {
 			return fmt.Errorf("save guardrails config to database: %w", err)
 		}
 		savedToStore = true

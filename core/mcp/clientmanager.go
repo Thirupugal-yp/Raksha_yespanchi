@@ -376,11 +376,20 @@ func (m *MCPManager) AddClient(requestCtx context.Context, config *schemas.MCPCl
 
 	// Connect using the copied config
 	if err := m.connectToMCPClient(requestCtx, configCopy); err != nil {
-		// Clean up the failed entry — this is a user-initiated action (UI/API),
-		// so surface the error cleanly rather than retaining a ghost entry.
+		// Retain the entry in Disconnected state and start a health monitor so the
+		// saved client survives across logout/restart and can recover automatically.
+		// Callers that persist to the config store should keep the DB row as well.
 		m.mu.Lock()
-		delete(m.clientMap, config.ID)
+		if cs, exists := m.clientMap[config.ID]; exists {
+			cs.State = schemas.MCPConnectionStateDisconnected
+		}
 		m.mu.Unlock()
+		isPingAvailable := true
+		if configCopy.IsPingAvailable != nil {
+			isPingAvailable = *configCopy.IsPingAvailable
+		}
+		monitor := NewClientHealthMonitor(m, config.ID, DefaultHealthCheckInterval, isPingAvailable, m.logger)
+		m.healthMonitorManager.StartMonitoring(monitor)
 		return fmt.Errorf("failed to connect to MCP client %s: %w", config.Name, err)
 	}
 

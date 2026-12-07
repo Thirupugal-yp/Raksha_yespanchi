@@ -414,10 +414,19 @@ export function MCPLibraryInstallSheet({ server, open, onClose, onInstalled }: M
 				return;
 			}
 
-			toast({
-				title: "Installed",
-				description: `${server.name} MCP server installed. Open it in MCP Catalog to assign virtual keys.`,
-			});
+			if (response.status === "saved_disconnected") {
+				toast({
+					title: "Installed (disconnected)",
+					description:
+						response.message ||
+						`${server.name} was saved, but the first connection failed. Open MCP Catalog and use Reconnect when it is reachable.`,
+				});
+			} else {
+				toast({
+					title: "Installed",
+					description: `${server.name} MCP server installed. Open it in MCP Catalog to assign virtual keys.`,
+				});
+			}
 			onInstalled();
 			onClose();
 		} catch (error) {

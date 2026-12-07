@@ -58,10 +58,46 @@ type Runtime struct {
 	mu       sync.RWMutex
 	policies []Policy
 	circuits sync.Map // policy name -> State
+	persist  PersistFunc
 }
+
+// PersistFunc writes open-circuit state to durable storage (nil state = clear).
+type PersistFunc func(policyName string, state *State)
 
 // Default is the process-wide circuit breaker runtime shared by governance and HTTP APIs.
 var Default = &Runtime{}
+
+// SetPersist registers durable persistence for trip/reset/expiry (optional).
+func (r *Runtime) SetPersist(fn PersistFunc) {
+	r.mu.Lock()
+	r.persist = fn
+	r.mu.Unlock()
+}
+
+func (r *Runtime) persistState(name string, state *State) {
+	r.mu.RLock()
+	fn := r.persist
+	r.mu.RUnlock()
+	if fn == nil {
+		return
+	}
+	fn(name, state)
+}
+
+// LoadStates hydrates open circuits from durable storage (call after LoadPolicies).
+func (r *Runtime) LoadStates(states map[string]State) {
+	now := time.Now()
+	for name, st := range states {
+		name = strings.TrimSpace(name)
+		if name == "" || !strings.EqualFold(st.Status, "open") {
+			continue
+		}
+		if now.After(st.ExpiresAt) {
+			continue
+		}
+		r.circuits.Store(name, st)
+	}
+}
 
 func policyFromRow(row configstoreTables.TableCircuitBreakerPolicy) Policy {
 	p := Policy{
@@ -109,6 +145,7 @@ func (r *Runtime) HasPolicies() bool {
 // Reset clears the open state for a policy.
 func (r *Runtime) Reset(name string) {
 	r.circuits.Delete(name)
+	r.persistState(name, nil)
 }
 
 // DeletePolicy removes policy state when a policy is deleted.
@@ -125,11 +162,13 @@ func (r *Runtime) ListStates() map[string]State {
 		if !ok {
 			return true
 		}
+		name := strings.TrimSpace(fmtKey(key))
 		if now.After(state.ExpiresAt) {
 			r.circuits.Delete(key)
+			r.persistState(name, nil)
 			return true
 		}
-		out[strings.TrimSpace(fmtKey(key))] = state
+		out[name] = state
 		return true
 	})
 	return out
@@ -276,6 +315,7 @@ func (r *Runtime) isOpen(name string, now time.Time) bool {
 	}
 	if now.After(state.ExpiresAt) {
 		r.circuits.Delete(name)
+		r.persistState(name, nil)
 		return false
 	}
 	return state.Status == "open"
@@ -285,12 +325,14 @@ func (r *Runtime) trip(name string, cooldown time.Duration, now time.Time) {
 	if cooldown <= 0 {
 		cooldown = 30 * time.Second
 	}
-	r.circuits.Store(name, State{
+	st := State{
 		Status:    "open",
 		OpenedAt:  now,
 		Cooldown:  int64(cooldown.Seconds()),
 		ExpiresAt: now.Add(cooldown),
-	})
+	}
+	r.circuits.Store(name, st)
+	r.persistState(name, &st)
 }
 
 func endpointMatches(policyProvider, policyModel, reqProvider, reqModel string) bool {

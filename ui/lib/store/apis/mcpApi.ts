@@ -13,8 +13,12 @@ import {
 } from "@/lib/types/mcp";
 import { baseApi } from "./baseApi";
 
-type CreateMCPClientResponse = { status: "success"; message: string } | OAuthFlowResponse;
-type UpdateMCPClientResponse = { status: "success"; message: string } | OAuthFlowResponse;
+type CreateMCPClientResponse =
+	| { status: "success" | "saved_disconnected"; message: string }
+	| OAuthFlowResponse;
+type UpdateMCPClientResponse =
+	| { status: "success" | "saved_disconnected"; message: string }
+	| OAuthFlowResponse;
 
 export const mcpApi = baseApi.injectEndpoints({
 	endpoints: (builder) => ({

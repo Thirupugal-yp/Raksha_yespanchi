@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,6 +119,16 @@ type WorkspaceStore interface {
 	CreateCircuitBreakerPolicy(ctx context.Context, row *tables.TableCircuitBreakerPolicy) error
 	UpdateCircuitBreakerPolicy(ctx context.Context, row *tables.TableCircuitBreakerPolicy) error
 	DeleteCircuitBreakerPolicy(ctx context.Context, name string) error
+	ListCircuitBreakerStates(ctx context.Context) ([]tables.TableCircuitBreakerState, error)
+	UpsertCircuitBreakerState(ctx context.Context, row *tables.TableCircuitBreakerState) error
+	DeleteCircuitBreakerState(ctx context.Context, policyName string) error
+
+	ListGuardrailRules(ctx context.Context) ([]tables.TableGuardrailRule, error)
+	ListGuardrailProviders(ctx context.Context) ([]tables.TableGuardrailProvider, error)
+	ReplaceGuardrailEntities(ctx context.Context, blob GuardrailsBlob) error
+	LoadGuardrailsBlobFromEntities(ctx context.Context) (GuardrailsBlob, bool, error)
+	EnsureGuardrailEntitiesMigrated(ctx context.Context) error
+	SyncGuardrailsBlob(ctx context.Context, blob GuardrailsBlob) error
 
 	ListMCPToolGroups(ctx context.Context) ([]tables.TableMCPToolGroup, error)
 	GetMCPToolGroup(ctx context.Context, id uint) (*tables.TableMCPToolGroup, error)
@@ -499,7 +510,25 @@ func (s *RDBConfigStore) DeleteCircuitBreakerPolicy(ctx context.Context, name st
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
+	_ = s.DB().WithContext(ctx).Where("policy_name = ?", name).Delete(&tables.TableCircuitBreakerState{}).Error
 	return nil
+}
+
+func (s *RDBConfigStore) ListCircuitBreakerStates(ctx context.Context) ([]tables.TableCircuitBreakerState, error) {
+	var rows []tables.TableCircuitBreakerState
+	err := s.DB().WithContext(ctx).Find(&rows).Error
+	return rows, err
+}
+
+func (s *RDBConfigStore) UpsertCircuitBreakerState(ctx context.Context, row *tables.TableCircuitBreakerState) error {
+	if row == nil || strings.TrimSpace(row.PolicyName) == "" {
+		return fmt.Errorf("circuit breaker state requires policy_name")
+	}
+	return s.DB().WithContext(ctx).Save(row).Error
+}
+
+func (s *RDBConfigStore) DeleteCircuitBreakerState(ctx context.Context, policyName string) error {
+	return s.DB().WithContext(ctx).Where("policy_name = ?", policyName).Delete(&tables.TableCircuitBreakerState{}).Error
 }
 
 func (s *RDBConfigStore) ListMCPToolGroups(ctx context.Context) ([]tables.TableMCPToolGroup, error) {

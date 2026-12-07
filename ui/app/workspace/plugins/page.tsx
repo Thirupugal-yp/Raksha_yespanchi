@@ -48,7 +48,15 @@ function mergePluginCatalog(stored: Plugin[] | undefined, builtins: string[] | u
 				status: { name, status: running ? "active" : "disabled", logs: [], types: [] },
 			};
 		}
-		const runtime = !storedPlugin.enabled ? "disabled" : running || storedPlugin.status?.status === "active" ? "active" : storedPlugin.status?.status || "error";
+		// List indicator follows the Enabled toggle: grey only when disabled in config.
+		// Enabled-but-not-yet-loaded stays "active" (not grey); hard runtime failures stay "error".
+		const runtime = !storedPlugin.enabled
+			? "disabled"
+			: running || storedPlugin.status?.status === "active"
+				? "active"
+				: storedPlugin.status?.status === "error"
+					? "error"
+					: "active";
 		return {
 			...storedPlugin,
 			status: {

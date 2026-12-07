@@ -12,7 +12,7 @@ import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type FieldErrors } from "react-hook-form";
 import { toast } from "sonner";
 import * as z from "zod";
 
@@ -23,13 +23,42 @@ interface Props {
 	runtimeLocked?: boolean;
 }
 
-const pluginFormSchema = z.object({
-	name: z.string().min(1, "Name is required"),
-	enabled: z.boolean(),
-	path: z.string().optional(),
-	config: z.string().optional(),
-	hasConfig: z.boolean(),
-});
+const pluginFormSchema = z
+	.object({
+		name: z.string().min(1, "Name is required"),
+		enabled: z.boolean(),
+		path: z.string().optional(),
+		config: z.string().optional(),
+		hasConfig: z.boolean(),
+	})
+	.superRefine((data, ctx) => {
+		if (!data.hasConfig) return;
+		const raw = (data.config ?? "").trim();
+		if (!raw) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: "Configuration JSON is required, or click Remove to clear it",
+				path: ["config"],
+			});
+			return;
+		}
+		try {
+			const parsed = JSON.parse(raw);
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					message: "Configuration must be a JSON object (for example {})",
+					path: ["config"],
+				});
+			}
+		} catch {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: "Configuration must be valid JSON",
+				path: ["config"],
+			});
+		}
+	});
 
 type PluginFormValues = z.infer<typeof pluginFormSchema>;
 
@@ -133,8 +162,9 @@ export default function PluginsView(props: Props) {
 		}
 	};
 
-	const onError = () => {
-		toast.error("Please fix the form errors before submitting");
+	const onError = (errors: FieldErrors<PluginFormValues>) => {
+		const first = Object.values(errors).find((err) => err && typeof err.message === "string");
+		toast.error(typeof first?.message === "string" ? first.message : "Please fix the form errors before submitting");
 	};
 
 	const handleDeleteClick = () => {
@@ -279,8 +309,8 @@ export default function PluginsView(props: Props) {
 													size="sm"
 													onClick={() => {
 														setShowConfig(false);
-														form.setValue("hasConfig", false);
-														form.setValue("config", undefined);
+														form.setValue("hasConfig", false, { shouldDirty: true });
+														form.setValue("config", undefined, { shouldDirty: true });
 													}}
 													className="h-auto p-1 text-xs"
 												>

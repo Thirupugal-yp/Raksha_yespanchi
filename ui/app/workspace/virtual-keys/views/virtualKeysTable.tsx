@@ -913,8 +913,10 @@ export default function VirtualKeysTable({
 						data-testid="vk-customer-filter"
 						options={customers.map((c) => ({ label: c.name, value: c.id }))}
 						value={customerFilter || null}
-						onValueChange={(val) => onCustomerFilterChange(val ?? "")}
+						onValueChange={(val) => onCustomerFilterChange(!val || val === "__all__" ? "" : val)}
 						placeholder="All Customers"
+						selectAllValue="__all__"
+						selectAllLabel="All Customers"
 						className="h-9 w-[180px]"
 					/>
 					{customerFilter && teamFilter && <span className="text-muted-foreground text-xs font-medium">or</span>}
@@ -922,8 +924,10 @@ export default function VirtualKeysTable({
 						data-testid="vk-team-filter"
 						options={teams.map((t) => ({ label: t.name, value: t.id }))}
 						value={teamFilter || null}
-						onValueChange={(val) => onTeamFilterChange(val ?? "")}
+						onValueChange={(val) => onTeamFilterChange(!val || val === "__all__" ? "" : val)}
 						placeholder="All Teams"
+						selectAllValue="__all__"
+						selectAllLabel="All Teams"
 						className="h-9 w-[180px]"
 					/>
 				</div>

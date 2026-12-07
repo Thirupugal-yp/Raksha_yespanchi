@@ -141,7 +141,11 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 	};
 
 	useEffect(() => {
-		// Reset form with new provider's network_config when provider.name changes
+		// Skip while the user is editing — RTK refetches replace network_config by reference
+		// and would snap Timeout / Max Backoff values back mid-edit.
+		if (form.formState.isDirty) {
+			return;
+		}
 		form.reset({
 			network_config: {
 				base_url: provider.network_config?.base_url || undefined,
@@ -160,7 +164,7 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 				allow_private_network: provider.network_config?.allow_private_network ?? DefaultNetworkConfig.allow_private_network,
 			},
 		});
-	}, [form, provider.name, provider.network_config]);
+	}, [form, provider.name, provider.network_config, form.formState.isDirty]);
 
 	const baseURLRequired = isCustomProvider;
 	const hideBaseURL = provider.name === "vllm" || provider.name === "ollama" || provider.name === "sgl";

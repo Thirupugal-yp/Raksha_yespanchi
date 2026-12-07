@@ -29,7 +29,8 @@ import {
 import { cn } from "@/lib/utils";
 import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { GitBranch, LoaderCircle, RotateCcw, Save } from "lucide-react";
+import { DOCS } from "@/lib/constants/docs";
+import { ExternalLink, GitBranch, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -349,6 +350,12 @@ export default function ComplexityRouterPage() {
 						</p>
 					</div>
 					<div className="flex shrink-0 flex-wrap gap-2">
+						<Button asChild variant="outline" size="sm" className="w-fit" data-testid="complexity-router-docs-link">
+							<Link to={DOCS.inApp}>
+								<ExternalLink className="size-3.5" />
+								Docs
+							</Link>
+						</Button>
 						<Button asChild variant="outline" size="sm" className="w-fit" data-testid="complexity-router-routing-rules-link">
 							<Link to="/workspace/routing-rules">
 								<GitBranch className="size-3.5" />

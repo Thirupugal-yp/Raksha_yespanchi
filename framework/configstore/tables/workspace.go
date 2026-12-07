@@ -231,6 +231,82 @@ type TableCircuitBreakerPolicy struct {
 
 func (TableCircuitBreakerPolicy) TableName() string { return "circuit_breaker_policies" }
 
+// TableCircuitBreakerState persists open-circuit trip state across restarts.
+type TableCircuitBreakerState struct {
+	PolicyName string    `gorm:"primaryKey;type:varchar(255)" json:"policy_name"`
+	Status     string    `gorm:"type:varchar(32);not null;default:open" json:"status"`
+	OpenedAt   time.Time `gorm:"not null" json:"opened_at"`
+	Cooldown   int64     `gorm:"not null;default:0" json:"cooldown"`
+	ExpiresAt  time.Time `gorm:"index;not null" json:"expires_at"`
+	UpdatedAt  time.Time `gorm:"not null" json:"updated_at"`
+}
+
+func (TableCircuitBreakerState) TableName() string { return "circuit_breaker_states" }
+
+// TableGuardrailRule is a row-level guardrail rule (normalized from guardrails_config JSON).
+type TableGuardrailRule struct {
+	ID                    int       `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name                  string    `gorm:"type:varchar(255);not null" json:"name"`
+	Description           string    `gorm:"type:text" json:"description"`
+	Enabled               bool      `gorm:"not null;default:true" json:"enabled"`
+	CELExpression         string    `gorm:"type:text;not null" json:"cel_expression"`
+	ApplyTo               string    `gorm:"type:varchar(32);not null;default:both" json:"apply_to"`
+	SamplingRate          int       `gorm:"not null;default:100" json:"sampling_rate"`
+	Timeout               int       `gorm:"not null;default:0" json:"timeout"`
+	ProviderConfigIDsJSON *string   `gorm:"type:text" json:"-"`
+	ParsedProviderConfigIDs []int   `gorm:"-" json:"provider_config_ids,omitempty"`
+	VirtualKeyIDsJSON     *string   `gorm:"type:text" json:"-"`
+	ParsedVirtualKeyIDs   []string  `gorm:"-" json:"virtual_key_ids,omitempty"`
+	CreatedAt             time.Time `gorm:"index;not null" json:"created_at"`
+	UpdatedAt             time.Time `gorm:"index;not null" json:"updated_at"`
+}
+
+func (TableGuardrailRule) TableName() string { return "guardrail_rules" }
+
+func (r *TableGuardrailRule) BeforeSave(tx *gorm.DB) error {
+	var err error
+	if r.ProviderConfigIDsJSON, err = writeJSON(r.ParsedProviderConfigIDs); err != nil {
+		return err
+	}
+	r.VirtualKeyIDsJSON, err = writeJSON(r.ParsedVirtualKeyIDs)
+	return err
+}
+
+func (r *TableGuardrailRule) AfterFind(tx *gorm.DB) error {
+	if err := readJSON(r.ProviderConfigIDsJSON, &r.ParsedProviderConfigIDs); err != nil {
+		return err
+	}
+	return readJSON(r.VirtualKeyIDsJSON, &r.ParsedVirtualKeyIDs)
+}
+
+// TableGuardrailProvider is a row-level guardrail provider config.
+type TableGuardrailProvider struct {
+	ID           int            `gorm:"primaryKey;autoIncrement" json:"id"`
+	ProviderName string         `gorm:"type:varchar(128);not null" json:"provider_name"`
+	PolicyName   string         `gorm:"type:varchar(255);not null" json:"policy_name"`
+	Enabled      bool           `gorm:"not null;default:true" json:"enabled"`
+	Timeout      int            `gorm:"not null;default:0" json:"timeout"`
+	ConfigJSON   *string        `gorm:"type:text" json:"-"`
+	ParsedConfig map[string]any `gorm:"-" json:"config,omitempty"`
+	CreatedAt    time.Time      `gorm:"index;not null" json:"created_at"`
+	UpdatedAt    time.Time      `gorm:"index;not null" json:"updated_at"`
+}
+
+func (TableGuardrailProvider) TableName() string { return "guardrail_providers" }
+
+func (p *TableGuardrailProvider) BeforeSave(tx *gorm.DB) error {
+	encoded, err := writeJSON(p.ParsedConfig)
+	if err != nil {
+		return err
+	}
+	p.ConfigJSON = encoded
+	return nil
+}
+
+func (p *TableGuardrailProvider) AfterFind(tx *gorm.DB) error {
+	return readJSON(p.ConfigJSON, &p.ParsedConfig)
+}
+
 func (p *TableCircuitBreakerPolicy) BeforeSave(tx *gorm.DB) error {
 	var err error
 	if p.ConditionJSON, err = writeJSON(p.ParsedCondition); err != nil {
@@ -367,6 +443,9 @@ func WorkspaceModels() []any {
 		&TableBusinessUnit{},
 		&TableAlertChannel{},
 		&TableCircuitBreakerPolicy{},
+		&TableCircuitBreakerState{},
+		&TableGuardrailRule{},
+		&TableGuardrailProvider{},
 		&TableMCPToolGroup{},
 		&TablePromptDeployment{},
 		&TableVirtualKeyUser{},

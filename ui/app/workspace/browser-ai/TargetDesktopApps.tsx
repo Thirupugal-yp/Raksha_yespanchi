@@ -33,7 +33,7 @@ import {
 	useGetBrowserAiTargetAppsQuery,
 	useUpdateBrowserAiTargetAppMutation,
 } from "@/lib/store/apis/browserAiApi";
-import { getErrorMessage } from "@/lib/utils/utils";
+import { getErrorMessage } from "@/lib/store";
 import { useToast } from "@/hooks/use-toast";
 import { normalizeTargetDomain } from "./relatedHosts";
 import { rowsVisibleInScope, scopePayloadFromSelection, type BrowserAiScopeSelection } from "./browserAiScope";

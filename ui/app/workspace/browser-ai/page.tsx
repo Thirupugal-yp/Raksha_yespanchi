@@ -5448,10 +5448,16 @@ export default function BrowserAiPage() {
 																				setNewRuleBotProvider(firstCloud);
 																				setNewRuleBotModel("");
 																			}
-																		} else if (controls.enable_ollama_inspection) {
+																		} else {
+																			// Always allow turning Cloud Provider off (do not lock ON when Ollama is unavailable).
 																			setNewRuleRegexEngine("ollama");
-																			setNewRuleBotProvider("ollama");
-																			setNewRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+																			if (controls.enable_ollama_inspection) {
+																				setNewRuleBotProvider("ollama");
+																				setNewRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+																			} else {
+																				setNewRuleBotProvider("");
+																				setNewRuleBotModel("");
+																			}
 																		}
 																	}}
 																	aria-label="Toggle Cloud API Key regex engine"
@@ -7045,7 +7051,11 @@ export default function BrowserAiPage() {
 											</DialogDescription>
 										</DialogHeader>
 
-										{targetError && <div className="p-3 bg-red-950/60 border border-red-800 text-red-400 rounded-md text-xs">{targetError}</div>}
+										{targetError && (
+											<div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-100">
+												{targetError}
+											</div>
+										)}
 
 										<div className="space-y-4 py-3">
 											<div className="space-y-2">
@@ -7630,10 +7640,16 @@ export default function BrowserAiPage() {
 																setEditRuleBotProvider(firstCloud);
 																setEditRuleBotModel("");
 															}
-														} else if (controls.enable_ollama_inspection) {
+														} else {
+															// Always allow turning Cloud Provider off (do not lock ON when Ollama is unavailable).
 															setEditRuleRegexEngine("ollama");
-															setEditRuleBotProvider("ollama");
-															setEditRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+															if (controls.enable_ollama_inspection) {
+																setEditRuleBotProvider("ollama");
+																setEditRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+															} else {
+																setEditRuleBotProvider("");
+																setEditRuleBotModel("");
+															}
 														}
 													}}
 													aria-label="Toggle Cloud API Key regex engine"

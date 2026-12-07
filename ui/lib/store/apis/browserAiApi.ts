@@ -313,7 +313,7 @@ export interface BrowserGuardRule {
 	bot_reference_image?: string;
 	bot_reference_image_type?: string;
 	severity: "CRITICAL" | "HIGH" | "MEDIUM";
-	action: "BLOCK" | "WARN" | "REDACT";
+	action: "BLOCK" | "WARN" | "REDACT" | "ALLOW";
 	pattern?: string;
 	active: boolean;
 	description: string;
@@ -841,6 +841,29 @@ export const browserAiApi = baseApi.injectEndpoints({
 				method: "PUT",
 				body,
 			}),
+			async onQueryStarted(patch, { dispatch, queryFulfilled }) {
+				// Optimistic merge so Auto-delete / control toggles flip immediately (TC_LOGIN_050).
+				const args = {
+					scope_type: (patch as { scope_type?: string }).scope_type,
+					scope_id: (patch as { scope_id?: string }).scope_id || undefined,
+					scope_label: (patch as { scope_label?: string }).scope_label || undefined,
+				};
+				const cachePatch = dispatch(
+					(browserAiApi as any).util.updateQueryData(
+						"getBrowserAiControls",
+						args,
+						(draft: { controls: BrowserControlSettings }) => {
+							if (!draft?.controls) return;
+							Object.assign(draft.controls, patch);
+						},
+					),
+				);
+				try {
+					await queryFulfilled;
+				} catch {
+					cachePatch.undo();
+				}
+			},
 			invalidatesTags: ["BrowserAiControls" as any],
 		}),
 

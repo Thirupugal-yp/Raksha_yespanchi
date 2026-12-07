@@ -129,6 +129,12 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 		() => (Array.isArray(businessUnitsData?.business_units) ? businessUnitsData.business_units : []),
 		[businessUnitsData],
 	);
+	// Only approved accounts are eligible for routing scope (exclude pending/rejected/disabled).
+	const eligibleUsers = useMemo(
+		() => (usersData || []).filter((u) => (u.status || "approved") === "approved"),
+		[usersData],
+	);
+	const eligibleUserIds = useMemo(() => eligibleUsers.map((u) => u.id), [eligibleUsers]);
 
 	// State for targets and query (managed outside react-hook-form for complex nested structures)
 	const [targets, setTargets] = useState<RoutingTargetFormData[]>([{ ...DEFAULT_ROUTING_TARGET }]);
@@ -528,13 +534,14 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 								{scope === "user" && (
 									<ComboboxSelect
 										multiple
-										options={(usersData || []).map((user) => ({ label: user.username || user.email || user.id, value: user.id }))}
-										value={getMultiScopeValues(scopeId, (usersData || []).map((u) => u.id))}
-										onValueChange={(values: string[]) => handleMultiScopeChange(values, (usersData || []).map((u) => u.id))}
+										options={eligibleUsers.map((user) => ({ label: user.username || user.email || user.id, value: user.id }))}
+										value={getMultiScopeValues(scopeId, eligibleUserIds)}
+										onValueChange={(values: string[]) => handleMultiScopeChange(values, eligibleUserIds)}
 										placeholder="Select users..."
 										selectAllValue={ROUTING_RULE_ALL_SCOPE_ID}
 										selectAllLabel="(Select All)"
 										selectAllTriggerLabel="All users"
+										emptyIndicator="No approved users found."
 										noPortal
 									/>
 								)}

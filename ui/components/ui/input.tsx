@@ -10,9 +10,20 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 	inputClassName?: string;
 }
 
+/** Prevent trackpad/mouse wheel from changing focused number inputs while scrolling. */
+function blurNumberInputOnWheel(event: React.WheelEvent<HTMLInputElement>) {
+	if (event.currentTarget.type === "number") {
+		event.currentTarget.blur();
+	}
+}
+
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-	({ className, type, showCopyButton = false, inputClassName, ...props }, ref) => {
+	({ className, type, showCopyButton = false, inputClassName, onWheel, ...props }, ref) => {
 		const { copy } = useCopyToClipboard();
+		const handleWheel = (event: React.WheelEvent<HTMLInputElement>) => {
+			blurNumberInputOnWheel(event);
+			onWheel?.(event);
+		};
 
 		if (showCopyButton) {
 			return (
@@ -32,6 +43,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
 							inputClassName,
 						)}
 						{...props}
+						onWheel={handleWheel}
 					/>
 					<Button
 						className="ml-auto"
@@ -59,6 +71,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
 					inputClassName,
 				)}
 				{...props}
+				onWheel={handleWheel}
 			/>
 		);
 	},

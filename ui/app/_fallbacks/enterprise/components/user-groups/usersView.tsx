@@ -1608,6 +1608,20 @@ export default function UsersView() {
 														<X className="h-3.5 w-3.5" />
 														Deny
 													</Button>
+													{user.status === "pending" ? (
+														<Button
+															size="sm"
+															variant="outline"
+															disabled={actionBusyId === user.id || !hasUpdateAccess}
+															onClick={() => handleBlock(user)}
+															className="h-8 gap-1 border-amber-500/40 text-amber-400 hover:bg-amber-950/40"
+															title="Block without approving — Unblock returns the user to Pending Approvals"
+															data-testid="user-registration-block"
+														>
+															<Ban className="h-3.5 w-3.5" />
+															Block
+														</Button>
+													) : null}
 												</div>
 											</TableCell>
 										</TableRow>

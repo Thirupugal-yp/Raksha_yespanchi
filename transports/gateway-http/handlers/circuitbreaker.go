@@ -225,7 +225,55 @@ func reloadCircuitBreakerPolicies(store configstore.WorkspaceStore) {
 	circuitbreaker.Default.LoadPolicies(rows)
 }
 
+func wireCircuitBreakerPersistence(store configstore.WorkspaceStore) {
+	if store == nil {
+		return
+	}
+	circuitbreaker.Default.SetPersist(func(policyName string, state *circuitbreaker.State) {
+		ctx := context.Background()
+		if state == nil {
+			_ = store.DeleteCircuitBreakerState(ctx, policyName)
+			return
+		}
+		_ = store.UpsertCircuitBreakerState(ctx, &tables.TableCircuitBreakerState{
+			PolicyName: policyName,
+			Status:     state.Status,
+			OpenedAt:   state.OpenedAt,
+			Cooldown:   state.Cooldown,
+			ExpiresAt:  state.ExpiresAt,
+			UpdatedAt:  time.Now().UTC(),
+		})
+	})
+}
+
+func hydrateCircuitBreakerStates(store configstore.WorkspaceStore) {
+	if store == nil {
+		return
+	}
+	rows, err := store.ListCircuitBreakerStates(context.Background())
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	loaded := make(map[string]circuitbreaker.State, len(rows))
+	for _, row := range rows {
+		if now.After(row.ExpiresAt) {
+			_ = store.DeleteCircuitBreakerState(context.Background(), row.PolicyName)
+			continue
+		}
+		loaded[row.PolicyName] = circuitbreaker.State{
+			Status:    row.Status,
+			OpenedAt:  row.OpenedAt,
+			Cooldown:  row.Cooldown,
+			ExpiresAt: row.ExpiresAt,
+		}
+	}
+	circuitbreaker.Default.LoadStates(loaded)
+}
+
 // ReloadCircuitBreakerPoliciesFromStore refreshes runtime policies (server startup).
 func ReloadCircuitBreakerPoliciesFromStore(store configstore.WorkspaceStore) {
+	wireCircuitBreakerPersistence(store)
 	reloadCircuitBreakerPolicies(store)
+	hydrateCircuitBreakerStates(store)
 }

@@ -484,6 +484,7 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"add_requested_team_id_to_governance_users"}, run: migrationAddRequestedTeamIDToGovernanceUsers},
 	{IDs: []string{"add_business_unit_id_to_governance_teams"}, run: migrationAddBusinessUnitIDToGovernanceTeams},
 	{IDs: []string{"add_rbac_permission_ids_to_governance_users"}, run: migrationAddRbacPermissionIDsToGovernanceUsers},
+	{IDs: []string{"add_status_before_disable_to_governance_users"}, run: migrationAddStatusBeforeDisableToGovernanceUsers},
 	{IDs: []string{"add_outlook_fields_to_config_smtp"}, run: migrationAddOutlookFieldsToConfigSMTP},
 	{IDs: []string{"ensure_workspace_and_governance_tables_v1"}, run: migrationEnsureWorkspaceAndGovernanceTables},
 	// Multi-DB storage integrity: re-run widen/NOT NULL/uniques for Oracle/MySQL/SQL Server
@@ -11829,6 +11830,32 @@ func migrationAddRbacPermissionIDsToGovernanceUsers(ctx context.Context, db *gor
 		Rollback: func(tx *gorm.DB) error {
 			tx = tx.WithContext(ctx)
 			return dropColumnIfExists(tx, logger, &tables.TableUser{}, "rbac_permission_ids")
+		},
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error running %s migration: %w", migrationName, err)
+	}
+	return nil
+}
+
+// migrationAddStatusBeforeDisableToGovernanceUsers stores the pre-block status so Unblock
+// can restore pending/rejected accounts instead of always approving them.
+func migrationAddStatusBeforeDisableToGovernanceUsers(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "add_status_before_disable_to_governance_users"
+	logger.Info("[configstore] starting migration %s", migrationName)
+	defer logger.Info("[configstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			if err := addColumnIfNotExists(tx, logger, &tables.TableUser{}, "status_before_disable"); err != nil {
+				return fmt.Errorf("add status_before_disable to governance_users: %w", err)
+			}
+			return nil
+		},
+		Rollback: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			return dropColumnIfExists(tx, logger, &tables.TableUser{}, "status_before_disable")
 		},
 	}})
 	if err := m.Migrate(); err != nil {

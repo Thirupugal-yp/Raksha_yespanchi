@@ -74,6 +74,10 @@ export default function ClientSettingsView() {
 	const config = gatewayConfig?.client_config;
 	const [updateCoreConfig, { isLoading: isSavingCoreConfig }] = useUpdateCoreConfigMutation();
 	const [localConfig, setLocalConfig] = useState<CoreConfig>(DefaultCoreConfig);
+	// Draft string so clearing/replacing the TTL field does not snap through parseInt(...) || 0.
+	const [asyncJobTtlInput, setAsyncJobTtlInput] = useState(
+		String(DefaultCoreConfig.async_job_result_ttl ?? 3600),
+	);
 
 	// Large payload config state
 	const {
@@ -99,6 +103,7 @@ export default function ClientSettingsView() {
 				...config,
 				header_filter_config: config.header_filter_config || DefaultGlobalHeaderFilterConfig,
 			});
+			setAsyncJobTtlInput(String(config.async_job_result_ttl ?? DefaultCoreConfig.async_job_result_ttl ?? 3600));
 		}
 	}, [config]);
 
@@ -397,8 +402,25 @@ export default function ClientSettingsView() {
 						type="number"
 						min={0}
 						className="w-32"
-						value={localConfig.async_job_result_ttl}
-						onChange={(e) => handleConfigChange("async_job_result_ttl", parseInt(e.target.value) || 0)}
+						value={asyncJobTtlInput}
+						onChange={(e) => {
+							const value = e.target.value;
+							setAsyncJobTtlInput(value);
+							if (value === "") {
+								return;
+							}
+							const parsed = Number.parseInt(value, 10);
+							if (!Number.isNaN(parsed) && parsed >= 0) {
+								handleConfigChange("async_job_result_ttl", parsed);
+							}
+						}}
+						onBlur={() => {
+							if (asyncJobTtlInput === "" || Number.isNaN(Number.parseInt(asyncJobTtlInput, 10))) {
+								const fallback = localConfig.async_job_result_ttl ?? 0;
+								setAsyncJobTtlInput(String(fallback));
+								handleConfigChange("async_job_result_ttl", fallback);
+							}
+						}}
 						disabled={!hasSettingsUpdateAccess || Boolean(coreConfigError)}
 						data-testid="client-settings-async-job-result-ttl-input"
 					/>

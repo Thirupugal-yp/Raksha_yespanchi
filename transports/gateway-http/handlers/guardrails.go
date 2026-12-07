@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"strconv"
 	"sync"
 
 	"github.com/fasthttp/router"
@@ -31,7 +32,13 @@ func (h *GuardrailsHandler) RegisterRoutes(r *router.Router, middlewares ...sche
 	r.GET("/api/guardrails/config", lib.ChainMiddlewares(h.getConfig, middlewares...))
 	r.PUT("/api/guardrails/config", lib.ChainMiddlewares(h.updateConfig, middlewares...))
 	r.PUT("/api/guardrails/rules", lib.ChainMiddlewares(h.updateRules, middlewares...))
+	r.POST("/api/guardrails/rules", lib.ChainMiddlewares(h.createRule, middlewares...))
+	r.PUT("/api/guardrails/rules/{id}", lib.ChainMiddlewares(h.updateRuleByID, middlewares...))
+	r.DELETE("/api/guardrails/rules/{id}", lib.ChainMiddlewares(h.deleteRuleByID, middlewares...))
 	r.PUT("/api/guardrails/providers", lib.ChainMiddlewares(h.updateProviders, middlewares...))
+	r.POST("/api/guardrails/providers", lib.ChainMiddlewares(h.createProvider, middlewares...))
+	r.PUT("/api/guardrails/providers/{id}", lib.ChainMiddlewares(h.updateProviderByID, middlewares...))
+	r.DELETE("/api/guardrails/providers/{id}", lib.ChainMiddlewares(h.deleteProviderByID, middlewares...))
 }
 
 // getConfig handles GET /api/guardrails/config - Get the current guardrails configuration
@@ -102,6 +109,158 @@ func (h *GuardrailsHandler) currentConfig() lib.GuardrailsConfig {
 		GuardrailRules:     append([]lib.GuardrailRule(nil), h.store.GuardrailsConfig.GuardrailRules...),
 		GuardrailProviders: append([]lib.GuardrailProvider(nil), h.store.GuardrailsConfig.GuardrailProviders...),
 	}
+}
+
+func (h *GuardrailsHandler) createRule(ctx *fasthttp.RequestCtx) {
+	var rule lib.GuardrailRule
+	if err := json.Unmarshal(ctx.PostBody(), &rule); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	next := h.currentConfig()
+	maxID := 0
+	for _, r := range next.GuardrailRules {
+		if r.ID > maxID {
+			maxID = r.ID
+		}
+	}
+	rule.ID = maxID + 1
+	next.GuardrailRules = append(next.GuardrailRules, rule)
+	h.saveConfig(ctx, next)
+}
+
+func (h *GuardrailsHandler) updateRuleByID(ctx *fasthttp.RequestCtx) {
+	id, err := strconv.Atoi(pathID(ctx, "id"))
+	if err != nil || id <= 0 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid rule id")
+		return
+	}
+	var rule lib.GuardrailRule
+	if err := json.Unmarshal(ctx.PostBody(), &rule); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	next := h.currentConfig()
+	found := false
+	for i := range next.GuardrailRules {
+		if next.GuardrailRules[i].ID == id {
+			rule.ID = id
+			next.GuardrailRules[i] = rule
+			found = true
+			break
+		}
+	}
+	if !found {
+		SendError(ctx, fasthttp.StatusNotFound, "Rule not found")
+		return
+	}
+	h.saveConfig(ctx, next)
+}
+
+func (h *GuardrailsHandler) deleteRuleByID(ctx *fasthttp.RequestCtx) {
+	id, err := strconv.Atoi(pathID(ctx, "id"))
+	if err != nil || id <= 0 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid rule id")
+		return
+	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	next := h.currentConfig()
+	out := make([]lib.GuardrailRule, 0, len(next.GuardrailRules))
+	found := false
+	for _, r := range next.GuardrailRules {
+		if r.ID == id {
+			found = true
+			continue
+		}
+		out = append(out, r)
+	}
+	if !found {
+		SendError(ctx, fasthttp.StatusNotFound, "Rule not found")
+		return
+	}
+	next.GuardrailRules = out
+	h.saveConfig(ctx, next)
+}
+
+func (h *GuardrailsHandler) createProvider(ctx *fasthttp.RequestCtx) {
+	var provider lib.GuardrailProvider
+	if err := json.Unmarshal(ctx.PostBody(), &provider); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	next := h.currentConfig()
+	maxID := 0
+	for _, p := range next.GuardrailProviders {
+		if p.ID > maxID {
+			maxID = p.ID
+		}
+	}
+	provider.ID = maxID + 1
+	next.GuardrailProviders = append(next.GuardrailProviders, provider)
+	h.saveConfig(ctx, next)
+}
+
+func (h *GuardrailsHandler) updateProviderByID(ctx *fasthttp.RequestCtx) {
+	id, err := strconv.Atoi(pathID(ctx, "id"))
+	if err != nil || id <= 0 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid provider id")
+		return
+	}
+	var provider lib.GuardrailProvider
+	if err := json.Unmarshal(ctx.PostBody(), &provider); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	next := h.currentConfig()
+	found := false
+	for i := range next.GuardrailProviders {
+		if next.GuardrailProviders[i].ID == id {
+			provider.ID = id
+			next.GuardrailProviders[i] = provider
+			found = true
+			break
+		}
+	}
+	if !found {
+		SendError(ctx, fasthttp.StatusNotFound, "Provider not found")
+		return
+	}
+	h.saveConfig(ctx, next)
+}
+
+func (h *GuardrailsHandler) deleteProviderByID(ctx *fasthttp.RequestCtx) {
+	id, err := strconv.Atoi(pathID(ctx, "id"))
+	if err != nil || id <= 0 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid provider id")
+		return
+	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	next := h.currentConfig()
+	out := make([]lib.GuardrailProvider, 0, len(next.GuardrailProviders))
+	found := false
+	for _, p := range next.GuardrailProviders {
+		if p.ID == id {
+			found = true
+			continue
+		}
+		out = append(out, p)
+	}
+	if !found {
+		SendError(ctx, fasthttp.StatusNotFound, "Provider not found")
+		return
+	}
+	next.GuardrailProviders = out
+	h.saveConfig(ctx, next)
 }
 
 // saveConfig validates, persists and applies a full guardrails config. Callers hold saveMu.

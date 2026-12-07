@@ -439,12 +439,12 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 					/>
 				</div>
 			) : null}
-			<div className="flex items-center justify-between px-4 py-3">
-				<div className="flex min-w-0 items-center gap-2.5">
+			<div className="flex items-center justify-between gap-4 px-4 py-3">
+				<div className="flex min-w-0 items-center gap-3">
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
-								variant="ghost"
+								variant="outline"
 								size="icon"
 								className="text-muted-foreground hover:text-foreground h-8 w-8 shrink-0"
 								onClick={toggleSidebar}
@@ -475,7 +475,7 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 						</Badge>
 					)}
 				</div>
-				<div className="flex shrink-0 items-center gap-4">
+				<div className="flex shrink-0 items-center gap-3">
 					<Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={onOpenFiles} data-testid="header-open-files">
 						<Files className="h-4 w-4" />
 						Files

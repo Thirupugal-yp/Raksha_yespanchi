@@ -8,7 +8,7 @@ import { MCPClientsFilterSidebar, type MCPClientFilters } from "./views/mcpClien
 import MCPClientsTable from "./views/mcpClientsTable";
 
 const POLLING_INTERVAL = 5000;
-const PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 25;
 
 // A boolean facet is only applied when exactly one option is selected; zero or
 // both selections mean "no filter". Values are the underlying column strings.
@@ -30,9 +30,11 @@ export default function MCPServersPage() {
 			only_all_vks: parseAsBoolean.withDefault(false),
 			virtual_keys: parseAsArrayOf(parseAsString).withDefault([]),
 			offset: parseAsInteger.withDefault(0),
+			limit: parseAsInteger.withDefault(DEFAULT_PAGE_SIZE),
 		},
 		{ history: "replace" },
 	);
+	const pageSize = Math.max(1, urlState.limit || DEFAULT_PAGE_SIZE);
 	const debouncedSearch = useDebouncedValue(urlState.search, 300);
 
 	const filters: MCPClientFilters = useMemo(
@@ -91,7 +93,7 @@ export default function MCPServersPage() {
 		refetch,
 	} = useGetMCPClientsQuery(
 		{
-			limit: PAGE_SIZE,
+			limit: pageSize,
 			offset: urlState.offset,
 			search: debouncedSearch || undefined,
 			server: urlState.server || undefined,
@@ -118,8 +120,8 @@ export default function MCPServersPage() {
 	// Snap offset back when total shrinks past current page (e.g. delete last item on last page)
 	useEffect(() => {
 		if (!mcpClientsData || urlState.offset < totalCount) return;
-		void setUrlState({ offset: totalCount === 0 ? 0 : Math.floor((totalCount - 1) / PAGE_SIZE) * PAGE_SIZE });
-	}, [totalCount, urlState.offset, mcpClientsData, setUrlState]);
+		void setUrlState({ offset: totalCount === 0 ? 0 : Math.floor((totalCount - 1) / pageSize) * pageSize });
+	}, [totalCount, urlState.offset, mcpClientsData, setUrlState, pageSize]);
 
 	const { toast } = useToast();
 
@@ -154,6 +156,7 @@ export default function MCPServersPage() {
 	const handleSearchChange = (value: string) => void setUrlState({ search: value, offset: 0 });
 	const handleServerFilterClear = () => void setUrlState({ server: null, offset: 0 });
 	const handleOffsetChange = (offset: number) => void setUrlState({ offset }, { history: "push" });
+	const handleLimitChange = (limit: number) => void setUrlState({ limit, offset: 0 }, { history: "push" });
 
 	const table = (
 		<MCPClientsTable
@@ -167,8 +170,9 @@ export default function MCPServersPage() {
 			onSearchChange={handleSearchChange}
 			onServerFilterClear={handleServerFilterClear}
 			offset={urlState.offset}
-			limit={PAGE_SIZE}
+			limit={pageSize}
 			onOffsetChange={handleOffsetChange}
+			onLimitChange={handleLimitChange}
 		/>
 	);
 

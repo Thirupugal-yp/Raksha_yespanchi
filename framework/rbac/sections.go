@@ -40,12 +40,12 @@ func SectionRequirementFor(method, path string) []string {
 		return []string{"models/pricing-overrides", "models/model-settings"}
 	case strings.HasPrefix(path, "/api/cluster"):
 		return []string{"guardrails/cluster-config"}
-	case path == "/api/guardrails/rules":
-		return []string{"guardrails/rules"}
-	case path == "/api/guardrails/providers":
-		return []string{"guardrails/providers"}
 	case path == "/api/guardrails/config":
 		return []string{"guardrails/rules", "guardrails/providers"}
+	case path == "/api/guardrails/rules" || strings.HasPrefix(path, "/api/guardrails/rules/"):
+		return []string{"guardrails/rules"}
+	case path == "/api/guardrails/providers" || strings.HasPrefix(path, "/api/guardrails/providers/"):
+		return []string{"guardrails/providers"}
 	case strings.HasPrefix(path, "/api/guardrails"):
 		return []string{"guardrails"}
 	case strings.HasPrefix(path, "/api/mcp"), strings.HasPrefix(path, "/api/oauth/config"), strings.HasPrefix(path, "/api/oauth2/sessions"):
@@ -117,9 +117,9 @@ func SectionRequirementFor(method, path string) []string {
 		return []string{"governance/roles-permissions"}
 	case path == "/api/users" || strings.HasPrefix(path, "/api/users/"), strings.HasPrefix(path, "/api/session/users"):
 		return []string{"governance/users", "governance/roles-permissions"}
-	case path == "/api/guardrails/rules":
+	case path == "/api/guardrails/rules" || strings.HasPrefix(path, "/api/guardrails/rules/"):
 		return []string{"guardrails/rules"}
-	case path == "/api/guardrails/providers":
+	case path == "/api/guardrails/providers" || strings.HasPrefix(path, "/api/guardrails/providers/"):
 		return []string{"guardrails/providers"}
 	case strings.HasPrefix(path, "/api/guardrails"):
 		return []string{"guardrails/rules", "guardrails/providers"}
