@@ -21,7 +21,7 @@
         <div class="row"><span class="label">Product</span><span class="value">YP-Raksha Enterprise AI Gateway &amp; Governance</span></div>
         <div class="row"><span class="label">Version</span><span class="value">1.5</span></div>
         <div class="row"><span class="label">Date</span><span class="value">December 2026</span></div>
-        <div class="row"><span class="label">Audience</span><span class="value">End users and employees using Browser Guard</span></div>
+        <div class="row"><span class="label">Audience</span><span class="value">End users, employees, and developers using the workspace or Browser Guard</span></div>
         <div class="row"><span class="label">Classification</span><span class="value">Confidential — Client Delivery</span></div>
       </div>
     </div>
@@ -48,43 +48,45 @@
   </section>
 
   <main class="doc-body">
+<p>This manual covers sign-in, <strong>Prompt Repository</strong>, <strong>MCP</strong> browser auth, <strong>virtual key</strong> APIs, and <strong>Browser Guard</strong> install for employees. IT provides your <strong>workspace URL</strong> (for example <code>https://raksha.yourcompany.com</code>).</p>
+<hr>
 <div class="toc"><h2 id="toc">Table of Contents</h2>
 <ol>
-<li><a href="#1-what-yp-raksha-is-for-you">What YP-Raksha is for you</a></li>
-<li><a href="#2-how-to-log-in-step-by-step">How to log in (step-by-step)</a></li>
-<li><a href="#3-what-you-see-after-login">What you see after login</a></li>
-<li><a href="#4-using-prompt-repository--day-to-day-how-to">Using Prompt Repository — day-to-day how-to</a></li>
-<li><a href="#5-creating-prompts-and-folders-when-permitted">Creating prompts and folders (when permitted)</a></li>
-<li><a href="#6-skills-repository-when-granted">Skills Repository (when granted)</a></li>
-<li><a href="#7-using-your-virtual-key-with-the-api">Using your Virtual Key with the API</a></li>
+<li><a href="#1-what-yp-raksha-is-for-you-and-what-you-never-need-to-do">What YP-Raksha is for you</a></li>
+<li><a href="#2-sign-in-passwords-and-logout">Sign in, passwords, and logout</a></li>
+<li><a href="#3-after-you-sign-in">After you sign in</a></li>
+<li><a href="#4-prompt-repository--day-to-day">Prompt Repository — day-to-day</a></li>
+<li><a href="#5-create-prompts-folders-and-versions-when-permitted">Create prompts, folders, and versions (when permitted)</a></li>
+<li><a href="#6-skills-repository">Skills Repository</a></li>
+<li><a href="#7-virtual-key-api-usage">Virtual Key API usage</a></li>
 <li><a href="#8-mcp-authentication-in-the-browser">MCP authentication in the browser</a></li>
-<li><a href="#9-browser-guard-install-on-windows">Browser Guard install on Windows</a></li>
-<li><a href="#10-browser-guard-install-on-macos">Browser Guard install on macOS</a></li>
+<li><a href="#9-browser-guard-on-windows">Browser Guard on Windows</a></li>
+<li><a href="#10-browser-guard-on-macos">Browser Guard on macOS</a></li>
 <li><a href="#11-viewing-logs-when-it-granted-access">Viewing logs (when IT granted access)</a></li>
-<li><a href="#12-faq-and-how-to-get-help">FAQ and how to get help</a></li>
+<li><a href="#12-faq-glossary-and-how-to-get-help">FAQ, glossary, and how to get help</a></li>
 </ol>
 <hr>
-</div><h2>1. What YP-Raksha is for you</h2>
-<p>YP-Raksha is how your organization gives you <strong>approved, logged, policy-controlled access</strong> to artificial intelligence. You sign in once to a company workspace instead of using personal AI accounts or embedding secret keys in your own tools.</p>
-<p>As an employee, you typically use YP-Raksha in one or more of these ways:</p>
+</div><h2>1. What YP-Raksha is for you (and what you never need to do)</h2>
+<h3>1.1 What YP-Raksha does for you</h3>
+<p>YP-Raksha is your organization’s <strong>governed AI control plane</strong>. Instead of creating personal ChatGPT accounts, pasting API keys into spreadsheets, or bypassing security to “get work done faster,” you use company-approved channels where <strong>identity, budgets, guardrails, and audit logging</strong> are already applied.</p>
 <table>
 <thead>
 <tr>
-<th>What you use</th>
-<th>What it does for you</th>
+<th>Capability</th>
+<th>What you get</th>
 </tr>
 </thead>
 <tbody><tr>
 <td><strong>Prompt Repository</strong></td>
-<td>Run company-approved prompt templates in a browser playground with the models and keys IT allows.</td>
+<td>Run vetted prompt templates in a browser playground with models and keys IT allows.</td>
 </tr>
 <tr>
 <td><strong>Skills Repository</strong></td>
-<td>Browse curated agent skills and attach them to playground runs (only if IT granted access).</td>
+<td>Browse curated agent skills and attach them to a run (only if IT granted access).</td>
 </tr>
 <tr>
 <td><strong>Virtual key</strong></td>
-<td>Call the same OpenAI-style APIs your developers know, through the company gateway, with budgets and guardrails applied.</td>
+<td>Use the same OpenAI-style HTTP API your team already knows, routed through the company gateway.</td>
 </tr>
 <tr>
 <td><strong>MCP authentication</strong></td>
@@ -92,204 +94,948 @@
 </tr>
 <tr>
 <td><strong>Browser Guard</strong></td>
-<td>A small desktop app on your laptop that enforces data-loss prevention when you use public AI websites in the browser.</td>
+<td>A small desktop app on your laptop that applies data-loss prevention when you use public AI websites in the browser.</td>
 </tr>
 </tbody></table>
-<p>You do <strong>not</strong> operate servers or change global policy. Your job is to sign in with company credentials, use only approved paths for AI work, protect virtual keys like passwords, and install Browser Guard when IT requires it.</p>
+<h3>1.2 What you never need to do</h3>
+<p>Unless IT explicitly assigns you an <strong>operator</strong>, <strong>author</strong>, or <strong>administrator</strong> role, you should <strong>not</strong> expect to perform platform work. End users on a standard <strong>user</strong> role never need to:</p>
+<ul>
+<li>Install or patch the YP-Raksha <strong>server</strong>, database, or Kubernetes cluster.</li>
+<li>Create <strong>virtual keys</strong> for other people, edit <strong>budgets</strong>, or change <strong>guardrail</strong> rules.</li>
+<li>Open <strong>Governance</strong>, <strong>Models</strong>, <strong>MCP Gateway</strong>, <strong>Guardrails</strong>, or global <strong>Settings</strong> in the workspace sidebar.</li>
+<li>Modify <strong>Browser AI</strong> rules, publish Guard installer packages, or manage agent fleet keys in the admin console.</li>
+<li>Share your <strong>virtual key secret</strong> with teammates, commit keys to Git, or paste keys into public tickets.</li>
+<li>Remove <strong>Browser Guard</strong> without the <strong>company uninstall key</strong> (when IT enables that requirement).</li>
+<li>Bypass certificate warnings on AI websites when Guard is installed—contact IT instead.</li>
+</ul>
+<p>Your responsibilities as an employee are narrower: <strong>sign in</strong>, use <strong>approved</strong> AI paths, <strong>protect</strong> credentials and virtual keys, <strong>install Guard</strong> when mandated, and <strong>open a ticket</strong> with the information in <a href="#12-faq-glossary-and-how-to-get-help">Section 12</a> when something breaks.</p>
 <hr>
-<h2>2. How to log in (step-by-step)</h2>
-<p>IT gives you a <strong>workspace URL</strong> (for example <code>https://raksha.yourcompany.com</code>). All steps below use that host; append paths such as <code>/login</code> as shown.</p>
-<h3>2.1 Normal sign-in</h3>
-<ol>
-<li>Open your web browser (Chrome, Edge, Firefox, or Safari).</li>
-<li>Go to <strong><code>/login</code></strong> on your workspace URL (example: <code>https://raksha.yourcompany.com/login</code>).</li>
-<li>On the <strong>Sign In</strong> screen, in the <strong>Username</strong> field, type your <strong>username or email</strong> (placeholder: <em>Username or email</em>).</li>
-<li>In the <strong>Password</strong> field, type your password (placeholder: <em>Enter your password</em>).</li>
-<li>Click <strong>Sign In</strong> (or press Enter while focus is in the form).</li>
-</ol>
-<p><strong>What happens next</strong></p>
+<h2>2. Sign in, passwords, and logout</h2>
+<p>All login URLs are on your workspace host. Example base: <code>https://raksha.yourcompany.com</code>. Paths such as <code>/login</code> are appended to that host.</p>
+<h3>2.1 Normal sign-in (Sign In)</h3>
+<p><strong>Prerequisites</strong></p>
 <ul>
-<li>If sign-in succeeds and your password is <strong>not</strong> temporary, the browser opens the workspace (see Section 3).</li>
-<li>If your organization uses single sign-on, you may see an extra corporate login or MFA step <strong>before</strong> YP-Raksha opens—complete those prompts as you normally would for company apps.</li>
-<li>If you see an error, read the message on screen (wrong password, locked account, etc.) and use Section 12 or contact IT.</li>
+<li>Active YP-Raksha account created by IT.</li>
+<li>Workspace URL and password (or SSO as documented by IT).</li>
+<li>Supported browser: Chrome, Edge, Firefox, or Safari.</li>
 </ul>
-<h3>2.2 First login with a temporary password</h3>
-<p>Some accounts are created with a <strong>temporary password</strong> you must change immediately.</p>
+<p><strong>Steps</strong></p>
 <ol>
-<li>Complete steps 1–5 in Section 2.1 with the temporary password IT sent you.</li>
-<li>The page title changes to <strong>Set New Password</strong> with the note that you signed in with a temporary password.</li>
-<li>In <strong>New Password</strong>, enter a password that meets your organization’s rules (length, complexity—shown on screen if validation fails).</li>
-<li>In <strong>Confirm New Password</strong>, type the same password again.</li>
+<li>Open your browser and go to <strong><code>/login</code></strong> (example: <code>https://raksha.yourcompany.com/login</code>).</li>
+<li>Confirm the page title reads <strong>Sign In</strong> and the subtitle mentions opening the AI control plane.</li>
+<li>In <strong>Username or email</strong> * (required field asterisk on screen), type your company <strong>username</strong> or <strong>registered email</strong>. The placeholder text is <em>Username or email</em>.</li>
+<li>In <strong>Password</strong>, type your password. Placeholder: <em>Enter your password</em>.</li>
+<li>Click <strong>Sign In</strong>, or press <strong>Enter</strong> while focus is in the form.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>You land in the workspace. Most users are redirected to <strong>Prompt Repository</strong> at <code>/workspace/prompt-repo</code> (see Section 3).</li>
+<li>If your organization uses <strong>SSO</strong> or <strong>MFA</strong>, you may complete an extra corporate login <strong>before</strong> YP-Raksha opens—follow those prompts as for any company application.</li>
+<li>Session cookies keep you signed in until you click <strong>Logout</strong> or your session expires per IT policy.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Red <strong>Sign In Error</strong> banner</td>
+<td>Read the message. Wrong password: retry carefully or use <a href="#23-forgot-password-otp-flow">Forgot password</a>.</td>
+</tr>
+<tr>
+<td><strong>Account Locked Out</strong> with countdown</td>
+<td>Too many failed attempts. Wait until the timer (for example <code>14:59</code>) reaches zero before trying again. <strong>Forgot password</strong> is blocked during lockout.</td>
+</tr>
+<tr>
+<td><strong>Account Blocked</strong></td>
+<td>Contact IT—your account may be disabled.</td>
+</tr>
+<tr>
+<td>Blank page or certificate error on the host URL</td>
+<td>Do not continue. Report URL and screenshot to IT (possible misconfiguration or network intercept).</td>
+</tr>
+<tr>
+<td>Sign-in succeeds but you only see <strong>No sections assigned</strong></td>
+<td>IT gave you a login but no workspace sections. See <a href="#34-no-sections-assigned">Section 3.4</a>.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>2.2 First login — temporary password (Set New Password)</h3>
+<p>IT sometimes provisions accounts with a <strong>temporary password</strong> you must replace on first successful sign-in.</p>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Temporary password from IT (email, ticket, or onboarding pack).</li>
+<li>Ability to choose a new password that meets policy (see below).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Complete <a href="#21-normal-sign-in-sign-in">normal sign-in</a> using the <strong>temporary</strong> password.</li>
+<li>The view changes to <strong>Set New Password</strong>. An info banner explains you signed in with a temporary password.</li>
+<li>Enter <strong>New Password</strong> and <strong>Confirm New Password</strong> using the same value in both fields.</li>
 <li>Click <strong>Set Password &amp; Continue</strong>.</li>
-<li>After success, you are taken into the workspace (Section 3).</li>
 </ol>
-<h3>2.3 Forgot password (OTP flow)</h3>
-<p>Use this when you know your username but not your password.</p>
-<ol>
-<li>On <strong>Sign In</strong>, click <strong>Forgot password?</strong> (under the Password field).</li>
-<li>The heading becomes <strong>Forgot Password</strong>.</li>
-<li>In <strong>Email Address or Username</strong>, enter the email or username registered on your account.</li>
-<li>Click <strong>Send Verification Code</strong>.</li>
-<li>Check your corporate email for the one-time code. If you do not receive it within a few minutes, wait for the <strong>Resend Code</strong> cooldown on screen, then click <strong>Resend Code</strong> if needed.</li>
-<li>The screen advances to <strong>Reset Password</strong>.</li>
-<li>In <strong>Verification OTP Code</strong>, type the <strong>6-digit code</strong> from email.</li>
-<li>Click <strong>Verify Code</strong>. When verified, you see <strong>Verified</strong> next to the field.</li>
-<li>Enter <strong>New Password</strong> and <strong>Confirm New Password</strong>.</li>
-<li>Click <strong>Update Password</strong>.</li>
-<li>Click <strong>Back to Sign In</strong> if needed, then sign in with your new password (Section 2.1).</li>
-</ol>
-<p><strong>Notes</strong></p>
+<p><strong>Password policy (enforced on screen)</strong></p>
 <ul>
-<li>If the account is <strong>temporarily locked</strong>, the button may show <strong>Try again in …</strong> and forgot-password actions are blocked until the countdown ends.</li>
-<li>To start over, click <strong>Back to Sign In</strong> or <strong>Back to forgot password</strong> at the top of the form.</li>
+<li>At least <strong>8 characters</strong>.</li>
+<li>Must include <strong>uppercase</strong>, <strong>lowercase</strong>, a <strong>digit</strong>, and a <strong>symbol</strong> (special character).</li>
+<li>If validation fails, the page shows: <em>Password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol</em>.</li>
 </ul>
-<h3>2.4 Forgot username (optional)</h3>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Password is saved permanently. You continue into the workspace without returning to Sign In.</li>
+<li>The temporary password <strong>stops working</strong>; use only the new password from now on.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Loop back to Sign In with temporary password still required</td>
+<td>You closed the browser before <strong>Set Password &amp; Continue</strong> finished. Sign in again with the temporary password and complete steps 2–4 in one sitting.</td>
+</tr>
+<tr>
+<td><strong>Password Change Error</strong></td>
+<td>Confirm both fields match and meet complexity rules.</td>
+</tr>
+<tr>
+<td>Policy error you do not understand</td>
+<td>Ask IT whether a stricter directory password policy also applies.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>2.3 Forgot password (OTP flow)</h3>
+<p>Use when you know your <strong>username or email</strong> but not your password.</p>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Corporate email receives OTP messages (SMTP must be configured by IT).</li>
+<li>Account is <strong>not</strong> in active lockout countdown.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>On <strong>Sign In</strong>, click <strong>Forgot password?</strong> below the Password field.</li>
+<li>Heading becomes <strong>Forgot Password</strong>. Enter <strong>Email Address or Username</strong>.</li>
+<li>Click <strong>Send Verification Code</strong>.</li>
+<li>Check corporate email for a <strong>6-digit</strong> code. If it does not arrive within a few minutes, use <strong>Resend Code</strong> after the on-screen cooldown.</li>
+<li>The screen advances to <strong>Reset Password</strong>.</li>
+<li>In <strong>Verification OTP Code</strong>, enter the <strong>6-digit</strong> code. Click <strong>Verify Code</strong>. When correct, the field shows <strong>Verified</strong> and an info message may say OTP verified successfully.</li>
+<li>Enter <strong>New Password</strong> and <strong>Confirm New Password</strong> (same policy as Section 2.2).</li>
+<li>Click <strong>Update Password</strong>.</li>
+<li>Use <strong>Back to Sign In</strong> if needed, then sign in with the new password (<a href="#21-normal-sign-in-sign-in">Section 2.1</a>).</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Password updates. Old password no longer works.</li>
+<li>Next sign-in uses the new password only.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Forgot password is not allowed during lockout</strong></td>
+<td>Wait for lockout timer on Sign In to expire.</td>
+</tr>
+<tr>
+<td>Invalid or expired OTP</td>
+<td>Use <strong>Back to forgot password</strong>, request a fresh code, verify before setting password.</td>
+</tr>
+<tr>
+<td><em>Please click &#39;Verify Code&#39; to verify your code before setting password</em></td>
+<td>Click <strong>Verify Code</strong> while the OTP field shows <strong>Verified</strong> before <strong>Update Password</strong>.</td>
+</tr>
+<tr>
+<td>No email</td>
+<td>Check spam; confirm you used the registered address; contact IT if SMTP is down.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>2.4 Forgot username</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>You know the <strong>email address</strong> IT registered on your account.</li>
+</ul>
+<p><strong>Steps</strong></p>
 <ol>
 <li>On <strong>Sign In</strong>, click <strong>Forgot your username?</strong> at the bottom of the form.</li>
-<li>On <strong>Forgot Username</strong>, enter your registered <strong>Email Address</strong>.</li>
+<li>On <strong>Forgot Username</strong>, enter <strong>Email Address</strong>.</li>
 <li>Click <strong>Retrieve Username</strong>.</li>
-<li>Check email for your username, then use <strong>Back to Sign In</strong> and sign in (Section 2.1).</li>
+<li>Check email for your username. Click <strong>Back to Sign In</strong> and sign in with <strong>Username or email</strong> *.</li>
 </ol>
-<h3>2.5 Logout</h3>
-<ol>
-<li>In the workspace, open the <strong>sidebar</strong> on the left (collapse/expand chevron if the sidebar is hidden).</li>
-<li>Scroll to the bottom of the sidebar to your user area.</li>
-<li>Click <strong>Logout</strong>.</li>
-<li>You return to the login page. For a clean session on a shared PC, close the browser tab after logout.</li>
-</ol>
-<hr>
-<h2>3. What you see after login</h2>
-<h3>3.1 Where you land</h3>
-<p>For most employees with the standard <strong>user</strong> role, the home page is <strong>Prompt Repository</strong>:</p>
+<p><strong>Expected result</strong></p>
 <ul>
-<li>URL path: <strong><code>/workspace/prompt-repo</code></strong></li>
-<li>Sidebar label: <strong>Prompt Repository</strong></li>
+<li>Email contains your YP-Raksha username. You can sign in with that username or your email, per IT setup.</li>
 </ul>
-<p>That is your daily starting point for chatting with approved prompts.</p>
-<h3>3.2 What appears in the sidebar</h3>
-<p>Typical employees see <strong>only Prompt Repository</strong> in the sidebar unless IT assigned extra <strong>Workspace Access</strong> on your account.</p>
-<p>You might also see sections such as <strong>Skills Repository</strong>, <strong>Observability</strong>, or <strong>Browser AI</strong> if your admin granted them. If a menu item is <strong>missing</strong>, you were not given that section—do not assume you can open it by typing a URL; access may be denied.</p>
-<p>Administrators and specialized roles may see <strong>Governance</strong>, <strong>Models</strong>, <strong>MCP Gateway</strong>, <strong>Guardrails</strong>, <strong>Settings</strong>, and more. This manual focuses on employee workflows; configuration is handled by IT using the Administrator Manual.</p>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Forgot Username Error</strong></td>
+<td>Email may not match any account—confirm with IT which address is on file.</td>
+</tr>
+<tr>
+<td>Email never arrives</td>
+<td>Same as forgot-password email troubleshooting.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>2.5 Account Locked Out (countdown)</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Multiple failed sign-in or recovery attempts triggered lockout policy.</li>
+</ul>
+<p><strong>What you see</strong></p>
+<ul>
+<li>A rose banner titled <strong>Account Locked Out</strong> (or a custom reason from IT).</li>
+<li>Text: too many failed attempts for your identifier. A <strong>monospace countdown</strong> (for example <code>09:42</code>) must elapse before retry.</li>
+<li>While locked out, <strong>Forgot password</strong> actions are rejected if you attempt them.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Do <strong>not</strong> keep guessing passwords—that extends lockout.</li>
+<li>Wait until the countdown reaches <strong>zero</strong>.</li>
+<li>Sign in again with correct credentials or start <a href="#23-forgot-password-otp-flow">forgot password</a>.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>After the timer, Sign In and password recovery work again (unless IT permanently blocked the account).</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Timer resets or lockout returns immediately</td>
+<td>Ask IT whether your account is under attack lock or disabled.</td>
+</tr>
+<tr>
+<td>You are certain the password is correct but still locked</td>
+<td>After timer, reset password via OTP or contact IT to verify account status.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>2.6 Logout</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Signed in to the workspace.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Open the <strong>sidebar</strong> on the left (use the chevron if collapsed).</li>
+<li>Scroll to the <strong>user area</strong> at the bottom of the sidebar.</li>
+<li>Click <strong>Logout</strong>.</li>
+<li>On shared computers, close the browser tab after logout.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>You return to <strong><code>/login</code></strong>. Workspace pages require sign-in again.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Back button reopens workspace</td>
+<td>Session may still be valid briefly—close tab; on shared PCs clear site data only if IT allows.</td>
+</tr>
+<tr>
+<td>Logout missing</td>
+<td>You may be in a minimal “no sections” layout—still use <strong>Logout</strong> if visible; otherwise contact IT.</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>3. After you sign in</h2>
+<h3>3.1 Home page — Prompt Repository</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Successful login with at least <strong>Prompt Repository</strong> access (default for role <strong>user</strong>).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>After login, check the browser path. Standard users should see <strong><code>/workspace/prompt-repo</code></strong>.</li>
+<li>Confirm the sidebar highlights <strong>Prompt Repository</strong>.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Main workspace loads Prompt Repository: folder tree, <strong>Your prompts</strong>, and playground area (Section 4).</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Redirect to a different path IT shared</td>
+<td>Deep links are valid only with grants—see Section 3.3.</td>
+</tr>
+<tr>
+<td>403 or empty workspace</td>
+<td>Sign out and in; if persists, IT must fix Workspace Access.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>3.2 Sidebar — what you may see when IT grants access</h3>
+<p>The sidebar lists only sections your account is allowed to use. Besides <strong>Prompt Repository</strong>, IT may grant:</p>
+<table>
+<thead>
+<tr>
+<th>Sidebar area</th>
+<th>Typical purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Skills Repository</strong></td>
+<td>Browse company skills (<code>/workspace/skills-repo</code>).</td>
+</tr>
+<tr>
+<td><strong>Observability → LLM Logs</strong></td>
+<td>Review API/gateway request metadata.</td>
+</tr>
+<tr>
+<td><strong>Observability → MCP Logs</strong></td>
+<td>Review MCP tool calls through the gateway.</td>
+</tr>
+<tr>
+<td><strong>Browser AI → Prompt Logs</strong></td>
+<td>Review prompts intercepted on monitored browser AI sites.</td>
+</tr>
+<tr>
+<td><strong>Browser AI → Search Logs</strong></td>
+<td>Review search queries on monitored sites.</td>
+</tr>
+</tbody></table>
+<p>Administrators may see <strong>Governance</strong>, <strong>Models</strong>, <strong>MCP Gateway</strong>, <strong>Guardrails</strong>, <strong>Settings</strong>, and more. If a menu item is <strong>missing</strong>, you were not granted that section—typing a URL directly may still be <strong>denied</strong>.</p>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>IT updated <strong>Workspace Access</strong> on your user record.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>After IT confirms changes, click <strong>Logout</strong> and sign in again (grants refresh with session).</li>
+<li>Scan the sidebar for new sections.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Newly granted sections appear and open without authorization errors.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>IT says they granted access but sidebar unchanged</td>
+<td>Logout/login again; provide IT your <strong>username</strong> and time of change.</td>
+</tr>
+<tr>
+<td>Section appears but page is empty or 403</td>
+<td>Partial grant or role mismatch—IT checks RBAC mapping.</td>
+</tr>
+</tbody></table>
+<hr>
 <h3>3.3 Bookmarks and deep links</h3>
-<p>If IT shared a direct link (for example to a specific prompt or log view), it works only when you are signed in <strong>and</strong> your account has access to that area. Otherwise you may see an error or be redirected to Prompt Repository.</p>
-<hr>
-<h2>4. Using Prompt Repository — day-to-day how-to</h2>
-<p>Prompt Repository is where you <strong>select an approved template</strong>, adjust run settings if allowed, and <strong>chat in the playground</strong>. Path: <strong><code>/workspace/prompt-repo</code></strong>.</p>
-<h3>4.1 Member view: open a prompt and use the playground</h3>
-<p>Most users are <strong>members</strong>: they run prompts an admin assigned, without editing the template library.</p>
-<ol>
-<li>Sign in and confirm you are on <strong>Prompt Repository</strong> (sidebar).</li>
-<li>In the left sidebar panel, find the section titled <strong>Your prompts</strong>.</li>
-<li>Expand folder names (click the folder row) until you see prompt names listed.</li>
-<li>Click the <strong>prompt</strong> you need. The main area opens the <strong>playground</strong> for that template.</li>
-<li>If the center of the screen says <strong>Select a prompt from Your prompts in the sidebar</strong>, no prompt is selected yet—repeat step 4.</li>
-</ol>
-<h3>4.2 Start a new chat or resume history</h3>
-<p>Each prompt keeps separate chat threads.</p>
-<p><strong>New conversation</strong></p>
-<ol>
-<li>With a prompt selected, in the left chat column, click <strong>New Chat</strong>.</li>
-<li>The message area clears for a fresh thread tied to that prompt.</li>
-</ol>
-<p><strong>Resume an old conversation</strong></p>
-<ol>
-<li>With the same prompt selected, open <strong>Chat History</strong> in the left column (section header <strong>Chat History</strong> with your past threads listed below).</li>
-<li>Click the thread you want. Earlier messages load in the playground.</li>
-</ol>
-<h3>4.3 Settings panel: virtual key, model, and skill</h3>
-<p>Before the model answers, you must have a valid <strong>key</strong> and <strong>model</strong> selected (the send area will tell you if something is missing).</p>
-<ol>
-<li>In the playground header bar, click the <strong>Settings</strong> control (tooltip: <strong>Show Settings panel</strong>).</li>
-<li>The right side opens <strong>Settings &amp; Keys</strong>.</li>
-<li><strong>Virtual key</strong> (most employees): Open the virtual key dropdown and choose the key IT assigned to you. If only one key exists, it may already be selected.</li>
-<li><strong>Model</strong>: Under parameters, choose the <strong>provider</strong> and <strong>model</strong> your company allows for that key. If a model is greyed out or missing, you do not have entitlement—ask IT.</li>
-<li><strong>Skill</strong> (optional): If you see <strong>Active skill</strong>, pick a skill from the list. Skills inject extra instructions for this run only (see Section 6). If there is no skill dropdown, none are configured for your role or prompt.</li>
-<li>Adjust other parameters (temperature, max tokens, etc.) only if your policy allows; when unsure, leave defaults.</li>
-<li>To hide the panel, click <strong>Hide Settings panel</strong> (same control as step 1).</li>
-</ol>
-<p>If you see a toast <strong>Virtual Key or API Key Required</strong>, return to Settings and select a real virtual key—not an empty or preview-only state—and a model.</p>
-<h3>4.4 Send messages and stop streaming</h3>
-<ol>
-<li>Click in the message box at the bottom of the playground.</li>
-<li>Type your question or input for the template.</li>
-<li>Send the message using either method:<ul>
-<li>Click the <strong>Send</strong> button (tooltip: <strong>Send (Enter)</strong>), or</li>
-<li>Press <strong>Enter</strong> on your keyboard (unless your organization documented a different shortcut for new lines).</li>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Signed-in session; grant for the target section.</li>
 </ul>
-</li>
-<li>While the model is still typing (<strong>streaming</strong>), you can click <strong>Stop</strong> (aria-label <strong>Stop</strong>) to cancel the rest of the response.</li>
-<li>Continue the conversation by sending more messages in the same thread.</li>
-</ol>
-<p>Playground usage is logged and may count against organizational budgets. Avoid huge paste-ins of confidential data unless policy allows; Browser Guard and gateway guardrails may block or redact sensitive content.</p>
-<h3>4.5 When you see “No prompts available”</h3>
-<p>If the main area shows <strong>No prompts available</strong> and <strong>Your prompts</strong> says <strong>No prompts assigned. Ask your admin to allow prompt repositories on your user</strong>:</p>
+<p><strong>Steps</strong></p>
 <ol>
-<li>You are signed in correctly, but no prompt repository folders are linked to your account yet.</li>
-<li>Contact your manager or IT and ask them to assign repositories under <strong>Governance → Users</strong>:<ul>
-<li>IT opens <strong><code>/workspace/governance/users</code></strong>, edits your user, and sets <strong>Allowed Prompt Repositories (Optional)</strong> to the folders you need.</li>
-</ul>
-</li>
-<li>After IT saves changes, click <strong>Logout</strong>, sign in again, and reopen <strong>Prompt Repository</strong>. Your prompts should appear under <strong>Your prompts</strong>.</li>
+<li>Open the IT-provided URL only while signed in.</li>
+<li>If redirected to Prompt Repository, you lack grant for the deep link.</li>
 </ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Deep link opens the intended page (specific prompt, log view, etc.).</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Always redirected to <code>/workspace/prompt-repo</code></td>
+<td>Request Workspace Access for that section.</td>
+</tr>
+</tbody></table>
 <hr>
-<h2>5. Creating prompts and folders (when permitted)</h2>
-<p>Some users have <strong>operator</strong> or <strong>author</strong> rights inside Prompt Repository (not just member run-only access). If you do <strong>not</strong> see the buttons below, skip this section—you are a member only.</p>
+<h3>3.4 No sections assigned</h3>
+<p>Rarely, IT creates a login with <strong>no workspace sections</strong> at all (not even Prompt Repository).</p>
+<p><strong>What you see</strong></p>
+<ul>
+<li>Panel titled <strong>No sections assigned</strong> explaining you have no workspace areas.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Contact IT or your manager. Ask them to assign at least <strong>Prompt Repository</strong> (and any other sections you need) under <strong>Governance → Users → Workspace Access</strong>.</li>
+<li>After they save, <strong>Logout</strong> and sign in again.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Sidebar appears with <strong>Prompt Repository</strong> at minimum.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Still no sections after IT insists they fixed it</td>
+<td>IT verifies role (<code>user</code> vs custom) and <code>allowed_sections</code> JSON on your user.</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>4. Prompt Repository — day-to-day</h2>
+<p>Prompt Repository is where you <strong>select an approved template</strong>, configure run settings, and <strong>chat in the playground</strong>. URL: <strong><code>/workspace/prompt-repo</code></strong>.</p>
+<h3>4.1 Understand the layout</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Library / Your prompts</strong> (left)</td>
+<td>Folders and prompt names IT assigned to you.</td>
+</tr>
+<tr>
+<td><strong>Chat column</strong> (left, below prompts)</td>
+<td><strong>New Chat</strong>, <strong>Chat History</strong> threads for the selected prompt.</td>
+</tr>
+<tr>
+<td><strong>Playground</strong> (center)</td>
+<td>Conversation with the model.</td>
+</tr>
+<tr>
+<td><strong>Settings &amp; Keys</strong> (right, optional)</td>
+<td>Virtual key, provider, model, skill, parameters.</td>
+</tr>
+<tr>
+<td><strong>Message input</strong> (bottom)</td>
+<td>Type prompts, <strong>Send</strong>, <strong>Stop</strong>, attach files when enabled.</td>
+</tr>
+</tbody></table>
+<p>Typical <strong>user</strong> role: you <strong>run</strong> prompts; you do <strong>not</strong> edit the library unless IT gave author rights (Section 5).</p>
+<hr>
+<h3>4.2 Select a prompt from Your prompts</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Signed in; at least one prompt repository assigned to your user.</li>
+<li>Sidebar on <strong>Prompt Repository</strong>.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>In the left panel, locate <strong>Your prompts</strong>.</li>
+<li>Click folder rows to expand until prompt names appear.</li>
+<li>Click the <strong>prompt</strong> you need. The playground loads template context for that prompt.</li>
+<li>If the center says <strong>Select a prompt from Your prompts in the sidebar</strong>, no prompt is selected—repeat step 3.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Playground header shows the prompt name. You can open Settings and send messages.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>No prompts assigned. Ask your admin to allow prompt repositories on your user</strong></td>
+<td>See <a href="#49-no-prompts-assigned--admin-path">Section 4.9</a>.</td>
+</tr>
+<tr>
+<td><strong>No prompts available</strong> in main area</td>
+<td>Same as above—IT must link repositories under Governance → Users.</td>
+</tr>
+<tr>
+<td>Prompt opens but messages fail immediately</td>
+<td>Configure virtual key and model (Section 4.5).</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>4.3 Start New Chat</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>A prompt selected (Section 4.2).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>In the left chat column for that prompt, click <strong>New Chat</strong>.</li>
+<li>Confirm the message list in the playground is empty for a fresh thread.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>New thread starts. <strong>Chat History</strong> will list this thread after you send the first message (naming may be automatic or first-line based).</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Old messages still visible</td>
+<td>Ensure you clicked <strong>New Chat</strong> while the correct prompt was selected; select another prompt and back.</td>
+</tr>
+<tr>
+<td>New Chat missing</td>
+<td>You may be in a read-only view—ask IT if your role allows playground use.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>4.4 Resume Chat History</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Prior conversations exist for the selected prompt.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>With the prompt selected, find <strong>Chat History</strong> in the left column.</li>
+<li>Click the thread title or row you want.</li>
+<li>Wait for messages to load in the playground.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Full prior conversation appears. You can continue sending messages in that thread.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>History empty though you chatted before</td>
+<td>You may be on a different prompt or a different user account.</td>
+</tr>
+<tr>
+<td>Thread load error</td>
+<td>Refresh page; if repeats, note time and prompt name for IT.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>4.5 Settings — virtual key, provider, model, skill</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Prompt selected.</li>
+<li>IT assigned at least one <strong>virtual key</strong> you may use (or policy allows provider API keys—rare for employees).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>In the playground header, click <strong>Show Settings panel</strong> (settings control).</li>
+<li>The right panel opens <strong>Settings &amp; Keys</strong>.</li>
+<li><strong>Virtual key:</strong> Open the dropdown and select the key IT assigned. If only one key exists, it may be pre-selected. The dropdown must show a <strong>real</strong> selection—not an empty preview-only state.</li>
+<li><strong>Provider and model:</strong> Choose the <strong>provider</strong> and <strong>model</strong> your company allows for that key. Greyed-out or missing models mean no entitlement—ask IT.</li>
+<li><strong>Skill (optional):</strong> If <strong>Active skill</strong> appears, pick a skill (often shown as <code>skill --- &lt;name&gt;</code>). Skills add instructions for <strong>this run only</strong> (Section 6).</li>
+<li>Adjust temperature, max tokens, or other parameters only if policy allows; when unsure, leave defaults.</li>
+<li>Click <strong>Hide Settings panel</strong> when finished.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Send button works. No toast <strong>Virtual Key or API Key Required</strong>.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Toast <strong>Virtual Key or API Key Required</strong></td>
+<td>Re-open Settings; pick a virtual key and model explicitly.</td>
+</tr>
+<tr>
+<td>No keys in dropdown</td>
+<td>IT must assign a virtual key to your user or team.</td>
+</tr>
+<tr>
+<td>Model not marked vision-capable with image attached</td>
+<td>Pick a vision-capable model or remove the image (Section 4.8).</td>
+</tr>
+<tr>
+<td><strong>No MCP servers attached to this key</strong> in Settings</td>
+<td>MCP tools need IT configuration in MCP Catalog—not your task unless you are an integrator.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>4.6 Send and Stop</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Valid virtual key and model selected.</li>
+<li>Prompt selected.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Click the message box at the bottom of the playground.</li>
+<li>Type your input for the template (user message).</li>
+<li>Send using <strong>Send</strong> (tooltip <strong>Send (Enter)</strong>) or press <strong>Enter</strong> (unless IT documented Shift+Enter for new lines).</li>
+<li>While the model streams, click <strong>Stop</strong> (aria-label <strong>Stop</strong>) to cancel remaining output.</li>
+<li>Continue the conversation with follow-up messages in the same thread.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Assistant message appears (possibly streamed). Usage is logged and may count against organizational budgets.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Send disabled</td>
+<td>Open Settings; select key and model.</td>
+</tr>
+<tr>
+<td>Immediate error banner</td>
+<td>Read text—often guardrail block, budget exceeded, or model error. Screenshot for IT.</td>
+</tr>
+<tr>
+<td>Stop has no effect</td>
+<td>Wait a few seconds; network may finish current chunk.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>4.7 Attach files (drop, paste, picker)</h3>
+<p>When <strong>attachments</strong> are enabled for your prompt and model, you can add images, documents, or audio supported by your deployment.</p>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Model supports the attachment type (vision for images; audio may be transcribed when possible).</li>
+<li>Policy allows uploading the file content class you need.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>With the playground open, drag files from your desktop onto the <strong>message input</strong> area or the playground.</li>
+<li>When dragging, a dashed overlay shows <strong>Drop files to attach</strong>.</li>
+<li>Alternatively use the attachment control (paperclip) in the message input if visible, or paste files from clipboard where supported.</li>
+<li>Wait for attachment badges to appear (a spinner shows while files process).</li>
+<li>For images, ensure a <strong>vision-capable</strong> model is selected or you may see a warning that the model cannot read the image.</li>
+<li>For voice attachments, a note may say audio will be transcribed when possible.</li>
+<li>Send the message as in Section 4.6.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Files appear as chips/badges above the input. The model response uses attachment content per policy.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Drop overlay never appears</td>
+<td>Attachments may be disabled for this prompt—ask IT.</td>
+</tr>
+<tr>
+<td>Upload fails or badge stuck spinning</td>
+<td>Retry smaller file; check network; report time and file type to IT.</td>
+</tr>
+<tr>
+<td>Guardrail blocked content</td>
+<td>Remove sensitive data from files or use an approved internal template.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>4.8 Data handling reminders</h3>
+<ul>
+<li>Playground traffic flows through YP-Raksha <strong>gateway guardrails</strong>—do not paste regulated data unless policy explicitly allows.</li>
+<li><strong>Browser Guard</strong> on your laptop may separately enforce rules on vendor websites—using only Prompt Repository does not disable Guard on public AI sites.</li>
+</ul>
+<hr>
+<h3>4.9 No prompts assigned — admin path</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>You see <strong>No prompts assigned</strong> or <strong>No prompts available</strong>.</li>
+</ul>
+<p><strong>Steps (for you)</strong></p>
+<ol>
+<li>Confirm you are signed in as the correct user.</li>
+<li>Email or ticket to IT/manager with your <strong>username</strong> and request access to specific prompt folders.</li>
+<li>Ask IT to open <strong>Governance → Users</strong> (<code>/workspace/governance/users</code>), edit your user, and set <strong>Allowed Prompt Repositories (Optional)</strong> to the folders you need.</li>
+<li>After IT saves, <strong>Logout</strong>, sign in again, reopen <strong>Prompt Repository</strong>.</li>
+</ol>
+<p><strong>Steps (for IT — share this with your admin)</strong></p>
+<ol>
+<li>Governance → Users → select user → edit.</li>
+<li>Set <strong>Allowed Prompt Repositories</strong> to required folder IDs/names.</li>
+<li>Ensure the user’s role includes Prompt Repository workspace access.</li>
+<li>Save; ask user to re-login.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li><strong>Your prompts</strong> lists folders and templates.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Still empty after re-login</td>
+<td>IT verifies repository exists and user assignment saved; check typo in username.</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>5. Create prompts, folders, and versions (when permitted)</h2>
+<p><strong>Important:</strong> A typical <strong>user</strong> role does <strong>not</strong> see <strong>New Prompt</strong>, <strong>New Folder</strong>, <strong>Save Session</strong>, or <strong>Commit Version</strong>. If those controls are absent, you are a <strong>member/run-only</strong> user—skip this section.</p>
+<p>Authors and operators see extra header and tree actions.</p>
 <h3>5.1 Create a new folder</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Author/operator rights in Prompt Repository.</li>
+</ul>
+<p><strong>Steps</strong></p>
 <ol>
 <li>Go to <strong>Prompt Repository</strong>.</li>
-<li>In the library sidebar (folder tree), use the actions menu or <strong>New Folder</strong> (exact placement depends on your view—look for <strong>New Folder</strong> near the tree header).</li>
-<li>Enter a folder name and confirm. The new folder appears in the tree.</li>
+<li>In the library sidebar, use <strong>New Folder</strong> (often near the tree header or actions menu).</li>
+<li>Enter a folder name and confirm.</li>
 </ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Folder appears in the tree. You can place prompts inside.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>New Folder</strong> not visible</td>
+<td>You lack permission—request elevated Prompt Repository role from IT.</td>
+</tr>
+<tr>
+<td>Name rejected</td>
+<td>Follow naming rules IT configured; avoid duplicate names in same parent.</td>
+</tr>
+</tbody></table>
+<hr>
 <h3>5.2 Create a new prompt</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Author/operator rights; target folder exists.</li>
+</ul>
+<p><strong>Steps</strong></p>
 <ol>
-<li>Select the folder where the prompt should live.</li>
+<li>Select the destination folder.</li>
 <li>Click <strong>New Prompt</strong>.</li>
-<li>Enter the prompt name and template content when the editor opens.</li>
-<li>Save your work using the save action in the header (unsaved changes may be lost if you navigate away).</li>
+<li>Enter prompt name and template body in the editor.</li>
+<li>Save using the header save action before navigating away.</li>
 </ol>
-<h3>5.3 Save a playground session</h3>
-<p>When you have a conversation worth keeping as a named session:</p>
-<ol>
-<li>Run the chat in the playground as usual.</li>
-<li>In the header, click <strong>Save Session</strong>.</li>
-<li>Follow any naming dialog. The session appears under <strong>Chat History</strong> for that prompt.</li>
-</ol>
-<h3>5.4 Commit a version (publish template changes)</h3>
-<p>When you edit template text and need a numbered version for audit or rollback:</p>
-<ol>
-<li>Finish editing the prompt body.</li>
-<li>Click <strong>Commit Version</strong> in the header.</li>
-<li>In the sheet that opens, add a version note if requested.</li>
-<li>Click <strong>Commit Version</strong> to confirm (button may show <strong>Committing…</strong> while saving).</li>
-</ol>
-<p>Members who only run prompts do not need <strong>Commit Version</strong>; admins often handle publishing.</p>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Prompt appears under the folder. Members with assignment can run it.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Unsaved changes lost</td>
+<td>Always save before switching prompts.</td>
+</tr>
+<tr>
+<td>Members cannot see prompt</td>
+<td>IT must assign repository to users (Section 4.9).</td>
+</tr>
+</tbody></table>
 <hr>
-<h2>6. Skills Repository (when granted)</h2>
-<p>If IT enabled <strong>Skills Repository</strong> on your account:</p>
+<h3>5.3 Save Session</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Operator rights; active playground conversation worth keeping.</li>
+</ul>
+<p><strong>Steps</strong></p>
 <ol>
-<li>In the sidebar, click <strong>Skills Repository</strong>.</li>
-<li>The browser opens <strong><code>/workspace/skills-repo</code></strong>.</li>
-<li>Browse folders and skill names the company maintains. Read descriptions before use—skills change how the model behaves.</li>
+<li>Run the conversation in the playground.</li>
+<li>Click <strong>Save Session</strong> in the header.</li>
+<li>Enter a session name if prompted.</li>
 </ol>
-<p><strong>Use a skill in Prompt Repository</strong></p>
-<ol>
-<li>Open a prompt playground (Section 4).</li>
-<li>Open <strong>Settings &amp; Keys</strong>.</li>
-<li>Under <strong>Active skill</strong>, choose a skill (options appear as <code>skill --- &lt;name&gt;</code>).</li>
-<li>Send messages as usual; the skill’s markdown is injected as system context for that run.</li>
-</ol>
-<p>If <strong>Skills Repository</strong> is not in your sidebar, you can still use skills an admin attached to your prompt or virtual key—you just cannot browse the library.</p>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Named session appears under <strong>Chat History</strong> for that prompt.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Button missing</td>
+<td>Run-only member role.</td>
+</tr>
+</tbody></table>
 <hr>
-<h2>7. Using your Virtual Key with the API</h2>
-<p>Developers and automation use a <strong>virtual key</strong> from IT (a long secret token). The playground uses the same keys through Settings; this section is for <strong>scripts, apps, and SDKs</strong>.</p>
+<h3>5.4 Commit Version</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Operator/author rights; edited template text needing audited version.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Finish editing prompt template body.</li>
+<li>Click <strong>Commit Version</strong>.</li>
+<li>Add a version note if the sheet requests it.</li>
+<li>Confirm <strong>Commit Version</strong> (button may show <strong>Committing…</strong>).</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>New immutable version recorded for audit/rollback. Members run the latest published version per IT policy.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Commit fails validation</td>
+<td>Fix template errors shown on screen.</td>
+</tr>
+<tr>
+<td>Members still see old behavior</td>
+<td>IT may need to pin version—admin manual.</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>6. Skills Repository</h2>
+<h3>6.1 Browse skills (when granted)</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li><strong>Skills Repository</strong> in sidebar (<code>/workspace/skills-repo</code>).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Click <strong>Skills Repository</strong> in the sidebar.</li>
+<li>Expand folders and read skill names and descriptions.</li>
+<li>Note skills relevant to your task.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>You understand available skills; you do not automatically apply them until attached in playground Settings.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Sidebar entry missing</td>
+<td>Request <strong>Skills Repository</strong> Workspace Access from IT.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>6.2 Attach a skill in Prompt Repository Settings</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Prompt open; skills configured for your environment.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Open playground <strong>Settings &amp; Keys</strong> (Section 4.5).</li>
+<li>Under <strong>Active skill</strong>, choose a skill from the dropdown.</li>
+<li>Send messages as usual.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Skill markdown is injected as system context for <strong>that run</strong> (combined with template).</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>No <strong>Active skill</strong> dropdown</td>
+<td>No skills for this role/prompt—admin may attach skills to virtual key or prompt server-side.</td>
+</tr>
+<tr>
+<td>Unexpected model behavior</td>
+<td>Clear skill selection (empty) and retry; read skill description for scope.</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>7. Virtual Key API usage</h2>
+<p>Developers, analysts with automation needs, and integrators use a <strong>virtual key</strong> from IT—a long secret token. The playground uses the same keys through Settings; this section is for <strong>scripts, CI jobs, and SDKs</strong>.</p>
 <h3>7.1 Treat the key like a password</h3>
 <ul>
-<li>Do not commit it to Git, screenshots, tickets, or chat.</li>
-<li>Do not share it with coworkers; ask IT for separate keys per person or app.</li>
-<li>If it leaks, ask IT to rotate or revoke it immediately.</li>
+<li>Never commit the secret to Git, wikis, screenshots, Slack, or tickets.</li>
+<li>Never share it with coworkers—each person or app should have its own key from IT.</li>
+<li>Store keys in company-approved secret managers when available.</li>
+<li>If exposure is possible, ask IT to <strong>rotate</strong> or <strong>revoke</strong> immediately.</li>
 </ul>
-<h3>7.2 Base URL and authorization</h3>
-<p>Your admin gives you a <strong>gateway host</strong> (example: <code>raksha.yourcompany.com</code>).</p>
+<hr>
+<h3>7.2 Base URL, Bearer token, and chat completions</h3>
+<p>IT provides a <strong>gateway host</strong> (example: <code>raksha.yourcompany.com</code>).</p>
 <table>
 <thead>
 <tr>
@@ -302,177 +1048,871 @@
 <td><code>https://&lt;gateway-host&gt;/v1</code></td>
 </tr>
 <tr>
-<td>Authorization header</td>
-<td><code>Authorization: Bearer &lt;virtual-key&gt;</code></td>
+<td>Authorization</td>
+<td><code>Authorization: Bearer &lt;your-virtual-key&gt;</code></td>
 </tr>
 <tr>
 <td>Common endpoint</td>
 <td><code>POST /v1/chat/completions</code></td>
 </tr>
 </tbody></table>
-<p>Replace <code>&lt;gateway-host&gt;</code> with your real host. Use <code>https</code> unless IT documents a lab exception.</p>
-<h3>7.3 Example request</h3>
+<p>Use <strong>HTTPS</strong> unless IT documents a lab exception. Use <strong>model IDs from the company catalog</strong> only. Unless IT documents <code>x-api-key</code> or other headers, <strong>Bearer</strong> is the default.</p>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Virtual key issued to you or your application.</li>
+<li>Network path to the gateway (VPN if required).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Copy the virtual key from IT’s secure channel—not from chat email.</li>
+<li>Set base URL to <code>https://&lt;gateway-host&gt;/v1</code>.</li>
+<li>Send requests with <code>Authorization: Bearer &lt;virtual-key&gt;</code> header.</li>
+<li>Parse JSON responses like standard OpenAI-compatible APIs.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>HTTP 200 with assistant message in JSON for valid requests.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>401</code> / <code>403</code></td>
+<td>Wrong, expired, or revoked key—verify with IT; never send the secret in the ticket.</td>
+</tr>
+<tr>
+<td>Model not found</td>
+<td>Model string not on your key’s allow list.</td>
+</tr>
+<tr>
+<td>Timeout</td>
+<td>Network/firewall—IT checks gateway reachability.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>7.3 Example — curl</h3>
 <pre><code class="language-bash">curl -s &quot;https://&lt;gateway-host&gt;/v1/chat/completions&quot; \
   -H &quot;Authorization: Bearer YOUR_VIRTUAL_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{
     &quot;model&quot;: &quot;gpt-4o-mini&quot;,
-    &quot;messages&quot;: [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;Hello&quot;}]
+    &quot;messages&quot;: [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;Summarize our Q3 goals in three bullets.&quot;}]
   }&#39;
 </code></pre>
-<p>Use <strong>model names from your company catalog</strong> only. Errors such as <code>401</code>, <code>403</code>, or “model not found” usually mean a wrong key, expired key, or model not allowed on that key—contact IT with the error text, not the secret key.</p>
-<p>Some clients accept alternate headers IT may document (<code>x-api-key</code>, etc.); <strong>Bearer</strong> is the default portable method.</p>
+<p>Replace <code>&lt;gateway-host&gt;</code> and <code>YOUR_VIRTUAL_KEY</code>. Replace <code>model</code> with an allowed catalog id.</p>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>JSON with <code>choices[0].message.content</code> populated.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>curl: (60) SSL certificate problem</code></td>
+<td>Corporate TLS inspection—trust IT root CA on the machine running curl.</td>
+</tr>
+<tr>
+<td>Empty choices</td>
+<td>Inspect JSON <code>error</code> field; include message in IT ticket.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>7.4 Example — Python (OpenAI SDK)</h3>
+<pre><code class="language-python">from openai import OpenAI
+
+client = OpenAI(
+    api_key=&quot;YOUR_VIRTUAL_KEY&quot;,
+    base_url=&quot;https://&lt;gateway-host&gt;/v1&quot;,
+)
+
+response = client.chat.completions.create(
+    model=&quot;gpt-4o-mini&quot;,
+    messages=[
+        {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;Hello from a governed YP-Raksha virtual key.&quot;}
+    ],
+)
+
+print(response.choices[0].message.content)
+</code></pre>
+<p>Install the official <code>openai</code> package version IT supports. The <strong>api_key</strong> is your virtual key; <strong>base_url</strong> must include <code>/v1</code>.</p>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Printed assistant text; request appears in <strong>LLM Logs</strong> if IT granted you access to verify.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>AuthenticationError</code></td>
+<td>Key typo or wrong base URL path (missing <code>/v1</code>).</td>
+</tr>
+<tr>
+<td>Rate limit errors</td>
+<td>Organizational quota—contact IT or reduce call volume.</td>
+</tr>
+</tbody></table>
+<hr>
 <hr>
 <h2>8. MCP authentication in the browser</h2>
-<p><strong>Model Context Protocol (MCP)</strong> lets approved tools (calendars, repos, ticket systems) connect to AI clients through YP-Raksha. You often <strong>do not</strong> need the MCP menu in the sidebar—you only complete the browser step when a client asks you to sign in.</p>
-<h3>8.1 When a client opens the auth page</h3>
-<ol>
-<li>Your IDE or agent shows a message that you must authenticate a tool.</li>
-<li>Your default browser opens a URL similar to <strong><code>/workspace/mcp-sessions/auth</code></strong> (full URL includes your workspace host).</li>
-<li>Read which client and tool are requesting access (page heading shows <strong>Authenticate with</strong> <em>ClientName</em>).</li>
-<li>Click <strong>Authenticate</strong> (or <strong>Re-authenticate</strong> if you are renewing).</li>
-<li>If the provider shows a consent screen, approve only scopes you expect for your task.</li>
-<li>On success, the browser shows <strong>Authentication successful</strong> with text that your credential was stored and you <strong>can close this tab</strong>.</li>
-<li>Close the tab and return to the MCP client; it should continue automatically.</li>
-</ol>
-<h3>8.2 If authentication fails</h3>
+<p><strong>Model Context Protocol (MCP)</strong> connects approved tools (calendars, repositories, ticket systems) to AI clients through YP-Raksha. You often <strong>never</strong> open MCP admin pages—you only complete browser steps when a client shows an authentication link.</p>
+<p>Common paths:</p>
 <ul>
-<li>You may land on a failure page under <strong><code>/workspace/mcp-sessions/auth-failed</code></strong>. Note the message, deny unexpected requests, and contact IT if you did not initiate the login.</li>
-<li>Do not click <strong>Authenticate</strong> for tools you do not recognize.</li>
+<li>OAuth: <code>/workspace/mcp-sessions/auth?flow=&lt;id&gt;</code></li>
+<li>Per-user headers: <code>/workspace/mcp-sessions/auth?flow=&lt;id&gt;&amp;kind=headers</code></li>
+<li>Success: <code>/workspace/mcp-sessions/auth-success</code></li>
+<li>Failure: <code>/workspace/mcp-sessions/auth-failed</code></li>
 </ul>
 <hr>
-<h2>9. Browser Guard install on Windows</h2>
-<p><strong>YP-Raksha Browser Guard</strong> is a desktop agent IT may require on Windows laptops that use public AI sites. It is <strong>not</strong> a full VPN; it applies company DLP rules locally while you browse.</p>
-<p>IT distributes <strong><code>YP_Raksha_Windows.zip</code></strong> (often from an internal software portal or instructions referencing <strong>Browser AI → Setup</strong> in the admin console).</p>
-<h3>9.1 Install steps</h3>
-<ol>
-<li>Save <strong><code>YP_Raksha_Windows.zip</code></strong> to your Downloads folder (or IT’s preferred location).</li>
-<li><strong>Extract completely</strong>: Right-click the ZIP → <strong>Extract All…</strong> → choose a folder → <strong>Extract</strong>.<br><strong>Do not</strong> run the installer while the file is still inside the ZIP archive.</li>
-<li>Open the extracted folder and double-click <strong><code>YP_Raksha_Setup.exe</code></strong>.</li>
-<li>Follow the installer wizard. Leave <strong>Launch YP Raksha</strong> checked when offered so protection starts immediately.</li>
-<li>Click through to finish. YP Raksha configures startup at sign-in and runs in the background.</li>
-<li>Open supported AI websites (ChatGPT, Claude, Gemini, etc.) as you normally would. Guard enforces rules on monitored sites.</li>
-</ol>
-<h3>9.2 Certificate or antivirus issues</h3>
+<h3>8.1 OAuth — Authenticate or Re-authenticate</h3>
+<p><strong>Prerequisites</strong></p>
 <ul>
-<li>If the browser shows a <strong>certificate warning</strong> on AI sites, <strong>stop</strong> and contact IT—the company root certificate must be trusted. Status may be recorded in <code>%LOCALAPPDATA%\YP\Raksha\ca_install_status.txt</code>.</li>
-<li>If Windows Defender or corporate antivirus blocks the app, ask IT to allow <strong><code>YP_Raksha.exe</code></strong> and add an exclusion for:<br><code>%LOCALAPPDATA%\Programs\YP\Raksha\YP_Raksha.exe</code></li>
+<li>You initiated a tool action in an approved MCP client (IDE, agent, or gateway-backed app).</li>
+<li>Browser opened the auth link with a valid <code>flow</code> parameter.</li>
 </ul>
-<h3>9.3 Logs for support tickets</h3>
-<p>If IT asks for diagnostics, attach:</p>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Read the page heading: <strong>Authenticate with</strong> <em>ClientName</em> or <strong>Re-authenticate with</strong> <em>ClientName</em> when refreshing an existing credential.</li>
+<li>Review the detail box: <strong>MCP client</strong>, <strong>Bound to</strong> (your user or virtual key binding), <strong>Flow expires</strong>.</li>
+<li>Click <strong>Authenticate</strong> or <strong>Re-authenticate</strong>.</li>
+<li>Complete the provider’s sign-in/consent screen in the redirected browser window.</li>
+<li>On success, land on <strong>Authentication successful</strong>—text states your credential was stored and you <strong>can close this tab</strong>.</li>
+<li>Close the tab and return to the MCP client; retry the action if it did not auto-continue.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Client proceeds without further login for that tool until expiry or revocation.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Missing flow identifier</strong></td>
+<td>Link truncated—retrigger auth from the client.</td>
+</tr>
+<tr>
+<td><strong>This authentication flow has expired or been completed</strong></td>
+<td>Start the client action again to mint a new flow.</td>
+</tr>
+<tr>
+<td><strong>This authentication flow isn&#39;t yours</strong></td>
+<td>The teammate who triggered the request must complete auth, or you trigger a fresh request under your identity.</td>
+</tr>
+<tr>
+<td>Redirect to <strong>Authentication failed</strong> (<code>/workspace/mcp-sessions/auth-failed</code>)</td>
+<td>Read the <code>error</code> query text; close tab; retry from client; contact IT if unexpected.</td>
+</tr>
+<tr>
+<td><strong>Failed to start authentication</strong> toast</td>
+<td>Network or server issue—note time and client name for IT.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>8.2 Per-user headers form</h3>
+<p>Some tools use <strong>headers</strong> (API tokens in named fields) instead of OAuth.</p>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Link includes <code>kind=headers</code> and <code>flow=&lt;id&gt;</code>.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Page loads header inputs defined by IT (for example <code>Authorization</code>, <code>X-Api-Key</code>).</li>
+<li>Enter values IT told you to use—often personal tokens from the upstream system.</li>
+<li>Submit the form (button label per deployment).</li>
+<li>On success, see <strong>Headers saved</strong>—YP-Raksha verified the connection and stored credentials. Close the tab.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Original MCP client action succeeds on retry.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Validation error on empty header</td>
+<td>Fill every required key.</td>
+</tr>
+<tr>
+<td>Verification failed</td>
+<td>Token invalid upstream—regenerate at source system.</td>
+</tr>
+<tr>
+<td>401 invalid link</td>
+<td>Link expired—retrigger from client.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>8.3 Security hygiene for MCP pages</h3>
+<ul>
+<li>Click <strong>Authenticate</strong> only for tools <strong>you</strong> started.</li>
+<li>On <strong>Re-authenticate</strong>, note that completing the flow <strong>replaces</strong> the prior credential.</li>
+<li>Deny consent screens that request unexpected scopes.</li>
+<li>Report unfamiliar <strong>Authentication failed</strong> pages to IT with screenshot and time.</li>
+</ul>
+<hr>
+<h2>9. Browser Guard on Windows</h2>
+<p><strong>YP-Raksha Browser Guard</strong> is a desktop agent IT may require on Windows laptops that use public AI sites. It is <strong>not</strong> a full VPN. It connects to the company backend for rules, runs a <strong>local proxy on this PC only</strong> (<code>127.0.0.1:18104</code>), and applies prompt/Enter/Send DLP via MITM for monitored sites. It does <strong>not</strong> require Docker on your PC or direct database access.</p>
+<p>IT distributes <strong><code>YP_Raksha_Windows.zip</code></strong> (internal portal or <strong>Browser AI → Setup</strong> in the admin console).</p>
+<hr>
+<h3>9.1 Install from ZIP</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Administrator rights on the laptop if the installer requires them.</li>
+<li>ZIP from IT, not an unknown source.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Save <strong><code>YP_Raksha_Windows.zip</code></strong> (for example to Downloads).</li>
+<li><strong>Extract completely:</strong> Right-click the ZIP → <strong>Extract All…</strong> → choose a folder → <strong>Extract</strong>.<br><strong>Do not</strong> run the installer while the executable is still <strong>inside</strong> the ZIP archive.</li>
+<li>Open the extracted folder and double-click <strong><code>YP_Raksha_Setup.exe</code></strong> (Setup).</li>
+<li>Follow the wizard. Leave <strong>Launch YP Raksha</strong> checked so protection starts immediately.</li>
+<li>Finish installation. YP-Raksha configures <strong>startup at login</strong> and runs in the background.</li>
+<li>Open supported AI websites (ChatGPT, Claude, Gemini, etc.) as usual.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Agent runs at login. Monitored sites route through local policy. Logs write to <code>%LOCALAPPDATA%\YP\Raksha\yp_raksha.log</code>.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Installer will not run from ZIP</td>
+<td>Extract fully first (step 2).</td>
+</tr>
+<tr>
+<td>Setup blocked by policy</td>
+<td>Contact IT endpoint team to approve package.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>9.2 Antivirus and whitelist paths</h3>
+<p>Corporate antivirus may quarantine <strong><code>YP_Raksha.exe</code></strong>.</p>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Permission to add exclusions or IT helpdesk access.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Open <strong>Windows Security</strong> or your company antivirus console.</li>
+<li>Under <strong>Protection history</strong> / <strong>Quarantined threats</strong>, choose <strong>Allow on device</strong> or <strong>Restore</strong> for YP Raksha components.</li>
+<li>Add an exclusion/whitelist for:<br><code>%LOCALAPPDATA%\Programs\YP\Raksha\YP_Raksha.exe</code></li>
+<li>If the laptop is Intune/CrowdStrike-managed, ask IT to approve YP Raksha in the central portal.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Agent starts without quarantine loops.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Repeated quarantine after exclusion</td>
+<td>IT signs binaries or updates hash allow lists.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>9.3 Certificate warnings on AI sites</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Guard installed; MITM CA must be trusted.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>If the browser shows <strong>certificate warnings</strong> on ChatGPT or other monitored sites, <strong>stop</strong> browsing that site.</li>
+<li>Tell IT immediately. Do not click through warnings.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>IT distributes/trusts the enterprise root CA. Status may be recorded in:<br><code>%LOCALAPPDATA%\YP\Raksha\ca_install_status.txt</code></li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>ca_install_status shows failure</td>
+<td>IT reruns CA deployment (GPO/MDM).</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>9.4 What Browser Guard does and does not do (Windows)</h3>
+<table>
+<thead>
+<tr>
+<th>Does</th>
+<th>Does not</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Enforces company DLP on <strong>monitored AI websites</strong></td>
+<td>Replace full-disk encryption or universal web filtering</td>
+</tr>
+<tr>
+<td>Logs policy outcomes for IT (Prompt Logs when configured)</td>
+<td>Read unrelated personal browsing at large scale beyond monitored targets</td>
+</tr>
+<tr>
+<td>Runs local proxy bound to localhost</td>
+<td>Require you to install the YP-Raksha <strong>server</strong> on your laptop</td>
+</tr>
+<tr>
+<td>Starts at user login via scheduled startup</td>
+<td>Monitor arbitrary desktop apps unless IT enabled desktop coverage</td>
+</tr>
+</tbody></table>
+<p>Prompt/Enter/Send DLP is <strong>MITM-only (fast)</strong>; <strong>Input Monitoring is not required</strong> on Windows for standard browser flows per employee documentation.</p>
+<hr>
+<h3>9.5 Logs path</h3>
+<p>When IT asks for diagnostics, attach:</p>
 <p><code>%LOCALAPPDATA%\YP\Raksha\yp_raksha.log</code></p>
-<h3>9.4 Uninstall</h3>
-<ol>
-<li>Open <strong>Settings → Apps → Installed apps</strong> (or <strong>Apps &amp; features</strong>).</li>
-<li>Select <strong>YP Raksha</strong> → <strong>Uninstall</strong>,<br><strong>or</strong> use <strong>Start Menu → YP Raksha → Uninstall</strong>.</li>
-<li>When prompted, enter the <strong>company uninstall key</strong> IT provided (unless IT disabled that requirement).</li>
-<li>Uninstalling without approval may violate company policy—get the key from IT first.</li>
-</ol>
+<p>Include approximate <strong>time</strong>, <strong>username</strong>, and what you attempted on which AI site.</p>
 <hr>
-<h2>10. Browser Guard install on macOS</h2>
-<p>IT may ship <strong><code>YP_Raksha_Setup.pkg</code></strong> and/or a ZIP such as <strong><code>YP_Raksha_macOS.zip</code></strong> containing <strong><code>Install_YP_Raksha.command</code></strong> and <strong><code>YP_Raksha.app</code></strong>. Follow the package your IT email specifies.</p>
-<h3>10.1 Install with PKG (common)</h3>
+<h3>9.6 Uninstall</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li><strong>Company uninstall key</strong> from IT (<strong>Browser AI → Setup</strong>) unless IT disabled the key requirement.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li><strong>Settings → Apps → Installed apps</strong> (or <strong>Apps &amp; features</strong>).</li>
+<li>Select <strong>YP Raksha</strong> → <strong>Uninstall</strong>,<br><strong>or</strong> <strong>Start Menu → YP Raksha → Uninstall</strong>.</li>
+<li>Enter the <strong>company uninstall key</strong> when prompted.</li>
+<li>Reboot if IT instructs; reopen browsers.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Guard removed; proxy/PAC cleared; policy may still require reinstall—confirm with IT before uninstalling.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Uninstall without key blocked</td>
+<td>Expected when IT enforces key—request key first.</td>
+</tr>
+<tr>
+<td>Policy violation concern</td>
+<td>Unauthorized removal may violate company policy—get written approval.</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>10. Browser Guard on macOS</h2>
+<p>IT may ship <strong><code>YP_Raksha_Setup.pkg</code></strong> (preferred) and/or <strong><code>YP_Raksha_macOS.zip</code></strong> containing <strong><code>Install_YP_Raksha.command</code></strong>, <strong><code>Turn_On_YP_Raksha.command</code></strong>, <strong><code>Turn_Off_YP_Raksha.command</code></strong>, <strong><code>Uninstall_YP_Raksha.command</code></strong>, and <strong><code>YP_Raksha.app</code></strong>. Follow the package your IT email specifies.</p>
+<p>Guard connects to the company gateway for rules, runs <strong>local proxy</strong> (<code>127.0.0.1:18104</code>), sets <strong>system Auto Proxy URL (PAC)</strong>, starts at login via <strong>LaunchAgent</strong>, and pairs with browser extensions on <strong>localhost</strong> port <strong>18196</strong> for health/handshake.</p>
+<hr>
+<h3>10.1 Install with PKG (preferred)</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>macOS version IT supports; admin password for install.</li>
+</ul>
+<p><strong>Steps</strong></p>
 <ol>
 <li>Double-click <strong><code>YP_Raksha_Setup.pkg</code></strong>.</li>
-<li>Walk through the installer; approve Keychain or administrator prompts so the Guard TLS certificate is trusted.</li>
-<li>Fully quit browsers (<strong>Cmd+Q</strong>), then reopen them.</li>
-<li>If you use Safari: <strong>Safari → Settings → Extensions</strong> → enable <strong>YP-Raksha</strong>.</li>
-<li>For Chrome, Edge, or Brave, enable the extension path IT documents (often an unpacked extension folder under Application Support).</li>
+<li>Complete installer prompts; approve <strong>Keychain</strong> or administrator dialogs so the Guard <strong>TLS certificate</strong> is trusted.</li>
+<li>Fully <strong>quit</strong> browsers (<strong>Cmd+Q</strong>): Safari, Chrome, Edge, Firefox, Brave.</li>
+<li>Reopen browsers.</li>
+<li><strong>Safari → Settings → Extensions</strong> → enable <strong>YP-Raksha</strong>.</li>
+<li><strong>Chrome / Edge / Brave:</strong> Extensions → <strong>Developer mode ON</strong> → <strong>Load unpacked</strong> → select:<br><code>~/Library/Application Support/Gateway/Guard/extension</code></li>
+<li><strong>Safari users:</strong> <strong>System Settings → Apple ID → iCloud → Private Relay → Off</strong> (required for corporate intercept).</li>
+<li>Optional desktop AI apps: <strong>System Settings → Privacy &amp; Security → Accessibility</strong> → enable <strong>YP Raksha</strong>.<br><strong>Do not</strong> add <strong>Input Monitoring</strong>—prompt Enter/Send DLP is MITM-only; Input Monitoring is <strong>not</strong> required.</li>
 </ol>
-<h3>10.2 Install with ZIP and command script</h3>
-<ol>
-<li>If IT instructs, remove conflicting content filters under <strong>System Settings → Network → VPN &amp; Filters</strong>.</li>
-<li>Unzip <strong><code>YP_Raksha_macOS.zip</code></strong> and keep <strong>all</strong> files in one folder—do not move <strong><code>YP_Raksha.app</code></strong> out alone.</li>
-<li>Double-click <strong><code>Install_YP_Raksha.command</code></strong>.</li>
-<li>If macOS blocks the script: right-click → <strong>Open</strong> → <strong>Open</strong>, or use <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</li>
-<li>Quit browsers completely (<strong>Cmd+Q</strong>), then reopen.</li>
-<li>Optional: if IT requests desktop AI app monitoring, enable <strong>YP Raksha</strong> under <strong>Privacy &amp; Security → Accessibility</strong>.</li>
-</ol>
-<h3>10.3 Health check</h3>
-<ol>
-<li>With Guard running, open a browser and go to <code>http://127.0.0.1:18196/</code>.</li>
-<li>Confirm <strong><code>proxy_port</code></strong> (or overall status) reports OK.</li>
-<li>If it fails, quit and reopen <strong><code>/Applications/YP_Raksha.app</code></strong>, or run IT’s <strong>Turn_Off</strong> / <strong>Turn_On</strong> helper scripts from the install folder.</li>
-</ol>
-<p>Logs (path may vary by package version):</p>
-<p><code>~/Library/Application Support/Gateway/Guard/gateway_guard.log</code></p>
-<p>Follow the README inside your IT ZIP if paths differ.</p>
-<h3>10.4 Turn off or uninstall</h3>
+<p><strong>Expected result</strong></p>
 <ul>
-<li><strong>Pause protection</strong>: run <strong><code>Turn_Off_YP_Raksha.command</code></strong> from the install bundle.</li>
-<li><strong>Remove software</strong>: run <strong><code>Uninstall_YP_Raksha.command</code></strong>, enter the <strong>company uninstall key</strong> when prompted, then quit and reopen browsers.</li>
+<li>Extension popup moves from SEARCHING to <strong>ACTIVE</strong> when <strong><code>/Applications/YP_Raksha.app</code></strong> is running.</li>
+<li>Health page responds (Section 10.4).</li>
 </ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Extension OFF</td>
+<td>Launch <strong>YP_Raksha.app</strong>; wait 10 seconds; refresh extensions health.</td>
+</tr>
+<tr>
+<td>Private Relay on</td>
+<td>Safari traffic may bypass PAC—turn Private Relay off.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>10.2 Install with ZIP and Install_YP_Raksha.command</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Full ZIP extracted; all files remain in <strong>one folder</strong> (do not move <strong><code>YP_Raksha.app</code></strong> alone).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>If IT instructs, remove conflicting filters: <strong>System Settings → Network → VPN &amp; Filters → Filters</strong>.</li>
+<li>Unzip <strong><code>YP_Raksha_macOS.zip</code></strong> into a single folder.</li>
+<li>Double-click <strong><code>Install_YP_Raksha.command</code></strong>.</li>
+<li>If macOS blocks: <strong>Right-click → Open → Open</strong>, or <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</li>
+<li><strong>Cmd+Q</strong> all browsers; reopen.</li>
+<li>Complete Safari extension and Chrome <strong>Load unpacked</strong> steps as in Section 10.1.</li>
+<li>Turn <strong>Private Relay</strong> off; grant <strong>Accessibility</strong> only if IT requests desktop app coverage—not <strong>Input Monitoring</strong>.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Same as PKG path; install guide <strong><code>INSTALL_MACOS.txt</code></strong> inside ZIP has supplemental detail.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Script cannot be opened</td>
+<td>Right-click Open workaround (step 4).</td>
+</tr>
+<tr>
+<td>Load unpacked path missing</td>
+<td>Run <strong>Install</strong> first so <code>~/Library/Application Support/Gateway/Guard/extension</code> exists.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>10.3 Turn Off / Turn On (keep installed)</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Helper commands from IT ZIP in a known folder.</li>
+</ul>
+<p><strong>Turn Off steps</strong></p>
+<ol>
+<li>Double-click <strong><code>Turn_Off_YP_Raksha.command</code></strong>.</li>
+<li>Extension popup should show clear <strong>OFF</strong>.</li>
+</ol>
+<p><strong>Turn On steps</strong></p>
+<ol>
+<li>Double-click <strong><code>Turn_On_YP_Raksha.command</code></strong>.</li>
+<li>Extension reconnects; PAC URL may be shown (for example <code>http://127.0.0.1:18196/...</code>).</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>IT-directed pause without full uninstall.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Still ACTIVE after Turn Off</td>
+<td>Quit browsers completely; rerun Turn Off; reopen <strong>YP_Raksha.app</strong>.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>10.4 Health check</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Guard app running.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Open <code>http://127.0.0.1:18196/</code> in a browser.</li>
+<li>Confirm <strong><code>proxy_port</code></strong> (and overall status) is <strong>OK</strong>, not <strong>FAIL</strong>.</li>
+<li>Extension status endpoint (if IT directed): <code>http://127.0.0.1:18196/extension/status</code> → <strong>connected</strong> when healthy.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>JSON or status page shows healthy local agent.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FAIL</td>
+<td>Run <strong>Turn Off</strong> then <strong>Turn On</strong>, or reopen <strong><code>/Applications/YP_Raksha.app</code></strong>, wait 10s, refresh.</td>
+</tr>
+<tr>
+<td>Connection refused</td>
+<td>App not running—open from Applications or login item.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>10.5 Logs path</h3>
+<p><code>~/Library/Application Support/Gateway/Guard/gateway_guard.log</code></p>
+<p>Send this file to IT with timestamp and username when requested.</p>
+<hr>
+<h3>10.6 Uninstall</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li><strong>Company uninstall key</strong> from IT unless requirement disabled.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Double-click <strong><code>Uninstall_YP_Raksha.command</code></strong> (if blocked: <strong>Right-click → Open → Open</strong>).</li>
+<li>Enter company uninstall key when prompted.</li>
+<li>Wait for success dialog—Guard stops, proxy/PAC cleared, app removed.</li>
+<li><strong>Cmd+Q</strong> and reopen browsers.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Guard fully removed. Remote admin uninstall from Browser AI may also disable Guard on next heartbeat—same net effect without local key.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Key rejected</td>
+<td>Verify with IT (<strong>Browser AI → Setup</strong>).</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>10.7 What Guard does not do on macOS</h3>
+<p>Guard does <strong>not</strong> replace your corporate VPN for all traffic, require Docker or database access on the laptop, or require <strong>Input Monitoring</strong> for standard browser MITM DLP. Desktop AI app coverage may need <strong>Accessibility</strong> if IT enabled it.</p>
 <hr>
 <h2>11. Viewing logs (when IT granted access)</h2>
-<p>Log views are <strong>not</strong> for every employee. You see them only if IT granted <strong>Observability</strong> and/or <strong>Browser AI</strong> workspace access.</p>
-<h3>11.1 LLM Logs (API and gateway traffic)</h3>
+<p>Log screens are sensitive. You see them only with <strong>Observability</strong> and/or <strong>Browser AI</strong> workspace grants.</p>
+<hr>
+<h3>11.1 LLM Logs</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li>Sidebar: <strong>Observability → LLM Logs</strong> (<code>/workspace/logs</code>).</li>
+</ul>
+<p><strong>Steps</strong></p>
 <ol>
-<li>In the sidebar, expand <strong>Observability</strong>.</li>
-<li>Click <strong>LLM Logs</strong> (opens <strong><code>/workspace/logs</code></strong>).</li>
-<li>Use filters (time range, user, model, status) as your role allows.</li>
-<li>Open a row to inspect request metadata; content may be redacted per policy.</li>
+<li>Open <strong>LLM Logs</strong>.</li>
+<li>Set <strong>time range</strong> to bracket your test (today, last hour, custom).</li>
+<li>Filter by <strong>user</strong>, <strong>virtual key</strong>, <strong>model</strong>, <strong>status</strong>, or correlation fields your role exposes.</li>
+<li>Click a row for metadata; content may be <strong>redacted</strong> per policy.</li>
 <li>Export only when policy allows—exports may still contain sensitive data.</li>
 </ol>
-<h3>11.2 Prompt Logs (Browser AI / Guard)</h3>
-<ol>
-<li>In the sidebar, expand <strong>Browser AI</strong>.</li>
-<li>Click <strong>Prompt Logs</strong> (Browser AI page with the logs view).</li>
-<li>Review intercepted or stored prompts from monitored browser sessions, subject to <code>browser.prompt_guard</code> and retention settings IT configured.</li>
-<li>Use filters to narrow by user, site, or rule outcome (allowed, blocked, warned, redacted).</li>
-</ol>
-<h3>11.3 Other log types</h3>
-<p>If present on your account:</p>
+<p><strong>Expected result</strong></p>
 <ul>
-<li><strong>MCP Logs</strong> under <strong>Observability</strong> — tool execution through the MCP gateway.</li>
-<li><strong>Search Logs</strong> under <strong>Browser AI</strong> — search queries on monitored sites.</li>
+<li>You can confirm whether an API call or playground run reached the gateway and how guardrails responded.</li>
 </ul>
-<p>If you need a trace for a ticket but <strong>do not</strong> see these menus, provide IT the <strong>time</strong>, <strong>application</strong>, and <strong>what you clicked</strong>; admins can search central logs with correlation IDs.</p>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Empty list</td>
+<td>Widen time range; verify you used the correct virtual key or user filter.</td>
+</tr>
+<tr>
+<td>No menu</td>
+<td>Request Observability grant.</td>
+</tr>
+</tbody></table>
 <hr>
-<h2>12. FAQ and how to get help</h2>
-<h3>Frequently asked questions</h3>
-<p><strong>Why must I use YP-Raksha instead of going directly to chat.openai.com?</strong><br>Company policy routes AI through governed channels for data protection, spend control, and audit. Browser Guard adds protection when you still visit vendor websites.</p>
-<p><strong>I only see Prompt Repository—is something wrong?</strong><br>No. Standard <strong>user</strong> accounts always get Prompt Repository at <strong><code>/workspace/prompt-repo</code></strong>. Other sidebar items require extra Workspace Access from IT.</p>
-<p><strong>I see “No prompts assigned” under Your prompts.</strong><br>Ask IT to set <strong>Allowed Prompt Repositories</strong> on your user under <strong>Governance → Users</strong>, then sign out and sign in again.</p>
-<p><strong>Send is disabled or says to select a key and model.</strong><br>Open <strong>Settings &amp; Keys</strong>, choose your <strong>virtual key</strong>, then select an allowed <strong>model</strong>.</p>
-<p><strong>My API call returns 401 or “model not found”.</strong><br>Check the Bearer token, base URL <code>https://&lt;gateway-host&gt;/v1</code>, and model name against IT’s catalog. Rotate the key if you suspect leakage.</p>
-<p><strong>Browser Guard blocked my prompt.</strong><br>Read the on-screen warning. Remove or rephrase sensitive content, use an approved internal template, or open a ticket if you believe the rule is a false positive.</p>
-<p><strong>MCP asked me to authenticate in the browser— is that normal?</strong><br>Yes, when using an approved client. Only click <strong>Authenticate</strong> for tools you started yourself.</p>
-<p><strong>Does Guard slow down all internet traffic?</strong><br>Generally only monitored AI site traffic uses the local proxy; everyday browsing is unaffected.</p>
-<p><strong>Can I remove Guard without IT?</strong><br>Uninstall requires the <strong>company uninstall key</strong> unless IT disabled that gate. Unauthorized removal may violate policy.</p>
-<h3>How to contact IT or your admin</h3>
+<h3>11.2 MCP Logs</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li><strong>Observability → MCP Logs</strong> (<code>/workspace/mcp-logs</code>).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Open <strong>MCP Logs</strong>.</li>
+<li>Filter by time, MCP client, tool name, virtual key, or session id as available.</li>
+<li>Inspect outcomes for failed tool auth or upstream errors.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Trace linking MCP client errors to gateway tool executions.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>403 on page</td>
+<td>IT grants MCP Logs section.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>11.3 Browser AI — Prompt Logs</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li><strong>Browser AI → Prompt Logs</strong> (Browser AI page, logs tab—often <code>?tab=logs</code>).</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Expand <strong>Browser AI</strong> in sidebar; click <strong>Prompt Logs</strong>.</li>
+<li>Filter by <strong>user</strong>, <strong>site</strong>, <strong>rule outcome</strong> (Allowed, Blocked, Warned, Redacted), or time.</li>
+<li>Open a row to read intercepted prompt metadata subject to <code>browser.prompt_guard</code> retention.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Visibility into Guard-enforced browser AI sessions you are permitted to audit.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>No rows after test</td>
+<td>Confirm Guard running, extension ACTIVE, and test was on a <strong>monitored</strong> site.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>11.4 Browser AI — Search Logs</h3>
+<p><strong>Prerequisites</strong></p>
+<ul>
+<li><strong>Browser AI → Search Logs</strong>.</li>
+</ul>
+<p><strong>Steps</strong></p>
+<ol>
+<li>Open <strong>Search Logs</strong>.</li>
+<li>Narrow by user, site, query text fragment (if shown), time, and disposition.</li>
+<li>Use pagination controls at bottom for large result sets.</li>
+</ol>
+<p><strong>Expected result</strong></p>
+<ul>
+<li>Audit trail for search activity on monitored sites.</li>
+</ul>
+<p><strong>If something goes wrong</strong></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Feature disabled</td>
+<td>IT may turn off search logging—ask before assuming breakage.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>11.5 When you lack log access</h3>
+<p>Provide IT: <strong>username</strong>, <strong>approximate UTC/local time</strong>, <strong>application</strong> (playground, curl, Guard site), <strong>virtual key name</strong> (never secret), <strong>screenshot</strong> of error, and <strong>log file path</strong> from Sections 9.5 or 10.5 if Guard-related.</p>
+<hr>
+<h2>12. FAQ, glossary, and how to get help</h2>
+<h3>12.1 Frequently asked questions</h3>
+<p><strong>1. Why must I use YP-Raksha instead of chat.openai.com directly?</strong><br>Company policy routes AI through governed channels for data protection, spend control, and audit. Browser Guard adds protection when you still visit vendor websites.</p>
+<p><strong>2. I only see Prompt Repository—is something wrong?</strong><br>No. Standard <strong>user</strong> accounts default to <code>/workspace/prompt-repo</code>. Other sidebar entries need Workspace Access.</p>
+<p><strong>3. What does the asterisk on Username or email mean?</strong><br>It marks a required field. Enter either your YP-Raksha username or your registered email.</p>
+<p><strong>4. I see No prompts assigned—what now?</strong><br>Ask IT to set <strong>Allowed Prompt Repositories</strong> on your user under Governance → Users, then logout/login.</p>
+<p><strong>5. Send is disabled or asks for key and model.</strong><br>Open <strong>Settings &amp; Keys</strong>; select <strong>virtual key</strong> and allowed <strong>model</strong>.</p>
+<p><strong>6. Can I use personal API keys in the playground?</strong><br>Only if IT enabled provider keys for your role—most employees use <strong>virtual keys</strong> only.</p>
+<p><strong>7. My curl call returns 401.</strong><br>Check Bearer token, <code>https://&lt;host&gt;/v1</code> base URL, and key rotation status with IT.</p>
+<p><strong>8. Model not found in API.</strong><br>Use exact catalog model id; key may not include that model.</p>
+<p><strong>9. Browser Guard blocked my prompt.</strong><br>Read the on-screen warning; remove or rephrase sensitive content; ticket IT if false positive.</p>
+<p><strong>10. Certificate warning on ChatGPT after Guard install.</strong><br>Stop and contact IT—do not proceed; CA trust failed.</p>
+<p><strong>11. MCP asked me to authenticate—is that normal?</strong><br>Yes for approved clients. Only authenticate tools <strong>you</strong> started.</p>
+<p><strong>12. What is Re-authenticate?</strong><br>Renewing a credential when one already exists; completing flow <strong>replaces</strong> the old token.</p>
+<p><strong>13. Headers saved on MCP page—what next?</strong><br>Close tab and retry the client action.</p>
+<p><strong>14. Authentication failed page—what do I do?</strong><br>Close tab; read error text; retry from client; report if unfamiliar.</p>
+<p><strong>15. Does Guard slow all internet?</strong><br>Generally only monitored AI traffic uses the local proxy/PAC.</p>
+<p><strong>16. Can I uninstall Guard without IT?</strong><br>Uninstall may require the <strong>company uninstall key</strong>; unauthorized removal can violate policy.</p>
+<p><strong>17. Windows Defender keeps quarantining Guard.</strong><br>Whitelist <code>%LOCALAPPDATA%\Programs\YP\Raksha\YP_Raksha.exe</code> or ask IT centrally.</p>
+<p><strong>18. macOS says Install_YP_Raksha.command is damaged.</strong><br>Use Right-click → Open; approve in Privacy &amp; Security.</p>
+<p><strong>19. Safari extension not ACTIVE.</strong><br>Ensure YP_Raksha.app is running and Private Relay is off.</p>
+<p><strong>20. Do I need Input Monitoring on macOS?</strong><br><strong>No</strong> for standard browser MITM DLP; Accessibility is optional for desktop AI apps only.</p>
+<p><strong>21. Where is Guard health?</strong><br><code>http://127.0.0.1:18196/</code></p>
+<p><strong>22. Can I share my virtual key with a teammate?</strong><br>No—request separate keys from IT.</p>
+<p><strong>23. I rotated keys—do I update scripts?</strong><br>Yes—update Bearer token everywhere; old key stops working after rotation.</p>
+<p><strong>24. LLM Logs show redacted content.</strong><br>Policy intentionally masks sensitive fields.</p>
+<p><strong>25. SSO login loops.</strong><br>Contact IT with browser, time, and whether private/incognito works.</p>
+<hr>
+<h3>12.2 Glossary</h3>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Virtual Key</strong></td>
+<td>A secret token representing your API access through YP-Raksha with budgets, models, and guardrails applied.</td>
+</tr>
+<tr>
+<td><strong>Prompt</strong></td>
+<td>An approved template in Prompt Repository combining system instructions and workflow for a task.</td>
+</tr>
+<tr>
+<td><strong>Browser Guard</strong></td>
+<td>YP-Raksha desktop agent enforcing DLP on monitored AI websites via local proxy and browser extensions.</td>
+</tr>
+<tr>
+<td><strong>MCP</strong></td>
+<td>Model Context Protocol—standard for connecting tools to AI clients through governed gateways.</td>
+</tr>
+<tr>
+<td><strong>Workspace Access</strong></td>
+<td>IT-assigned list of sidebar sections (Skills, Observability, Browser AI, etc.).</td>
+</tr>
+<tr>
+<td><strong>Playground</strong></td>
+<td>Chat UI inside Prompt Repository for a selected prompt.</td>
+</tr>
+<tr>
+<td><strong>PAC</strong></td>
+<td>Proxy Auto-Configuration file telling the OS/browser to route specific sites through Guard.</td>
+</tr>
+<tr>
+<td><strong>MITM (in Guard context)</strong></td>
+<td>Local TLS inspection to apply policy on HTTPS AI sites after trusting the enterprise CA.</td>
+</tr>
+<tr>
+<td><strong>Observability</strong></td>
+<td>Log areas (LLM, MCP) for gateway traffic review.</td>
+</tr>
+</tbody></table>
+<hr>
+<h3>12.3 How to get help — checklist for IT tickets</h3>
+<p>Before opening a ticket, collect:</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Example</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Username</strong></td>
+<td><code>jane.doe</code></td>
+<td>Never send password.</td>
+</tr>
+<tr>
+<td><strong>Time of issue</strong></td>
+<td><code>2025-12-07 14:32 IST</code></td>
+<td>Include timezone.</td>
+</tr>
+<tr>
+<td><strong>Workspace URL</strong></td>
+<td><code>https://raksha.company.com</code></td>
+<td>No secrets in URL.</td>
+</tr>
+<tr>
+<td><strong>Virtual key name</strong></td>
+<td><code>team-marketing-key</code></td>
+<td><strong>Not</strong> the secret token.</td>
+</tr>
+<tr>
+<td><strong>Screenshot</strong></td>
+<td>Login error or Guard block</td>
+<td>Redact unrelated data.</td>
+</tr>
+<tr>
+<td><strong>Exact error text</strong></td>
+<td>Copy from banner</td>
+<td>Include HTTP status for API.</td>
+</tr>
+<tr>
+<td><strong>Client/app</strong></td>
+<td>Prompt Repository, curl, VS Code MCP</td>
+<td>Version if known.</td>
+</tr>
+<tr>
+<td><strong>Browser &amp; OS</strong></td>
+<td>Chrome 131 on Windows 11</td>
+<td>For UI/Guard issues.</td>
+</tr>
+<tr>
+<td><strong>Guard log path</strong></td>
+<td>Windows or macOS path from Sections 9.5/10.5</td>
+<td>Attach when asked.</td>
+</tr>
+<tr>
+<td><strong>What you tried</strong></td>
+<td>Logout/login, new virtual key model</td>
+<td>Short numbered list.</td>
+</tr>
+</tbody></table>
+<p><strong>Who to contact</strong></p>
 <table>
 <thead>
 <tr>
 <th>Need</th>
-<th>Who to contact</th>
+<th>Contact</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>Password, lockout, login errors</td>
+<td>Password, lockout, SSO</td>
 <td>Corporate IT service desk</td>
 </tr>
 <tr>
-<td>Prompt assignment, virtual keys, model access</td>
+<td>Prompt assignment, keys, models</td>
 <td>YP-Raksha platform admin / AI team</td>
 </tr>
 <tr>
-<td>Browser Guard ZIP, certificate, uninstall key</td>
+<td>Guard ZIP, CA trust, uninstall key</td>
 <td>IT endpoint team</td>
 </tr>
 <tr>
-<td>What content may go into AI tools</td>
+<td>Approved AI content classes</td>
 <td>Manager or information security</td>
 </tr>
 </tbody></table>
-<p><strong>When opening a ticket, include:</strong></p>
-<ul>
-<li>Your <strong>username</strong> (not your password).</li>
-<li>Virtual key <strong>name</strong> or id if relevant (never paste the secret key).</li>
-<li>Exact <strong>error text</strong> or screenshot of the YP-Raksha page.</li>
-<li>For Guard: platform (Windows/macOS), time of issue, and log file if IT asked (<code>yp_raksha.log</code> on Windows, or the macOS path from Section 10).</li>
-</ul>
 <hr>
-<p><em>Document version 1.5 — YP-Raksha. For platform configuration and deployment, administrators should use the YP-Raksha Administrator Manual.</em></p>
+<p><em>Document version <strong>1.5</strong> — YP-Raksha. For platform configuration and deployment, administrators should use the YP-Raksha Administrator Manual.</em></p>
 
   </main>
 </body>

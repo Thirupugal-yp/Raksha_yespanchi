@@ -439,8 +439,10 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 					/>
 				</div>
 			) : null}
-			<div className="flex items-center justify-between gap-4 px-4 py-3">
-				<div className="flex min-w-0 items-center gap-3">
+			{/* Title and actions are stacked so badges never paint over the toolbar
+			    (narrow widths used to overlap "Unpublished Changes" onto Clear/Files). */}
+			<div className="flex flex-col gap-2 px-4 py-3">
+				<div className="flex min-w-0 items-center gap-3 overflow-hidden">
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
@@ -456,18 +458,26 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{isSidebarOpen ? "Collapse prompts sidebar" : "Expand prompts sidebar"}</TooltipContent>
 					</Tooltip>
-					<h3 className="truncate font-semibold">
+					<h3 className="min-w-0 truncate font-semibold">
 						{selectedPrompt?.name || "Playground"}
 						{!isUserRole && hasChanges && <span className="text-destructive ml-1">*</span>}
 					</h3>
 
 					{/* Version Badge for Admin */}
-					{!isUserRole && displayVersion && <Badge variant={"secondary"}>v{displayVersion.version_number}</Badge>}
-					{!isUserRole && hasVersionChanges && versions.length > 0 && <Badge variant="outline">Unpublished Changes</Badge>}
+					{!isUserRole && displayVersion && (
+						<Badge variant={"secondary"} className="shrink-0">
+							v{displayVersion.version_number}
+						</Badge>
+					)}
+					{!isUserRole && hasVersionChanges && versions.length > 0 && (
+						<Badge variant="outline" className="max-w-[12rem] shrink truncate" title="Unpublished Changes">
+							Unpublished Changes
+						</Badge>
+					)}
 					{!canUpdate && (
 						<Badge
 							variant="outline"
-							className="gap-1 border-amber-500/40 bg-amber-500/10 text-xs text-amber-600 dark:text-amber-400"
+							className="gap-1 shrink-0 border-amber-500/40 bg-amber-500/10 text-xs text-amber-600 dark:text-amber-400"
 							data-testid="prompt-view-only-badge"
 						>
 							<Eye className="h-3 w-3" />
@@ -475,15 +485,22 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 						</Badge>
 					)}
 				</div>
-				<div className="flex shrink-0 items-center gap-3">
+				<div className="flex flex-wrap items-center gap-2">
 					<Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={onOpenFiles} data-testid="header-open-files">
 						<Files className="h-4 w-4" />
 						Files
 					</Button>
 					{messages.length > 1 && (
-						<Button variant="ghost" size="sm" data-testid="header-clear" onClick={handleClearConversation} disabled={isStreaming}>
+						<Button
+							variant="ghost"
+							size="sm"
+							className="h-8 gap-1.5"
+							data-testid="header-clear"
+							onClick={handleClearConversation}
+							disabled={isStreaming}
+						>
 							<Trash2 className="h-4 w-4" />
-							Clear
+							Clear Chat
 						</Button>
 					)}
 					<PromptHistoryControls />

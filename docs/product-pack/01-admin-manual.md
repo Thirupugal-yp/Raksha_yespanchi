@@ -7,9 +7,25 @@ Audience: Platform administrators and sub-administrators
 
 # YP-Raksha Administrator Manual
 
-This document is the client-delivery operations guide for **YP-Raksha** version **1.5**. It is written for **platform administrators** and **sub-administrators** who configure governance, models, guardrails, Browser AI, and MCP from the Workspace console. Every procedure below uses **numbered click paths** with the **exact UI labels** and **routes** shown in the product.
+This document is the **client-delivery Administrator Manual** for **YP-Raksha** version **1.5**. It is written for **platform administrators** (`admin`) and **delegated operators** (`sub_admin`) who configure governance, models, gateway guardrails, Browser AI, MCP, observability, and platform settings from the **Workspace** console. End-user guidance lives in the **YP-Raksha User Manual**; infrastructure runbooks live in **YP-Raksha Technical Documentation**.
 
-**Convention:** Routes are relative to your deployment base URL (for example `https://raksha.company.com`). The Workspace UI typically runs on port **3100** in standard installs; the gateway API on port **6000**. Replace the host with yours.
+**UI conventions used in this manual**
+
+| Convention | Meaning |
+|------------|---------|
+| **Bold label** | Exact control text in the Workspace UI |
+| `monospace route` | Browser path appended to your deployment base URL |
+| **Sidebar → Item** | Navigate via the left navigation tree |
+| Numbered lists | Click order; do not skip prerequisite steps |
+
+**Network ports (standard installs)**
+
+| Service | Default port | Typical use |
+|---------|----------------|-------------|
+| Workspace UI | **3100** | Browser console (`/login`, `/workspace/...`) |
+| Gateway API | **6000** | OpenAI-compatible inference (`/v1/chat/completions`, MCP) |
+
+Replace hostnames with your production URL (for example `https://raksha.company.com`). Application teams call the gateway; administrators configure the gateway and console.
 
 ---
 
@@ -25,51 +41,93 @@ This document is the client-delivery operations guide for **YP-Raksha** version 
 8. [Create and manage users](#8-create-and-manage-users)
 9. [Create and manage virtual keys](#9-create-and-manage-virtual-keys)
 10. [Configure model providers and API keys](#10-configure-model-providers-and-api-keys)
-11. [Set model budgets and limits](#11-set-model-budgets-and-limits)
-12. [Create routing rules](#12-create-routing-rules)
-13. [Configure guardrails](#13-configure-guardrails)
-14. [Browser AI: target websites](#14-browser-ai-target-websites)
-15. [Browser AI: target apps](#15-browser-ai-target-apps)
-16. [Browser AI: guard rules](#16-browser-ai-guard-rules)
-17. [Browser AI: setup, downloads, and uninstall key](#17-browser-ai-setup-downloads-and-uninstall-key)
-18. [MCP Gateway library and catalog](#18-mcp-gateway-library-and-catalog)
-19. [Platform settings](#19-platform-settings)
-20. [Observability: LLM logs and Browser AI prompt logs](#20-observability-llm-logs-and-browser-ai-prompt-logs)
-21. [Verify access with Prompt Repository or API](#21-verify-access-with-prompt-repository-or-api)
-22. [Troubleshooting](#22-troubleshooting)
-23. [Document information](#23-document-information)
+11. [Model Catalog: overview and attributes](#11-model-catalog-overview-and-attributes)
+12. [Budgets and model limits](#12-budgets-and-model-limits)
+13. [Routing rules and advanced routing](#13-routing-rules-and-advanced-routing)
+14. [Gateway guardrails (LLM traffic)](#14-gateway-guardrails-llm-traffic)
+15. [Browser AI overview and scope sidebar](#15-browser-ai-overview-and-scope-sidebar)
+16. [Browser AI: target websites](#16-browser-ai-target-websites)
+17. [Browser AI: target apps](#17-browser-ai-target-apps)
+18. [Browser AI: guard rules](#18-browser-ai-guard-rules)
+19. [Browser AI: prompt logs, search logs, agents, and insights](#19-browser-ai-prompt-logs-search-logs-agents-and-insights)
+20. [Browser AI: setup, sync, uninstall key, and IT rollout](#20-browser-ai-setup-sync-uninstall-key-and-it-rollout)
+21. [MCP Gateway: library, catalog, sessions, and OAuth](#21-mcp-gateway-library-catalog-sessions-and-oauth)
+22. [Platform settings and plugins](#22-platform-settings-and-plugins)
+23. [Observability: dashboard, logs, connectors, retention](#23-observability-dashboard-logs-connectors-retention)
+24. [End-to-end verification](#24-end-to-end-verification)
+25. [Troubleshooting reference](#25-troubleshooting-reference)
+26. [Document control and related documentation](#26-document-control-and-related-documentation)
 
 ---
 
+
 ## 1. Introduction
 
-YP-Raksha is an enterprise AI control plane: it routes LLM traffic through a governed gateway, applies budgets and guardrails, exposes MCP tools under policy, records observability traces, and optionally protects employee use of public AI websites and desktop apps through **Browser AI**.
+### 1.1 What YP-Raksha provides
 
-As an administrator, you work almost entirely in the **Workspace** sidebar. Primary areas include **Governance**, **Models**, **Guardrails**, **MCP Gateway**, **Observability**, **Browser AI**, **Prompt Repository**, **Skills Repository**, **Settings**, and **Plugins**. Sub-administrators see only the sections you grant under **Workspace Access** when creating or editing a user.
+YP-Raksha is an enterprise **AI control plane**. It sits between your applications, agents, IDE extensions, and employees’ browsers on one side, and upstream LLM vendors on the other. A single deployment typically delivers:
 
-This manual does not replace infrastructure runbooks (Docker, Kubernetes, backups). Those topics are covered in **YP-Raksha Technical Documentation** supplied with your deployment pack. Here the focus is **practical how-to** configuration in the UI.
+- **Governed inference** — virtual keys, entity attribution, budgets, routing, and gateway **Guardrails** on LLM requests and responses.
+- **Operational visibility** — LLM logs, dashboards, MCP tool traces, and audit records.
+- **MCP Gateway** — curated Model Context Protocol servers with virtual-key assignment and OAuth session management.
+- **Browser AI** — endpoint agent and browser extension that governs use of public AI websites and desktop AI clients through **Target Websites**, **Target Apps**, and **Guard Rules** (distinct from gateway Guardrails).
+
+Administrators spend most of their time in the **Workspace** sidebar: **Governance**, **Models**, **Guardrails**, **MCP Gateway**, **Observability**, **Browser AI**, **Prompt Repository**, **Skills Repository**, **Settings**, and **Plugins**. What appears in the sidebar depends on **role**, **RBAC**, **Workspace Access** grants, and **feature flags**.
+
+### 1.2 Who should read this manual
+
+| Reader | Use this manual to… |
+|--------|---------------------|
+| **Platform admin (`admin`)** | Bootstrap tenants, providers, keys, policies, and Browser AI rollout. |
+| **Sub-administrator (`sub_admin`)** | Operate only the sidebar sections explicitly granted under **Workspace Access**. |
+| **Security / GRC lead** | Map gateway Guardrails vs Browser AI Guard Rules, logging, and retention. |
+| **IT endpoint team** | Deploy Browser AI packages, MDM, uninstall procedures, and agent health. |
+
+This manual is **not** a substitute for database backup, Kubernetes sizing, or TLS certificate procedures — see **YP-Raksha Technical Documentation**.
+
+### 1.3 Gateway Guardrails vs Browser AI Guard Rules
+
+| Dimension | **Gateway Guardrails** (§14) | **Browser AI Guard Rules** (§18) |
+|-----------|------------------------------|----------------------------------|
+| Traffic | API traffic through port **6000** | Employee browser / desktop AI clients |
+| UI location | **Guardrails** sidebar section | **Browser AI** → **Guard Rules** tab |
+| Policy engines | Rule providers, built-in detectors, CEL **Apply When** | RE2 **Regex Pattern**, severity, BLOCK/REDACT/WARN |
+| Logs | **Observability → LLM Logs** | **Browser AI → Prompt Logs** / **Search Logs** |
+| Typical owner | Platform / application security | Endpoint DLP / workforce AI governance |
+
+Configure both layers when you govern **in-house apps** and **public AI websites**.
+
+### 1.4 How procedures are structured
+
+Every major procedure in this manual follows the same pattern:
+
+1. **Prerequisites** — access, data, or upstream configuration required first.
+2. **Steps** — numbered clicks with exact UI labels.
+3. **Expected result** — what you should see when the step succeeded.
+4. **Common mistakes** — frequent misconfiguration and how to recover.
 
 ---
 
 ## 2. Getting started checklist
 
-Complete these steps **in order** on a fresh deployment or new tenant. Each step links to the detailed section in this manual.
+Complete these tasks **in order** on a new deployment or greenfield tenant. Skipping steps (for example creating a virtual key before a provider) produces confusing errors in logs or empty Model Catalog screens.
 
 | Step | Task | Section |
 |------|------|---------|
-| 1 | **Login** — sign in and change a temporary password if prompted | [§3](#3-sign-in-and-account-security) |
-| 2 | **Security / auth** — password policy, sessions, MFA hooks if required | [§3](#3-sign-in-and-account-security), [§19](#19-platform-settings) |
-| 3 | **Create Customer → Business Unit → Team** — establish governance hierarchy | [§5](#5-create-and-manage-customers), [§6](#6-create-and-manage-business-units), [§7](#7-create-and-manage-teams) |
-| 4 | **Add Model Provider + API key** — connect upstream LLM vendors | [§10](#10-configure-model-providers-and-api-keys) |
-| 5 | **Create Virtual Key** — issue the credential applications will use | [§9](#9-create-and-manage-virtual-keys) |
-| 6 | **Create User** — assign team, virtual key, and Workspace Access | [§8](#8-create-and-manage-users) |
-| 7 | **Budgets / limits** — cap spend and rate as needed | [§11](#11-set-model-budgets-and-limits), entity budgets in §5–§9 |
-| 8 | **Guardrails** (optional) — input/output policies on gateway traffic | [§13](#13-configure-guardrails) |
-| 9 | **Browser AI** — targets, guard rules, setup ZIPs, uninstall key | [§14](#14-browser-ai-target-websites)–[§17](#17-browser-ai-setup-downloads-and-uninstall-key) |
-| 10 | **MCP library install** (optional) — curated servers and VK assignment | [§18](#18-mcp-gateway-library-and-catalog) |
-| 11 | **Verify** — Prompt Repository playground or API call | [§21](#21-verify-access-with-prompt-repository-or-api) |
+| 1 | Sign in at `/login`; complete **Set New Password** if prompted | [§3](#3-sign-in-and-account-security) |
+| 2 | Review **Settings → Security** (password policy, sessions, Super Admin) | [§3](#3-sign-in-and-account-security), [§22](#22-platform-settings-and-plugins) |
+| 3 | Create **Customer** → **Business Unit** → **Team** hierarchy | [§5](#5-create-and-manage-customers)–[§7](#7-create-and-manage-teams) |
+| 4 | **Models → Model Providers**: add vendor + **Add new key** → **Save** | [§10](#10-configure-model-providers-and-api-keys) |
+| 5 | Confirm models appear under **Models → Model Catalog** (Overview tab) | [§11](#11-model-catalog-overview-and-attributes) |
+| 6 | **Governance → Virtual Keys**: create key, copy secret, assign entities | [§9](#9-create-and-manage-virtual-keys) |
+| 7 | **Governance → Users**: pilot user, role, team, virtual key, grants | [§8](#8-create-and-manage-users) |
+| 8 | Optional: **Models → Budgets & Limits** and entity budgets | [§12](#12-budgets-and-model-limits) |
+| 9 | Optional: **Guardrails** rules on gateway traffic | [§14](#14-gateway-guardrails-llm-traffic) |
+| 10 | Optional: **Browser AI** targets, rules, **Setup** packages | [§15](#15-browser-ai-overview-and-scope-sidebar)–[§20](#20-browser-ai-setup-sync-uninstall-key-and-it-rollout) |
+| 11 | Optional: **MCP Gateway → MCP Library** install + catalog VK assignment | [§21](#21-mcp-gateway-library-catalog-sessions-and-oauth) |
+| 12 | **Verify** via Prompt Repository playground and `curl` | [§24](#24-end-to-end-verification) |
 
-**First-day tip:** Keep a single test customer, one business unit, one team, one admin virtual key, and one pilot user until step 11 succeeds. Expand hierarchy and policies after you have a green end-to-end test.
+**First-day tip:** Keep one test customer (for example **Acme Corp**), one business unit, one team, one virtual key, and one pilot user until step 12 succeeds. Expand hierarchy, budgets, and Browser AI scope only after you have a green end-to-end test. Document the pilot virtual key ID (not the secret) in your change ticket.
 
 ---
 
@@ -77,37 +135,70 @@ Complete these steps **in order** on a fresh deployment or new tenant. Each step
 
 ### 3.1 Sign in to the Workspace
 
-1. Open your browser and navigate to **`/login`** (for example `https://raksha.company.com/login`).
-2. On the **Sign In** screen, enter **Username or email** (required).
-3. Enter **Password** (required).
+**Prerequisites:** Valid username or email and password; browser access to the Workspace URL (port **3100** in default installs).
+
+1. Open **`/login`** (for example `https://raksha.company.com/login`).
+2. On **Sign In**, enter **Username or email**.
+3. Enter **Password**.
 4. Click **Sign In**.
-5. If your account uses a temporary password, the UI shows **Set New Password** with the message that you signed in with a temporary password and must set a permanent one.
-6. Enter **New Password** and **Confirm New Password** as prompted.
-7. Click **Set Password & Continue**.
-8. You are redirected into the Workspace (default landing depends on role and Workspace Access grants).
 
-### 3.2 Forgot password (self-service)
+**Expected result:** You land in the Workspace home or the section allowed by your role and grants.
 
-1. On **`/login`**, use the forgot-password link on the **Sign In** form.
-2. On **Forgot Password**, enter your email or username.
+**Common mistakes:** Typing email in a field that expects username only on third-party IdP skins — YP-Raksha’s native form label is **Username or email**. Using the gateway port **6000** in the browser — that serves APIs, not the console.
+
+### 3.2 Temporary password and first login
+
+**Prerequisites:** Account provisioned with a temporary password (email from **Create User**).
+
+1. After **Sign In**, if prompted, read the banner that you signed in with a temporary password.
+2. On **Set New Password**, enter **New Password** and **Confirm New Password** per policy.
+3. Click **Set Password & Continue**.
+
+**Expected result:** Password change succeeds; you are redirected into the Workspace without repeating the temp-password gate.
+
+**Common mistakes:** Closing the browser before **Set Password & Continue** — next login may loop until the change completes. Weak password rejected by policy — check **Settings → Security** for minimum length and complexity.
+
+### 3.3 Forgot password (OTP / verification code)
+
+**Prerequisites:** Self-service reset enabled; email on file for the account.
+
+1. On **`/login`**, follow the forgot-password link on the **Sign In** form.
+2. On **Forgot Password**, enter the same identifier you use to sign in (email or username).
 3. Click **Send Verification Code**.
-4. Complete verification and set a new password on the **Reset Password** flow.
+4. Retrieve the code from email (or SMS if integrated).
+5. Complete the **Reset Password** flow with the code and a new password.
 
-### 3.3 Configure security policy (recommended after first admin login)
+**Expected result:** **Reset Password** confirms success; you can **Sign In** with the new password.
 
-1. In the sidebar, open **Settings** (route prefix **`/workspace/config`**).
-2. Click **Security** (**`/workspace/config/security`**).
-3. Adjust password rules, session idle/absolute timeouts, and MFA integration settings per your organization.
-4. Save changes using the page’s primary save control.
-5. Optional: open **Governance → Audit Logs** (**`/workspace/audit-logs`**) and confirm your login and security changes are recorded.
+**Common mistakes:** Requesting reset while the account is **locked out** — wait for lockout expiry or ask an admin to unlock. Spam-filtered OTP — whitelist the YP-Raksha mail sender from **Settings → Security**.
 
-### 3.4 Lock or reset a user
+### 3.4 Account lockout
 
-1. Go to **Governance → Users** (**`/workspace/governance/users`**).
-2. Locate the user in the table or use filters.
-3. Open the row menu or **Edit User Settings**.
-4. Block the account, trigger password reset, or change role as required.
-5. Confirm the action; the user receives email when a temporary password is issued on create or reset.
+YP-Raksha applies **per-account lockout** after repeated failed sign-in attempts (default behavior: three failures for database-backed users). The built-in **Super Admin** configured under **Settings → Security** is exempt from account lockout (per-IP throttling may still apply).
+
+**Prerequisites:** Admin access to **Governance → Users** or wait for lockout timer.
+
+1. If you are locked out, note the countdown on **Sign In** if shown.
+2. An administrator opens **Governance → Users** (**`/workspace/governance/users`**).
+3. Open **Edit User Settings** for the affected user.
+4. Clear lockout or trigger **Reset password** per your runbook.
+
+**Expected result:** User can **Sign In** again after lockout clears or admin intervention.
+
+**Common mistakes:** Confusing API **401** with dashboard lockout — API keys do not use the same counter as UI login.
+
+### 3.5 Security settings (platform policy)
+
+**Prerequisites:** `admin` or sub-admin with **Settings → Security** grant and RBAC update on Security.
+
+1. Open **Settings → Security** (**`/workspace/config/security`**).
+2. Configure password rules, session idle/absolute timeouts, CORS, inference authentication (`enforce_auth_on_inference`), SMTP for security mail, and Super Admin credentials.
+3. Save using the page primary save control (**Save Changes** or equivalent).
+4. Optional: **Governance → Audit Logs** (**`/workspace/audit-logs`**) to verify changes.
+
+**Expected result:** New sessions honor updated timeouts; password changes enforce new rules.
+
+**Common mistakes:** Locking yourself out by disabling dashboard auth without bootstrap access — keep Super Admin credentials in your vault.
 
 ---
 
@@ -115,508 +206,785 @@ Complete these steps **in order** on a fresh deployment or new tenant. Each step
 
 ### 4.1 Built-in roles
 
-| Role | UI label (typical) | Capability summary |
-|------|-------------------|-------------------|
-| **admin** | Admin (full workspace access) | Full platform configuration unless restricted by custom RBAC. |
-| **sub_admin** | Sub-Admin (scoped workspace access) | Same tools as admin **only** in granted sidebar sections. |
-| **user** | User | End-user access; **Prompt Repository** is always available. |
+| Role | UI label (typical) | Summary |
+|------|-------------------|---------|
+| **admin** | **Admin (full workspace access)** | Full configuration unless limited by custom RBAC roles. |
+| **sub_admin** | **Sub-Admin (scoped workspace access)** | Same tools as admin **only** in granted sidebar sections. |
+| **user** | **User** | End-user; **Prompt Repository** is always available. |
 
-Custom roles from **Governance → Roles & Permissions** (**`/workspace/governance/rbac`**) can be selected in the **Role** dropdown when creating users.
+Custom roles from **Governance → Roles & Permissions** (**`/workspace/governance/rbac`**) appear in the **Role** dropdown on **Add New User**. **Access Profiles** (**`/workspace/governance/access-profiles`**) bundle RBAC permissions for repeatable templates — use them when onboarding many sub-admins with identical rights.
 
-### 4.2 Workspace Access (section grants)
+### 4.2 Workspace Access: admin vs sub_admin
 
-**Workspace Access** is a set of checkboxes on the user create/edit dialog. Each checkbox maps to a sidebar area (for example Governance, Models, Browser AI → Setup).
+**Workspace Access** is a checkbox group on **Add New User** / **Edit User Settings**. Each checkbox maps to a sidebar section key (for example `governance`, `models/routing-rules`, `browser-ai/setup`).
 
-**Rules administrators must know:**
+| Situation | Sidebar behavior |
+|-----------|------------------|
+| **admin** with **no** grants stored (empty `allowed_sections`) | **Unrestricted** — all workspace sections appear (subject to RBAC and feature flags). |
+| **admin** with explicit grants | Only checked sections appear — rare, used for break-glass delegated admins. |
+| **sub_admin** with **empty** grants | **No manageable sections** — user may see “no sections assigned” after login. |
+| **sub_admin** with explicit grants | Only granted sections (plus universal APIs needed for bootstrap). |
+| **user** | **Prompt Repository** always on; extra checkboxes add more sections. |
 
-- **Admin with no grants stored:** An **admin** with an empty `allowed_sections` value is treated as **unrestricted**—all workspace sections appear.
-- **Sub-admin with no grants:** An empty grant list means **no manageable sections**. Always select explicit checkboxes for sub-admins.
-- **User role:** Users always receive **Prompt Repository**. Additional checkboxes add more sections alongside Prompt Repository.
+**RBAC vs Workspace Access:** Grants control **visibility** and route guards; RBAC controls **mutations** inside a page. A sub-admin can see **Virtual Keys** but fail to create one without **VirtualKey** create permission.
 
 ### 4.3 Grant Workspace Access to a sub-administrator
 
-1. Go to **Governance → Users** (**`/workspace/governance/users`**).
-2. Click **Add New User** or open **Edit User Settings** for an existing sub-admin.
-3. Set **Role** to **Sub-Admin (scoped workspace access)**.
-4. In **Workspace Access**, check each section the delegate needs (for example **Governance**, **Models**, **Browser AI**, child items such as **Setup**).
-5. Click **Create User** or save the edit dialog.
-6. Ask the sub-admin to sign out and sign in again; the sidebar should list only granted sections.
+**Prerequisites:** Your account can edit users and assign grants.
+
+1. **Governance → Users** → **Add New User** or **Edit User Settings**.
+2. Set **Role** to **Sub-Admin (scoped workspace access)**.
+3. Expand **Workspace Access**; check required sections (for example **Governance**, **Models**, **Browser AI** and children such as **Setup**).
+4. Click **Create User** or save the dialog.
+5. Ask the delegate to sign out and sign in.
+
+**Expected result:** Sidebar lists only granted areas.
+
+**Common mistakes:** Saving sub_admin with zero checkboxes — empty sidebar. Granting **Settings → Security** to every delegate — split duties instead.
 
 ### 4.4 Scoped Browser AI administration
 
-To delegate only Browser AI policy for one business unit:
+1. Grant **Browser AI** or specific children (**Target Websites**, **Guard Rules**, **Prompt Logs**, **Setup**).
+2. On Browser AI pages, use the **scope sidebar** to filter **Customer**, **Business Unit**, **Team**, or **User** before editing policy.
 
-1. Grant **Browser AI** parent or specific children (for example **Target Websites**, **Guard Rules**, **Prompt Logs**, **Setup**).
-2. On Browser AI pages, use the **scope sidebar** to filter by **Customer**, **Business Unit**, **Team**, or **User** so the sub-admin works within their org slice.
+**Expected result:** Changes apply only to the selected scope slice.
 
 ---
 
 ## 5. Create and manage customers
 
-Customers are the top level of the governance hierarchy (common for MSPs or multi-entity enterprises).
+Customers are the top of the governance hierarchy (MSP multi-tenant or multi-entity enterprise).
 
-### 5.1 Create a customer
+### 5.1 Field reference (customer sheet)
 
-1. In the sidebar, open **Governance → Customers** (**`/workspace/governance/customers`**).
-2. Click **Add Customer** (or **Add Customer** on the empty state).
-3. In the sheet titled **Create Customer**, enter **Customer Name** (required).
-4. Optionally set **budget**, **token**, and **request** limits on the customer record if your deployment exposes those fields.
+| Field | Required | Notes |
+|-------|----------|-------|
+| **Customer Name** | Yes | Display name in scope pickers and logs. |
+| Budget / token / request limits | No | Envelope for all descendants unless overridden. |
+| **Calendar aligned** budgets | No | When enabled, budget resets snap to calendar boundaries — see warning below. |
+
+### 5.2 Create a customer (worked example: Acme Corp)
+
+**Prerequisites:** **Governance → Customers** access.
+
+1. **Governance → Customers** (**`/workspace/governance/customers`**).
+2. Click **Add Customer**.
+3. In **Create Customer**, enter **Customer Name**: `Acme Corp`.
+4. Set monthly **budget** caps if your deployment exposes them.
 5. Click **Create Customer**.
-6. Verify the customer appears in the customers table.
 
-### 5.2 Edit or view a customer
+**Expected result:** **Acme Corp** appears in the table and scope sidebar.
 
-1. On **Governance → Customers**, click the customer row.
-2. The sheet shows **Edit Customer** if you have permission, otherwise **View Customer**.
-3. Adjust limits or metadata as needed.
-4. Click **Update Customer** to save.
+**Common mistakes:** Duplicate names — use a distinct legal suffix in **Customer Name** for MSPs.
 
-### 5.3 When to skip customers
+### 5.3 Edit, view, or delete
 
-Single-entity deployments may use one default customer. You still need **teams** and **users**; business units are optional but recommended for cost-center reporting.
+1. Click the customer row → **Edit Customer** or **View Customer**.
+2. Adjust limits → **Update Customer**.
+3. To delete: select row(s), use delete action, confirm **Delete Selected Customers** when prompted — ensure no active virtual keys depend on the customer.
+
+### 5.4 Calendar alignment warnings
+
+When you enable **calendar aligned** on a customer (or inherited entities), YP-Raksha may **reset current budget usage** to zero at calendar boundaries. The virtual key sheet shows a warning when enabling alignment on an existing key: enabling calendar alignment resets budget usage and may reset rate-limit counters. Treat alignment changes as **change-window** operations and notify FinOps.
+
+**Common mistakes:** Enabling calendar alignment mid-month without expecting usage counters to jump — coordinate with finance before toggling.
 
 ---
 
 ## 6. Create and manage business units
 
-Business units (BUs) sit under customers and carry budget envelopes.
+Business units (BUs) sit under customers for cost-center reporting and budget envelopes.
 
 ### 6.1 Create a business unit
 
-1. Open **Governance → Business Units** (**`/workspace/governance/business-units`**).
+**Prerequisites:** At least one customer (for example **Acme Corp**).
+
+1. **Governance → Business Units** (**`/workspace/governance/business-units`**).
 2. Click **New unit**.
-3. Enter **Name**.
-4. Select **Customer** (parent).
-5. Set BU-level limits if shown (budget, tokens, requests).
-6. Optionally associate **Teams** during create or later.
-7. Click **Create** (or the sheet’s save action for new units).
-8. Confirm the BU appears in the list.
+3. Enter **Name** (for example `Engineering`).
+4. Select **Customer** = **Acme Corp**.
+5. Set BU limits if shown.
+6. In **Teams** multiselect, associate existing teams or leave empty and attach later.
+7. Click **Create**.
 
-### 6.2 Assign teams to a business unit
+**Expected result:** BU listed under the customer.
 
-1. Open the BU from **Business Units**.
-2. Use **Edit** to add or move teams, or create teams under the BU from **Governance → Teams** (see §7).
+**Common mistakes:** Creating a BU without linking a customer — scope filters in Browser AI will not align.
 
-### 6.3 Delete business units
+### 6.2 Delete business units
 
-1. Select one or more BUs in the table.
-2. Use the delete action and confirm **Delete Selected Business Units** when prompted.
-3. Ensure no critical virtual keys or users depend on the BU before deletion.
+1. Select BU row(s) → delete → confirm **Delete Selected Business Units**.
+
+**Prerequisites:** Move or delete dependent keys/users first.
 
 ---
 
 ## 7. Create and manage teams
 
-Teams group users for attribution, virtual key assignment, and Browser AI scope.
+Teams group users for attribution, virtual keys, and Browser AI scope.
 
 ### 7.1 Create a team
 
-1. Open **Governance → Teams** (**`/workspace/governance/teams`**).
+1. **Governance → Teams** (**`/workspace/governance/teams`**).
 2. Click **Add Team**.
-3. In the sheet, enter **Team Name** (required).
-4. Optionally select **Customer** (and business unit if the UI presents hierarchy).
-5. Set team **budget** fields if available.
+3. Enter **Team Name** (required).
+4. Select **Customer** (and BU if shown).
+5. Set team **budget** — must not exceed customer available envelope when enforced.
 6. Click **Create Team**.
-7. Verify the team in the table.
 
-### 7.2 Add members to a team
+**Expected result:** Team visible under governance; team budgets roll up to customer dashboards.
 
-1. On **Governance → Teams**, open a team (click row or **Edit Team**).
-2. Go to the **Team members** section.
-3. Use **Select a user** (or equivalent picker) to choose an existing user.
-4. Click **Add**.
-5. Repeat for each member.
-6. Click **Update Team** if the sheet requires a final save.
+**Common mistakes:** Setting team budget higher than parent customer cap — saves may fail or warnings appear in FinOps exports.
 
-### 7.3 Edit team limits
+### 7.2 Add members
 
-1. Open **Edit Team** for the team.
-2. Adjust budgets or metadata.
-3. Click **Update Team**.
+1. Open team → **Team members**.
+2. **Select a user** → **Add**.
+3. **Update Team**.
+
+**Expected result:** Users inherit team attribution in logs.
 
 ---
 
 ## 8. Create and manage users
 
-### 8.1 Create a new user
+Users bridge human identity to teams, virtual keys, prompt libraries, and optional Workspace sections. Provisioning is usually automated from HR for production, but pilots are created manually as below.
 
-1. Open **Governance → Users** (**`/workspace/governance/users`**).
-2. Click **Add New User**.
-3. In the **Add New User** dialog:
-   - Enter **Username** (required).
-   - Enter **Email (required for welcome mail / OTP)** (required).
-4. Set **Role** to **Admin (full workspace access)**, **Sub-Admin (scoped workspace access)**, or **User** (or a custom role).
-5. If applicable, select **Team** membership from the team picker.
-6. If applicable, select **Virtual Key** for default API attribution.
-7. For **sub_admin** or **user**, expand **Workspace Access** and check allowed sections.
-8. Optionally set **Allowed Prompt Repositories** for users who need specific prompt folders.
-9. For roles that support it, set **Budget Limit** (USD / Month) and **Rate Limit** (RPM).
-10. Click **Create User**.
-11. The platform emails a **temporary password**; instruct the user to sign in at **`/login`** and complete **Set New Password** (§3).
+### 8.1 Add New User — field reference
 
-### 8.2 Edit an existing user
+| Field | Required | Notes |
+|-------|----------|-------|
+| **Username** | Yes | Unique login identifier. |
+| **Email (required for welcome mail / OTP)** | Yes | Welcome mail and forgot-password OTP. |
+| **Role** | Yes | Admin / Sub-Admin / User / custom RBAC role. |
+| **Team** | Often | Drives attribution and Browser AI scope. |
+| **Virtual Key** | Optional | Default API attribution for the user. |
+| **Workspace Access** | Sub-admin / optional user | Section checkboxes — see §4.2. |
+| **Allowed Prompt Repositories** | Optional | Restricts prompt folders for users. |
+| **Budget Limit (USD / Month)** | Optional | User-level spend cap. |
+| **Rate Limit (RPM)** | Optional | Requests per minute cap. |
 
-1. On **Governance → Users**, open **Edit User Settings** for the user.
-2. Change **Role**, **Team**, **Virtual Key**, **Workspace Access**, prompt repositories, or budget/rate fields.
-3. Save the dialog.
-4. Have the user refresh the browser or sign in again to see sidebar changes.
+### 8.2 Create a user (procedure)
 
-### 8.3 Approve pending registrations
+**Prerequisites:** Team and virtual key exist for pilot users.
 
-If self-registration is enabled:
+1. **Governance → Users** → **Add New User**.
+2. Fill username, email, role, team, virtual key.
+3. For **sub_admin**, check **Workspace Access** explicitly.
+4. Set **Allowed Prompt Repositories** if using scoped prompt libraries.
+5. Click **Create User**.
 
-1. On **Governance → Users**, open the pending or registration tab (label varies by deployment).
-2. Approve or reject requests, or use **Add New User** to provision accounts directly.
+**Expected result:** Email with **temporary password**; user completes §3.2.
 
-### 8.4 Promote a user to sub-administrator safely
+**Common mistakes:** Forgetting email — OTP and welcome mail fail. Sub-admin with no grants.
 
-1. Edit the user; set **Role** to **Sub-Admin (scoped workspace access)**.
-2. Select **at least one** **Workspace Access** checkbox—never leave grants empty for sub-admins.
-3. Avoid granting **Settings → Security** to delegates unless policy requires it.
-4. Save and verify the user’s sidebar.
+### 8.3 Edit and reset password
+
+**Prerequisites:** Administrator with user update permission.
+
+1. **Governance → Users** → locate the row.
+2. Open **Edit User Settings**.
+3. Adjust **Role**, **Team**, **Virtual Key**, **Workspace Access**, **Allowed Prompt Repositories**, or budget/rate fields.
+4. Save the dialog.
+
+**Expected result:** User attributes update immediately in governance APIs; sidebar changes after refresh or re-login.
+
+**Reset password procedure:**
+
+1. From **Edit User Settings** or the row actions menu, choose **Reset password** (label may read **Send password reset** depending on deployment).
+2. Confirm the action.
+3. Inform the user to check email for the temporary password.
+
+**Expected result:** Email dispatched; user follows §3.2 on next **Sign In**.
+
+**Common mistakes:** Resetting password while user is mid-session — old sessions may persist until idle timeout from **Settings → Security**. Changing **Role** to **sub_admin** without grants — user sees empty sidebar.
+
+### 8.4 Allowed Prompt Repositories in depth
+
+When **Prompt Repository** hosts multiple folders (production prompts, HR-sensitive prompts, engineering experiments), restrict visibility per user:
+
+1. On **Add New User** or **Edit User Settings**, locate **Allowed Prompt Repositories**.
+2. Select only the repository IDs the user may open.
+3. Save.
+
+**Expected result:** User sees solely assigned folders in **Prompt Repository**; others are hidden.
+
+**Common mistakes:** Assuming denying Governance blocks Prompt Repository — standard **user** role always retains baseline Prompt Repository access; use repository allowlists for fine control.
+
+### 8.5 Approve pending registrations
+
+If **public signup** or self-registration is enabled:
+
+1. **Governance → Users** → pending registrations tab (exact label varies).
+2. Review request → approve (creates user) or reject.
+3. Alternatively deny self-service and use **Add New User** exclusively.
+
+**Expected result:** Approved users receive credentials workflow identical to admin-created users.
 
 ---
 
 ## 9. Create and manage virtual keys
 
-Virtual keys are the primary credentials for application and agent traffic (`Authorization: Bearer <key>` and compatible headers).
+Virtual keys are application credentials: `Authorization: Bearer <secret>` to the gateway on port **6000**.
 
-### 9.1 Create a virtual key (full form)
+### 9.1 Create Virtual Key (full form)
 
-1. Open **Governance → Virtual Keys** (**`/workspace/governance/virtual-keys`**).
-2. Click **Add Virtual Key**.
-3. The sheet opens titled **Create Virtual Key**.
-4. Enter **Name** (required).
-5. Enter **Description** if desired.
-6. Ensure the key is **active** (toggle on if shown).
-7. Set **Expiry** if the key is time-bound.
-8. Under **Provider Configurations**, attach model/provider access the key may use.
-9. Under **Entity Assignment**, link **Customer**, **Business Unit**, **Team**, and/or **User** for attribution and policy scope.
-10. Set **budget** and rate fields on the key if displayed.
-11. Click **Create** at the bottom of the sheet.
-12. When the UI displays the secret, click **Copy** and store it in your vault—secrets may not be shown again.
+**Prerequisites:** Model providers configured; entity hierarchy for attribution.
 
-### 9.2 Quick create from Settings → API Keys
+1. **Governance → Virtual Keys** (**`/workspace/governance/virtual-keys`**).
+2. **Add Virtual Key** → sheet **Create Virtual Key**.
+3. **Name**, **Description**, active toggle, **Expiry** if needed.
+4. **Provider Configurations** — attach allowed providers/models.
+5. **Entity Assignment** — **Customer**, **Business Unit**, **Team**, **User**.
+6. Budget and rate fields; note **calendar aligned** warning when toggling.
+7. Click **Create**.
+8. Click **Copy** on the revealed secret — store in vault.
 
-1. Open **Settings → API Keys** (**`/workspace/config/api-keys`**).
-2. Use **Create key** (quick path) when you need a platform or automation key without full entity assignment—follow on-screen fields.
-3. Copy and secure the secret immediately.
+**Expected result:** Key row active; secret not shown again.
 
-### 9.3 Rotate a virtual key
+**Common mistakes:** Losing secret before copy — rotate by creating a new key. Wrong entity assignment — logs attribute spend to another BU.
 
-1. Create a new virtual key with the same entity assignments and provider configuration.
-2. Update applications to the new secret.
-3. Deactivate or delete the old key from **Governance → Virtual Keys**.
-4. Optionally filter **Observability → LLM Logs** by virtual key to confirm traffic moved.
+### 9.2 Quick create: Settings → API Keys
 
-### 9.4 View usage from a virtual key row
+1. **Settings → API Keys** (**`/workspace/config/api-keys`**).
+2. **Create key** — automation keys with lighter assignment.
+3. Copy secret immediately.
 
-1. On **Virtual Keys**, open the row action menu.
-2. Use the link to **LLM Logs** pre-filtered by that key when available.
+### 9.3 Rotate and view logs
+
+**Prerequisites:** Maintenance window or dual-key overlap tolerated by applications.
+
+1. **Add Virtual Key** — duplicate **Name** with suffix `-rotated`, same **Entity Assignment** and **Provider Configurations**.
+2. Click **Create** → **Copy** new secret to vault.
+3. Update each application, CI secret store, and IDE configuration to the new bearer token.
+4. Monitor **View logs** on the new key until traffic stabilizes.
+5. Deactivate or delete the superseded key.
+
+**Expected result:** **LLM Logs** show zero new entries on old key ID; spend attributes to same entities.
+
+**View logs:**
+
+1. On **Virtual Keys** table, open the row action menu.
+2. Click **View logs**.
+
+**Expected result:** Browser navigates to **Observability → LLM Logs** with virtual key filter prefilled.
+
+**Common mistakes:** Deleting old key before all clients updated — production outage. Assigning key to wrong **Team** — chargeback reports skewed.
+
+### 9.4 Entity assignment reference
+
+| Entity field | Typical use |
+|--------------|-------------|
+| **Customer** | MSP tenant boundary; roll-up dashboards. |
+| **Business Unit** | Cost center within customer. |
+| **Team** | Engineering vs finance attribution. |
+| **User** | Personal dev key tied to one employee. |
+
+You may combine fields; precedence for display is defined in your FinOps export settings. When in doubt, assign at **Team** level for departmental keys and **User** for individual sandbox keys.
+
+### 9.5 Provider Configurations on keys
+
+**Provider Configurations** restrict which upstream vendors and model families a key may call. Even if **Model Catalog** lists a model, a request fails when the virtual key does not include that provider attachment.
+
+**Procedure:** On **Create Virtual Key**, expand **Provider Configurations** → select providers or model groups per sheet → **Create**.
+
+**Expected result:** API calls outside attachment return policy errors visible in **LLM Logs**.
 
 ---
 
 ## 10. Configure model providers and API keys
 
-### 10.1 Add a model provider and store an API key
+### 10.1 Add OpenAI provider (worked example)
 
-1. In the sidebar, open **Models → Model Providers** (**`/workspace/providers`**).
-2. Click **Add New Provider** (or **Add provider** on empty state).
-3. Select the **vendor** from the list (OpenAI, Anthropic, Azure OpenAI, AWS Bedrock, Google Vertex, custom, etc.).
-4. In the provider detail view, click **Add new key** (or open the key management area).
-5. In the key form, paste the upstream **API Key**.
-6. Click **Save** (key form uses the **Save** button with save icon).
-7. Run a connectivity test from the provider page if your deployment offers **Test** or send a chat request via a virtual key (§21).
+**Prerequisites:** Valid OpenAI API key; outbound HTTPS to vendor (or proxy §10.3).
 
-### 10.2 Optional network and proxy settings
+1. **Models → Model Providers** (**`/workspace/providers`**).
+2. **Add New Provider** → select **OpenAI** (or vendor).
+3. Open provider detail → **Add new key**.
+4. Paste API key → **Save**.
+5. Optional: **Test** or verify in §24.
 
-1. On **Model Providers**, open the provider row.
-2. Click the **gear** icon or open **Network** / **Proxy** configuration fragments.
-3. Set outbound proxy host, TLS, or corporate egress rules as required.
-4. Click **Save Network Configuration** or **Save Proxy Configuration** on the respective form.
-5. Re-test provider connectivity.
+**Expected result:** Provider healthy; models sync to **Model Catalog**.
 
-### 10.3 Model catalog (expose models to keys)
+**Common mistakes:** Saving key without **Save** on the key form — key not persisted.
 
-1. Open **Models → Model Catalog** (**`/workspace/model-catalog`**).
-2. Enable models your virtual keys should call.
-3. Disable retired model IDs so routing rules do not target unavailable endpoints.
+### 10.2 Custom provider
+
+1. **Add New Provider** → **Custom** / OpenAI-compatible endpoint.
+2. Enter base URL and compatibility flags (**Settings → Compatibility** if needed).
+3. **Add new key** → **Save**.
+
+### 10.3 Network and proxy (gear icon)
+
+1. On provider row, open **Network** / **Proxy** (gear).
+2. Set corporate proxy host, TLS, egress rules.
+3. **Save Network Configuration** / **Save Proxy Configuration**.
+
+### 10.4 Multiple keys per provider
+
+Large enterprises often attach more than one upstream API key for rotation or regional accounts.
+
+**Prerequisites:** Provider already exists.
+
+1. Open the provider detail from **Model Providers**.
+2. Click **Add new key** again.
+3. Paste the second credential → **Save**.
+4. Optionally label keys using alias fields if exposed.
+
+**Expected result:** Load balancing or failover across keys per gateway logic.
+
+**Common mistakes:** Assuming second key replaces first — both remain until deleted.
+
+### 10.5 Test via Prompt Repository playground
+
+**Prerequisites:** Pilot user or admin with Prompt Repository access; virtual key with provider attachment.
+
+1. **Prompt Repository** (**`/workspace/prompt-repo`**).
+2. Open or create a test prompt in an allowed folder.
+3. Launch the playground / run action.
+4. Pick a model ID shown for your pilot key.
+5. Submit a one-line prompt.
+6. Open **Observability → LLM Logs** filtered by time and user.
+
+**Expected result:** Log row with success status and model ID.
+
+**Common mistakes:** Playground model list empty — user’s **Virtual Key** lacks provider configuration even though **Model Catalog** shows models globally.
 
 ---
 
-## 11. Set model budgets and limits
+## 11. Model Catalog: overview and attributes
 
-### 11.1 Create a model limit
+The **Model Catalog** is **not** an enable/disable toggle page for models. After you configure **Model Providers** and save API keys, YP-Raksha discovers models and lists them here. If no providers exist, the empty state shows **No providers configured yet** with **Configure Providers**.
 
-1. Open **Models → Budgets & Limits** (**`/workspace/model-limits`**).
-2. Click **Add Model Limit**.
+**Route:** **Models → Model Catalog** (**`/workspace/model-catalog`**).
+
+### 11.1 Overview tab
+
+Shows providers, linked keys, model IDs, and usage-oriented metrics (for example 24-hour stats when telemetry is available). Use the provider filter to narrow rows.
+
+**Prerequisites:** At least one provider with a saved key.
+
+**Expected result:** Table of models per provider — these are the IDs clients pass as `"model"` in API calls (subject to virtual key provider configuration).
+
+**Common mistakes:** Expecting toggles to “enable” models — access is controlled by **virtual key provider configuration** and routing, not catalog switches. Empty catalog with providers present — run provider health check or wait for sync; verify keys on **Model Providers**.
+
+### 11.2 Attributes tab
+
+The **Attributes** tab edits **metadata** on catalog rows: display-friendly fields, descriptions, capability metadata, and **additional_attributes** used by clients and analytics. It does not remove upstream models from the vendor — it shapes how YP-Raksha exposes and bills them.
+
+**Procedure:**
+
+1. Open **Model Catalog** → **Attributes** tab.
+2. Search or filter by provider.
+3. Click **Edit** on a model row.
+4. Update description, attributes, or pricing-related metadata per sheet fields.
+5. Save the attribute sheet.
+
+**Expected result:** Updated metadata appears in catalog queries and FinOps exports.
+
+**Common mistakes:** Confusing Attributes edits with provider keys — keys stay on **Model Providers**. Editing attributes before first provider sync — sheet may be empty.
+
+### 11.3 How clients consume catalog data
+
+Application developers call `GET /v1/models` (or deployment-equivalent) through the gateway with a virtual key. The response reflects discovered models minus policy filters. The **model-catalog-resolver** plugin (always enabled — see **Plugins**) participates in resolving catalog entries at inference time. Administrators should treat **Model Catalog** as the **source of truth for display IDs** while **Model Providers** remains the **source of truth for credentials**.
+
+### 11.4 FinOps alignment
+
+Use **Attributes** to attach internal cost-center codes or chargeback labels via **additional_attributes** when your FinOps team requires metadata beyond vendor defaults. Pair with **Models → Pricing Overrides** (**`/workspace/custom-pricing/overrides`**) when invoice rates differ from list price.
+
+---
+
+## 12. Budgets and model limits
+
+### 12.1 Entity budgets (rollup)
+
+Customers, business units, teams, users, and virtual keys expose budget and rate fields on their create/edit sheets. **Team** budgets should remain within customer envelopes when your deployment enforces rollup.
+
+### 12.2 Add Model Limit
+
+**Prerequisites:** Provider and model ID from **Model Catalog** Overview.
+
+1. **Models → Budgets & Limits** (**`/workspace/model-limits`**).
+2. **Add Model Limit**.
 3. Select **Provider**.
-4. Enter **Model Name** (exact ID as upstream).
-5. Choose **Scope** (customer, business unit, team, user, virtual key—options depend on form).
-6. Set threshold, rate, or concurrency fields as presented.
+4. Enter **Model Name** (exact upstream ID).
+5. Choose **Scope** (customer, BU, team, user, virtual key).
+6. Set threshold, rate, concurrency, reset duration; note **(calendar)** indicator when calendar alignment applies.
 7. Click **Create Limit**.
-8. Confirm the limit appears in the table.
 
-### 11.2 Edit or remove a limit
+**Expected result:** Limit row in table; breaches return policy errors in LLM Logs.
 
-1. Click the limit row on **Budgets & Limits**.
-2. Adjust values and click **Save Changes**, or delete the limit per row actions.
+### 12.3 Edit limit
 
-### 11.3 Entity-level budgets
+1. Click row → adjust → **Save Changes** or delete via row actions.
 
-Customers, business units, teams, users, and virtual keys can carry budget fields in their create/edit sheets (§5–§9). **Model limits** add finer control per model and scope. Use both when finance requires rollup at customer/BU level and hard stops at model level.
+**Common mistakes:** Model name typo — limit never matches traffic.
 
----
+### 12.4 Model limit field reference
 
-## 12. Create routing rules
+| Field | Purpose |
+|-------|---------|
+| **Provider** | Vendor namespace for the model ID. |
+| **Model Name** | Exact string sent in API `model` field. |
+| **Scope** | Which entity bucket the limit applies to. |
+| Threshold / budget | Spend or token ceiling before block or warn. |
+| Rate / concurrency | Burst control for hot models. |
+| Reset duration | Rolling window vs calendar (see **(calendar)** suffix in table). |
 
-Routing rules steer requests by metadata using **CEL** (Common Expression Language).
+### 12.5 Coordinating entity and model limits
 
-### 12.1 Create a routing rule
-
-1. Open **Models → Routing Rules** (**`/workspace/routing-rules`**).
-2. Click **New Rule**.
-3. Enter **Rule Name** (required).
-4. Build conditions in the **CEL builder** (for example route by customer tag, model family, or header).
-5. Under **Routing Targets**, select provider/model destinations when the rule matches.
-6. Set **Scope** if the form requires Team, Business Unit, Customer, User, or Virtual Key.
-7. Click **Save Rule**.
-8. Test with a known virtual key and inspect **LLM Logs** for the chosen route.
-
-### 12.2 Edit rule order
-
-1. On **Routing Rules**, use drag handles or priority controls if enabled.
-2. Place more specific rules above broad defaults.
-3. Click **Update Rule** when editing an existing rule.
-
-### 12.3 Tree view (optional)
-
-1. Open **Routing Rules** tree view (**`/workspace/routing-rules/tree`**) if your deployment links it from the rules page.
-2. Visualize parent/child rule relationships and navigate back to the list with **Routing Rules**.
+Use **customer** sheets for executive envelopes, **virtual key** sheets for application sandboxes, and **model limits** for expensive models (for example high-context or image models). When both apply, the stricter policy wins — test with a deliberate overrun in staging and read the error body in **LLM Logs**.
 
 ---
 
-## 13. Configure guardrails
+## 13. Routing rules and advanced routing
 
-Gateway guardrails inspect LLM **input**, **output**, or **both** before/after upstream calls.
+### 13.1 Routing Rules (CEL)
 
-### 13.1 Add a rule provider (if needed)
+**Prerequisites:** Destination models exist in catalog; virtual keys allowed to use them.
 
-1. Open **Guardrails → Rule Providers** (**`/workspace/guardrails/providers`**).
-2. Register third-party moderation or DLP engines per vendor instructions.
-3. Save provider credentials and timeouts.
-4. Document whether failed provider calls should fail open or closed per your risk policy.
+1. **Models → Routing Rules** (**`/workspace/routing-rules`**).
+2. **New Rule**.
+3. **Rule Name** (required).
+4. Build **CEL** conditions (headers, virtual key metadata, time, payload attributes).
+5. **Routing Targets** — provider/model destinations.
+6. **Scope** if required (team, BU, customer, user, virtual key).
+7. **Save Rule**.
+8. Higher **priority** rules should be more specific — use drag handles if enabled.
 
-### 13.2 Create a guardrail rule
+**Expected result:** Matching requests route per rule; **LLM Logs** show selected model.
 
-1. Open **Guardrails → Rules** (**`/workspace/guardrails/configuration`**).
-2. Click **Create Rule**.
-3. In **Create Rule**, enter **Rule Name**.
-4. Set **Apply To** to **Input**, **Output**, or **Both**.
-5. Select **Providers** (built-in detectors and any rule providers from §13.1).
-6. Optionally restrict to specific **Virtual Keys**.
-7. Configure **Apply When** conditions (CEL or UI builder).
-8. Click **Save Rule**.
-9. Send a test prompt that should trigger the rule; confirm block, redact, or log behavior in **LLM Logs**.
+**Tree view:** **Routing Rules** tree (**`/workspace/routing-rules/tree`**) visualizes parent/child relationships.
 
-### 13.3 Cluster configuration (multi-node)
+**Common mistakes:** Broad rule above specific rule — traffic never reaches intended target.
 
-1. Open **Guardrails → Cluster Config** (**`/workspace/cluster`**).
-2. Enter peer addresses and shared secrets for HA deployments.
-3. Verify heartbeat health on each gateway node before production cutover.
+**Worked CEL example (conceptual):** Route all requests where virtual key metadata tag `environment` equals `prod` to your Azure OpenAI deployment, while staging keys remain on OpenAI commercial. Build the condition in the **CEL builder**, assign targets, set priority **10** for prod and **100** for default — lower numbers evaluate first when the UI sorts by priority ascending (confirm sort order on your build).
 
----
+### 13.2 Complexity Router
 
-## 14. Browser AI: target websites
+**Models → Complexity Router** (**`/workspace/complexity-router`**) classifies requests (light vs heavy) and routes to economical vs capable models using thresholds. Use when you want automatic tiering without hand-authored CEL for every app.
 
-Browser AI intercepts configured hostnames in employee browsers via the YP-Raksha agent and extension.
+### 13.3 Circuit Breaker
 
-### 14.1 Add a target domain
+**Models → Circuit Breaker** (**`/workspace/circuit-breaker`**) sheds traffic to unhealthy provider/model pairs with cooldown and half-open retry. Monitor during vendor outages — users may see errors while breakers are open.
 
-1. Open **Browser AI** (**`/workspace/browser-ai`**).
-2. Select the **Target Websites** tab.
-3. Click **Add Target Domain**.
-4. Enter **Domain Name** (hostname only, for example `chat.openai.com`).
-5. Set **Host role** and **related hosts** if the form exposes them (certificate SANs, CDN aliases).
-6. Enter **Platform Name** for reporting.
-7. Toggle **Block entire website** if the site must be fully blocked rather than proxied.
-8. Click **Add Domain**.
-9. Repeat for each AI website your workforce uses.
+### 13.4 Adaptive Routing
 
-### 14.2 Import targets (bulk)
-
-1. On **Target Websites**, use **Import Targets** when you have a CSV or bundle from a prior environment.
-2. Review imported rows and adjust scope with the Browser AI **scope sidebar** (customer, BU, team, user).
-
-### 14.3 Scope policies
-
-1. On any Browser AI tab, use the left **scope sidebar**.
-2. Select **Customer**, **Business Unit**, **Team**, or **User** filter before editing targets so changes apply to the correct population.
+**Adaptive Routing** dashboard (**`/workspace/adaptive-routing`**) and settings (**`/workspace/adaptive-routing/settings`**) optimize cost vs quality using observed performance. Requires feature flag `section.adaptive-routing`. Pair with **Observability → Dashboard** when tuning goals.
 
 ---
 
-## 15. Browser AI: target apps
+## 14. Gateway guardrails (LLM traffic)
 
-Target apps cover desktop AI clients on macOS and Windows.
+Gateway **Guardrails** apply to inference through the gateway — not to Browser AI regex rules (§18).
 
-### 15.1 Add a target app
+### 14.1 Rule providers
 
-1. On **Browser AI**, open the **Target Apps** tab.
-2. Click **Add app**.
-3. Enter **Name**.
-4. Enter **Primary domain** and **Aliases** used by the application.
-5. Select **Platform** (OS).
-6. Set **App key** and **Description** for agent matching.
-7. Click **Create**.
-8. Use **Enable** / **Block** toggles on each app row to control enforcement without deleting the record.
+1. **Guardrails → Rule Providers** (**`/workspace/guardrails/providers`**).
+2. Register third-party moderation/DLP engines.
+3. Save credentials and timeouts; document fail-open vs fail-closed behavior.
 
----
+### 14.2 Create Rule
 
-## 16. Browser AI: guard rules
+1. **Guardrails → Rules** (**`/workspace/guardrails/configuration`**).
+2. **Create Rule**.
+3. **Rule Name**, **Apply To** (**Input** / **Output** / **Both**).
+4. Select **Providers** and optional **Virtual Keys**.
+5. **Apply When** (CEL).
+6. **Save Rule**.
 
-Guard rules apply DLP-style patterns on Browser AI traffic (distinct from gateway **Guardrails** in §13).
+**Expected result:** Violations appear in **LLM Logs** with guardrail outcome.
 
-### 16.1 Create a guard rule
+### 14.3 Cluster configuration
 
-1. On **Browser AI**, open **Guard Rules**.
-2. Click **Add Rule** (or use the create flow that opens the rule form).
-3. Enter **Rule Name**.
-4. Set **Severity** to **CRITICAL**, **HIGH**, or **MEDIUM**.
-5. Set **Action** to **BLOCK**, **REDACT**, or **WARN**.
-6. Enter **Regex Pattern** (required).
-7. Click **Create Guard Rule**.
-8. Test from a pilot laptop on a **Target Website**; check **Browser AI → Prompt Logs** (§20).
+**Guardrails → Cluster Config** (**`/workspace/cluster`**) — peer addresses and secrets for HA guardrail nodes. Verify heartbeat before production cutover.
 
-### 16.2 Tune severity and actions
+### 14.4 Testing gateway guardrails safely
 
-1. Start with **WARN** on new patterns in pilot.
-2. Promote to **BLOCK** or **REDACT** after false-positive review.
-3. Use **CRITICAL** for patterns that indicate credential exfiltration or regulated data.
+1. Create a rule on **Input** with **WARN** or log-only outcome if your deployment supports it.
+2. Use **Prompt Repository** or `curl` (§24) with a test string that should match **Apply When**.
+3. Inspect **LLM Logs** detail pane for guardrail plugin span.
 
----
+**Expected result:** Matching requests show guardrail hit without surprising production block.
 
-## 17. Browser AI: setup, downloads, and uninstall key
+**Common mistakes:** Applying **BLOCK** on **Both** for a broad CEL expression during first deploy — start narrow (single virtual key scope).
 
-### 17.1 Download installer packages
+### 14.5 Contrasting with Browser AI Guard Rules again
 
-1. On **Browser AI**, open the **Setup** tab.
-2. Confirm the **server URL** employees must reach matches your public hostname.
-3. Download **Windows** (`YP_Raksha_Setup.exe` or ZIP) and/or **macOS** (`YP_Raksha_macOS.zip`) packages shown on the page.
-4. Distribute via MDM, SCCM, or secure internal software center—not unencrypted email.
-
-### 17.2 Set the uninstall key
-
-1. On **Browser AI**, open **Browser Settings** (tab or sub-nav within Browser AI).
-2. Locate the **Uninstall Key** card.
-3. In **Set uninstall key** (or **Edit / rotate uninstall key** if one exists), enter at least **12 characters**.
-4. Click **Save**.
-5. Communicate the uninstall procedure to the service desk; employees need this key to remove the agent locally unless you trigger remote uninstall from **Guard Agents**.
-
-### 17.3 Push configuration to agents
-
-1. After changing `.env` or public URLs on the server, use **Setup → Configure** (or equivalent sync control) on the Setup tab to publish config.
-2. Agents pick up changes on the next heartbeat; confirm in **Browser AI → Guard Agents**.
-
-### 17.4 macOS install outline (employee-facing summary)
-
-Packages include **Install_YP_Raksha.command** and browser extensions. Administrators verify **Guard Agents** shows **Installed** and **Connected** after pilot installs.
+Gateway **Guardrails** see tokenized API payloads. Browser **Guard Rules** see browser DOM capture and may include upload scanning when `browser.file_scan` is enabled. A complete program configures API policies for in-house apps and Browser policies for SaaS AI sites employees visit directly.
 
 ---
 
-## 18. MCP Gateway library and catalog
+## 15. Browser AI overview and scope sidebar
 
-### 18.1 Install a server from MCP Library
+**Route:** **`/workspace/browser-ai`** with tabs: `overview`, `targets`, `target-apps`, `rules`, `logs`, `search-logs`, `agents`, `telemetry`, `setup`, `settings`.
 
-1. Open **MCP Gateway → MCP Library** (**`/workspace/mcp-registry/library`**).
-2. Browse or search for a curated server.
-3. Click **Install** on the server card.
-4. In **Install MCP server**, enter **Server name** and connection parameters (command, URL, headers).
-5. Click **Install** (or **Continue** for OAuth or per-user header flows).
-6. Wait for status **Installed** or **Installed (disconnected)** if OAuth is still required.
+Browser AI extends policy to employee browsers and desktop AI apps via **YP_Raksha Guard** agent and extension. Use the **scope sidebar** on every tab to choose **Customer**, **Business Unit**, **Team**, or **User** before editing targets or rules.
 
-### 18.2 Assign virtual keys in MCP Catalog
+**Overview** summarizes active agents, policy hits, and links to **Setup**.
 
-1. Open **MCP Gateway → MCP Catalog** (**`/workspace/mcp-registry`**).
-2. Select the installed server.
-3. Assign allowed **Virtual Keys** so only entitled keys can invoke tools.
-4. Prefer named **Tool Groups** (**`/workspace/mcp-tool-groups`**) for bulk assignment when you expose many tools.
+**Prerequisites:** `browser-ai` Workspace Access grant for sub-admins; endpoint packages for employees (§20).
 
-### 18.3 Monitor MCP sessions and logs
+### 15.1 Identity binding (primary vs secondary)
 
-1. **MCP Gateway → Auth Sessions** (**`/workspace/mcp-sessions`**) lists active connections.
-2. **Observability → MCP Logs** (**`/workspace/mcp-logs`**) shows tool invocations for support.
+Browser AI correlates the **Guard dashboard user** (primary email from enrollment) with **secondary** emails such as Chrome profile logins on AI sites. Document this for helpdesk: an employee may enroll as `jane@acme.com` but use `jane.personal@gmail.com` on a site — secondary identity mapping affects log correlation.
 
----
+### 15.2 Feature flags affecting Browser AI
 
-## 19. Platform settings
+Review **Settings → Feature Flags** for `section.browser-ai`, `browser.prompt_guard`, and `browser.file_scan`. Disabling prompt guard reduces **Prompt Logs** volume but also reduces forensic value — align with legal before turning off in production.
 
-Open **Settings** at **`/workspace/config`**. Common pages:
+### 15.3 License and seat limits
 
-| Page | Route | Typical administrator action |
-|------|-------|------------------------------|
-| **API Keys** | `/workspace/config/api-keys` | Quick automation keys (§9.2). |
-| **Client Settings** | `/workspace/config/client-settings` | Public UI URL, CORS; click **Save Changes**. |
-| **Security** | `/workspace/config/security` | Password policy, sessions (§3.3). |
-| **Proxy** | `/workspace/config/proxy` | Global outbound proxy for gateway. |
-| **Logging** | `/workspace/config/logging` | Log retention and scrubbing. |
-| **Compatibility** | `/workspace/config/compatibility` | OpenAI/Azure API compatibility modes. |
-| **MCP Gateway** | `/workspace/config/mcp-gateway` | Gateway-wide MCP limits. |
-
-### 19.1 Update client-facing settings
-
-1. Go to **Settings → Client Settings**.
-2. Edit fields per your deployment guide.
-3. Click **Save Changes**.
-4. Have users hard-refresh the browser if URLs or branding change.
+**Guard Agents** enforces browser AI seat licensing on new enrollments. If installs fail with license errors, contact your YP-Raksha account team or adjust entitlements per deployment contract before mass rollout.
 
 ---
 
-## 20. Observability: LLM logs and Browser AI prompt logs
+## 16. Browser AI: target websites
 
-### 20.1 View LLM Logs
+### 16.1 Add Target Domain (example: chat.openai.com)
 
-1. Open **Observability → LLM Logs** (**`/workspace/logs`**).
-2. Use filters in the sidebar: **Customer**, **Business Unit**, **Team**, **User**, **Virtual Key**, **Model**, time range.
-3. Click a log row to open the detail sheet (request metadata, routed model, guardrail outcome, correlation ID).
-4. Export or copy correlation IDs for tickets.
+**Prerequisites:** Scope sidebar set (for example **Acme Corp** → pilot team).
 
-### 20.2 View MCP Logs
+1. **Browser AI** → **Target Websites** tab.
+2. **Add Target Domain**.
+3. **Domain Name**: `chat.openai.com` (hostname only).
+4. **Platform Name**: `ChatGPT Web` (reporting label).
+5. **Host role** / related hosts if shown (CDN aliases).
+6. Toggle **Block entire website** only if policy requires full block rather than governed proxy.
+7. **Add Domain**.
 
-1. Open **Observability → MCP Logs** (**`/workspace/mcp-logs`**) or the MCP tab under logs if nested.
-2. Filter by virtual key or session ID.
-3. Inspect tool name, latency, and error messages.
+**Expected result:** Domain listed for scoped population; agent enforces on next policy sync.
 
-### 20.3 View Browser AI Prompt Logs
+### 16.2 Import Targets
 
-1. Open **Browser AI → Prompt Logs** (tab on **`/workspace/browser-ai`**).
-2. Set **scope sidebar** to the pilot team or user.
-3. Search by time and severity.
-4. Align retention with HR/legal policy—configure logging under **Settings** if retention is adjustable.
+**Import Targets** — CSV/Excel bundle from prior environment. Review rows after import.
 
-### 20.4 Dashboard summary
-
-1. Open **Observability → Dashboard** (**`/workspace/dashboard`**).
-2. Review volume, error rate, spend, and top models.
-3. Use **Export** popover for CSV slices (customer rankings, BU rankings, etc.) when finance needs reports.
+**Common mistakes:** Including `https://` in **Domain Name** — use hostname only. Scope mismatch — rule exists globally but agent enrolled under different team.
 
 ---
 
-## 21. Verify access with Prompt Repository or API
+## 17. Browser AI: target apps
 
-### 21.1 Verify in Prompt Repository playground
+1. **Target Apps** tab → **Add app**.
+2. **Name**, **Primary domain**, **Aliases**, **Platform** (OS), **App key**, **Description**.
+3. **Create**.
+4. Row toggles **Enable** / **Block** without deleting the record.
 
-1. Open **Prompt Repository** (**`/workspace/prompt-repo`**).
-2. Select or create a test prompt.
-3. Open the **playground** or run action (label varies by folder permissions).
-4. Choose a model available to your test **Virtual Key**.
-5. Submit a short prompt; confirm a successful completion.
-6. Open **Observability → LLM Logs** and locate the request by time or user.
+**Expected result:** Desktop client matched by agent using OS-level hooks.
 
-### 21.2 Verify with an API call
+---
 
-Use your gateway base URL (port **6000** by default) and a test virtual key:
+## 18. Browser AI: guard rules
+
+### 18.1 Create guard rule
+
+1. **Guard Rules** tab → **Create Guard Rule**.
+2. **Rule Name**.
+3. **Severity**: **CRITICAL**, **HIGH**, or **MEDIUM**.
+4. **Action**: **BLOCK**, **REDACT**, or **WARN**.
+5. **Regex Pattern** (RE2, required).
+6. **Create Guard Rule**.
+
+### 18.2 Live regex test (before save)
+
+The create/edit sheet states: paste a prompt below the pattern to see **BLOCK**, **REDACT**, or **WARN** before you save. **Live traffic is not sent to the model** for this test — only the regex engine evaluates your sample text.
+
+### 18.3 Import Rules
+
+**Import Rules** — Excel (`.xlsx`, `.xls`) or CSV aligned to the export template. Review scoped rules count in header (**DLP Guard Rules (N in scope)**).
+
+**Common mistakes:** Using PCRE-only syntax — YP-Raksha uses RE2. Testing only in UI but not on pilot laptop with real extension.
+
+---
+
+## 19. Browser AI: prompt logs, search logs, agents, and insights
+
+| Tab | Route hint | What to look for |
+|-----|------------|------------------|
+| **Prompt Logs** | `?tab=logs` | Intercepted prompts when `browser.prompt_guard` flag enabled |
+| **Search Logs** | `?tab=search-logs` | Search-box queries on governed sites |
+| **Guard Agents** | `?tab=agents` | Installed agents: version, last seen, connected |
+| **Guard Insights** | `?tab=telemetry` | Aggregate blocks, policy hits, usage charts |
+
+**Prerequisites:** Agents installed (§20); scope sidebar matches enrolled identity.
+
+**Prompt Logs:** Filter time range and severity; correlate with **Guard Rules** name in row metadata.
+
+**Guard Agents:** **Installed** and **Connected** expected within minutes of enrollment. Offline agents — see §25.
+
+**Guard Insights:** Use for leadership reporting; export or forward via platform logging connectors (§23).
+
+**Retention:** **Browser AI → Browser Settings** and policy panels configure `prompt_log_retention`, `search_log_retention`, and attachment auto-purge — align with legal/HR policy.
+
+---
+
+## 20. Browser AI: setup, sync, uninstall key, and IT rollout
+
+### 20.1 Downloads
+
+1. **Setup** tab (`?tab=setup`).
+2. Confirm **server URL** matches public hostname employees reach.
+3. Download **Windows** (`YP_Raksha_Setup.exe` or ZIP) and/or **macOS** (`YP_Raksha_macOS.zip`).
+4. Distribute via MDM/SCCM/internal software center — not unencrypted email.
+
+### 20.2 Configure sync
+
+After server URL or TLS changes, use **Configure** / sync control on **Setup** to publish configuration. Agents refresh on heartbeat — verify in **Guard Agents**.
+
+### 20.3 Uninstall key
+
+1. **Browser Settings** tab (`?tab=settings`) → **Uninstall Key** card.
+2. **Set uninstall key** (or edit/rotate) — minimum **12 characters**.
+3. **Save**.
+
+**Expected result:** Service desk can authorize local uninstall; optional remote uninstall from **Guard Agents**.
+
+### 20.4 IT rollout checklist
+
+| # | Task |
+|---|------|
+| 1 | Pilot **Target Websites** + **Guard Rules** in WARN mode |
+| 2 | Package signed binaries; AV whitelist |
+| 3 | MDM deploy + reboot policy |
+| 4 | Verify **Guard Agents** Connected for pilot OU |
+| 5 | Promote BLOCK rules after false-positive review |
+| 6 | Document uninstall key in secure IT vault |
+| 7 | Train helpdesk on cert warnings and quarantine (§25) |
+
+---
+
+## 21. MCP Gateway: library, catalog, sessions, and OAuth
+
+### 21.1 Install from MCP Library
+
+1. **MCP Gateway → MCP Library** (**`/workspace/mcp-registry/library`**).
+2. Find server → **Install**.
+3. **Install MCP server** — **Server name**, command/URL, headers.
+4. **Install** or **Continue** for OAuth.
+
+### 21.2 MCP Catalog — assign virtual keys
+
+1. **MCP Gateway → MCP Catalog** (**`/workspace/mcp-registry`**).
+2. Select server → assign **Virtual Keys** entitled to call tools.
+3. Optional: **Tool Groups** (**`/workspace/mcp-tool-groups`**) for bulk assignment.
+
+### 21.3 Auth Sessions and OAuth Grants
+
+| Page | Route | Purpose |
+|------|-------|---------|
+| **Auth Sessions** | `/workspace/mcp-sessions` | Active MCP connections; revoke stuck sessions |
+| **OAuth Grants** | `/workspace/oauth-grants` | Per-user grants; revoke to force re-consent |
+| **MCP Settings** | `/workspace/mcp-settings` | Global OAuth, TTL, timeouts |
+
+**Expected result:** **Observability → MCP Logs** shows tool calls for entitled keys.
+
+**Common mistakes:** OAuth redirect URI mismatch — fix IdP callback URLs. Duplicate server name install lockout — resolve conflicting install before retry.
+
+---
+
+## 22. Platform settings and plugins
+
+Walk through these pages once per environment after infrastructure cutover. **Settings** base: **`/workspace/config`**. Sub-admins need **settings** grants plus RBAC on each page.
+
+| Page | Route | Administrator actions |
+|------|-------|-------------------------|
+| **Client Settings** | `/workspace/config/client-settings` | Public UI URL, branding hooks → **Save Changes** |
+| **Compatibility** | `/workspace/config/compatibility` | OpenAI/Azure quirks, streaming |
+| **Caching** | `/workspace/config/caching` | Response cache TTLs (`cache.responses` flag) |
+| **Security** | `/workspace/config/security` | Super Admin, CORS, inference auth, SMTP |
+| **Proxy** | `/workspace/config/proxy` | Global outbound proxy |
+| **API Keys** | `/workspace/config/api-keys` | Static gateway keys (§9.2) |
+| **Performance Tuning** | `/workspace/config/performance-tuning` | Workers, timeouts, body size limits |
+| **Feature Flags** | `/workspace/config/feature-flags` | Toggle `section.*`, `browser.*`, adaptive routing |
+
+**Logging** (if exposed under Settings): retention and scrubbing for platform logs.
+
+### 22.1 Client Settings walkthrough
+
+**Prerequisites:** Known public URL employees use.
+
+1. Open **Client Settings**.
+2. Set public UI URL / hostname hints so emailed links resolve correctly.
+3. **Save Changes**.
+4. Ask a pilot user to hard-refresh.
+
+**Common mistakes:** Internal-only hostname in client settings while users work remotely — broken links in emails.
+
+### 22.2 Compatibility and caching
+
+**Compatibility** — enable legacy header aliases when migrating from another gateway. **Caching** — enable response caching only when applications tolerate cache keys; otherwise latency improves but stale answers may appear.
+
+### 22.3 Security, proxy, performance
+
+Tune **Security** before go-live (§3.5). **Proxy** applies when all providers and MCP egress share one forward proxy. **Performance Tuning** — raise body size limits before enabling large document ingestion use cases.
+
+### 22.4 Feature Flags admin
+
+Use **Feature Flags** to stage features: disable **Adaptive Routing** in prod until staging validates; disable entire **Browser AI** section in data-center-only deployments without endpoints.
+
+### Plugins page
+
+**Plugins** (**`/workspace/plugins`**) lists gateway pipeline plugins (including built-ins such as **model-catalog-resolver**). Custom `.so` plugins reorder among customs — schedule changes in maintenance windows because ordering affects all inference traffic.
+
+**Expected result after reorder:** **LLM Logs** plugin trace ordering matches new sequence — verify with test request.
+
+---
+
+## 23. Observability: dashboard, logs, connectors, retention
+
+### 23.1 Dashboard
+
+**Observability → Dashboard** (**`/workspace/dashboard`**) — volume, errors, spend, top models. **Export** for CSV slices (customer/BU rankings).
+
+### 23.2 LLM Logs
+
+**Observability → LLM Logs** (**`/workspace/logs`**) — filter by customer, BU, team, user, virtual key, model, time. Row detail: correlation ID, routed model, **gateway guardrail** outcome, latency.
+
+### 23.3 MCP Logs
+
+**Observability → MCP Logs** (**`/workspace/mcp-logs`**) — tool name, session, errors.
+
+### 23.4 Connectors
+
+**Observability → Connectors** (**`/workspace/logs/connectors`** or **`/workspace/observability`**) — configure forwarding to SIEM/webhooks; tune span filters per connector plugin.
+
+### 23.5 Retention
+
+Combine **Settings → Logging** (platform) with Browser AI retention controls (§19). Document chosen periods for compliance audits.
+
+**Governance → Audit Logs** (**`/workspace/audit-logs`**) for configuration changes (users, keys, providers).
+
+### 23.6 Investigation playbooks
+
+**Spend spike:** Dashboard → export top models → filter **LLM Logs** by virtual key → check for new automation job.
+
+**Single user Browser AI leak:** **Prompt Logs** with user scope → identify rule → tune regex or escalate to WARN.
+
+**MCP tool failure:** **MCP Logs** by session ID from client error → **Auth Sessions** → revoke and re-OAuth.
+
+### 23.7 Correlation IDs
+
+Copy correlation ID from **LLM Logs** detail into support tickets. Pair with **Audit Logs** timestamp when the change preceded the incident (for example routing rule edit).
+
+---
+
+## 24. End-to-end verification
+
+### 24.1 Prompt Repository playground
+
+1. **Prompt Repository** → select test prompt.
+2. Run playground with model available to pilot **Virtual Key**.
+3. Submit: `Reply with the word OK`.
+4. **LLM Logs** — locate request by time/user.
+
+**Expected result:** Successful completion message in UI.
+
+### 24.2 curl with Bearer virtual key
 
 ```bash
+export RAKSHA_API="https://raksha.company.com:6000"
+export VIRTUAL_KEY="vk-your-secret-from-vault"
+
 curl -s "${RAKSHA_API}/v1/chat/completions" \
   -H "Authorization: Bearer ${VIRTUAL_KEY}" \
   -H "Content-Type: application/json" \
@@ -626,84 +994,127 @@ curl -s "${RAKSHA_API}/v1/chat/completions" \
   }'
 ```
 
-Replace `model` with an ID enabled in **Model Catalog** for that key. A `200` response and content in `choices[0].message` confirms provider, routing, and key assignment.
+Use a **model** ID listed on **Model Catalog** Overview for your configured provider and allowed on the virtual key. **200** with `choices[0].message.content` confirms provider, routing, and key assignment.
 
-### 21.3 Verify Browser AI (pilot)
+### 24.3 Browser AI pilot
 
-1. Install agent from **Setup** (§17) on one laptop.
-2. Visit a **Target Website** and submit harmless test text.
-3. Confirm **Guard Agents** shows the endpoint connected.
-4. Confirm **Prompt Logs** captures the session when policy allows logging.
+Install from **Setup** → visit `chat.openai.com` (if targeted) → confirm **Guard Agents** **Connected** → **Prompt Logs** entry when logging enabled.
 
 ---
 
-## 22. Troubleshooting
+## 25. Troubleshooting reference
 
-### 22.1 Authentication and access
+### 25.1 Authentication and Workspace Access
 
-| Symptom | Likely cause | What to do |
-|---------|----------------|------------|
-| Sub-admin sees an empty sidebar | No **Workspace Access** grants | **Governance → Users** → **Edit User Settings** → check sections → save. |
-| User lands only on Prompt Repository | Role is **User** with no extra grants | Expected; add grants if they need more. |
-| **Sign In** fails with lockout | Too many failures | Wait for countdown or unlock in **Users**. |
-| API returns 401 | Wrong or expired virtual key | Create new key; update `Authorization` header. |
-| Temporary password loop | User did not complete **Set Password & Continue** | Complete §3.1 steps 5–7. |
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| Sub-admin empty sidebar | No **Workspace Access** checkboxes | **Users** → **Edit User Settings** → grant sections → save; re-login |
+| Admin sees subset only | Explicit grants stored on admin | Clear grants for full access or add missing sections |
+| **Sign In** lockout message | Failed attempts | Wait timer or admin unlock in **Users** |
+| Forgot-password OTP never arrives | SMTP misconfigured / spam | **Settings → Security** mail settings; whitelist sender |
+| Temp password loop | Skipped **Set Password & Continue** | Complete §3.2 |
+| API **401** | Wrong/expired virtual key | Rotate key; update `Authorization: Bearer` |
+| Page visible, action denied | RBAC without permission | **Roles & Permissions** / Access Profile |
 
-### 22.2 Governance and keys
+### 25.2 Customers, teams, budgets
 
-| Symptom | Likely cause | What to do |
-|---------|----------------|------------|
-| Budget exceeded errors | Entity or model limit | Raise limit in **Budgets & Limits** or entity sheet; check dashboards. |
-| User not in team | Membership missing | **Teams** → **Team members** → **Add**. |
-| Attribution wrong in logs | Virtual key entity assignment | Edit key **Entity Assignment** (§9). |
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| Budget exceeded | Entity or model limit | Raise **Budgets & Limits** or entity sheet; check Dashboard |
+| Team spend not rolling up | Wrong customer link | Edit team/customer association |
+| Calendar budget reset surprise | Calendar alignment enabled | Review alignment toggles on VK/team/customer |
+| Cannot delete customer | Dependent keys/users | Reassign then delete |
 
-### 22.3 Models and routing
+### 25.3 Providers and Model Catalog
 
-| Symptom | Likely cause | What to do |
-|---------|----------------|------------|
-| 429 rate limit | RPM or concurrency cap | **Budgets & Limits** or user rate fields. |
-| Upstream 5xx | Provider outage or bad key | **Model Providers** → re-save key; check vendor status. |
-| Unexpected model | CEL rule order | **Routing Rules** → reorder; trace in **LLM Logs**. |
-| Model not found | Catalog disabled | **Model Catalog** → enable model ID. |
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| Catalog empty “No providers” | No providers/keys | **Model Providers** → **Add New Provider** → **Add new key** → **Save** |
+| Model not in API response | Key lacks provider config | Edit **Virtual Key** provider attachments |
+| Upstream **401/403** | Bad vendor key | Re-paste key; check IP allowlists |
+| Upstream **5xx** | Vendor outage | **Circuit Breaker** status; failover routing |
+| Stale model list | Sync delay | Refresh provider; check gateway logs |
 
-### 22.4 Guardrails
+### 25.4 Virtual keys and routing
 
-| Symptom | Likely cause | What to do |
-|---------|----------------|------------|
-| All requests blocked | Strict rule on **Both** | Temporarily disable rule or narrow **Apply When**. |
-| PII not redacted | Rule on wrong phase | Set **Apply To** to **Output** or **Both**. |
-| Provider timeout | Rule provider down | **Rule Providers** → fix credentials; decide fail-open vs closed. |
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| **Model not found** | Typo or key not allowed | Catalog ID + VK provider config |
+| Wrong model in logs | CEL rule order | **Routing Rules** priority / tree view |
+| **429** rate limit | RPM/concurrency cap | User/VK/model limits |
+| No logs for key | Traffic on different key | **View logs** from key row; verify app config |
 
-### 22.5 MCP
+### 25.5 Gateway guardrails
 
-| Symptom | Likely cause | What to do |
-|---------|----------------|------------|
-| Tools not listed | VK not assigned | **MCP Catalog** → assign virtual keys. |
-| OAuth loop | Redirect URI mismatch | Fix IdP callback; check **OAuth Grants**. |
-| Install stuck disconnected | OAuth not completed | **Install MCP server** → **Continue** OAuth flow. |
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| All requests blocked | **Both** phase strict rule | Narrow **Apply When** or disable rule |
+| PII in output | Input-only rule | Set **Apply To** **Output** or **Both** |
+| Provider timeout | Rule provider down | Fix **Rule Providers**; decide fail-open vs closed |
+| HA inconsistent | Cluster not synced | **Cluster Config** peers and secrets |
 
-### 22.6 Browser AI
+### 25.6 Browser AI
 
-| Symptom | Likely cause | What to do |
-|---------|----------------|------------|
-| Agent offline in **Guard Agents** | Agent not running or AV block | Reinstall from **Setup**; whitelist binary. |
-| Rules not applied | Scope mismatch | Match user/team/BU in scope sidebar to agent identity. |
-| Cannot uninstall locally | Missing uninstall key | **Browser Settings** → **Set uninstall key** (≥12 chars) → **Save**. |
-| Stale agent config | Server URL changed | **Setup → Configure**; republish installers if needed. |
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| Agent **offline** in **Guard Agents** | Service stopped / sleep / AV | Restart agent; MDM policy; whitelist binary |
+| Rules not firing | Scope mismatch | Scope sidebar vs enrolled user/team |
+| No **Prompt Logs** | `browser.prompt_guard` off | **Feature Flags** / Browser Settings |
+| Cert warnings in browser | TLS inspection | Install corporate root; update server URL |
+| AV quarantine | Unsigned/suspect binary | Vendor whitelist path from **Setup** |
+| Cannot uninstall | Missing uninstall key | **Browser Settings** → ≥12 chars → **Save** |
+| Import rules failed | Bad template columns | Use **Import Rules** template from export |
 
-### 22.7 Platform
+### 25.7 MCP
 
-| Symptom | Likely cause | What to do |
-|---------|----------------|------------|
-| UI loads, API 502 | Gateway service down | Restart API container; verify database connectivity. |
-| Changes not visible | Browser cache | Hard refresh; sign out and in. |
-| Audit need | Compliance request | **Governance → Audit Logs** + **LLM Logs** export by time range. |
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| Tools empty for client | VK not in catalog | **MCP Catalog** assignment |
+| OAuth loop | Redirect URI | **OAuth Grants** + IdP app registration |
+| Install **disconnected** | OAuth incomplete | **Continue** install flow |
+| Duplicate name lockout | Prior partial install | Remove duplicate server record |
 
-When escalating to YP-Raksha support, include: deployment version **1.5**, correlation ID from **LLM Logs**, virtual key ID (not secret), redacted screenshots of routing/guardrail rules, and agent logs from pilot endpoints when Browser AI is involved.
+### 25.8 Platform and observability
+
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| UI loads, API **502** | Gateway down | Restart API service; DB connectivity |
+| Stale UI | Cache | Hard refresh; sign out/in |
+| Connector silent | Filter misconfig | **Connectors** plugin tracing sheet |
+| MCP install fail (generic) | Network/proxy | **Settings → Proxy**; egress allowlist |
+
+### 25.9 Certificate and TLS issues
+
+| Symptom | Likely cause | Remediation |
+|---------|----------------|-------------|
+| Browser AI extension SSL errors | Corporate MITM proxy | Distribute root CA via MDM; update **Setup** server URL to match cert name |
+| Gateway TLS handshake failures from apps | Incomplete chain on load balancer | Fix ingress cert per Technical Documentation |
+| `curl` works, browser fails | Mixed content or wrong port | Use **6000** for API, **3100** (or public 443) for UI |
+
+### 25.10 Antivirus and endpoint protection
+
+Endpoint agents may quarantine **YP_Raksha** binaries or block browser extension sideload.
+
+1. Collect SHA256 from **Setup** package metadata or your security team.
+2. Add exclusion paths documented in **YP-Raksha Technical Documentation**.
+3. Reinstall from **Setup** after exclusion.
+4. Confirm **Guard Agents** shows current version.
+
+**Common mistakes:** Excluding only the installer but not the running service binary — agent goes offline after first update.
+
+### 25.11 Performance degradation after policy growth
+
+Large **Guard Rules** imports or thousands of **Target Websites** rows increase agent sync payload.
+
+1. Scope policies per BU instead of one global mega-list when possible.
+2. Archive unused targets instead of leaving enabled.
+3. Use **Setup → Configure** off-peak to publish bulk changes.
+
+When contacting YP-Raksha support, provide: version **1.5**, correlation ID from **LLM Logs**, virtual key ID (never secret), redacted rule screenshots, and agent logs for Browser AI pilots.
 
 ---
 
-## 23. Document information
+## 26. Document control and related documentation
 
 | Field | Value |
 |-------|--------|
@@ -711,9 +1122,16 @@ When escalating to YP-Raksha support, include: deployment version **1.5**, corre
 | Document | Administrator Manual |
 | Version | 1.5 |
 | Audience | Platform administrators and sub-administrators |
-| Companion docs | User Manual, Technical Documentation, Product Datasheet (product pack) |
+| Companion | YP-Raksha User Manual, Technical Documentation, Product Datasheet, Feature Document |
 
-For API reference, network diagrams, high-availability topology, and backup procedures, use **YP-Raksha Technical Documentation** in your enterprise deployment pack. For end-user Browser AI installation steps, use the **YP-Raksha User Manual**.
+| Related topic | Document |
+|---------------|----------|
+| Employee Browser AI install | YP-Raksha User Manual |
+| API reference, HA, backup | YP-Raksha Technical Documentation |
+| Feature flags and grant keys | YP-Raksha Feature Document |
+| Sales positioning | YP-Raksha Product Datasheet |
+
+**Change control:** Record manual revision, deployment URL, and pilot virtual key IDs in your CMDB when promoting from staging to production. Re-run §24 checklist after every major upgrade.
 
 ---
 

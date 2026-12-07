@@ -94,6 +94,12 @@ func (s *lifecycleTxStore) UpdateUser(ctx context.Context, user *tables.TableUse
 	return s.ConfigStore.UpdateUser(ctx, user, s.tx)
 }
 
+// CreateFolder must use the open transaction. The embedded ConfigStore method would
+// write on a second connection and can race or block against this transaction.
+func (s *lifecycleTxStore) CreateFolder(ctx context.Context, folder *tables.TableFolder) error {
+	return s.tx.WithContext(ctx).Create(folder).Error
+}
+
 // inTransaction returns a manager whose database work runs on tx.
 func (m *PromptLifecycleManager) inTransaction(tx *gorm.DB) *PromptLifecycleManager {
 	return &PromptLifecycleManager{store: &lifecycleTxStore{ConfigStore: m.store, tx: tx}}
@@ -358,6 +364,29 @@ func (m *PromptLifecycleManager) EnsureSystemFolder(ctx context.Context, name st
 	}
 
 	if err := m.store.CreateFolder(ctx, newFolder); err != nil {
+		// Another request may have created the same root between First and Create
+		// (or a unique index rejected a duplicate). Re-read instead of failing the
+		// whole hierarchy — otherwise team/customer setup returns
+		// "parent folder not available" even though the root exists.
+		var existing tables.TableFolder
+		reRead := db.Model(&tables.TableFolder{})
+		if folderType != "" {
+			reRead = reRead.Where("type = ? OR name = ?", folderType, name)
+		} else {
+			reRead = reRead.Where("name = ?", name)
+		}
+		if parentID != nil {
+			reRead = reRead.Where("parent_id = ?", *parentID)
+		} else {
+			reRead = reRead.Where("parent_id IS NULL OR parent_id = ''")
+		}
+		if reErr := reRead.Order("created_at asc, id asc").First(&existing).Error; reErr == nil {
+			if folderType != "" && existing.Type != folderType {
+				existing.Type = folderType
+				_ = db.Model(&existing).Update("type", folderType).Error
+			}
+			return &existing, nil
+		}
 		return nil, err
 	}
 
@@ -934,16 +963,16 @@ func (m *PromptLifecycleManager) OnBusinessUnitCreated(ctx context.Context, bu *
 		}
 	}
 
-	// Standalone BU -> place under root "Business Units"
+	// Standalone BU (or customer parent missing) -> root "Business Units"
 	if parentFolderID == nil {
 		buRoot, err := m.EnsureSystemFolder(ctx, "Business Units", "system_business_units_root", nil)
-		if err == nil && buRoot != nil {
-			parentFolderID = &buRoot.ID
+		if err != nil {
+			return fmt.Errorf("parent folder for business unit not available: ensure Business Units root: %w", err)
 		}
-	}
-
-	if parentFolderID == nil {
-		return errors.New("parent folder for business unit not available")
+		if buRoot == nil || buRoot.ID == "" {
+			return errors.New("parent folder for business unit not available")
+		}
+		parentFolderID = &buRoot.ID
 	}
 	if m.restoreArchivedFolder(ctx, bu.Name, "archived_business_unit", "business_unit", *parentFolderID, bu.ID) != nil {
 		for _, tid := range bu.ParsedTeamIDs {
@@ -1183,12 +1212,14 @@ func (m *PromptLifecycleManager) OnTeamCreated(ctx context.Context, team *tables
 
 	var parentFolderID *string
 
-	// 1. Check if team belongs to a Business Unit
+	// 1. Prefer Business Unit folder when the team belongs to a BU.
 	if bu := m.findTeamBusinessUnit(ctx, team); bu != nil {
 		var buFolder *tables.TableFolder
 		var err error
 		if buFolder, err = findEntityFolder(db, bu.ID, bu.Name, "business_unit"); err != nil || buFolder == nil {
-			_ = m.OnBusinessUnitCreated(ctx, bu)
+			if createErr := m.OnBusinessUnitCreated(ctx, bu); createErr != nil && logger != nil {
+				logger.Warn("PromptLifecycle: ensure BU folder for team %s: %v", team.ID, createErr)
+			}
 			buFolder, _ = findEntityFolder(db, bu.ID, bu.Name, "business_unit")
 		}
 		if buFolder != nil && buFolder.ID != "" {
@@ -1196,15 +1227,16 @@ func (m *PromptLifecycleManager) OnTeamCreated(ctx context.Context, team *tables
 		}
 	}
 
-	// 2. If no BU, check if team is linked directly to a Customer
+	// 2. Fall back to Customer folder when BU parent is missing or team has no BU.
 	if parentFolderID == nil && team.CustomerID != nil && *team.CustomerID != "" {
-		// Locate parent customer folder
 		var custFolder tables.TableFolder
 		err := db.Where("entity_id = ? OR (type = 'customer' AND entity_id = ?)", *team.CustomerID, *team.CustomerID).First(&custFolder).Error
 		if err != nil {
 			customer, getErr := m.store.GetCustomer(ctx, *team.CustomerID)
 			if getErr == nil && customer != nil {
-				_ = m.OnCustomerCreated(ctx, customer)
+				if createErr := m.OnCustomerCreated(ctx, customer); createErr != nil && logger != nil {
+					logger.Warn("PromptLifecycle: ensure customer folder for team %s: %v", team.ID, createErr)
+				}
 				_ = db.Where("entity_id = ?", customer.ID).First(&custFolder).Error
 			}
 		}
@@ -1213,16 +1245,16 @@ func (m *PromptLifecycleManager) OnTeamCreated(ctx context.Context, team *tables
 		}
 	}
 
-	// 3. Standalone team (no BU, no customer) -> place under root "Teams" folder
+	// 3. Last resort: root "Teams" folder (also used when BU/customer parents failed).
 	if parentFolderID == nil {
 		teamsRoot, err := m.EnsureSystemFolder(ctx, "Teams", "system_teams_root", nil)
-		if err == nil && teamsRoot != nil {
-			parentFolderID = &teamsRoot.ID
+		if err != nil {
+			return fmt.Errorf("parent folder not available: ensure Teams root: %w", err)
 		}
-	}
-
-	if parentFolderID == nil {
-		return errors.New("parent folder not available")
+		if teamsRoot == nil || teamsRoot.ID == "" {
+			return errors.New("parent folder not available")
+		}
+		parentFolderID = &teamsRoot.ID
 	}
 	if m.restoreArchivedFolder(ctx, team.Name, "archived_team", "team", *parentFolderID, team.ID) != nil {
 		return nil

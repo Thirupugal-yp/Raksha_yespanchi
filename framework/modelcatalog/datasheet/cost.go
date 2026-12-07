@@ -1094,7 +1094,8 @@ func (s *Store) resolvePricing(routingInfo schemas.RoutingInfo, requestType sche
 	if applied {
 		return &result
 	}
-	s.logger.Debug("no pricing found for wire model %s and provider %s, skipping cost calculation", overrideKey, provider)
+	// Warn: USD budgets stay at $0 when this happens (token/RPM limits still move).
+	s.logger.Warn("no pricing found for wire model %s and provider %s — cost not calculated; add Pricing Overrides or sync model pricing so budgets debit", overrideKey, provider)
 	return nil
 }
 

@@ -149,9 +149,9 @@ func (h *GovernanceHandler) addTeamMember(ctx *fasthttp.RequestCtx) {
 	}
 	if h.promptLifecycle != nil {
 		if err := h.promptLifecycle.OnTeamMemberAdded(ctx, teamID, body.UserID); err != nil {
+			// Membership is already committed. Returning 500 here made the UI look like
+			// the add failed and retries hit "already a member" conflicts.
 			logger.Error("failed to sync Prompt Repository for team=%s user=%s: %v", teamID, body.UserID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "User was added to the team, but Prompt Repository setup failed: "+err.Error())
-			return
 		}
 	}
 	h.getTeamMembers(ctx)

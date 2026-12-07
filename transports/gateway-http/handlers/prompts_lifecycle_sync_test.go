@@ -366,3 +366,47 @@ func TestApplyBusinessUnitPlacement_UpdatesCustomerAndTeams(t *testing.T) {
 		t.Fatalf("expected Team customer_id nil, got %v", *storedTeam.CustomerID)
 	}
 }
+
+// Reproduces the E2E failure: customer+BU+team exist in governance, but the team
+// folder was never created (OnTeamCreated skipped/failed earlier). Adding a member
+// must still create the folder hierarchy instead of "parent folder not available".
+func TestOnTeamMemberAdded_CreatesMissingCustomerBUTeamFolders(t *testing.T) {
+	store := setupLifecycleTestStore(t)
+	lifecycle := NewPromptLifecycleManager(store)
+	ctx := context.Background()
+
+	customer := &tables.TableCustomer{ID: syncTestID("cust"), Name: syncTestID("E2E Cust")}
+	if err := store.CreateCustomer(ctx, customer); err != nil {
+		t.Fatalf("create customer: %v", err)
+	}
+	bu := &tables.TableBusinessUnit{
+		ID: syncTestID("bu"), Name: syncTestID("E2E BU"), CustomerID: &customer.ID, ParsedTeamIDs: []string{},
+	}
+	if err := store.DB().Create(bu).Error; err != nil {
+		t.Fatalf("create bu: %v", err)
+	}
+	team := &tables.TableTeam{
+		ID: syncTestID("team"), Name: syncTestID("E2E Team"), CustomerID: &customer.ID, BusinessUnitID: &bu.ID,
+	}
+	if err := store.CreateTeam(ctx, team); err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	bu.ParsedTeamIDs = []string{team.ID}
+	if err := store.DB().Model(bu).Update("team_ids_json", `["`+team.ID+`"]`).Error; err != nil {
+		// ParsedTeamIDs may be persisted via BeforeSave; ignore if column update shape differs.
+		_ = err
+	}
+
+	user := syncTestUser(t, store)
+	syncTestJoin(t, store, team.ID, user.ID)
+
+	if err := lifecycle.OnTeamMemberAdded(ctx, team.ID, user.ID); err != nil {
+		t.Fatalf("OnTeamMemberAdded should create missing folders: %v", err)
+	}
+	if _, err := findEntityFolder(store.DB(), team.ID, "", "team"); err != nil {
+		t.Fatalf("team folder should exist after member add: %v", err)
+	}
+	if _, err := findEntityFolder(store.DB(), customer.ID, "", "customer"); err != nil {
+		t.Fatalf("customer folder should exist after member add: %v", err)
+	}
+}
