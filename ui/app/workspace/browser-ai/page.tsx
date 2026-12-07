@@ -206,8 +206,13 @@ import { GuardRuleImportDialog, downloadGuardRulesTemplate } from "./guardRuleIm
 import { TargetImportDialog, downloadTargetsTemplate } from "./targetImportDialog";
 import { CorporateAIWorkspaceCard } from "./CorporateAIWorkspaceCard";
 import { OverviewDashboard, type OverviewWindow } from "./overviewDashboard";
+import {
+	TargetDesktopApps,
+	findTargetForDesktopApp,
+	type TargetDesktopAppDef,
+} from "./TargetDesktopApps";
 
-const BROWSER_AI_TABS = ["overview", "targets", "rules", "logs", "search-logs", "setup", "agents", "telemetry", "settings"] as const;
+const BROWSER_AI_TABS = ["overview", "targets", "target-apps", "rules", "logs", "search-logs", "setup", "agents", "telemetry", "settings"] as const;
 type BrowserAiTab = (typeof BROWSER_AI_TABS)[number];
 
 function formatExtensionDuration(milliseconds: number): string {
@@ -1160,7 +1165,6 @@ export default function BrowserAiPage() {
 	const [editTargetDomain, setEditTargetDomain] = useState("");
 	const [editTargetPlatform, setEditTargetPlatform] = useState("");
 	const [editTargetBlockSite, setEditTargetBlockSite] = useState(false);
-	const [editTargetAppsMonitor, setEditTargetAppsMonitor] = useState(false);
 	const [editTargetHostRole, setEditTargetHostRole] = useState<HostRole>("");
 	const [editTargetDialogOpen, setEditTargetDialogOpen] = useState(false);
 
@@ -1256,7 +1260,7 @@ export default function BrowserAiPage() {
 		error: controlsError,
 	} = useGetBrowserAiControlsQuery(controlsScopeArgs, {
 		pollingInterval: activePolling,
-		skip: activeTab !== "settings" && activeTab !== "rules" && activeTab !== "targets" && activeTab !== "logs" && activeTab !== "overview" && activeTab !== "search-logs",
+		skip: activeTab !== "settings" && activeTab !== "rules" && activeTab !== "targets" && activeTab !== "target-apps" && activeTab !== "logs" && activeTab !== "overview" && activeTab !== "search-logs",
 	});
 	const { data: ollamaStatus, refetch: refetchOllamaStatus } = useGetOllamaStatusQuery();
 	const { data: providersData, isError: providersFailed, error: providersError } = useGetProvidersQuery();
@@ -2953,7 +2957,6 @@ export default function BrowserAiPage() {
 				domain: editTargetDomain.trim(),
 				platform_name: editTargetPlatform.trim() || "AI Platform",
 				block_site: editTargetBlockSite,
-				apps_monitor_enabled: editTargetAppsMonitor,
 				status: editTargetBlockSite ? "BLOCKED" : editTarget.monitored ? "MONITORED" : "PAUSED",
 				host_role: editTargetHostRole || "",
 			};
@@ -3446,6 +3449,49 @@ export default function BrowserAiPage() {
 	);
 	const addedTargetDomains = scopedTargets.map((t) => t.domain);
 	const newTargetRelatedGroup = relatedHostsForDomain(newTargetDomain);
+
+	const handleToggleDesktopApp = useCallback(
+		async (
+			app: TargetDesktopAppDef,
+			updates: { apps_monitor_enabled?: boolean; block_site?: boolean },
+		) => {
+			if (scopeNeedsEntityPick(governanceScope)) {
+				toast({
+					title: "Select a scope first",
+					description: `Pick a ${governanceScope.scopeType.replace("_", " ")} on the left sidebar, then enable or block apps for that scope.`,
+					variant: "destructive",
+				});
+				throw new Error("scope required");
+			}
+			const existing = findTargetForDesktopApp(app, scopedTargets);
+			if (existing) {
+				await handleToggleTargetFlags(existing, updates);
+				return;
+			}
+			const blockSite = updates.block_site ?? false;
+			const appsOn = updates.apps_monitor_enabled ?? false;
+			const scopeFields = scopePayloadFromSelection(governanceScope);
+			try {
+				await createTarget({
+					domain: app.domain,
+					platform_name: app.platform,
+					monitored: false,
+					block_site: blockSite,
+					apps_monitor_enabled: appsOn,
+					status: blockSite ? "BLOCKED" : "PAUSED",
+					...scopeFields,
+				}).unwrap();
+			} catch (e: any) {
+				toast({
+					title: "Could not update target app",
+					description: getErrorMessage(e) || "Try again",
+					variant: "destructive",
+				});
+				throw e;
+			}
+		},
+		[governanceScope, scopedTargets, toast, createTarget],
+	);
 
 	// Dynamic Platform filter options based on all configured Target Websites + logged platforms
 	const availablePlatformOptions = useMemo(() => {
@@ -6949,7 +6995,7 @@ export default function BrowserAiPage() {
 								<div className="min-w-0 flex-1">
 									<CardTitle className="text-lg">Target Web AI Platforms ({scopedTargets.length} in scope)</CardTitle>
 									<CardDescription>
-										Monitor prompts on these sites, or turn on <strong>Block entire website</strong> to lock one.
+										Monitor prompts on these sites, or turn on <strong>Block Website</strong> to lock one.
 									</CardDescription>
 								</div>
 								<div className="flex shrink-0 flex-wrap lg:flex-nowrap items-center gap-2">
@@ -7147,7 +7193,7 @@ export default function BrowserAiPage() {
 						</CardHeader>
 						<CardContent className="px-4">
 							<div className="rounded-md border border-border overflow-x-auto">
-								<Table className="table-fixed min-w-[1120px]">
+								<Table className="table-fixed min-w-[1000px]">
 									<TableHeader>
 										<TableRow className="border-border hover:bg-transparent">
 											<TableHead className="w-[300px]"><SortHeader label="Domain" sortKey="domain" currentKey={targetSortKey} currentDir={targetSortDir} onSort={toggleTargetSort} /></TableHead>
@@ -7156,7 +7202,6 @@ export default function BrowserAiPage() {
 											<TableHead className="w-[90px]"><SortHeader label="Status" sortKey="status" currentKey={targetSortKey} currentDir={targetSortDir} onSort={toggleTargetSort} /></TableHead>
 											<TableHead className="w-[110px]">Monitoring</TableHead>
 											<TableHead className="w-[120px]">Block Website</TableHead>
-											<TableHead className="w-[120px]">Apps Monitor</TableHead>
 											<TableHead className="w-[90px] text-right">Actions</TableHead>
 										</TableRow>
 									</TableHeader>
@@ -7303,17 +7348,6 @@ export default function BrowserAiPage() {
 														</span>
 													</div>
 												</TableCell>
-												<TableCell className="overflow-hidden">
-													<div className="flex items-center gap-2 min-w-0">
-														<Switch
-															checked={!!tgt.apps_monitor_enabled}
-															onAsyncCheckedChange={(val) => handleToggleTargetFlags(tgt, { apps_monitor_enabled: val })}
-														/>
-														<span className={`text-xs truncate ${tgt.apps_monitor_enabled ? "text-emerald-400" : "text-muted-foreground"}`}>
-															{tgt.apps_monitor_enabled ? "On" : "Off"}
-														</span>
-													</div>
-												</TableCell>
 												<TableCell className="text-right">
 													<div className="flex items-center justify-end gap-1">
 														<Button
@@ -7324,7 +7358,6 @@ export default function BrowserAiPage() {
 																setEditTargetDomain(tgt.domain);
 																setEditTargetPlatform(tgt.platform_name);
 																setEditTargetBlockSite(!!tgt.block_site);
-																setEditTargetAppsMonitor(!!tgt.apps_monitor_enabled);
 																setEditTargetHostRole((tgt.host_role as HostRole) || "");
 																setEditTargetDialogOpen(true);
 															}}
@@ -7411,6 +7444,43 @@ export default function BrowserAiPage() {
 					</div>
 				</TabsContent>
 
+				{/* TAB: TARGET APPS */}
+				<TabsContent value="target-apps" className="w-full min-w-0 max-w-full space-y-4">
+					<div className="flex min-h-[70vh] w-full min-w-0 max-w-full items-stretch gap-2">
+						<BrowserAiScopeSidebar selection={governanceScope} onSelectionChange={setGovernanceScope} />
+						<div className="min-w-0 flex-1 space-y-4">
+							<div
+								className={`rounded-md border px-3 py-2 text-xs ${
+									governanceScope.scopeType === "common"
+										? "border-border bg-muted/40 text-muted-foreground"
+										: scopeNeedsEntityPick(governanceScope)
+											? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+											: "border-primary/30 bg-primary/5 text-foreground"
+								}`}
+							>
+								<span className="font-semibold">Scope: </span>
+								{scopeActiveLabel(governanceScope)}
+								{governanceScope.scopeType !== "common" && !scopeNeedsEntityPick(governanceScope) ? (
+									<span className="text-muted-foreground">
+										{" "}
+										— Common defaults shown; enable/disable saves here only (Common unchanged)
+									</span>
+								) : null}
+							</div>
+							<TargetDesktopApps
+								scopedTargets={scopedTargets}
+								scopeLocked={scopeNeedsEntityPick(governanceScope)}
+								scopeHint={
+									governanceScope.scopeType !== "common" && !scopeNeedsEntityPick(governanceScope)
+										? scopeActiveLabel(governanceScope)
+										: undefined
+								}
+								onToggleApp={handleToggleDesktopApp}
+							/>
+						</div>
+					</div>
+				</TabsContent>
+
 				{/* EDIT TARGET DIALOG */}
 				<Dialog open={editTargetDialogOpen} onOpenChange={setEditTargetDialogOpen}>
 					<DialogContent className="bg-card border-border text-foreground">
@@ -7450,15 +7520,6 @@ export default function BrowserAiPage() {
 									</p>
 								</div>
 								<Switch checked={editTargetBlockSite} onCheckedChange={setEditTargetBlockSite} />
-							</div>
-							<div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
-								<div>
-									<p className="text-sm font-medium">Apps Monitor</p>
-									<p className="text-xs text-muted-foreground">
-										ON = Guard also monitors this platform&apos;s desktop app. OFF = browser only.
-									</p>
-								</div>
-								<Switch checked={editTargetAppsMonitor} onCheckedChange={setEditTargetAppsMonitor} />
 							</div>
 						</div>
 						<DialogFooter>

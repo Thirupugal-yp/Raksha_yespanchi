@@ -1634,10 +1634,12 @@
     } else if (!logOriginal) {
       logOriginal = logPrompt;
     }
+    // Never trust page-supplied host — spoofable after nonce read (cookie wipe already fixed).
+    var tabHost = location.hostname || "";
     var checkPayload = {
       id: msg.id || "",
       eval_id: msg.id || msg.eval_id || "",
-      host: msg.host || location.hostname,
+      host: tabHost,
       url: msg.url || location.href,
       prompt: logPrompt || msg.prompt || "",
       original_prompt: logOriginal || msg.original_prompt || msg.prompt || "",
@@ -1674,7 +1676,27 @@
       } catch (_) {}
     }
 
-    var reqHost = msg.host || location.hostname;
+    var reqHost = tabHost;
+    function failClosedCheckDecision(hasFilesAttached) {
+      if (hasFilesAttached) {
+        return {
+          blocked: true,
+          action: "Verification Failed",
+          message: "Security checking failed for attached file(s). Not allowed — start Guard EXE and re-attach.",
+          rule: "File Verification Failed",
+          violating_files: (checkPayload.files || []).map(function (f) { return (f && f.name) || ""; }).filter(Boolean),
+          passthrough: false
+        };
+      }
+      // Armed Target text: never fail-open when Guard EXE is unreachable.
+      return {
+        blocked: true,
+        action: "Verification Failed",
+        message: "Security check unavailable. Not allowed — start Guard EXE and try again.",
+        rule: "Verification Failed",
+        passthrough: false
+      };
+    }
     function doCheck() {
       withBase(function () {
         if (base) {
@@ -1719,46 +1741,15 @@
               if (serverHost && !(err && err.name === "AbortError")) {
                 directInterceptFallback(checkPayload);
               }
-              // Fail-closed when files are attached — never allow send without EXE extract+rules.
-              var failDec = hasFiles
-                ? {
-                    blocked: true,
-                    action: "Verification Failed",
-                    message: "Security checking failed for attached file(s). Not allowed — start Guard EXE and re-attach.",
-                    rule: "File Verification Failed",
-                    violating_files: (checkPayload.files || []).map(function (f) { return (f && f.name) || ""; }).filter(Boolean),
-                    passthrough: false
-                  }
-                : { blocked: false, passthrough: true };
-              window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failDec }, "*");
+              window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failClosedCheckDecision(hasFiles) }, "*");
             });
         } else if (serverHost) {
           directInterceptFallback(checkPayload);
           var hasFilesSrv = (checkPayload.files && checkPayload.files.length > 0) || (checkPayload.upload_images && checkPayload.upload_images.length > 0);
-          var failDecSrv = hasFilesSrv
-            ? {
-                blocked: true,
-                action: "Verification Failed",
-                message: "Security checking failed for attached file(s). Not allowed — start Guard EXE, then re-attach.",
-                rule: "File Verification Failed",
-                violating_files: (checkPayload.files || []).map(function (f) { return (f && f.name) || ""; }).filter(Boolean),
-                passthrough: false
-              }
-            : { blocked: false, passthrough: true };
-          window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failDecSrv }, "*");
+          window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failClosedCheckDecision(hasFilesSrv) }, "*");
         } else {
           var hasFilesNone = (checkPayload.files && checkPayload.files.length > 0) || (checkPayload.upload_images && checkPayload.upload_images.length > 0);
-          var failDecNone = hasFilesNone
-            ? {
-                blocked: true,
-                action: "Verification Failed",
-                message: "Security checking failed — Guard EXE is not reachable. File not allowed.",
-                rule: "File Verification Failed",
-                violating_files: (checkPayload.files || []).map(function (f) { return (f && f.name) || ""; }).filter(Boolean),
-                passthrough: false
-              }
-            : { blocked: false, passthrough: true };
-          window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failDecNone }, "*");
+          window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failClosedCheckDecision(hasFilesNone) }, "*");
         }
       });
     }

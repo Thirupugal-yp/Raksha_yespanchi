@@ -19,6 +19,7 @@ import {
 	FlaskConical,
 	FolderGit,
 	Globe,
+	AppWindow,
 	KeyRound,
 	Landmark,
 	LayoutGrid,
@@ -695,6 +696,14 @@ export default function AppSidebar() {
 						description: "Monitored / blocked websites",
 						hasAccess: hasBrowserAiAccess,
 						queryParam: "targets",
+					},
+					{
+						title: "Target Apps",
+						url: "/workspace/browser-ai",
+						icon: AppWindow,
+						description: "Desktop AI apps enable / block",
+						hasAccess: hasBrowserAiAccess,
+						queryParam: "target-apps",
 					},
 					{
 						title: "Guard Rules",

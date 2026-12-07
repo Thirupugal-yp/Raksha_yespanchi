@@ -136,6 +136,11 @@ _DESKTOP_HOST_ALIAS_GROUPS: tuple[frozenset[str], ...] = (
         "edgeservices.bing.com",
         "bing.com",
     }),
+    frozenset({"perplexity.ai", "www.perplexity.ai"}),
+    # IDE identity hosts (Apps Monitor ON; product TLS stays PAC DIRECT).
+    frozenset({"cursor.com", "cursor.sh", "cursorapi.com", "anysphere.co", "anysphere.com"}),
+    frozenset({"cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"}),
+    frozenset({"vscode.dev", "code.visualstudio.com"}),
 )
 
 
@@ -352,6 +357,10 @@ def desktop_app_for_process(basename: str, hwnd: int = 0) -> tuple[str, str] | N
             ("claude.exe", "claude"),
             ("gemini.exe", "gemini"),
             ("googlegemini.exe", "google gemini"),
+            ("perplexity.exe", "perplexity"),
+            ("cursor.exe", "cursor"),
+            ("antigravity.exe", "antigravity"),
+            ("code.exe", "visual studio code"),
         ):
             if token in title_l:
                 hit_map = _require_apps_monitor(_DESKTOP_APPS.get(key))
@@ -1078,6 +1087,17 @@ def _installed_mac_desktop_apps() -> dict[str, str]:
         ("Copilot", "/Applications/Microsoft Copilot.app/Contents/MacOS/Microsoft Copilot"),
         ("Copilot", os.path.join(home, "Applications/Copilot.app/Contents/MacOS/Copilot")),
         ("Copilot", os.path.join(home, "Applications/Microsoft Copilot.app/Contents/MacOS/Microsoft Copilot")),
+        ("Perplexity", "/Applications/Perplexity.app/Contents/MacOS/Perplexity"),
+        ("Perplexity", os.path.join(home, "Applications/Perplexity.app/Contents/MacOS/Perplexity")),
+        ("Cursor", "/Applications/Cursor.app/Contents/MacOS/Cursor"),
+        ("Cursor", os.path.join(home, "Applications/Cursor.app/Contents/MacOS/Cursor")),
+        ("Antigravity", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
+        ("Antigravity", os.path.join(home, "Applications/Antigravity.app/Contents/MacOS/Antigravity")),
+        ("Antigravity IDE", "/Applications/Antigravity IDE.app/Contents/MacOS/Antigravity IDE"),
+        ("Code", "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"),
+        ("Code", "/Applications/Visual Studio Code.app/Contents/MacOS/Code"),
+        ("Code", os.path.join(home, "Applications/Visual Studio Code.app/Contents/MacOS/Electron")),
+        ("Code - Insiders", "/Applications/Visual Studio Code - Insiders.app/Contents/MacOS/Electron"),
     ]
     found: dict[str, str] = {}
     for name, path in seeds:
@@ -1113,8 +1133,8 @@ def enforce_desktop_proxy_path() -> None:
     Rule: Target domain added + Apps Monitor ON → EXE forced through Guard PROXY
     (PAC + 443 block). Apps Monitor OFF → no 443 block (app goes DIRECT, no MitM/cert).
 
-    IDE shells (Claude Code) are NEVER 443-blocked — their OAuth + product APIs
-    must stay DIRECT; prompts still use Desktop Apps Monitor.
+    IDE shells (Claude Code / Cursor / Antigravity / VS Code) are NEVER 443-blocked —
+    their OAuth + product APIs must stay DIRECT; Apps Monitor still recognizes them.
     """
     global _firewall_denied, _coverage_gap_logged
     if _firewall_denied:
@@ -1425,6 +1445,10 @@ _NOTICE_HOST_FAMILIES: tuple[tuple[str, ...], ...] = (
     ("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "sydney.bing.com",
      "substrate.office.com", "edgeservices.bing.com", "bing.com", "m365copilotapp.svc.cloud.microsoft",
      "svc.cloud.microsoft", "cloud.microsoft"),
+    ("perplexity.ai", "www.perplexity.ai"),
+    ("cursor.com", "cursor.sh", "cursorapi.com", "anysphere.co", "anysphere.com"),
+    ("cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"),
+    ("vscode.dev", "code.visualstudio.com"),
 )
 
 
@@ -1496,7 +1520,7 @@ _MAC_BROWSER_TOKENS = ("safari", "chrome", "edge", "brave", "firefox", "opera", 
 
 
 def _mac_desktop_app_host(name: str, bid: str) -> str:
-    """Catalog host for a macOS desktop AI app (ChatGPT / Claude / Copilot / Gemini), else ''."""
+    """Catalog host for a macOS desktop AI / IDE app, else ''."""
     low_n = (name or "").lower()
     if any(t in low_n for t in _MAC_BROWSER_TOKENS):
         return ""
@@ -1513,6 +1537,18 @@ def _mac_desktop_app_host(name: str, bid: str) -> str:
         return "copilot.microsoft.com"
     if "gemini" in low_b or "gemini" in low_n:
         return "gemini.google.com"
+    if "perplexity" in low_b or "perplexity" in low_n:
+        return "perplexity.ai"
+    if "anysphere" in low_b or "cursor" in low_b or low_n == "cursor" or low_n.startswith("cursor "):
+        return "cursor.com"
+    if "antigravity" in low_b or "antigravity" in low_n:
+        return "cloudcode-pa.googleapis.com"
+    if (
+        "vscode" in low_b
+        or low_b.endswith(".vscode")
+        or low_n in ("code", "code - insiders", "code - oss", "visual studio code", "visual studio code - insiders")
+    ):
+        return "vscode.dev"
     return ""
 
 

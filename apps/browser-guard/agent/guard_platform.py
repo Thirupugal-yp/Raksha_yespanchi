@@ -2792,6 +2792,34 @@ _DESKTOP_STICKY_FAMILIES: tuple[frozenset[str], ...] = (
             "graph.microsoft.com",
         }
     ),
+    frozenset(
+        {
+            "perplexity.ai",
+            "www.perplexity.ai",
+        }
+    ),
+    # IDE identity families — keep separate from Gemini so cloudcode ≠ Ask chat.
+    frozenset(
+        {
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "anysphere.co",
+            "anysphere.com",
+        }
+    ),
+    frozenset(
+        {
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+        }
+    ),
+    frozenset(
+        {
+            "vscode.dev",
+            "code.visualstudio.com",
+        }
+    ),
 )
 
 
@@ -2886,6 +2914,10 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
             "google ask",
             "copilot/",
             "microsoft copilot",
+            "perplexity/",
+            "cursor/",
+            "antigravity/",
+            "vscode/",
             "yp-raksha",
         )
     ):
@@ -2899,6 +2931,9 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
         "copilot",
         "codex",
         "google ask",
+        "perplexity",
+        "cursor",
+        "antigravity",
     )
     if any(b in u for b in brand_tokens) and "mozilla" in u and "edg/" not in u and "firefox/" not in u:
         if "chrome/" in u:

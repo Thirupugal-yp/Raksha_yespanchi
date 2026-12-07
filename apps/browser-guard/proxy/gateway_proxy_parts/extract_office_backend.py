@@ -3236,6 +3236,7 @@ _BROWSER_PROCESSES = frozenset({
 _DESKTOP_AI_NAME_TOKENS = (
     "chatgpt", "codex", "claude", "anthropic", "gemini", "googleask", "google ask",
     "google gemini", "copilot", "perplexity",
+    "cursor", "antigravity", "vscode", "visual studio code",
     "chatbox", "jan", "grok", "poe", "character.ai", "characterai", "pi.ai",
     "you.com", "phind", "lmsys", "ollama", "lm studio", "lmstudio", "gpt4all",
 )
@@ -3243,13 +3244,18 @@ _DESKTOP_AI_PROCESSES = frozenset({
     "chatgpt.exe", "codex.exe", "claude.exe", "claude-code.exe", "claudecode.exe",
     "gemini.exe", "googlegemini.exe", "google gemini.exe", "geminiapplauncher.exe",
     "google.exe", "copilot.exe", "microsoftcopilot.exe", "perplexity.exe",
+    "cursor.exe", "antigravity.exe", "antigravity ide.exe", "antigravityide.exe",
+    "code.exe", "code - insiders.exe", "code - oss.exe",
     "chatbox.exe", "jan.exe",
     "chatgpt", "codex", "claude", "claudecode", "claude code", "claude helper",
     "chatgpt helper", "codex helper", "anthropic claude",
     "gemini", "google gemini", "gemini desktop", "google ask", "ask google", "gemini helper",
     "gemini ask", "google gemini helper", "google ask helper", "geminimacos",
     "copilot", "microsoft copilot", "copilot helper", "microsoft copilot helper",
-    "perplexity", "perplexity helper", "chatbox", "jan",
+    "perplexity", "perplexity helper",
+    "cursor", "cursor helper", "antigravity", "antigravity ide",
+    "code", "code - insiders", "code - oss", "visual studio code",
+    "visual studio code - insiders", "chatbox", "jan",
 })
 _proc_cache: dict = {}  # port -> (name, ts)
 _proc_cache_lock = threading.Lock()

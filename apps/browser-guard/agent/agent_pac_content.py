@@ -379,17 +379,21 @@ def _internal_target_pac_lines(hosts: list[str], proxy_addr: str) -> list[str]:
 
 # Hosts that are ALWAYS DIRECT, even when an admin adds them as a Target. Each one fails TLS
 # (Electron / Node leaf-signature) if Guard MITMs it, so they are an explicit, reviewed list.
-# Cursor / Antigravity are excluded from Desktop Apps Monitor — DIRECT only so Guard does not break them.
+# Cursor / Antigravity / VS Code stay in Desktop Apps Monitor for process identity, but their
+# product control-plane hosts must remain DIRECT so Apps Monitor ON never breaks the IDE.
 PAC_DIRECT_ALLOWLIST: dict[str, str] = {
-    "cursor.com": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
-    "cursor.sh": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
-    "cursorapi.com": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
-    "anysphere.co": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
-    "anysphere.com": "Cursor IDE — excluded from Guard (Electron leaf-signature)",
+    "cursor.com": "Cursor IDE — Apps Monitor identity; no MitM (Electron leaf-signature)",
+    "cursor.sh": "Cursor IDE — Apps Monitor identity; no MitM (Electron leaf-signature)",
+    "cursorapi.com": "Cursor IDE — Apps Monitor identity; no MitM (Electron leaf-signature)",
+    "anysphere.co": "Cursor IDE — Apps Monitor identity; no MitM (Electron leaf-signature)",
+    "anysphere.com": "Cursor IDE — Apps Monitor identity; no MitM (Electron leaf-signature)",
     "anthropic.com": "Claude Code / Node (except api.anthropic.com, which is soft PROXY)",
     "claude.com": "Claude product site (Desktop Apps Monitor covers prompts)",
-    "cloudcode-pa.googleapis.com": "Antigravity IDE — excluded from Guard (leaf-signature)",
-    "daily-cloudcode-pa.googleapis.com": "Antigravity IDE — excluded from Guard (leaf-signature)",
+    "cloudcode-pa.googleapis.com": "Antigravity IDE — Apps Monitor identity; no MitM (leaf-signature)",
+    "daily-cloudcode-pa.googleapis.com": "Antigravity IDE — Apps Monitor identity; no MitM (leaf-signature)",
+    "update.code.visualstudio.com": "VS Code updates — Apps Monitor identity; no MitM",
+    "marketplace.visualstudio.com": "VS Code marketplace — Apps Monitor identity; no MitM",
+    "vscode-cdn.net": "VS Code CDN — Apps Monitor identity; no MitM",
     "teams.microsoft.com": "Microsoft Teams (pinned TLS / own cert path)",
     "teams.live.com": "Microsoft Teams (pinned TLS / own cert path)",
     "skype.com": "Teams/Skype signaling (pinned TLS)",
@@ -440,7 +444,7 @@ def _local_bypass_pac_lines() -> list[str]:
         '        return "DIRECT";',
         "    }",
         "",
-        # Cursor IDE — never MitM (excluded from Desktop Apps Monitor; leaf-signature).
+        # Cursor IDE — Apps Monitor identity yes; never MitM product hosts (leaf-signature).
         '    if (host === "cursor.com" || shExpMatch(host, "*.cursor.com")',
         '        || host === "cursor.sh" || shExpMatch(host, "*.cursor.sh")',
         '        || host === "cursorapi.com" || shExpMatch(host, "*.cursorapi.com")',
@@ -456,10 +460,19 @@ def _local_bypass_pac_lines() -> list[str]:
         # Guard (soft PROXY; DIRECT) so typed prompts + @file attachments are checked.
         # Node now trusts Guard's CA (NODE_EXTRA_CA_CERTS / system store) — verified.
     ] + _anthropic_direct_pac_lines() + [
-        # Antigravity IDE — never MitM (excluded from Desktop Apps Monitor; leaf-signature).
+        # Antigravity IDE — Apps Monitor identity yes; never MitM cloudcode (leaf-signature).
         '    if (host === "cloudcode-pa.googleapis.com"',
         '        || host === "daily-cloudcode-pa.googleapis.com"',
         '        || shExpMatch(host, "*.cloudcode-pa.googleapis.com")) {',
+        '        return "DIRECT";',
+        "    }",
+        "",
+        # VS Code updates / marketplace — Apps Monitor identity yes; never MitM control plane.
+        '    if (host === "update.code.visualstudio.com"',
+        '        || shExpMatch(host, "*.update.code.visualstudio.com")',
+        '        || host === "marketplace.visualstudio.com"',
+        '        || shExpMatch(host, "*.marketplace.visualstudio.com")',
+        '        || host === "vscode-cdn.net" || shExpMatch(host, "*.vscode-cdn.net")) {',
         '        return "DIRECT";',
         "    }",
         "",

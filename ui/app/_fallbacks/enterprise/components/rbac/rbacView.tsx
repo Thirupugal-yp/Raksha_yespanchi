@@ -78,7 +78,7 @@ const RESOURCE_TO_SECTION_MAP: Record<string, string[]> = {
 
 	// Browser AI
 	BrowserAIOverview: ["browser-ai/overview"],
-	BrowserAITargets: ["browser-ai/targets"],
+	BrowserAITargets: ["browser-ai/targets", "browser-ai/target-apps"],
 	BrowserAIRules: ["browser-ai/rules"],
 	BrowserAILogs: ["browser-ai/logs"],
 	BrowserAISearchLogs: ["browser-ai/search-logs"],
@@ -246,7 +246,7 @@ const RESOURCE_LABELS: Record<string, string> = {
 
 	// Browser AI
 	BrowserAIOverview: "Overview",
-	BrowserAITargets: "Target Websites",
+	BrowserAITargets: "Target Websites / Apps",
 	BrowserAIRules: "Guard Rules",
 	BrowserAILogs: "Prompt Logs",
 	BrowserAISearchLogs: "Search Logs",

@@ -2047,12 +2047,28 @@
         h.indexOf("copilot.microsoft.com") >= 0 ||
         h.indexOf("copilot.cloud.microsoft") >= 0 ||
         h.indexOf("copilot.com") >= 0 ||
-        h.indexOf("bing.com") >= 0 ||
         h.indexOf("githubcopilot.com") >= 0
       );
     } catch (_) {
       return false;
     }
+  }
+
+  // Strong upload URL signals only — bare "/files" substring was too broad (mixed APIs).
+  function isLikelyPureUploadUrl(url) {
+    var low = String(url || "").toLowerCase();
+    if (!low) return false;
+    if (low.indexOf("blob.core.windows.net") >= 0) return true;
+    if (low.indexOf("amazonaws.com") >= 0) return true;
+    if (low.indexOf("storage.googleapis.com") >= 0) return true;
+    if (low.indexOf("/backend-api/files") >= 0) return true;
+    if (low.indexOf("/media/upload") >= 0) return true;
+    if (low.indexOf("/convert_document") >= 0) return true;
+    if (low.indexOf("/upload") >= 0) return true;
+    if (low.indexOf("/attachments") >= 0 && (low.indexOf("upload") >= 0 || low.indexOf("file") >= 0)) return true;
+    // Path segment /files or /files/... — not arbitrary "...files..." substrings.
+    if (/\/files(?:\/|\?|$)/.test(low)) return true;
+    return false;
   }
 
   // Generic: EVERY armed Target domain gets the hard-stop + full staged-bytes snapshot Send.
@@ -4351,25 +4367,7 @@
 
       var lowUrl = String(url || "").toLowerCase();
 
-      var isUploadUrl =
-
-        lowUrl.includes("/backend-api/files") ||
-
-        lowUrl.includes("/files") ||
-
-        lowUrl.includes("/upload") ||
-
-        lowUrl.includes("blob.core.windows.net") ||
-
-        lowUrl.includes("amazonaws.com") ||
-
-        lowUrl.includes("storage.googleapis.com") ||
-
-        lowUrl.includes("/media/upload") ||
-
-        lowUrl.includes("/convert_document") ||
-
-        lowUrl.includes("/attachments");
+      var isUploadUrl = isLikelyPureUploadUrl(lowUrl);
 
       var bType = String(body.type || "").toLowerCase();
 
@@ -6140,8 +6138,9 @@
 
 
   function detectClaudeSession() {
-    // Runs on any armed Target Domain (no site domain hardcode).
+    // Corporate enforcement only — do not probe every armed Target with Claude-shaped APIs.
     if (!armed) return;
+    if (!govEnforceCorporateDomains || !isControlActiveForSite(getEffectiveCorporateTargets())) return;
 
     if (sessionBlocked) return;
 
@@ -6885,8 +6884,9 @@
   }
 
   function detectChatGPTSession() {
-    // Runs on any armed Target Domain (no site domain hardcode).
+    // Corporate enforcement only — do not probe every armed Target with ChatGPT-shaped APIs.
     if (!armed) return;
+    if (!govEnforceCorporateDomains || !isControlActiveForSite(getEffectiveCorporateTargets())) return;
     if (sessionBlocked) return;
     var now = Date.now();
     if (now - _lastChatGptProbeAt < 4000) return;
@@ -14879,25 +14879,7 @@
 
       var lowUrl = (url || "").toLowerCase();
 
-      var isPureUploadEndpoint =
-
-        lowUrl.includes("/backend-api/files") ||
-
-        lowUrl.includes("/files") ||
-
-        lowUrl.includes("/upload") ||
-
-        lowUrl.includes("blob.core.windows.net") ||
-
-        lowUrl.includes("amazonaws.com") ||
-
-        lowUrl.includes("storage.googleapis.com") ||
-
-        lowUrl.includes("/media/upload") ||
-
-        lowUrl.includes("/convert_document") ||
-
-        lowUrl.includes("/attachments");
+      var isPureUploadEndpoint = isLikelyPureUploadUrl(lowUrl);
 
 
 
@@ -15838,11 +15820,11 @@
         }
       }
 
-      // 3. Same text already Allowed on UI Send — short pass-through only (recheck if text differs).
+      // 3. Same text already Allowed on UI Send — exact match only (no substring bypass).
       if (_lastHandledPromptText && (Date.now() - _lastHandledPromptTime < _ALLOWED_PASSTHRU_MS)) {
         if (!_lastAskDecision || !_lastAskDecision.blocked) {
           var cleanLast = (_lastHandledPromptText || "").trim().toLowerCase();
-          if (cleanLast && (ptClean === cleanLast || ptClean.indexOf(cleanLast) >= 0 || cleanLast.indexOf(ptClean) >= 0)) {
+          if (cleanLast && ptClean === cleanLast) {
 
             if (_lastAskDecision && String(_lastAskDecision.action || "").toLowerCase() === "redacted" && _lastAskDecision.redacted_prompt) {
 
@@ -16185,9 +16167,7 @@
     var innerFetch = window.fetch;
     if (typeof innerFetch !== "function") return;
     function looksLikeUploadUrl(u) {
-      var l = String(u || "").toLowerCase();
-      return l.indexOf("/files") >= 0 || l.indexOf("/upload") >= 0 || l.indexOf("/attachments") >= 0 ||
-        l.indexOf("/convert_document") >= 0 || l.indexOf("/media/upload") >= 0;
+      return isLikelyPureUploadUrl(u);
     }
     window.fetch = function (input, init) {
       // Same result the browser gives for a CSP-blocked fetch — without the native call.

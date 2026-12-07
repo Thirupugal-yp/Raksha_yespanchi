@@ -54,6 +54,7 @@ export const WORKSPACE_SECTIONS: readonly WorkspaceSection[] = [
 		items: [
 			{ key: "overview", label: "Overview", path: "/workspace/browser-ai?tab=overview" },
 			{ key: "targets", label: "Target Websites", path: "/workspace/browser-ai?tab=targets" },
+			{ key: "target-apps", label: "Target Apps", path: "/workspace/browser-ai?tab=target-apps" },
 			{ key: "rules", label: "Guard Rules", path: "/workspace/browser-ai?tab=rules" },
 			{ key: "logs", label: "Prompt Logs", path: "/workspace/browser-ai?tab=logs" },
 			{ key: "search-logs", label: "Search Logs", path: "/workspace/browser-ai?tab=search-logs" },

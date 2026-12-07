@@ -3,7 +3,12 @@
 Shared by agent_desktop_apps, failsafe cleanup, and uninstall so firewall /
 proxy rules never leave orphans when the catalog grows.
 
-Supported desktop apps only: ChatGPT, Claude, Gemini, Copilot.
+Chat desktops (full MitM + Win 443 when Apps Monitor ON):
+  ChatGPT, Claude, Gemini Ask, Copilot, Perplexity
+
+IDE / Code Assist shells (Apps Monitor identity YES, direct-443 firewall NO,
+PAC product hosts stay DIRECT to avoid Electron/Node leaf-signature errors):
+  Claude Code, Cursor, Antigravity, VS Code
 """
 
 from __future__ import annotations
@@ -31,6 +36,20 @@ DESKTOP_AI_WIN_EXES: dict[str, tuple[str, str]] = {
     "copilotapphost.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "microsoftcopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "windowscopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    # Perplexity desktop
+    "perplexity.exe": ("perplexity.ai", "https://www.perplexity.ai/"),
+    # IDE / Code Assist — Apps Monitor identity only (see DESKTOP_AI_IDE_EXES)
+    "cursor.exe": ("cursor.com", "https://cursor.com/"),
+    "cursor helper.exe": ("cursor.com", "https://cursor.com/"),
+    "antigravity.exe": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    "antigravity ide.exe": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    "antigravityide.exe": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    "code.exe": ("vscode.dev", "https://code.visualstudio.com/"),
+    "code - insiders.exe": ("vscode.dev", "https://code.visualstudio.com/"),
+    "code helper (plugin).exe": ("vscode.dev", "https://code.visualstudio.com/"),
+    "code helper (renderer).exe": ("vscode.dev", "https://code.visualstudio.com/"),
+    "code helper (gpu).exe": ("vscode.dev", "https://code.visualstudio.com/"),
+    "code - oss.exe": ("vscode.dev", "https://code.visualstudio.com/"),
 }
 
 # macOS frontmost application names / bundle display names → (host, url).
@@ -54,6 +73,17 @@ DESKTOP_AI_MAC_APPS: dict[str, tuple[str, str]] = {
     "CopilotApp": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "Microsoft Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "Windows Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    "Perplexity": ("perplexity.ai", "https://www.perplexity.ai/"),
+    # IDE shells
+    "Cursor": ("cursor.com", "https://cursor.com/"),
+    "Cursor Helper": ("cursor.com", "https://cursor.com/"),
+    "Antigravity": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    "Antigravity IDE": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    "Code": ("vscode.dev", "https://code.visualstudio.com/"),
+    "Code - Insiders": ("vscode.dev", "https://code.visualstudio.com/"),
+    "Code - OSS": ("vscode.dev", "https://code.visualstudio.com/"),
+    "Visual Studio Code": ("vscode.dev", "https://code.visualstudio.com/"),
+    "Visual Studio Code - Insiders": ("vscode.dev", "https://code.visualstudio.com/"),
 }
 
 # macOS bundle IDs → (host, url). ChatGPT desktop ships as com.openai.codex.
@@ -82,6 +112,21 @@ DESKTOP_AI_MAC_BUNDLE_IDS: dict[str, tuple[str, str]] = {
     "com.microsoft.copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "com.microsoft.MicrosoftCopilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "com.microsoft.Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    "ai.perplexity.mac": ("perplexity.ai", "https://www.perplexity.ai/"),
+    "ai.perplexity.Perplexity": ("perplexity.ai", "https://www.perplexity.ai/"),
+    # Cursor (Electron / ToDesktop)
+    "com.todesktop.230313mzl4w4u92": ("cursor.com", "https://cursor.com/"),
+    "com.anysphere.cursor": ("cursor.com", "https://cursor.com/"),
+    "com.cursor.Cursor": ("cursor.com", "https://cursor.com/"),
+    # Antigravity
+    "com.google.antigravity": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    "com.google.Antigravity": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    "com.google.antigravity.ide": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    # VS Code
+    "com.microsoft.VSCode": ("vscode.dev", "https://code.visualstudio.com/"),
+    "com.microsoft.VSCodeInsiders": ("vscode.dev", "https://code.visualstudio.com/"),
+    "com.microsoft.VSCodeExploration": ("vscode.dev", "https://code.visualstudio.com/"),
+    "com.visualstudio.code.oss": ("vscode.dev", "https://code.visualstudio.com/"),
 }
 
 # Known install path seeds under %LOCALAPPDATA% / %APPDATA% (Windows).
@@ -99,6 +144,13 @@ DESKTOP_AI_WIN_PATH_SEEDS: tuple[tuple[str, str], ...] = (
     ("LOCALAPPDATA", r"Google\Gemini\GeminiAppLauncher.exe"),
     ("LOCALAPPDATA", r"Programs\Copilot\Copilot.exe"),
     ("LOCALAPPDATA", r"Programs\Microsoft Copilot\Copilot.exe"),
+    ("LOCALAPPDATA", r"Programs\Perplexity\Perplexity.exe"),
+    ("LOCALAPPDATA", r"Programs\cursor\Cursor.exe"),
+    ("LOCALAPPDATA", r"Programs\Cursor\Cursor.exe"),
+    ("LOCALAPPDATA", r"Programs\Antigravity\Antigravity.exe"),
+    ("LOCALAPPDATA", r"Programs\Antigravity IDE\Antigravity.exe"),
+    ("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"),
+    ("LOCALAPPDATA", r"Programs\Microsoft VS Code Insiders\Code - Insiders.exe"),
 )
 
 DESKTOP_AI_WIN_WALK_ROOTS: tuple[tuple[str, str], ...] = (
@@ -110,18 +162,35 @@ DESKTOP_AI_WIN_WALK_ROOTS: tuple[tuple[str, str], ...] = (
     ("LOCALAPPDATA", r"Google\Gemini"),
     ("LOCALAPPDATA", r"Programs\Copilot"),
     ("LOCALAPPDATA", r"Programs\Microsoft Copilot"),
+    ("LOCALAPPDATA", r"Programs\Perplexity"),
+    ("LOCALAPPDATA", r"Programs\cursor"),
+    ("LOCALAPPDATA", r"Programs\Cursor"),
+    ("LOCALAPPDATA", r"Programs\Antigravity"),
+    ("LOCALAPPDATA", r"Programs\Microsoft VS Code"),
+    ("LOCALAPPDATA", r"Programs\Microsoft VS Code Insiders"),
     ("LOCALAPPDATA", r"Packages"),  # Store/MSIX (OpenAI.Codex_*, etc.)
 )
 
 
-# IDE / Code Assist shells: Apps Monitor (predict/Send) YES, direct-443 firewall NO.
-# Blocking their 443 breaks OAuth + product APIs (Claude Code) with dial tcp …:443
+# IDE / Code Assist shells: Apps Monitor (identity / Send gate) YES, direct-443 firewall NO.
+# Blocking their 443 breaks OAuth + product APIs with dial tcp …:443
 # i/o timeout / UNABLE_TO_VERIFY_LEAF_SIGNATURE.
-# Chat desktops (ChatGPT/Claude/Gemini/Copilot) still get the Windows 443 force-through-proxy.
+# Chat desktops (ChatGPT/Claude/Gemini/Copilot/Perplexity) still get the Windows 443 force-through-proxy.
 DESKTOP_AI_IDE_EXES: frozenset[str] = frozenset(
     {
         "claude-code.exe",
         "claudecode.exe",
+        "cursor.exe",
+        "cursor helper.exe",
+        "antigravity.exe",
+        "antigravity ide.exe",
+        "antigravityide.exe",
+        "code.exe",
+        "code - insiders.exe",
+        "code helper (plugin).exe",
+        "code helper (renderer).exe",
+        "code helper (gpu).exe",
+        "code - oss.exe",
     }
 )
 
@@ -129,8 +198,8 @@ DESKTOP_AI_IDE_EXES: frozenset[str] = frozenset(
 def desktop_ai_firewall_basenames() -> tuple[str, ...]:
     """Windows EXE basenames that receive YP-Raksha desktop *443 block rules.
 
-    Excludes IDE shells — those keep DIRECT 443 for OAuth/API; prompts still go
-    through Desktop Apps Monitor.
+    Excludes IDE shells — those keep DIRECT 443 for OAuth/API; Apps Monitor
+    still recognizes the process when the admin Target App is enabled.
     """
     return tuple(
         sorted(name for name in DESKTOP_AI_WIN_EXES if name.lower() not in DESKTOP_AI_IDE_EXES)
