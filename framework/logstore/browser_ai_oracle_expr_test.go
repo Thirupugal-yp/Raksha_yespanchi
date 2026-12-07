@@ -23,3 +23,35 @@ func TestBrowserAIChannelLabelExprOracleNonEmpty(t *testing.T) {
 		t.Fatalf("postgres expression should use != '': %s", pg)
 	}
 }
+
+func TestBrowserAISensitiveAndBlockedCaseExprs(t *testing.T) {
+	sensitive := browserAISensitiveCaseExpr()
+	for _, want := range []string{
+		"CONFIDENTIAL%",
+		"UNSCANNED%",
+		"FILE_VERIFICATION%",
+		"%PII%",
+		"%LEAK%",
+		"%SECRET%",
+		"%EXPOSURE%",
+	} {
+		if !strings.Contains(sensitive, want) {
+			t.Fatalf("sensitive expr missing %q: %s", want, sensitive)
+		}
+	}
+
+	blocked := browserAIBlockedCaseExpr()
+	if !strings.Contains(blocked, "verification failed") {
+		t.Fatalf("blocked expr must count Verification Failed: %s", blocked)
+	}
+	if !strings.Contains(blocked, "'blocked'") {
+		t.Fatalf("blocked expr must count blocked: %s", blocked)
+	}
+
+	leak := browserAILeakCaseExpr()
+	for _, want := range []string{"CONFIDENTIAL%", "UNSCANNED%", "verification failed"} {
+		if !strings.Contains(leak, want) {
+			t.Fatalf("leak expr missing %q: %s", want, leak)
+		}
+	}
+}

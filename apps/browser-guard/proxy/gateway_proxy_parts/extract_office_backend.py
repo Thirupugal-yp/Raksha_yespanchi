@@ -592,9 +592,15 @@ def _audio_to_wav_path(data: bytes, content_type: str = "", file_name: str = "")
 
 
 def _windows_system_speech_stt(wav_path: str) -> str:
-    """Offline STT via Windows System.Speech (dictation grammar) for WAV files."""
+    """Offline STT via Windows System.Speech (dictation grammar) for WAV files.
+
+    Windows-only. macOS must never spawn PowerShell (wastes timeout / can error-log).
+    Cross-platform voice DLP uses faster-whisper first on both OS.
+    """
     import os
 
+    if sys.platform != "win32":
+        return ""
     if not wav_path or not os.path.isfile(wav_path):
         return ""
     # Escape for PowerShell single-quoted string
@@ -785,8 +791,9 @@ def _extract_audio_metadata_text(data: bytes) -> str:
 def _extract_audio_text(data: bytes, content_type: str = "", file_name: str = "") -> str:
     """
     Speech-to-text for voice / audio uploads so Guard Rules can scan spoken content.
-    1) Windows System.Speech on WAV (built-in)
-    2) Optional Whisper / faster-whisper if installed
+    Same primary path on macOS and Windows:
+    1) faster-whisper / Whisper (bundled or installed) — both OS
+    2) Windows System.Speech on WAV — Windows only (never on Mac)
     3) Pure Python ID3 / Vorbis / MP4 embedded tags & description
     4) Transparent media label fallback for DLP rule matching
     """
@@ -798,20 +805,19 @@ def _extract_audio_text(data: bytes, content_type: str = "", file_name: str = ""
     try:
         path = _audio_to_wav_path(data, content_type, file_name)
         if path:
-            wav = path if path.lower().endswith(".wav") else None
-            if wav:
-                text = _windows_system_speech_stt(wav)
-                if text:
-                    print(f"[Gateway Proxy] Voice STT (Windows) | {len(text)} chars | {file_name or 'audio'}")
-                    return text
+            # Primary: Whisper on BOTH Mac and Windows (parity).
             text = _whisper_stt(path)
             if text:
                 print(f"[Gateway Proxy] Voice STT (Whisper) | {len(text)} chars | {file_name or 'audio'}")
                 return text
-            if wav is None and path.lower().endswith((".wav",)):
-                text = _windows_system_speech_stt(path)
-                if text:
-                    return text
+            # Windows-only native fallback (skip on darwin — no PowerShell).
+            if sys.platform == "win32":
+                wav = path if path.lower().endswith(".wav") else None
+                if wav:
+                    text = _windows_system_speech_stt(wav)
+                    if text:
+                        print(f"[Gateway Proxy] Voice STT (Windows) | {len(text)} chars | {file_name or 'audio'}")
+                        return text
     except Exception as e:
         print(f"[Gateway Proxy] Voice STT error: {e}")
     finally:

@@ -452,6 +452,8 @@ func browserAISectionForPath(path string) string {
 		return "browser-ai/logs"
 	case strings.HasPrefix(path, "/api/browser-ai/rules"):
 		return "browser-ai/rules"
+	case strings.HasPrefix(path, "/api/browser-ai/target-apps"):
+		return "browser-ai/targets"
 	case strings.HasPrefix(path, "/api/browser-ai/targets"):
 		return "browser-ai/targets"
 	case strings.HasPrefix(path, "/api/browser-ai/agents"):

@@ -53,7 +53,6 @@ import { Route as WorkspaceClusterLayoutRouteImport } from './workspace/cluster/
 import { Route as WorkspaceCircuitBreakerLayoutRouteImport } from './workspace/circuit-breaker/layout'
 import { Route as WorkspaceBrowserAiLayoutRouteImport } from './workspace/browser-ai/layout'
 import { Route as WorkspaceAuditLogsLayoutRouteImport } from './workspace/audit-logs/layout'
-import { Route as WorkspaceAlertChannelsLayoutRouteImport } from './workspace/alert-channels/layout'
 import { Route as WorkspaceAdaptiveRoutingLayoutRouteImport } from './workspace/adaptive-routing/layout'
 import { Route as OauthConsentLayoutRouteImport } from './oauth/consent/layout'
 import { Route as WorkspaceScimOauthDiscoverCallbackLayoutRouteImport } from './workspace/scim/oauth-discover-callback/layout'
@@ -336,12 +335,6 @@ const WorkspaceAuditLogsLayoutRoute =
     path: '/audit-logs',
     getParentRoute: () => WorkspaceLayoutRoute,
   } as any)
-const WorkspaceAlertChannelsLayoutRoute =
-  WorkspaceAlertChannelsLayoutRouteImport.update({
-    id: '/alert-channels',
-    path: '/alert-channels',
-    getParentRoute: () => WorkspaceLayoutRoute,
-  } as any)
 const WorkspaceAdaptiveRoutingLayoutRoute =
   WorkspaceAdaptiveRoutingLayoutRouteImport.update({
     id: '/adaptive-routing',
@@ -586,7 +579,6 @@ export interface FileRoutesByFullPath {
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
   '/workspace/adaptive-routing': typeof WorkspaceAdaptiveRoutingLayoutRouteWithChildren
-  '/workspace/alert-channels': typeof WorkspaceAlertChannelsLayoutRoute
   '/workspace/audit-logs': typeof WorkspaceAuditLogsLayoutRoute
   '/workspace/browser-ai': typeof WorkspaceBrowserAiLayoutRoute
   '/workspace/circuit-breaker': typeof WorkspaceCircuitBreakerLayoutRoute
@@ -671,7 +663,6 @@ export interface FileRoutesByTo {
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
   '/workspace/adaptive-routing': typeof WorkspaceAdaptiveRoutingLayoutRouteWithChildren
-  '/workspace/alert-channels': typeof WorkspaceAlertChannelsLayoutRoute
   '/workspace/audit-logs': typeof WorkspaceAuditLogsLayoutRoute
   '/workspace/browser-ai': typeof WorkspaceBrowserAiLayoutRoute
   '/workspace/circuit-breaker': typeof WorkspaceCircuitBreakerLayoutRoute
@@ -757,7 +748,6 @@ export interface FileRoutesById {
   '/workspace': typeof WorkspaceLayoutRouteWithChildren
   '/oauth/consent': typeof OauthConsentLayoutRoute
   '/workspace/adaptive-routing': typeof WorkspaceAdaptiveRoutingLayoutRouteWithChildren
-  '/workspace/alert-channels': typeof WorkspaceAlertChannelsLayoutRoute
   '/workspace/audit-logs': typeof WorkspaceAuditLogsLayoutRoute
   '/workspace/browser-ai': typeof WorkspaceBrowserAiLayoutRoute
   '/workspace/circuit-breaker': typeof WorkspaceCircuitBreakerLayoutRoute
@@ -844,7 +834,6 @@ export interface FileRouteTypes {
     | '/workspace'
     | '/oauth/consent'
     | '/workspace/adaptive-routing'
-    | '/workspace/alert-channels'
     | '/workspace/audit-logs'
     | '/workspace/browser-ai'
     | '/workspace/circuit-breaker'
@@ -929,7 +918,6 @@ export interface FileRouteTypes {
     | '/workspace'
     | '/oauth/consent'
     | '/workspace/adaptive-routing'
-    | '/workspace/alert-channels'
     | '/workspace/audit-logs'
     | '/workspace/browser-ai'
     | '/workspace/circuit-breaker'
@@ -1014,7 +1002,6 @@ export interface FileRouteTypes {
     | '/workspace'
     | '/oauth/consent'
     | '/workspace/adaptive-routing'
-    | '/workspace/alert-channels'
     | '/workspace/audit-logs'
     | '/workspace/browser-ai'
     | '/workspace/circuit-breaker'
@@ -1409,13 +1396,6 @@ declare module '@tanstack/react-router' {
       path: '/audit-logs'
       fullPath: '/workspace/audit-logs'
       preLoaderRoute: typeof WorkspaceAuditLogsLayoutRouteImport
-      parentRoute: typeof WorkspaceLayoutRoute
-    }
-    '/workspace/alert-channels': {
-      id: '/workspace/alert-channels'
-      path: '/alert-channels'
-      fullPath: '/workspace/alert-channels'
-      preLoaderRoute: typeof WorkspaceAlertChannelsLayoutRouteImport
       parentRoute: typeof WorkspaceLayoutRoute
     }
     '/workspace/adaptive-routing': {
@@ -1921,7 +1901,6 @@ const WorkspaceScimLayoutRouteWithChildren =
 
 interface WorkspaceLayoutRouteChildren {
   WorkspaceAdaptiveRoutingLayoutRoute: typeof WorkspaceAdaptiveRoutingLayoutRouteWithChildren
-  WorkspaceAlertChannelsLayoutRoute: typeof WorkspaceAlertChannelsLayoutRoute
   WorkspaceAuditLogsLayoutRoute: typeof WorkspaceAuditLogsLayoutRoute
   WorkspaceBrowserAiLayoutRoute: typeof WorkspaceBrowserAiLayoutRoute
   WorkspaceCircuitBreakerLayoutRoute: typeof WorkspaceCircuitBreakerLayoutRoute
@@ -1958,7 +1937,6 @@ interface WorkspaceLayoutRouteChildren {
 const WorkspaceLayoutRouteChildren: WorkspaceLayoutRouteChildren = {
   WorkspaceAdaptiveRoutingLayoutRoute:
     WorkspaceAdaptiveRoutingLayoutRouteWithChildren,
-  WorkspaceAlertChannelsLayoutRoute: WorkspaceAlertChannelsLayoutRoute,
   WorkspaceAuditLogsLayoutRoute: WorkspaceAuditLogsLayoutRoute,
   WorkspaceBrowserAiLayoutRoute: WorkspaceBrowserAiLayoutRoute,
   WorkspaceCircuitBreakerLayoutRoute: WorkspaceCircuitBreakerLayoutRoute,

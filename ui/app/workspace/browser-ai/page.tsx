@@ -3530,6 +3530,7 @@ export default function BrowserAiPage() {
 	const overviewTotal = overviewStats?.total ?? 0;
 	const blockedCount = overviewStats?.blocked ?? 0;
 	const warnedCount = overviewStats?.warned ?? 0;
+	const redactedCount = overviewDashboard?.redacted ?? 0;
 	const highRiskCount = overviewStats?.high_risk ?? 0;
 	const avgRiskScore = overviewStats?.avg_risk ?? 0;
 
@@ -4152,12 +4153,14 @@ export default function BrowserAiPage() {
 				],
 				rows: [
 					{ metric: "Total Prompts Intercepted", value: overviewTotal, description: "Passing through HTTPS proxy" },
-					{ metric: "Redacted Prompts", value: warnedCount, description: "Prompt forwarded with redaction notice" },
+					{ metric: "Redacted Prompts", value: redactedCount, description: "Prompt forwarded with redaction applied" },
+					{ metric: "Warned Prompts", value: warnedCount, description: "Prompt allowed with a warning" },
 					{ metric: "Predictive High Risk", value: highRiskCount, description: `Avg Risk Score: ${avgRiskScore}%` },
-					{ metric: "Blocked Violations", value: blockedCount, description: "Security policy breaches blocked" },
+					{ metric: "Blocked Violations", value: blockedCount, description: "Blocked + verification failed" },
+					{ metric: "Sensitive / PII", value: overviewDashboard?.sensitive_events ?? 0, description: "Confidential / unscanned / PII categories" },
 					{ metric: "Tokens Used", value: overviewDashboard?.total_tokens ?? 0, description: `Est. cost $${(overviewDashboard?.total_cost ?? 0).toFixed(6)}` },
 					{ metric: "Unique Desktops", value: overviewDashboard?.unique_users ?? 0, description: "Distinct users / hosts in window" },
-					{ metric: "Leak Signals", value: overviewDashboard?.leak_events ?? 0, description: "Blocked / redacted / secret-leak categories" },
+					{ metric: "Enforcement Signals", value: overviewDashboard?.leak_events ?? 0, description: "Blocked / redacted / warned / sensitive categories" },
 					{ metric: "Guards Online", value: overviewDashboard?.agents_online ?? 0, description: `${overviewDashboard?.agents_offline ?? 0} offline` },
 					{ metric: "Tampered Agents", value: overviewDashboard?.agents_tampered ?? 0, description: `${overviewDashboard?.uninstall_attempts ?? 0} uninstall attempts` },
 					{ metric: "Monitored Target Websites", value: targets.length, description: "AI websites configured for monitoring" },
@@ -7470,6 +7473,7 @@ export default function BrowserAiPage() {
 							<TargetDesktopApps
 								scopedTargets={scopedTargets}
 								scopeLocked={scopeNeedsEntityPick(governanceScope)}
+								governanceScope={governanceScope}
 								scopeHint={
 									governanceScope.scopeType !== "common" && !scopeNeedsEntityPick(governanceScope)
 										? scopeActiveLabel(governanceScope)
@@ -9096,7 +9100,7 @@ export default function BrowserAiPage() {
 								<CardTitle className="text-2xl font-bold text-purple-400">{telemetryTotals.totalRedact}</CardTitle>
 							</CardHeader>
 							<CardContent className="p-3.5 pt-0">
-								<p className="text-[11px] text-muted-foreground">PII/Sensitive data</p>
+								<p className="text-[11px] text-muted-foreground">Redaction enforcement</p>
 							</CardContent>
 						</Card>
 					</div>

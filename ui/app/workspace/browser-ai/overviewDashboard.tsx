@@ -251,6 +251,14 @@ export function OverviewDashboard({
 		[data?.actions],
 	);
 
+	const categoryData = useMemo(
+		() =>
+			(data?.categories || [])
+				.slice(0, 8)
+				.map((c) => ({ name: titleCase(c.name), count: c.count })),
+		[data?.categories],
+	);
+
 	const riskBandData = useMemo(
 		() => (data?.risk_bands || []).map((b) => ({ name: b.name, count: b.count })),
 		[data?.risk_bands],
@@ -405,7 +413,7 @@ export function OverviewDashboard({
 			<div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
 				<StatCard title="Posture" value={insights.posture} hint="0–100 fleet health" />
 				<StatCard title="Needs review" value={insights.needsReview} hint="high-risk but allowed" />
-				<StatCard title="Sensitive / PII" value={insights.sensitive} hint="secret / leak categories" />
+				<StatCard title="Sensitive / PII" value={insights.sensitive} hint="confidential / unscanned / PII" />
 				<StatCard title="File uploads" value={insights.files} hint={`${insights.filesBlocked} blocked`} />
 				<StatCard
 					title="Agents online"
@@ -434,7 +442,7 @@ export function OverviewDashboard({
 			{/* Primary chart */}
 			<Section
 				title="Volume over time"
-				right={`${data?.leak_events ?? 0} leak signals · peak ${insights.peakHour}`}
+				right={`${data?.leak_events ?? 0} enforcement signals · peak ${insights.peakHour}`}
 			>
 				<div className="h-[220px]">
 					{volumeData.length === 0 ? (
@@ -624,6 +632,29 @@ export function OverviewDashboard({
 										<span className="text-muted-foreground truncate">{a.name}</span>
 										<span className={cn("font-mono tabular-nums", tone)}>
 											{a.count} <span className="text-muted-foreground">({share})</span>
+										</span>
+									</div>
+								);
+							})
+						)}
+					</div>
+				</Section>
+
+				<Section title="Categories">
+					<div className="space-y-2 pt-1">
+						{categoryData.length === 0 ? (
+							<ChartEmpty />
+						) : (
+							categoryData.map((c) => {
+								const share = pct(c.count, total);
+								const tone = /confidential|unscanned|verification|leak|secret|pii|policy/i.test(c.name)
+									? "text-destructive"
+									: "text-foreground";
+								return (
+									<div key={c.name} className="flex items-center justify-between gap-3 text-sm">
+										<span className="text-muted-foreground truncate">{c.name}</span>
+										<span className={cn("font-mono tabular-nums", tone)}>
+											{c.count} <span className="text-muted-foreground">({share})</span>
 										</span>
 									</div>
 								);

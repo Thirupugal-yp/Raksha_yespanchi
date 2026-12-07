@@ -141,6 +141,11 @@ func (h *BrowserAIHandler) RegisterRoutes(r *router.Router, middlewares ...schem
 	r.POST("/api/browser-ai/session/authorize", lib.ChainMiddlewares(h.authorizeAISession, middlewares...))
 	r.POST("/authorize_ai_session", h.authorizeAISession)
 
+	r.GET("/api/browser-ai/target-apps", lib.ChainMiddlewares(h.getTargetApps, middlewares...))
+	r.POST("/api/browser-ai/target-apps", lib.ChainMiddlewares(withPolicyBroadcast(h.createTargetApp), middlewares...))
+	r.PUT("/api/browser-ai/target-apps/{id}", lib.ChainMiddlewares(withPolicyBroadcast(h.updateTargetApp), middlewares...))
+	r.DELETE("/api/browser-ai/target-apps/{id}", lib.ChainMiddlewares(withPolicyBroadcast(h.deleteTargetApp), middlewares...))
+
 	r.GET("/api/browser-ai/targets", lib.ChainMiddlewares(h.getTargets, middlewares...))
 	r.POST("/api/browser-ai/targets/import", lib.ChainMiddlewares(withPolicyBroadcast(h.importTargets), middlewares...))
 	r.POST("/api/browser-ai/targets", lib.ChainMiddlewares(withPolicyBroadcast(h.createTarget), middlewares...))

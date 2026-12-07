@@ -1,5 +1,4 @@
 import "./accessProfileApi";
-import "./alertChannelsApi";
 import "./auditLogsApi";
 import "./businessUnitsApi";
 import "./circuitBreakerApi";
@@ -12,7 +11,6 @@ import "./rbacApi";
 import "./scimApi";
 
 export * from "./accessProfileApi";
-export * from "./alertChannelsApi";
 export * from "./auditLogsApi";
 export * from "./businessUnitsApi";
 export * from "./circuitBreakerApi";

@@ -563,7 +563,7 @@ type BrowserAILog struct {
 	RuleTriggered     string  `json:"rule_triggered"`
 	RiskScore         int     `json:"risk_score"`
 	PredictiveRisk    string  `json:"predictive_risk"`    // "LOW", "MEDIUM", "HIGH", "CRITICAL"
-	PredictedCategory string  `json:"predicted_category"` // "SAFE", "SECRET_LEAK_REDACTED", "SECURITY_POLICY_VIOLATION", "PREDICTED_SECRET_EXPOSURE"
+	PredictedCategory string  `json:"predicted_category"` // "SAFE", "CONFIDENTIAL_DATA_REDACTED", "SECURITY_POLICY_VIOLATION", "SUSPICIOUS_CONTENT", "FILE_VERIFICATION_FAILED", "UNSCANNED_FILE", …
 	ReplyBotProvider  string  `json:"reply_bot_provider"`
 	ReplyBotModel     string  `json:"reply_bot_model"`
 	ReplyBotText      string  `gorm:"type:text" json:"reply_bot_text"`
@@ -1460,7 +1460,8 @@ type BrowserAIManager struct {
 	// scopeColumnsOnce — ensureGovernanceScopeColumns does HasColumn/HasIndex +
 	// UPDATE backfills. Running that on every agent /rules|/controls poll was
 	// locking remote Postgres for ~10s and starving Guard Target/rules refresh.
-	scopeColumnsOnce sync.Once
+	scopeColumnsOnce   sync.Once
+	targetAppsOnce     sync.Once
 }
 
 var (
@@ -1524,6 +1525,7 @@ func (m *BrowserAIManager) ensureBrowserTargetColumns(ctx context.Context) {
 		log.Printf("[BrowserAI] ensure apps_monitor_enabled column: %v", err)
 	}
 	m.ensureGovernanceScopeColumns(ctx)
+	m.ensureBrowserTargetAppSchema(ctx)
 }
 
 func (m *BrowserAIManager) ensureGovernanceScopeColumns(ctx context.Context) {
@@ -1646,6 +1648,7 @@ func (m *BrowserAIManager) AutoMigrate(ctx context.Context) error {
 		&BrowserGuardRule{},
 		&BrowserControlSettings{},
 		&BrowserTargetWebsite{},
+		&BrowserTargetApp{},
 		&BrowserAIAgent{},
 		&BrowserAIAgentExtensionStatusEvent{},
 		&BrowserAIAgentSettings{},
@@ -1665,6 +1668,7 @@ func (m *BrowserAIManager) AutoMigrate(ctx context.Context) error {
 		log.Printf("[BrowserAI] widen TEXT columns to LONGTEXT: %v", werr)
 	}
 	m.ensureBrowserTargetColumns(ctx)
+	m.ensureBrowserTargetAppSchema(ctx)
 
 	// Seed default browser control settings if missing
 	var ctrl BrowserControlSettings
@@ -1910,7 +1914,7 @@ type BrowserAIOverviewDashboard struct {
 	// Client-facing report extras
 	PostureScore         int        `json:"posture_score"`          // 0–100 executive health
 	NeedsReview          int64      `json:"needs_review"`           // high-risk but Allowed (monitor-only)
-	SensitiveEvents      int64      `json:"sensitive_events"`       // secret/PII/leak categories
+	SensitiveEvents      int64      `json:"sensitive_events"`       // CONFIDENTIAL / UNSCANNED / PII / legacy leak-secret categories
 	FileUploads          int64      `json:"file_uploads"`
 	FileBlocked          int64      `json:"file_blocked"`
 	LastActivityAt       *time.Time `json:"last_activity_at,omitempty"`
@@ -1960,12 +1964,12 @@ func (m *BrowserAIManager) GetLogStats(ctx context.Context) (BrowserAILogStats, 
 		HighRisk int64
 		AvgRisk  *float64
 	}
-	err := db.WithContext(ctx).Model(&BrowserAILog{}).Select(`
+	err := db.WithContext(ctx).Model(&BrowserAILog{}).Select(fmt.Sprintf(`
 		COUNT(*) AS total,
-		COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
-		COALESCE(SUM(CASE WHEN LOWER(action) IN ('redacted', 'warned') OR (LOWER(action) = 'allowed' AND (UPPER(user_prompt_full) LIKE '%[REDACTED]%' OR UPPER(user_prompt_preview) LIKE '%[REDACTED]%')) THEN 1 ELSE 0 END), 0) AS warned,
+		COALESCE(SUM(%s), 0) AS blocked,
+		COALESCE(SUM(CASE WHEN LOWER(action) IN ('redacted', 'warned') OR (LOWER(action) = 'allowed' AND (UPPER(user_prompt_full) LIKE '%%[REDACTED]%%' OR UPPER(user_prompt_preview) LIKE '%%[REDACTED]%%')) THEN 1 ELSE 0 END), 0) AS warned,
 		COALESCE(SUM(CASE WHEN risk_score >= 70 OR UPPER(predictive_risk) IN ('HIGH', 'CRITICAL') THEN 1 ELSE 0 END), 0) AS high_risk,
-		AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk`).Scan(&row).Error
+		AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk`, browserAIBlockedCaseExpr())).Scan(&row).Error
 	if err != nil {
 		return out, err
 	}
@@ -1991,15 +1995,39 @@ func browserAIHighRiskCaseExpr() string {
 	return `CASE WHEN COALESCE(risk_score, 0) >= 70 OR UPPER(COALESCE(predictive_risk, '')) IN ('HIGH', 'CRITICAL') THEN 1 ELSE 0 END`
 }
 
+// browserAIBlockedCaseExpr counts Blocked plus Verification Failed (Insights parity).
+func browserAIBlockedCaseExpr() string {
+	return `CASE WHEN LOWER(action) = 'blocked'
+		OR LOWER(action) = 'verification failed'
+		THEN 1 ELSE 0 END`
+}
+
+// browserAISensitiveCaseExpr matches real predicted_category values written by PredictAndLog
+// (CONFIDENTIAL_DATA_REDACTED, UNSCANNED_FILE, …) plus legacy LEAK/SECRET/PII labels.
+func browserAISensitiveCaseExpr() string {
+	return `CASE WHEN UPPER(COALESCE(predicted_category, '')) LIKE 'CONFIDENTIAL%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE 'UNSCANNED%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE 'FILE_VERIFICATION%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE '%PII%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE '%LEAK%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE '%SECRET%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE '%EXPOSURE%'
+		THEN 1 ELSE 0 END`
+}
+
 func browserAILeakCaseExpr() string {
-	// Leak / exposure signal: category OR elevated risk OR enforcement action.
-	return `CASE WHEN UPPER(COALESCE(predicted_category, '')) LIKE '%LEAK%'
+	// Leak / exposure signal: sensitive categories OR elevated risk OR enforcement action.
+	return `CASE WHEN UPPER(COALESCE(predicted_category, '')) LIKE 'CONFIDENTIAL%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE 'UNSCANNED%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE 'FILE_VERIFICATION%'
+		OR UPPER(COALESCE(predicted_category, '')) LIKE '%LEAK%'
 		OR UPPER(COALESCE(predicted_category, '')) LIKE '%SECRET%'
 		OR UPPER(COALESCE(predicted_category, '')) LIKE '%EXPOSURE%'
 		OR UPPER(COALESCE(predicted_category, '')) LIKE '%PII%'
 		OR COALESCE(risk_score, 0) >= 70
 		OR UPPER(COALESCE(predictive_risk, '')) IN ('HIGH', 'CRITICAL')
 		OR LOWER(action) IN ('blocked', 'redacted', 'warned')
+		OR LOWER(action) = 'verification failed'
 		THEN 1 ELSE 0 END`
 }
 
@@ -2326,7 +2354,9 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 
 	userKeyExpr := browserAIOverviewUserKeyExpr()
 	userLabelExpr := browserAIOverviewUserLabelExpr()
+	blockedExpr := browserAIBlockedCaseExpr()
 	leakExpr := browserAILeakCaseExpr()
+	sensitiveExpr := browserAISensitiveCaseExpr()
 	redactExpr := browserAIRedactCaseExpr()
 	allowedExpr := browserAIAllowedCaseExpr()
 	warnedExpr := browserAIWarnedCaseExpr()
@@ -2358,11 +2388,11 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 	}
 	if err := base().Select(fmt.Sprintf(`
 		COUNT(*) AS total,
-		COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
-		COALESCE(SUM(%s), 0) AS redacted,
-		COALESCE(SUM(%s), 0) AS warned,
-		COALESCE(SUM(%s), 0) AS allowed,
-		COALESCE(SUM(%s), 0) AS high_risk,
+		COALESCE(SUM(%[1]s), 0) AS blocked,
+		COALESCE(SUM(%[2]s), 0) AS redacted,
+		COALESCE(SUM(%[3]s), 0) AS warned,
+		COALESCE(SUM(%[4]s), 0) AS allowed,
+		COALESCE(SUM(%[5]s), 0) AS high_risk,
 		AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk,
 		COALESCE(SUM(CASE
 			WHEN COALESCE(total_tokens, 0) > 0 THEN total_tokens
@@ -2370,23 +2400,19 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 			ELSE COALESCE(est_tokens, 0)
 		END), 0) AS total_tokens,
 		COALESCE(SUM(COALESCE(cost, 0)), 0) AS total_cost,
-		COUNT(DISTINCT %s) AS unique_users,
-		COALESCE(SUM(%s), 0) AS leak_events,
-		COALESCE(SUM(CASE WHEN (%s) = 1 AND LOWER(COALESCE(action, '')) = 'allowed' THEN 1 ELSE 0 END), 0) AS needs_review,
-		COALESCE(SUM(CASE WHEN UPPER(COALESCE(predicted_category, '')) LIKE '%%LEAK%%'
-			OR UPPER(COALESCE(predicted_category, '')) LIKE '%%SECRET%%'
-			OR UPPER(COALESCE(predicted_category, '')) LIKE '%%EXPOSURE%%'
-			OR UPPER(COALESCE(predicted_category, '')) LIKE '%%PII%%'
-			THEN 1 ELSE 0 END), 0) AS sensitive,
-		COALESCE(SUM(CASE WHEN %[8]s
+		COUNT(DISTINCT %[6]s) AS unique_users,
+		COALESCE(SUM(%[7]s), 0) AS leak_events,
+		COALESCE(SUM(CASE WHEN (%[5]s) = 1 AND LOWER(COALESCE(action, '')) = 'allowed' THEN 1 ELSE 0 END), 0) AS needs_review,
+		COALESCE(SUM(%[8]s), 0) AS sensitive,
+		COALESCE(SUM(CASE WHEN %[9]s
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '[FILE UPLOAD]%%'
 			OR UPPER(COALESCE(user_prompt_full, '')) LIKE '[FILE UPLOAD]%%'
 			THEN 1 ELSE 0 END), 0) AS file_uploads,
-		COALESCE(SUM(CASE WHEN (%[8]s
+		COALESCE(SUM(CASE WHEN (%[9]s
 			OR UPPER(COALESCE(user_prompt_preview, '')) LIKE '[FILE UPLOAD]%%'
 			OR UPPER(COALESCE(user_prompt_full, '')) LIKE '[FILE UPLOAD]%%')
-			AND LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS file_blocked,
-		MAX(timestamp) AS last_activity_at`, redactExpr, warnedExpr, allowedExpr, highRiskExpr, userKeyExpr, leakExpr, highRiskExpr, attachExpr)).Scan(&kpi).Error; err != nil {
+			AND (%[1]s) = 1 THEN 1 ELSE 0 END), 0) AS file_blocked,
+		MAX(timestamp) AS last_activity_at`, blockedExpr, redactExpr, warnedExpr, allowedExpr, highRiskExpr, userKeyExpr, leakExpr, sensitiveExpr, attachExpr)).Scan(&kpi).Error; err != nil {
 		return out, err
 	}
 	out.Total = kpi.Total
@@ -2431,9 +2457,9 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 			}
 			_ = prevQ.Select(fmt.Sprintf(`
 				COUNT(*) AS total,
-				COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
+				COALESCE(SUM(%s), 0) AS blocked,
 				COALESCE(SUM(%s), 0) AS high_risk,
-				AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk`, highRiskExpr)).Scan(&prev).Error
+				AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk`, blockedExpr, highRiskExpr)).Scan(&prev).Error
 			out.HasPriorPeriod = true
 			out.PrevTotal = prev.Total
 			out.PrevBlocked = prev.Blocked
@@ -2552,7 +2578,7 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 	var monitorRows []monitorRow
 	_ = base().Select(fmt.Sprintf(`%s AS name,
 		COUNT(*) AS prompts,
-		COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
+		COALESCE(SUM(%s), 0) AS blocked,
 		COALESCE(SUM(%s), 0) AS redacted,
 		COALESCE(SUM(%s), 0) AS high_risk,
 		COALESCE(SUM(CASE
@@ -2560,7 +2586,7 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 			WHEN COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) > 0 THEN prompt_tokens + completion_tokens
 			ELSE COALESCE(est_tokens, 0)
 		END), 0) AS tokens,
-		AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk`, monitorExpr, redactExpr, highRiskExpr)).
+		AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk`, monitorExpr, blockedExpr, redactExpr, highRiskExpr)).
 		Group(monitorExpr).
 		Order("prompts DESC").
 		Scan(&monitorRows).Error
@@ -2639,12 +2665,12 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 			WHEN COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) > 0 THEN prompt_tokens + completion_tokens
 			ELSE COALESCE(est_tokens, 0)
 		END), 0) AS tokens,
-		COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
+		COALESCE(SUM(%s), 0) AS blocked,
 		COALESCE(SUM(%s), 0) AS redacted,
 		COALESCE(SUM(%s), 0) AS leaks,
 		COALESCE(SUM(%s), 0) AS high_risk,
 		AVG(CASE WHEN risk_score > 0 THEN risk_score ELSE 10 END) AS avg_risk,
-		COALESCE(MAX(risk_score), 0) AS max_risk`, userKeyExpr, userLabelExpr, redactExpr, leakExpr, highRiskExpr)
+		COALESCE(MAX(risk_score), 0) AS max_risk`, userKeyExpr, userLabelExpr, blockedExpr, redactExpr, leakExpr, highRiskExpr)
 
 	toRank := func(r userRow) BrowserAIUserRank {
 		avg := 0
@@ -2706,9 +2732,9 @@ func (m *BrowserAIManager) GetOverviewDashboard(ctx context.Context, window, pla
 	var volRows []volRow
 	_ = base().Select(fmt.Sprintf(`%s AS bucket,
 		COUNT(*) AS total,
-		COALESCE(SUM(CASE WHEN LOWER(action) = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
+		COALESCE(SUM(%s), 0) AS blocked,
 		COALESCE(SUM(%s), 0) AS redacted,
-		COALESCE(SUM(%s), 0) AS allowed`, bucketExpr, redactExpr, allowedExpr)).
+		COALESCE(SUM(%s), 0) AS allowed`, bucketExpr, blockedExpr, redactExpr, allowedExpr)).
 		Group("bucket").
 		Order("bucket ASC").
 		Scan(&volRows).Error
@@ -4460,9 +4486,11 @@ func (m *BrowserAIManager) CreateTarget(ctx context.Context, target *BrowserTarg
 			target.BlockSite = true
 		}
 	} else {
-		target.Monitored = true
-		// New top-level targets: Apps Monitor OFF by default (admin enables when needed).
-		target.AppsMonitorEnabled = false
+		// Preserve caller flags (Target Apps enable path sends monitored=false + apps_monitor_enabled=true).
+		// Default brand-new website rows to monitored when neither apps nor explicit pause was requested.
+		if !target.AppsMonitorEnabled && !target.BlockSite && target.Status != "PAUSED" {
+			target.Monitored = true
+		}
 	}
 	if target.BlockSite {
 		target.Status = "BLOCKED"

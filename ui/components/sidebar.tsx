@@ -1,7 +1,6 @@
 import {
 	Activity,
 	ArrowUpRight,
-	Bell,
 	BookOpenText,
 	BookUser,
 	Boxes,
@@ -526,7 +525,6 @@ export default function AppSidebar() {
 	const [cookies, setCookie] = useCookies([PRODUCTION_SETUP_DISMISSED_COOKIE]);
 	const hasLogsAccess = useRbac(RbacResource.Logs, RbacOperation.View);
 	const hasObservabilityAccess = useRbac(RbacResource.Observability, RbacOperation.View);
-	const hasAlertChannelsAccess = useRbacAny([RbacResource.AlertChannels, RbacResource.Observability], RbacOperation.View);
 	const hasDashboardAccess = useRbac(RbacResource.Dashboard, RbacOperation.View);
 	const hasModelProvidersAccess = useRbac(RbacResource.ModelProvider, RbacOperation.View);
 	const hasModelCatalogAccess = useRbacAny([RbacResource.ModelCatalog, RbacResource.ModelProvider], RbacOperation.View);
@@ -657,13 +655,6 @@ export default function AppSidebar() {
 						icon: ChevronsLeftRightEllipsis,
 						description: "Log connectors",
 						hasAccess: hasObservabilityAccess,
-					},
-					{
-						title: "Alert Channels",
-						url: "/workspace/alert-channels",
-						icon: Bell,
-						description: "Alert notification channels",
-						hasAccess: hasAlertChannelsAccess,
 					},
 					{
 						title: "Logs Settings",
@@ -1163,7 +1154,6 @@ export default function AppSidebar() {
 		hasBrowserAiAccess,
 		hasAPIKeyAccess,
 		hasObservabilityAccess,
-		hasAlertChannelsAccess,
 		hasDashboardAccess,
 		hasModelProvidersAccess,
 		hasModelCatalogAccess,

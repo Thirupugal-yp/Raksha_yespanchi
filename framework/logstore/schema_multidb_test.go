@@ -40,6 +40,7 @@ func allLogstoreAndBrowserAIModels() []any {
 		&BrowserGuardRule{},
 		&BrowserControlSettings{},
 		&BrowserTargetWebsite{},
+		&BrowserTargetApp{},
 		&BrowserAIAgent{},
 		&BrowserAIAgentSettings{},
 		&BrowserAIAgentExtensionStatusEvent{},
@@ -127,6 +128,8 @@ func TestFreshLogstoreMigrationsAndBrowserAISchema(t *testing.T) {
 	}{
 		{&BrowserTargetWebsite{}, "uq_browser_target_websites_domain_scope"},
 		{&BrowserTargetWebsite{}, "idx_browser_target_websites_scope"},
+		{&BrowserTargetApp{}, "uq_browser_target_apps_key_scope"},
+		{&BrowserTargetApp{}, "idx_browser_target_apps_scope"},
 		{&BrowserGuardRule{}, "idx_browser_guard_rules_scope"},
 		{&BrowserControlSettings{}, "idx_browser_control_settings_scope"},
 	} {
@@ -157,6 +160,44 @@ func TestFreshLogstoreMigrationsAndBrowserAISchema(t *testing.T) {
 		ScopeLabel: "User 1",
 	}); err != nil {
 		t.Fatalf("CreateTarget scoped override failed: %v", err)
+	}
+
+	apps, err := mgr.GetTargetApps(ctx, false)
+	if err != nil {
+		t.Fatalf("GetTargetApps failed: %v", err)
+	}
+	if len(apps) < 8 {
+		t.Fatalf("expected seeded builtin target apps, got %d", len(apps))
+	}
+	if err := mgr.CreateTargetApp(ctx, &BrowserTargetApp{
+		AppKey:     "custom-desk",
+		Name:       "Custom Desk",
+		Domain:     "custom.example.com",
+		Platform:   "custom",
+		ScopeType:  ScopeCommon,
+		ScopeLabel: "Common",
+	}); err != nil {
+		t.Fatalf("CreateTargetApp common failed: %v", err)
+	}
+	if err := mgr.CreateTargetApp(ctx, &BrowserTargetApp{
+		AppKey:    "custom-desk",
+		Name:      "Custom Desk Dup",
+		Domain:    "custom2.example.com",
+		Platform:  "custom",
+		ScopeType: ScopeCommon,
+	}); err == nil {
+		t.Fatal("expected duplicate common app_key error")
+	}
+	if err := mgr.CreateTargetApp(ctx, &BrowserTargetApp{
+		AppKey:     "custom-desk",
+		Name:       "Custom Desk User",
+		Domain:     "custom.example.com",
+		Platform:   "custom",
+		ScopeType:  ScopeUser,
+		ScopeID:    "user-1",
+		ScopeLabel: "User 1",
+	}); err != nil {
+		t.Fatalf("CreateTargetApp scoped override failed: %v", err)
 	}
 }
 

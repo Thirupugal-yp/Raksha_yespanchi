@@ -327,6 +327,30 @@ def _fetch_targets_from_backend() -> bool:
     if not isinstance(data, dict) or "targets" not in data:
         return False
     _apply_targets_payload(data, time.time())
+    # Keep Target Apps DB catalog domains/aliases aligned with the agent.
+    try:
+        from desktop_ai_catalog import apply_gateway_target_apps_catalog
+
+        apps_body = ""
+        for base in candidates:
+            apps_body = _http_get_text(
+                append_agent_governance_query(f"{base}/api/browser-ai/target-apps?for=agent"),
+                "application/json",
+                timeout=10,
+            ) or ""
+            if "apps" not in apps_body:
+                apps_body = _http_get_text(
+                    f"{base}/api/browser-ai/target-apps?for=agent",
+                    "application/json",
+                    timeout=10,
+                ) or ""
+            if "apps" in apps_body:
+                break
+        apps_data = json.loads(apps_body) if apps_body else {}
+        if isinstance(apps_data, dict):
+            apply_gateway_target_apps_catalog(apps_data.get("apps"))
+    except Exception:
+        pass
     return True
 
 
@@ -2367,15 +2391,33 @@ def _vision_ocr_image(img) -> str:
     return "\n".join(lines)
 
 
+def _tesseract_ocr_image(img) -> str:
+    """Optional pytesseract fallback — same on Mac and Windows when installed."""
+    try:
+        import pytesseract  # type: ignore
+    except Exception:
+        return ""
+    try:
+        text = (pytesseract.image_to_string(img, config="--psm 6") or "").strip()
+        if not text:
+            text = (pytesseract.image_to_string(img) or "").strip()
+        return text
+    except Exception:
+        return ""
+
+
 def extract_text_from_image(raw_bytes: bytes) -> str:
-    """Fast local OCR using native Windows Media OCR (winocr, else winrt directly)."""
+    """Fast local OCR — Mac (Apple Vision) and Windows (Media OCR) with shared tesseract fallback.
+
+    Same contract on both OS: native OCR first → tesseract → empty string (never raise).
+    """
     if not raw_bytes or len(raw_bytes) < 16:
         return ""
     # Cap embedded/scan image payload size — multi-MB page rasters hang OCR.
     if len(raw_bytes) > 12 * 1024 * 1024:
         raw_bytes = raw_bytes[:12 * 1024 * 1024]
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps, ImageEnhance
         import io
         img = Image.open(io.BytesIO(raw_bytes))
         img.load()
@@ -2383,38 +2425,56 @@ def extract_text_from_image(raw_bytes: bytes) -> str:
         if max(w, h) > _OCR_IMAGE_MAX_DIM:
             s = _OCR_IMAGE_MAX_DIM / float(max(w, h))
             img = img.resize((max(8, int(w * s)), max(8, int(h * s))), Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS)
+        # Light enhance — same prep on Mac + Windows for scanned / low-contrast shots.
+        try:
+            img = ImageOps.autocontrast(img.convert("RGB"), cutoff=1)
+            img = ImageEnhance.Sharpness(img).enhance(1.25)
+        except Exception:
+            img = img.convert("RGB")
+
+        text = ""
         if sys.platform == "darwin":
             # macOS: Apple Vision (built in) — Windows.Media.Ocr does not exist here.
             try:
-                return _vision_ocr_image(img.convert("RGB"))
+                text = (_vision_ocr_image(img) or "").strip()
             except Exception as exc:  # noqa: BLE001
                 print(f"[Gateway Guard] Apple Vision OCR failed: {exc}", flush=True)
-                return ""
-        try:
-            import winocr, asyncio
-        except Exception:
-            # winocr is not bundled in YP_Raksha.exe — use the bundled winrt OCR.
+                text = ""
+        else:
+            # Windows: winocr if present, else bundled winrt OCR.
             try:
-                return _winrt_ocr_image(img.convert("RGB"))
+                import winocr, asyncio
             except Exception:
-                return ""
-
-        async def _run():
-            res = await winocr.recognize_pil(img, lang="en")
-            return getattr(res, "text", "") or ""
-
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-                    # Wait until OCR finishes — never cut mid-extract on a short timer.
-                    return ex.submit(asyncio.run, _run()).result()
+                try:
+                    text = (_winrt_ocr_image(img) or "").strip()
+                except Exception:
+                    text = ""
             else:
-                return loop.run_until_complete(_run())
-        except RuntimeError:
-            return asyncio.run(_run())
-    except Exception as e:
+                async def _run():
+                    res = await winocr.recognize_pil(img, lang="en")
+                    return getattr(res, "text", "") or ""
+
+                try:
+                    loop = asyncio.get_event_loop()
+                    if loop.is_running():
+                        import concurrent.futures
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                            text = (ex.submit(asyncio.run, _run()).result() or "").strip()
+                    else:
+                        text = (loop.run_until_complete(_run()) or "").strip()
+                except RuntimeError:
+                    text = (asyncio.run(_run()) or "").strip()
+                except Exception:
+                    try:
+                        text = (_winrt_ocr_image(img) or "").strip()
+                    except Exception:
+                        text = ""
+
+        if text:
+            return text
+        # Shared fallback both OS — keeps Mac/Windows parity when native OCR misses.
+        return _tesseract_ocr_image(img)
+    except Exception:
         return ""
 
 

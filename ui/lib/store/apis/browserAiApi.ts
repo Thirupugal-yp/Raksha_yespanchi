@@ -469,6 +469,24 @@ export interface BrowserTargetWebsite {
 	created_at?: string;
 }
 
+/** Desktop AI / IDE catalog row persisted in browser_target_apps. */
+export interface BrowserTargetApp {
+	id: string;
+	app_key: string;
+	name: string;
+	domain: string;
+	aliases?: string[];
+	platform: string;
+	description?: string;
+	builtin?: boolean;
+	deleted_at?: string | null;
+	scope_type?: string;
+	scope_id?: string;
+	scope_label?: string;
+	created_at?: string;
+	updated_at?: string;
+}
+
 export const browserAiApi = baseApi.injectEndpoints({
 	endpoints: (builder) => ({
 		getBrowserAiLogs: builder.query<
@@ -852,6 +870,37 @@ export const browserAiApi = baseApi.injectEndpoints({
 				method: "POST",
 				body,
 			}),
+		}),
+
+		getBrowserAiTargetApps: builder.query<{ apps: BrowserTargetApp[] }, void>({
+			query: () => "/browser-ai/target-apps",
+			providesTags: ["BrowserAiTargetApps" as any],
+		}),
+
+		createBrowserAiTargetApp: builder.mutation<{ status: string; app: BrowserTargetApp }, Partial<BrowserTargetApp>>({
+			query: (body) => ({
+				url: "/browser-ai/target-apps",
+				method: "POST",
+				body,
+			}),
+			invalidatesTags: ["BrowserAiTargetApps" as any],
+		}),
+
+		updateBrowserAiTargetApp: builder.mutation<{ status: string }, { id: string; updates: Partial<BrowserTargetApp> }>({
+			query: ({ id, updates }) => ({
+				url: `/browser-ai/target-apps/${encodeURIComponent(id)}`,
+				method: "PUT",
+				body: updates,
+			}),
+			invalidatesTags: ["BrowserAiTargetApps" as any],
+		}),
+
+		deleteBrowserAiTargetApp: builder.mutation<{ status: string }, { id: string; hard?: boolean }>({
+			query: ({ id, hard }) => ({
+				url: `/browser-ai/target-apps/${encodeURIComponent(id)}${hard ? "?hard=true" : ""}`,
+				method: "DELETE",
+			}),
+			invalidatesTags: ["BrowserAiTargetApps" as any],
 		}),
 
 		getBrowserAiTargets: builder.query<{ targets: BrowserTargetWebsite[] }, void>({
@@ -1303,6 +1352,10 @@ export const {
 	useResetBrowserAiControlsMutation,
 	useGetOllamaStatusQuery,
 	useAuthorizeAiSessionMutation,
+	useGetBrowserAiTargetAppsQuery,
+	useCreateBrowserAiTargetAppMutation,
+	useUpdateBrowserAiTargetAppMutation,
+	useDeleteBrowserAiTargetAppMutation,
 	useGetBrowserAiTargetsQuery,
 	useCreateBrowserAiTargetMutation,
 	useImportBrowserAiTargetsMutation,

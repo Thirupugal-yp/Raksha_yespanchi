@@ -50,6 +50,13 @@ func PurgeBrowserAIGovernanceScope(ctx context.Context, db *gorm.DB, scopeType s
 		}
 		total += res.RowsAffected
 	}
+	if tx.Migrator().HasTable(&BrowserTargetApp{}) {
+		res := tx.Where("scope_type = ? AND scope_id IN ?", st, ids).Delete(&BrowserTargetApp{})
+		if res.Error != nil {
+			return total, fmt.Errorf("purge browser target apps for %s: %w", st, res.Error)
+		}
+		total += res.RowsAffected
+	}
 	if tx.Migrator().HasTable(&BrowserGuardRule{}) {
 		res := tx.Where("scope_type = ? AND scope_id IN ?", st, ids).Delete(&BrowserGuardRule{})
 		if res.Error != nil {

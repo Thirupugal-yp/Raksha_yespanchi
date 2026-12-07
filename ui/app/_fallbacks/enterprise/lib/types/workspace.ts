@@ -83,16 +83,6 @@ export interface CircuitState {
 	expires_at: string;
 }
 
-export interface AlertChannel {
-	id: number;
-	name: string;
-	type: string;
-	enabled: boolean;
-	config: Record<string, string>;
-	created_at?: string;
-	updated_at?: string;
-}
-
 export interface AuditLog {
 	id: number;
 	action: string;

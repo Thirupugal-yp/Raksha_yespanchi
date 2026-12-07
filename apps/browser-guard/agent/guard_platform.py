@@ -440,22 +440,51 @@ def show_guard_popup(title: str, message: str, kind: str = "block", secs: float 
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
-        else:
-            import base64
+            try:
+                with open(pid_file, "w", encoding="utf-8") as f:
+                    f.write(str(proc.pid))
+                mark_guard_popup_shown()
+            except Exception:
+                pass
+            return True
 
-            def _b64(s: str) -> str:
-                return base64.b64encode((s or "").encode("utf-8")).decode("ascii")
+        # Windows: prefer WinForms HUD via PowerShell; if locked-down policy blocks
+        # PowerShell, fall back to MessageBoxTimeoutW so Dell/HP/Lenovo/etc. still toast.
+        import base64
 
-            ps = (
-                _WIN_HUD_PS
-                .replace("__TITLE_B64__", _b64(ttl))
-                .replace("__BODY_B64__", _b64(body))
-                .replace("__KIND__", color)
-                .replace("__SECS__", f"{dur:.1f}")
-            )
-            # -EncodedCommand (UTF-16LE) avoids quoting/newline breakage on Windows.
-            enc = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
-            flags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+        def _b64(s: str) -> str:
+            return base64.b64encode((s or "").encode("utf-8")).decode("ascii")
+
+        def _win_messagebox_fallback() -> bool:
+            if ctypes is None:
+                return False
+            try:
+                # MB_OK | icon by kind (error / info / warn)
+                icon = 0x10 if color == "block" else (0x30 if color == "warn" else 0x40)
+                u_type = 0x0 | icon | 0x40000  # MB_OK | MB_TOPMOST
+                t_ms = int(max(1000, min(15000, dur * 1000)))
+                user32 = ctypes.windll.user32  # type: ignore[union-attr]
+                if hasattr(user32, "MessageBoxTimeoutW"):
+                    user32.MessageBoxTimeoutW(None, body or ttl, ttl, u_type, 0, t_ms)
+                else:
+                    user32.MessageBoxW(None, body or ttl, ttl, u_type)
+                mark_guard_popup_shown()
+                return True
+            except Exception as mb_exc:
+                print(f"[Gateway Guard] MessageBox fallback failed ({mb_exc})", flush=True)
+                return False
+
+        ps = (
+            _WIN_HUD_PS
+            .replace("__TITLE_B64__", _b64(ttl))
+            .replace("__BODY_B64__", _b64(body))
+            .replace("__KIND__", color)
+            .replace("__SECS__", f"{dur:.1f}")
+        )
+        # -EncodedCommand (UTF-16LE) avoids quoting/newline breakage on Windows.
+        enc = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
+        flags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+        try:
             proc = subprocess.Popen(
                 [
                     "powershell.exe", "-NoProfile", "-NonInteractive", "-STA",
@@ -467,6 +496,20 @@ def show_guard_popup(title: str, message: str, kind: str = "block", secs: float 
                 creationflags=flags,
                 start_new_session=True,
             )
+        except Exception as ps_exc:
+            print(f"[Gateway Guard] PowerShell HUD unavailable ({ps_exc}) — MessageBox fallback", flush=True)
+            return _win_messagebox_fallback()
+        # If PowerShell exits instantly (policy block), use native MessageBox.
+        try:
+            time.sleep(0.15)
+            if proc.poll() is not None and int(proc.returncode or 0) != 0:
+                print(
+                    f"[Gateway Guard] PowerShell HUD exit {proc.returncode} — MessageBox fallback",
+                    flush=True,
+                )
+                return _win_messagebox_fallback()
+        except Exception:
+            pass
         try:
             with open(pid_file, "w", encoding="utf-8") as f:
                 f.write(str(proc.pid))
@@ -476,6 +519,15 @@ def show_guard_popup(title: str, message: str, kind: str = "block", secs: float 
         return True
     except Exception as exc:
         print(f"[Gateway Guard] popup failed ({exc})", flush=True)
+        # Last-chance Windows notice so locked OEM images still get a Block toast.
+        if IS_WIN and ctypes is not None:
+            try:
+                ctypes.windll.user32.MessageBoxW(  # type: ignore[union-attr]
+                    0, (message or title or "YP-Raksha")[:500], (title or "YP-Raksha")[:120], 0x10 | 0x40000
+                )
+                return True
+            except Exception:
+                pass
         return False
 
 

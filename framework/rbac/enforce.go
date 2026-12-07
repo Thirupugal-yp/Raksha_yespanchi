@@ -383,6 +383,8 @@ func browserAIResourceForPath(path string) string {
 		return "BrowserAILogs"
 	case strings.HasPrefix(path, "/api/browser-ai/rules"):
 		return "BrowserAIRules"
+	case strings.HasPrefix(path, "/api/browser-ai/target-apps"):
+		return "BrowserAITargets"
 	case strings.HasPrefix(path, "/api/browser-ai/targets"):
 		return "BrowserAITargets"
 	case strings.HasPrefix(path, "/api/browser-ai/agents"):
@@ -426,7 +428,7 @@ func writeRequirement(method, path string) *PathRequirement {
 		return browserAIRequirement(path, "Delete")
 	case strings.HasPrefix(path, "/api/browser-ai"):
 		browserOp := op
-		if method == "POST" && (path == "/api/browser-ai/rules" || path == "/api/browser-ai/rules/import" || path == "/api/browser-ai/targets" || path == "/api/browser-ai/targets/import") {
+		if method == "POST" && (path == "/api/browser-ai/rules" || path == "/api/browser-ai/rules/import" || path == "/api/browser-ai/targets" || path == "/api/browser-ai/targets/import" || path == "/api/browser-ai/target-apps") {
 			browserOp = "Create"
 		}
 		if method == "POST" && (strings.HasSuffix(path, "/bulk-delete") || strings.HasSuffix(path, "/remote-uninstall") || path == "/api/browser-ai/agents/uninstall") {

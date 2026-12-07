@@ -209,3 +209,36 @@ def desktop_ai_firewall_basenames() -> tuple[str, ...]:
 def desktop_ai_ide_basenames() -> tuple[str, ...]:
     """IDE EXEs that must never keep a leftover YP-Raksha *443 firewall rule."""
     return tuple(sorted(DESKTOP_AI_IDE_EXES))
+
+
+# Runtime overlay from GET /api/browser-ai/target-apps?for=agent so UI DB catalog
+# and agent domain aliases stay aligned (EXE→host maps remain local).
+_GATEWAY_TARGET_APP_HOSTS: dict[str, str] = {}
+
+
+def apply_gateway_target_apps_catalog(apps: list | None) -> None:
+    """Merge admin Target Apps catalog domains/aliases into the runtime host map."""
+    global _GATEWAY_TARGET_APP_HOSTS
+    merged: dict[str, str] = {}
+    if not isinstance(apps, list):
+        _GATEWAY_TARGET_APP_HOSTS = merged
+        return
+    for row in apps:
+        if not isinstance(row, dict):
+            continue
+        platform = str(row.get("platform") or row.get("app_key") or "").strip() or "custom"
+        hosts = [str(row.get("domain") or "")]
+        aliases = row.get("aliases") or []
+        if isinstance(aliases, list):
+            hosts.extend(str(a) for a in aliases)
+        for h in hosts:
+            host = h.strip().lower().lstrip("*.")
+            if not host:
+                continue
+            merged[host] = platform
+    _GATEWAY_TARGET_APP_HOSTS = merged
+
+
+def gateway_target_app_hosts() -> dict[str, str]:
+    """host → platform from the last gateway Target Apps catalog refresh."""
+    return dict(_GATEWAY_TARGET_APP_HOSTS)

@@ -43,7 +43,6 @@ export const WORKSPACE_SECTIONS: readonly WorkspaceSection[] = [
 			{ key: "llm-logs", label: "LLM Logs", path: "/workspace/logs" },
 			{ key: "mcp-logs", label: "MCP Logs", path: "/workspace/mcp-logs" },
 			{ key: "connectors", label: "Connectors", path: "/workspace/observability" },
-			{ key: "alert-channels", label: "Alert Channels", path: "/workspace/alert-channels" },
 			{ key: "logs-settings", label: "Logs Settings", path: "/workspace/config/logging" },
 		],
 	},
