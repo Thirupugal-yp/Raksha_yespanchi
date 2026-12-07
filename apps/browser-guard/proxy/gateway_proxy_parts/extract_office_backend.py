@@ -41,6 +41,7 @@ try:
         _struct_value_ok,
         _UNIVERSAL_PROMPT_KEYS,
         is_ollama_inspection_enabled,
+        bulk_extract_workers,
     )
 except Exception:
     GEMINI_CHAT_RPCS = {"hR32Ce", "vyAQhe", "wXbdQc", "StreamGenerate", "GenerateContent", "qXbBfe", "otAQvf", "ImageFX"}
@@ -50,6 +51,16 @@ except Exception:
     _struct_value_ok = lambda x: True
     _UNIVERSAL_PROMPT_KEYS = ("prompt", "query", "text", "input", "image_prompt")
     is_ollama_inspection_enabled = lambda domain="": False
+
+    def bulk_extract_workers(n_jobs: int, *, floor: int = 4, ceiling: int = 32) -> int:  # type: ignore
+        n = max(1, int(n_jobs or 1))
+        if n <= 1:
+            return 1
+        try:
+            cpu = int(os.cpu_count() or 4)
+        except Exception:
+            cpu = 4
+        return max(1, min(n, max(floor, min(ceiling, max(cpu * 2, 8)))))
 
 try:
     from helpers_prompts import (
@@ -96,6 +107,79 @@ except Exception:
         if data and data[:2] == b"PK":
             return data
         return None
+
+    def _looks_like_image(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        ct = (content_type or "").lower(); fn = (file_name or "").lower()
+        if ct.startswith("image/") or fn.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff")):
+            return True
+        return bool(data) and (
+            data.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8"))
+            or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        )
+
+    def _looks_like_docx(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        return (file_name or "").lower().endswith((".docx", ".docm"))
+
+    def _looks_like_xlsx(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        return (file_name or "").lower().endswith((".xlsx", ".xlsm"))
+
+    def _looks_like_pptx(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        return (file_name or "").lower().endswith((".pptx", ".pptm"))
+
+    def _looks_like_ole(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        return bool(data) and data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+    def _looks_like_rtf(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        return (file_name or "").lower().endswith(".rtf") or (data or b"").lstrip().startswith(b"{\\rtf")
+
+    def _looks_like_html(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        return (file_name or "").lower().endswith((".html", ".htm")) or (content_type or "").lower().startswith("text/html")
+
+    def _looks_like_opendocument(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
+        return (file_name or "").lower().endswith((".odt", ".ods", ".odp"))
+
+    def _extract_pdf_text_smart(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_pdf_pypdf(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_pdf_ocr(data: bytes, max_pages=None) -> str:  # type: ignore
+        return ""
+
+    def _extract_pdf_regex(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_docx_text(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_xlsx_text(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_pptx_text(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_ole_office_text(data: bytes, content_type: str = "", file_name: str = "") -> str:  # type: ignore
+        return ""
+
+    def _extract_rtf_text(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_html_text(data: bytes) -> str:  # type: ignore
+        try:
+            raw = data.decode("utf-8", errors="ignore")
+            return re.sub(r"<[^>]+>", " ", raw)
+        except Exception:
+            return ""
+
+    def _extract_opendocument_text(data: bytes) -> str:  # type: ignore
+        return ""
+
+    def _extract_office_text(data: bytes, content_type: str = "", file_name: str = "") -> str:  # type: ignore
+        return ""
+
+    def _pdf_text_sufficient(text: str, min_chars: int = 40) -> bool:  # type: ignore
+        return bool(text and len(text.strip()) >= min_chars)
 
 
 def _run_async(coro):
@@ -208,26 +292,58 @@ def _vision_ocr_png_bytes(png: bytes) -> str:
     return "\n".join(lines)
 
 
-def _extract_image_vision_ocr(data: bytes) -> str:
-    """macOS OCR via Apple Vision — same role as Windows.Media.Ocr. Any image format PIL can read."""
-    if sys.platform != "darwin" or not data or len(data) < 32:
-        return ""
+def _prepare_ocr_image(data: bytes):
+    """Load + lightly enhance image for OCR (contrast/sharpen/upscale tiny scans). Returns PIL Image or None."""
+    if not data or len(data) < 32:
+        return None
     if len(data) > 15 * 1024 * 1024:
         data = data[: 15 * 1024 * 1024]
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps, ImageFilter, ImageEnhance
     except Exception:
-        return ""
+        return None
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
         if getattr(img, "n_frames", 1) > 1:
             img.seek(0)
         img = img.convert("RGB")
-        max_side = 1600
         w, h = img.size
         if w < 8 or h < 8:
-            return ""
+            return None
+        # Upscale small screenshots / phone captures so OCR sees sharper glyphs
+        long_edge = max(w, h)
+        try:
+            resample = Image.Resampling.LANCZOS
+        except Exception:
+            resample = getattr(Image, "LANCZOS", 1)
+        if long_edge < 900:
+            scale = min(2.5, 1100.0 / float(long_edge))
+            img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))), resample)
+        elif long_edge > 2400:
+            scale = 2000.0 / float(long_edge)
+            img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))), resample)
+        try:
+            img = ImageOps.autocontrast(img, cutoff=1)
+            img = ImageEnhance.Sharpness(img).enhance(1.35)
+            img = img.filter(ImageFilter.MedianFilter(size=3))
+        except Exception:
+            pass
+        return img
+    except Exception:
+        return None
+
+
+def _extract_image_vision_ocr(data: bytes) -> str:
+    """macOS OCR via Apple Vision — same role as Windows.Media.Ocr. Any image format PIL can read."""
+    if sys.platform != "darwin" or not data or len(data) < 32:
+        return ""
+    img = _prepare_ocr_image(data)
+    if img is None:
+        return ""
+    try:
+        max_side = 1800
+        w, h = img.size
         if max(w, h) > max_side:
             scale = max_side / float(max(w, h))
             img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))))
@@ -249,19 +365,8 @@ def _extract_image_windows_ocr(data: bytes) -> str:
         return _extract_image_vision_ocr(data)
     if not data or len(data) < 32:
         return ""
-    if len(data) > 15 * 1024 * 1024:
-        data = data[: 15 * 1024 * 1024]
-    try:
-        from PIL import Image
-    except Exception:
-        return ""
-    try:
-        img = Image.open(io.BytesIO(data))
-        img.load()
-        if getattr(img, "n_frames", 1) > 1:
-            img.seek(0)
-        img = img.convert("RGB")
-    except Exception:
+    img = _prepare_ocr_image(data)
+    if img is None:
         return ""
     try:
         text = _run_async(_windows_ocr_pil(img)) or ""
@@ -276,17 +381,17 @@ def _extract_image_tesseract(data: bytes) -> str:
     if not data or len(data) < 32:
         return ""
     try:
-        from PIL import Image
         import pytesseract  # type: ignore
     except Exception:
         return ""
+    img = _prepare_ocr_image(data)
+    if img is None:
+        return ""
     try:
-        img = Image.open(io.BytesIO(data))
-        img.load()
-        if getattr(img, "n_frames", 1) > 1:
-            img.seek(0)
-        img = img.convert("RGB")
-        text = (pytesseract.image_to_string(img) or "").strip()
+        # PSM 6 = assume a uniform block of text; good default for screenshots/docs
+        text = (pytesseract.image_to_string(img, config="--psm 6") or "").strip()
+        if not text:
+            text = (pytesseract.image_to_string(img) or "").strip()
         return text
     except Exception:
         return ""
@@ -731,7 +836,30 @@ def _extract_audio_text(data: bytes, content_type: str = "", file_name: str = ""
     return f"[AUDIO_MEDIA: {label}] (Spoken Audio Media File)"
 
 
+def _plain_text_score(text: str) -> float:
+    """Higher = more likely real text (letters/digits/words), lower = binary-as-latin1 junk."""
+    if not text:
+        return 0.0
+    sample = text[:8192]
+    if not sample.strip():
+        return 0.0
+    printable = sum(1 for ch in sample if ch.isprintable() or ch in "\r\n\t")
+    total = max(1, len(sample))
+    printable_ratio = printable / total
+    if printable_ratio < 0.55:
+        return 0.0
+    nul = sample.count("\x00")
+    if nul / total > 0.02:
+        return 0.0
+    words = re.findall(r"[^\W\d_]{2,}", sample, flags=re.UNICODE)
+    word_ratio = min(1.0, (sum(len(w) for w in words) / total) if total else 0.0)
+    # Prefer decodes that keep more real words and fewer replacement/control chars.
+    ctrl = sum(1 for ch in sample if ord(ch) < 9 or 14 <= ord(ch) < 32)
+    return printable_ratio * 0.55 + word_ratio * 0.40 + (0.05 if ctrl / total < 0.02 else 0.0)
+
+
 def _extract_plain_text_bytes(data: bytes) -> str:
+    """Decode plain/code uploads across common encodings (UTF-8/16, Windows, CJK, etc.)."""
     if not data:
         return ""
     # Skip obvious binary without text
@@ -741,54 +869,160 @@ def _extract_plain_text_bytes(data: bytes) -> str:
         return ""
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         return ""
-    # Full file — multi-MB txt/csv/code must reach rules/predict (no 4MB cut).
+    if data[:4] == b"MZ\x90\x00" or data[:4] == b"\x7fELF" or data[:4] == b"\x00asm":
+        return ""
+
     sample = data
-    text = ""
-    try:
-        if sample.startswith(b"\xff\xfe") or sample.startswith(b"\xfe\xff"):
-            text = sample.decode("utf-16", errors="ignore")
-        elif len(sample) >= 4 and sample[1:2] == b"\x00" and sample[3:4] == b"\x00":
+    # BOM-first fast paths
+    bom_tries: list[tuple[str, bytes]] = []
+    if sample.startswith(b"\xff\xfe"):
+        bom_tries.append(("utf-16-le", sample[2:]))
+    elif sample.startswith(b"\xfe\xff"):
+        bom_tries.append(("utf-16-be", sample[2:]))
+    elif sample.startswith(b"\xef\xbb\xbf"):
+        bom_tries.append(("utf-8-sig", sample))
+    elif sample.startswith(b"\xff\xfe\x00\x00"):
+        bom_tries.append(("utf-32-le", sample))
+    elif sample.startswith(b"\x00\x00\xfe\xff"):
+        bom_tries.append(("utf-32-be", sample))
+
+    candidates: list[tuple[float, str]] = []
+    for enc, blob in bom_tries:
+        try:
+            text = blob.decode(enc, errors="strict")
+        except Exception:
+            try:
+                text = blob.decode(enc, errors="ignore")
+            except Exception:
+                continue
+        score = _plain_text_score(text)
+        if score > 0:
+            candidates.append((score + 0.15, text))  # BOM bonus
+
+    # Heuristic UTF-16LE without BOM (every other byte NUL in the head)
+    if not bom_tries and len(sample) >= 8 and sample[1:2] == b"\x00" and sample[3:4] == b"\x00":
+        try:
             text = sample.decode("utf-16-le", errors="ignore")
-        else:
-            text = sample.decode("utf-8")
-    except Exception:
+            score = _plain_text_score(text)
+            if score > 0:
+                candidates.append((score + 0.08, text))
+        except Exception:
+            pass
+
+    codecs = (
+        "utf-8",
+        "utf-8-sig",
+        "cp1252",
+        "latin-1",
+        "cp1251",
+        "iso-8859-1",
+        "iso-8859-15",
+        "gb18030",
+        "big5",
+        "shift_jis",
+        "euc_jp",
+        "euc_kr",
+    )
+    # UTF-16 without BOM only when the byte pattern is clearly UTF-16 (many NULs).
+    # Otherwise even-length UTF-8 JSON/text "strict-decodes" as garbage CJK.
+    head = sample[:4096]
+    nul_odd = sum(1 for i in range(1, len(head), 2) if head[i] == 0) if head else 0
+    nul_even = sum(1 for i in range(0, len(head), 2) if head[i] == 0) if head else 0
+    pairs = max(1, len(head) // 2)
+    if nul_odd / pairs >= 0.35:
+        codecs = codecs + ("utf-16-le", "utf-16")
+    if nul_even / pairs >= 0.35:
+        codecs = codecs + ("utf-16-be",)
+
+    for enc in codecs:
+        try:
+            text = sample.decode(enc, errors="strict")
+        except Exception:
+            continue
+        score = _plain_text_score(text)
+        if score > 0:
+            # Prefer strict UTF-8 slightly when it works
+            if enc in ("utf-8", "utf-8-sig"):
+                score += 0.05
+            candidates.append((score, text))
+
+    if not candidates:
+        # Last resort: latin-1 always succeeds; keep only if printable enough
         try:
             text = sample.decode("latin-1", errors="ignore")
         except Exception:
             return ""
-    # Heuristic: enough printable ratio (sample 4KB for ultra-fast check on large files)
-    if not text or not text.strip():
+        if _plain_text_score(text) <= 0:
+            return ""
+        return text
+
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    best_score, best = candidates[0]
+    if best_score < 0.45:
         return ""
-    sample_chk = text[:4096]
+    sample_chk = best[:4096]
     printable = sum(1 for ch in sample_chk if ch.isprintable() or ch in "\r\n\t")
     total_len = max(1, len(sample_chk))
     if len(sample_chk) >= 8 and (printable / total_len) < 0.65:
         return ""
     if len(sample_chk) < 8 and (printable / total_len) < 0.8:
         return ""
-    return text
+    return best
 
 
 def _extract_binary_strings(data: bytes, min_len: int = 4, max_chars: int = 1 << 40) -> str:
-    """Extract printable ASCII / UTF-8 string runs from binary files (models, binaries, databases).
-
-    Enables Guard Rules to inspect strings, keys, secrets, numbers, and tokens inside binary files.
-    """
+    """Extract printable ASCII + UTF-16LE/BE string runs from binaries (PE, DB, models, etc.)."""
     if not data:
         return ""
-    # Scan full payload for large binaries (speed: regex over bytes is linear; keep all runs).
-    runs = re.findall(rb"[\x20-\x7E\t\r\n]{%d,}" % min_len, data)
-    if not runs:
-        return ""
     extracted: list[str] = []
+    seen: set[str] = set()
     total = 0
-    for r in runs:
-        s = r.decode("latin-1", errors="ignore").strip()
-        if s and len(s) >= min_len:
-            extracted.append(s)
-            total += len(s) + 1
-            if total >= max_chars:
+
+    def _add(s: str) -> bool:
+        nonlocal total
+        s = (s or "").strip()
+        if len(s) < min_len:
+            return True
+        key = s[:160].lower()
+        if key in seen:
+            return True
+        # Drop pure hex / OLE structural noise that wastes rule budget
+        low = s.lower()
+        if low in (
+            "root entry", "compobj", "summaryinformation", "documentsummaryinformation",
+            "worddocument", "workbook", "powerpoint document",
+        ):
+            return True
+        seen.add(key)
+        extracted.append(s)
+        total += len(s) + 1
+        return total < max_chars
+
+    # ASCII / UTF-8-ish printable runs
+    for r in re.findall(rb"[\x20-\x7E\t\r\n]{%d,}" % min_len, data):
+        if not _add(r.decode("latin-1", errors="ignore")):
+            break
+
+    # UTF-16LE printable runs (Windows PE / Office / .NET)
+    if total < max_chars:
+        for r in re.findall(rb"(?:[\x20-\x7E\t\r\n]\x00){%d,}" % min_len, data):
+            try:
+                s = r.decode("utf-16-le", errors="ignore")
+            except Exception:
+                continue
+            if not _add(s):
                 break
+
+    # UTF-16BE printable runs
+    if total < max_chars:
+        for r in re.findall(rb"(?:\x00[\x20-\x7E\t\r\n]){%d,}" % min_len, data):
+            try:
+                s = r.decode("utf-16-be", errors="ignore")
+            except Exception:
+                continue
+            if not _add(s):
+                break
+
     return "\n".join(extracted)[:max_chars]
 
 
@@ -1287,7 +1521,11 @@ def _extract_zip_archive_members_text(
         if jobs:
             from concurrent.futures import ThreadPoolExecutor
 
-            with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
+            try:
+                _zw = bulk_extract_workers(len(jobs), floor=4, ceiling=16)
+            except Exception:
+                _zw = min(12, max(4, len(jobs)))
+            with ThreadPoolExecutor(max_workers=_zw) as pool:
                 for piece in pool.map(lambda j: j(), jobs):
                     if piece and total < max_chars:
                         chunks.append(piece)
@@ -1594,7 +1832,11 @@ def _extract_members_parallel(items: list[tuple[str, bytes]], max_chars: int = 1
 
     chunks: list[str] = []
     total = 0
-    with ThreadPoolExecutor(max_workers=min(6, len(items))) as pool:
+    try:
+        _mw = bulk_extract_workers(len(items), floor=4, ceiling=16)
+    except Exception:
+        _mw = min(12, max(4, len(items)))
+    with ThreadPoolExecutor(max_workers=_mw) as pool:
         for piece in pool.map(_one, items):
             if piece and total < max_chars:
                 chunks.append(piece)
@@ -1754,6 +1996,289 @@ def _iwa_strings(buf: bytes) -> list[str]:
     return out
 
 
+_eml_tls = threading.local()
+
+
+def _extract_eml_mhtml_text(data: bytes, file_name: str = "") -> str:
+    """Parse .eml / .mhtml MIME messages: headers + plain/html bodies + attachment names/text."""
+    if not data or len(data) < 16:
+        return ""
+    depth = int(getattr(_eml_tls, "depth", 0) or 0)
+    if depth > 2:
+        return ""
+    fn = (file_name or "").lower()
+    head = data[:512].lstrip().lower()
+    looks = (
+        fn.endswith((".eml", ".mhtml", ".mht", ".mime"))
+        or b"content-type:" in head
+        or b"from:" in head
+        or b"subject:" in head
+        or b"mime-version:" in head
+        or head.startswith(b"from ")
+        or b"multipart/related" in head
+        or b"multipart/mixed" in head
+    )
+    if not looks:
+        return ""
+    try:
+        import email
+        from email import policy
+        from email.parser import BytesParser
+    except Exception:
+        return ""
+    try:
+        msg = BytesParser(policy=policy.default).parsebytes(data)
+    except Exception:
+        try:
+            msg = email.message_from_bytes(data)
+        except Exception:
+            return ""
+    parts: list[str] = []
+    for hdr in ("From", "To", "Cc", "Bcc", "Subject", "Date", "Reply-To"):
+        try:
+            val = msg.get(hdr)
+        except Exception:
+            val = None
+        if val:
+            parts.append(f"{hdr}: {val}")
+
+    def _walk(m) -> None:
+        try:
+            if m.is_multipart():
+                for sub in m.iter_parts() if hasattr(m, "iter_parts") else m.get_payload():
+                    if sub is not None:
+                        _walk(sub)
+                return
+        except Exception:
+            pass
+        ctype = ""
+        try:
+            ctype = (m.get_content_type() or "").lower()
+        except Exception:
+            ctype = ""
+        fname = ""
+        try:
+            fname = (m.get_filename() or "").strip()
+        except Exception:
+            fname = ""
+        if fname:
+            parts.append(f"[ATTACHMENT:{fname}]")
+        payload = b""
+        try:
+            raw = m.get_payload(decode=True)
+            if isinstance(raw, bytes):
+                payload = raw
+            elif isinstance(raw, str):
+                payload = raw.encode("utf-8", errors="ignore")
+        except Exception:
+            try:
+                p = m.get_payload()
+                if isinstance(p, str):
+                    payload = p.encode("utf-8", errors="ignore")
+                elif isinstance(p, bytes):
+                    payload = p
+            except Exception:
+                payload = b""
+        if not payload:
+            return
+        if ctype.startswith("text/plain") or (not ctype and fname.lower().endswith((".txt", ".log", ".csv"))):
+            t = _extract_plain_text_bytes(payload) or payload.decode("utf-8", errors="ignore")
+            if (t or "").strip():
+                parts.append(t.strip())
+        elif ctype.startswith("text/html") or fname.lower().endswith((".html", ".htm")):
+            try:
+                t = _extract_html_text(payload)
+            except Exception:
+                t = ""
+            if (t or "").strip():
+                parts.append(t.strip())
+        elif fname or ctype.startswith(("application/", "image/", "audio/", "video/")):
+            try:
+                _eml_tls.depth = depth + 1
+                inner = _extract_text_from_file_bytes(payload, ctype, fname)
+            except Exception:
+                inner = ""
+            finally:
+                _eml_tls.depth = depth
+            if (inner or "").strip() and not str(inner).startswith("[UNSCANNED"):
+                parts.append(inner.strip())
+
+    try:
+        _walk(msg)
+    except Exception as e:
+        print(f"[Gateway Proxy] eml/mhtml walk failed: {e}")
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in parts:
+        key = p[:180]
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(p)
+    return "\n".join(out)
+
+
+def _extract_sqlite_text(data: bytes, file_name: str = "") -> str:
+    """Harvest table/column names + printable text from SQLite DB uploads (no write)."""
+    if not data or len(data) < 100:
+        return ""
+    if data[:16] != b"SQLite format 3\x00":
+        fn = (file_name or "").lower()
+        if not fn.endswith((".db", ".sqlite", ".sqlite3", ".db3")):
+            return ""
+        # Still try string harvest below even if header odd
+    parts: list[str] = []
+    # Schema / CREATE TABLE statements often sit as ASCII in the first pages
+    for m in re.finditer(
+        rb"(CREATE\s+TABLE\s+[^\x00]{3,400}|INSERT\s+INTO\s+[^\x00]{3,200})",
+        data[: min(len(data), 2 * 1024 * 1024)],
+        re.I,
+    ):
+        try:
+            s = m.group(0).decode("utf-8", errors="ignore").strip()
+        except Exception:
+            continue
+        if s:
+            parts.append(s)
+    # Prefer stdlib sqlite3 over raw strings when file is valid
+    try:
+        import sqlite3
+        import tempfile
+
+        path = None
+        try:
+            fd, path = tempfile.mkstemp(suffix=".sqlite")
+            os.close(fd)
+            with open(path, "wb") as f:
+                f.write(data)
+            # Read-only URI when supported
+            uri = f"file:{path}?mode=ro"
+            try:
+                conn = sqlite3.connect(uri, uri=True, timeout=1.5)
+            except Exception:
+                conn = sqlite3.connect(path, timeout=1.5)
+            try:
+                cur = conn.cursor()
+                tables = []
+                for row in cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                ):
+                    if row and row[0]:
+                        tables.append(str(row[0]))
+                if tables:
+                    parts.append("[SQLITE_TABLES: " + ", ".join(tables[:80]) + "]")
+                for tname in tables[:40]:
+                    try:
+                        # Quote identifier safely
+                        safe = tname.replace('"', '""')
+                        rows = cur.execute(f'SELECT * FROM "{safe}" LIMIT 80').fetchall()
+                        cols = [d[0] for d in (cur.description or [])]
+                        if cols:
+                            parts.append(f"[TABLE:{tname}] " + " | ".join(str(c) for c in cols))
+                        for row in rows:
+                            cells = []
+                            for v in row:
+                                if v is None:
+                                    continue
+                                if isinstance(v, bytes):
+                                    if len(v) < 8:
+                                        continue
+                                    s = _extract_plain_text_bytes(v) or _extract_binary_strings(v, min_len=4, max_chars=4000)
+                                    if s:
+                                        cells.append(s[:2000])
+                                else:
+                                    s = str(v).strip()
+                                    if s:
+                                        cells.append(s[:2000])
+                            if cells:
+                                parts.append("\t".join(cells))
+                    except Exception:
+                        continue
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        finally:
+            if path:
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"[Gateway Proxy] sqlite extract structured failed: {e}")
+
+    if not parts:
+        # Fallback: printable harvest only
+        s = _extract_binary_strings(data, min_len=5, max_chars=200_000)
+        if s:
+            parts.append(s)
+    return "\n".join(parts)
+
+
+def _extract_json_structured_text(data: bytes, file_name: str = "") -> str:
+    """Flatten JSON / JSONL so nested secrets/prompts are visible to Guard Rules."""
+    if not data or len(data) < 2:
+        return ""
+    fn = (file_name or "").lower()
+    head = data.lstrip()[:1]
+    if head not in (b"{", b"[") and not fn.endswith((".json", ".jsonl", ".ndjson", ".geojson")):
+        return ""
+    text = ""
+    # Prefer real UTF-8 JSON first — never mis-decode as UTF-16.
+    for enc in ("utf-8-sig", "utf-8", "utf-16", "utf-16-le", "cp1252"):
+        try:
+            cand = data.decode(enc, errors="strict").strip()
+        except Exception:
+            continue
+        if cand[:1] in "{[" or fn.endswith((".jsonl", ".ndjson")):
+            text = cand
+            break
+    if not text:
+        try:
+            text = data.decode("utf-8", errors="ignore").strip()
+        except Exception:
+            return ""
+    if not text:
+        return ""
+    values: list[str] = []
+
+    def walk(obj, depth: int = 0) -> None:
+        if depth > 12 or len(values) > 5000:
+            return
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if isinstance(k, str) and k.strip():
+                    values.append(str(k))
+                walk(v, depth + 1)
+        elif isinstance(obj, list):
+            for it in obj[:2000]:
+                walk(it, depth + 1)
+        elif isinstance(obj, (str, int, float, bool)):
+            s = str(obj).strip()
+            if s:
+                values.append(s)
+
+    # JSONL / NDJSON: one object per line
+    if fn.endswith((".jsonl", ".ndjson")) or (text.count("\n") > 0 and not text.lstrip().startswith("[")):
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line[0] not in "{[":
+                continue
+            try:
+                walk(json.loads(line))
+            except Exception:
+                continue
+        if values:
+            return "\n".join(values)
+
+    try:
+        walk(json.loads(text))
+    except Exception:
+        return text  # keep raw decode as fallback
+    return "\n".join(values) if values else text
+
+
 def _extract_iwork_text(data: bytes, file_name: str = "") -> str:
     """Pages / Numbers / Keynote: decode every IWA protobuf blob (snappy) + preview images/PDF + legacy index.xml."""
     if not _looks_like_iwork(data, file_name):
@@ -1809,6 +2334,9 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
         ("7z-py7zr", lambda: _extract_7z_members_text(data)),
         ("system-tar", lambda: _extract_archive_via_system_tar(data, fn)),
         ("rar-archive", lambda: _extract_rar_archive_text(data, fn)),
+        ("eml-mhtml", lambda: _extract_eml_mhtml_text(data, fn)),
+        ("sqlite", lambda: _extract_sqlite_text(data, fn)),
+        ("json-flat", lambda: _extract_json_structured_text(data, fn)),
         ("rtf", lambda: _extract_rtf_text(data)),
         ("html", lambda: _extract_html_text(data)),
         ("odf", lambda: _extract_opendocument_text(data)),
@@ -1874,6 +2402,7 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
         elif kind == "html":
             found = _try_file_extract_chain(data, ct, fn, kind, [
                 ("html", lambda: _extract_html_text(data)),
+                ("eml-mhtml", lambda: _extract_eml_mhtml_text(data, fn)),
                 ("plain-decode", lambda: _extract_plain_text_bytes(data)),
             ])
 
@@ -1901,6 +2430,8 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
 
         elif kind == "plain":
             found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("eml-mhtml", lambda: _extract_eml_mhtml_text(data, fn)),
+                ("json-flat", lambda: _extract_json_structured_text(data, fn)),
                 ("plain-utf8", lambda: _extract_plain_text_bytes(data)),
                 ("strings-extract", lambda: _extract_binary_strings(data)),
                 ("html", lambda: _extract_html_text(data)),
@@ -1911,9 +2442,11 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
 
         elif kind == "binary":
             found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("sqlite", lambda: _extract_sqlite_text(data, fn)),
                 ("strings-extract", lambda: _extract_binary_strings(data)),
                 ("plain-decode", lambda: _extract_plain_text_bytes(data)),
                 ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
+                ("eml-mhtml", lambda: _extract_eml_mhtml_text(data, fn)),
             ])
 
         elif kind == "iwork":
@@ -1945,6 +2478,9 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
             ("tar-members", lambda: _extract_tar_archive_members_text(data)),
             ("system-tar-members", lambda: _extract_archive_via_system_tar(data, fn)),
             ("rar-members", lambda: _extract_rar_archive_text(data, fn)),
+            ("eml-mhtml", lambda: _extract_eml_mhtml_text(data, fn)),
+            ("sqlite", lambda: _extract_sqlite_text(data, fn)),
+            ("json-flat", lambda: _extract_json_structured_text(data, fn)),
             ("rtf", lambda: _extract_rtf_text(data)),
             ("html", lambda: _extract_html_text(data)),
             ("odf", lambda: _extract_opendocument_text(data)),

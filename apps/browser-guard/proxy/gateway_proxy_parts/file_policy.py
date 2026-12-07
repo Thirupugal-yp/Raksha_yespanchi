@@ -554,9 +554,9 @@ def enforce_file_send_policy(
                 pass
     # Unknown count → queue max (not 1). Cap=1 dropped multi-select siblings when Send JSON under-counted.
     try:
-        _recent_cap = expected_n if expected_n > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 1000)
+        _recent_cap = expected_n if expected_n > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 5000)
     except Exception:
-        _recent_cap = expected_n if expected_n > 0 else 1000
+        _recent_cap = expected_n if expected_n > 0 else 5000
     if not cached_list and wire_attach and is_chat_path(path or "", host, raw_text or ""):
         cached_list = take_recent_confident_caches_for_send(domain, max_files=_recent_cap)
     # Claude/Gemini/…: only bind recent upload when THIS Send carries attachment markers.
@@ -1029,7 +1029,13 @@ def enforce_file_send_policy(
             continue
         seen_uids.add(uid)
         deduped.append(entry)
-    cached_list = deduped[:_UPLOAD_FILE_QUEUE_MAX]
+    _qmax = int(_UPLOAD_FILE_QUEUE_MAX or 5000)
+    if len(deduped) > _qmax:
+        print(
+            f"[Gateway Proxy WARNING] FILE batch truncated to queue max {_qmax} "
+            f"(dropped {len(deduped) - _qmax} older uploads) | {domain}"
+        )
+    cached_list = deduped[:_qmax]
     # Prefer real filenames from Send body over placeholders.
     cached_list = _bind_real_filenames_to_cached_uploads(cached_list, raw_text or "")
     try:
@@ -1348,12 +1354,16 @@ def enforce_file_send_policy(
         n_cached = len(prepared)
 
     def _scan_one(prep: dict) -> dict:
+        label = (prep.get("store_name") or prep.get("file_label") or "attachment") or "attachment"
+        extract_failed = False
         if not prep.get("cached_bytes"):
             # Name seen in the Send body but its bytes were never captured: say so in the
             # log instead of showing a clean "Allowed" for a file nobody read.
-            print(f"[Gateway Proxy WARNING] FILE not checked (bytes not captured) | {domain} | {prep.get('store_name') or 'attachment'}")
-            scanned, local_hit, local_name, local_action, excerpt, upload_images = "", False, "", "", "", []
+            print(f"[Gateway Proxy WARNING] FILE not checked (bytes not captured) | {domain} | {label}")
+            scanned = f"[UNSCANNED:{label}] file content not captured"
+            local_hit, local_name, local_action, excerpt, upload_images = False, "", "", scanned[:500], []
             scan_evaluated, scan_eval_error = False, "file content not captured - not checked"
+            extract_failed = True
         else:
             try:
                 scanned, local_hit, local_name, local_action, excerpt, upload_images, scan_evaluated, scan_eval_error = _scan_upload_for_rules(
@@ -1373,9 +1383,17 @@ def enforce_file_send_policy(
                 )
             except Exception as scan_err:
                 # One bad file must not abort prediction for the other files in this Send.
-                print(f"[Gateway Proxy WARNING] FILE scan failed | {domain} | {prep.get('store_name') or 'attachment'} | {scan_err}")
+                print(f"[Gateway Proxy WARNING] FILE scan failed | {domain} | {label} | {scan_err}")
                 scanned, local_hit, local_name, local_action, excerpt, upload_images = "", False, "", "", "", []
                 scan_evaluated, scan_eval_error = False, f"scan failed: {str(scan_err)[:200]}"
+                extract_failed = True
+            # Bytes present but extract empty → never silent blank (rules/log must see marker).
+            if not (scanned or "").strip():
+                scanned = f"[UNSCANNED:{label}|bytes:{len(prep.get('cached_bytes') or b'')}] no extractable text"
+                excerpt = scanned[:500]
+                extract_failed = True
+                if not scan_eval_error:
+                    scan_eval_error = "empty extract"
         return {
             "file_label": prep["file_label"],
             "store_name": prep["store_name"],
@@ -1392,20 +1410,68 @@ def enforce_file_send_policy(
             "cache_uid": prep["cache_uid"],
             "cached": prep.get("cached"),
             "file_id": str(((prep.get("cached") or {}).get("file_id") or "")).strip(),
+            "extract_failed": bool(extract_failed),
+        }
+
+    def _fail_row(prep: dict, err: str) -> dict:
+        """Never silently drop a file from a multi-file Send — always emit a scannable fail marker."""
+        label = (prep.get("file_label") or prep.get("store_name") or "attachment")
+        marker = f"[UNSCANNED:{label}] extract/scan failed: {str(err)[:160]}"
+        return {
+            "file_label": prep.get("file_label") or label,
+            "store_name": prep.get("store_name") or label,
+            "cached_bytes": prep.get("cached_bytes") or b"",
+            "cached_ct": prep.get("cached_ct") or "",
+            "scanned": marker,
+            "excerpt": marker[:500],
+            "upload_images": [],
+            "rule_hit": False,
+            "rule_name": "",
+            "rule_action": "",
+            "scan_evaluated": False,
+            "scan_eval_error": str(err)[:200],
+            "cache_uid": prep.get("cache_uid") or "",
+            "cached": prep.get("cached"),
+            "file_id": str(((prep.get("cached") or {}).get("file_id") or "")).strip(),
+            "extract_failed": True,
         }
 
     file_rows: list[dict] = []
     if len(prepared) <= 1:
-        file_rows = [_scan_one(p) for p in prepared]
+        file_rows = []
+        for p in prepared:
+            try:
+                file_rows.append(_scan_one(p))
+            except Exception as e:
+                file_rows.append(_fail_row(p, e))
     else:
         from concurrent.futures import ThreadPoolExecutor, as_completed
-        workers = min(4, len(prepared))
+        try:
+            workers = bulk_extract_workers(len(prepared), floor=4, ceiling=32)
+        except Exception:
+            workers = min(16, max(4, len(prepared)))
+        print(f"[Gateway Proxy] FILE bulk extract | files={len(prepared)} | workers={workers}")
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futs = {pool.submit(_scan_one, p): idx for idx, p in enumerate(prepared)}
-            ordered: list[dict | None] = [None] * len(prepared)
+            ordered: list = [None] * len(prepared)
             for fut in as_completed(futs):
-                ordered[futs[fut]] = fut.result()
-            file_rows = [r for r in ordered if r is not None]
+                idx = futs[fut]
+                try:
+                    ordered[idx] = fut.result()
+                except Exception as e:
+                    ordered[idx] = _fail_row(prepared[idx], e)
+            # Never drop a slot — fill any residual None with fail marker
+            file_rows = []
+            for idx, r in enumerate(ordered):
+                if r is None:
+                    file_rows.append(_fail_row(prepared[idx], "scan returned empty"))
+                else:
+                    file_rows.append(r)
+        if len(file_rows) != len(prepared):
+            print(
+                f"[Gateway Proxy WARNING] FILE bulk row count mismatch "
+                f"rows={len(file_rows)} prepared={len(prepared)} | {domain}"
+            )
 
     try:
         # The files in THIS Send are what is in the composer now — older upload
@@ -2592,7 +2658,7 @@ def _extract_pdf_pypdf(data: bytes) -> str:
 
 
 def _extract_pdf_regex(data: bytes) -> str:
-    """PDF text via regex / printable runs (no pypdf)."""
+    """PDF text via regex / printable runs (no pypdf) — includes UTF-16BE literal strings."""
     if not data:
         return ""
     if b"%PDF" not in data[:1024] and not data.startswith(b"%PDF"):
@@ -2604,8 +2670,31 @@ def _extract_pdf_regex(data: bytes) -> str:
         raw = data.decode("latin-1", errors="ignore")
     except Exception:
         return ""
+    texts: list[str] = []
+
+    # UTF-16BE string literals: (fee\xff\xfe... or <FEFF....> hex)
+    for m in re.finditer(rb"\(\xfe\xff((?:\\.|[^\\\)]|\\\r?\n){2,})\)", data):
+        try:
+            body = m.group(1).replace(b"\\\n", b"").replace(b"\\\r", b"")
+            body = re.sub(rb"\\([0-7]{1,3})", lambda mm: bytes([int(mm.group(1), 8) & 0xFF]), body)
+            # Odd length pad
+            if len(body) % 2:
+                body = body + b"\x00"
+            s = body.decode("utf-16-be", errors="ignore").strip()
+            if len(s) >= 2:
+                texts.append(s)
+        except Exception:
+            continue
+    for m in re.finditer(rb"<((?:FEFF|feff)[0-9A-Fa-f\s]{4,})>", data):
+        try:
+            hx = re.sub(rb"\s+", b"", m.group(1))
+            s = bytes.fromhex(hx.decode("ascii")).decode("utf-16-be", errors="ignore").strip()
+            if len(s) >= 2:
+                texts.append(s)
+        except Exception:
+            continue
+
     chunks = re.findall(r"\((?:\\.|[^\\)]){3,}\)|\[[^\]]{3,}\]", raw)
-    texts = []
     for c in chunks:
         s = c.strip("()[]")
         s = s.replace("\\n", "\n").replace("\\r", "").replace("\\t", "\t")
@@ -2615,7 +2704,16 @@ def _extract_pdf_regex(data: bytes) -> str:
             texts.append(s.strip())
     for m in re.finditer(r"[ -~]{12,}", raw):
         texts.append(m.group(0))
-    return "\n".join(texts)
+    # De-dupe while keeping order
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in texts:
+        key = t[:120]
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(t)
+    return "\n".join(out)
 
 
 def _normalize_pdf_bytes(data: bytes) -> bytes:
@@ -4009,24 +4107,69 @@ def _extract_html_text(data: bytes) -> str:
     """Strip tags from HTML uploads so regex rules can scan page text."""
     if not data:
         return ""
-    try:
-        raw = data.decode("utf-8", errors="ignore")
-        if not raw.strip():
+    raw = ""
+    for enc in ("utf-8", "utf-8-sig", "cp1252", "latin-1", "gb18030", "big5", "shift_jis", "utf-16", "utf-16-le"):
+        try:
+            cand = data.decode(enc, errors="strict")
+        except Exception:
+            continue
+        if cand and cand.strip():
+            raw = cand
+            break
+    if not raw:
+        try:
             raw = data.decode("latin-1", errors="ignore")
-    except Exception:
-        return ""
+        except Exception:
+            return ""
     try:
-        text = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
+        # Prefer charset meta when present
+        m = re.search(r'charset\s*=\s*["\']?\s*([a-zA-Z0-9_\-]+)', raw[:4000], re.I)
+        if m:
+            enc = m.group(1).strip().lower().replace("utf8", "utf-8")
+            try:
+                raw2 = data.decode(enc, errors="ignore")
+                if raw2.strip():
+                    raw = raw2
+            except Exception:
+                pass
+        text = re.sub(r"(?is)<(script|style|noscript|svg|iframe)[^>]*>.*?</\1>", " ", raw)
         text = re.sub(r"(?is)<!--.*?-->", " ", text)
-        text = re.sub(r"(?s)<[^>]+>", " ", text)
-        text = (
-            text.replace("&nbsp;", " ")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", '"')
-            .replace("&#39;", "'")
+        # Keep alt/title/aria-label attribute values (often hold secrets / PII captions)
+        attrs = re.findall(
+            r'\b(?:alt|title|aria-label|placeholder|value|data-text|content)\s*=\s*"([^"]{2,500})"',
+            text,
+            flags=re.I,
         )
+        attrs += re.findall(
+            r"\b(?:alt|title|aria-label|placeholder|value|data-text|content)\s*=\s*'([^']{2,500})'",
+            text,
+            flags=re.I,
+        )
+        text = re.sub(r"(?s)<[^>]+>", " ", text)
+
+        def _entity(m: re.Match) -> str:
+            name = m.group(1).lower()
+            named = {
+                "nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": '"',
+                "apos": "'", "mdash": "—", "ndash": "–", "hellip": "…",
+            }
+            if name in named:
+                return named[name]
+            if name.startswith("#x"):
+                try:
+                    return chr(int(name[2:], 16))
+                except Exception:
+                    return " "
+            if name.startswith("#"):
+                try:
+                    return chr(int(name[1:]))
+                except Exception:
+                    return " "
+            return " "
+
+        text = re.sub(r"&([a-zA-Z]+|#x?[0-9a-fA-F]+);", _entity, text)
+        if attrs:
+            text = text + " " + " ".join(attrs)
         text = re.sub(r"\s+", " ", text).strip()
         return text
     except Exception:

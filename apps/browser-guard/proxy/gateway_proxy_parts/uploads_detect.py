@@ -2025,7 +2025,7 @@ def newest_contiguous_upload_burst(
     if not entries:
         return []
     gap = float(_UPLOAD_CONTIGUOUS_GAP if gap_s is None else gap_s)
-    cap = int(max_files) if max_files and max_files > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 1000)
+    cap = int(max_files) if max_files and max_files > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 5000)
     items = sorted(entries, key=lambda e: float(e.get("ts") or 0), reverse=True)
     burst = [items[0]]
     for e in items[1:]:
@@ -4992,7 +4992,7 @@ def clear_domain_upload_caches(domain: str) -> None:
 _DESKTOP_UPLOAD_SEED_FILE = "desktop_upload_seeds.json"
 _DESKTOP_UPLOAD_SEED_TTL = 2 * 60 * 60.0
 _DESKTOP_UPLOAD_SEED_LOCK = threading.Lock()
-_DESKTOP_UPLOAD_SEED_MAX = 1000
+_DESKTOP_UPLOAD_SEED_MAX = int(_UPLOAD_FILE_QUEUE_MAX or 5000)
 
 
 def _desktop_upload_seed_path() -> str:
@@ -5264,7 +5264,7 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
     out: list[dict] = []
     seen: set[str] = set()
     single_only = max_files == 1
-    cap = max_files if max_files > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 1000)
+    cap = max_files if max_files > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 5000)
     with _UPLOAD_FILE_CACHE_LOCK:
         _purge_upload_file_cache()
         for alias in aliases:

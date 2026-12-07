@@ -1428,28 +1428,64 @@ func extractFileTextFallback(data []byte, filename string) string {
 	if len(data) == 0 {
 		return ""
 	}
-	// 0. Office OpenXML (.docx, .xlsx, .pptx)
 	lowerFn := strings.ToLower(filename)
-	if bytes.HasPrefix(data, []byte("PK\x03\x04")) || strings.HasSuffix(lowerFn, ".docx") || strings.HasSuffix(lowerFn, ".xlsx") || strings.HasSuffix(lowerFn, ".pptx") {
+
+	// Encrypted OLE Office (password-protected .docx/.xlsx stored as CFB)
+	if len(data) >= 512 && bytes.HasPrefix(data, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}) {
+		head := data
+		if len(head) > 8192 {
+			head = head[:8192]
+		}
+		if bytes.Contains(head, []byte("EncryptedPackage")) ||
+			bytes.Contains(head, []byte("EncryptionInfo")) ||
+			bytes.Contains(head, []byte("E\x00n\x00c\x00r\x00y\x00p\x00t\x00e\x00d\x00P\x00a\x00c\x00k\x00a\x00g\x00e")) {
+			return "[ENCRYPTED_FILE: Password-Protected Office Document]"
+		}
+	}
+
+	// PDF: harvest literal strings when proxy/agent skipped extract
+	if bytes.HasPrefix(data, []byte("%PDF")) || strings.HasSuffix(lowerFn, ".pdf") {
+		if pdfTxt := extractPDFLiteralStringsFallback(data); len(pdfTxt) > 10 {
+			return pdfTxt
+		}
+	}
+
+	// 0. Office OpenXML (.docx, .xlsx, .pptx) — body + headers/footers/notes/sharedStrings
+	if bytes.HasPrefix(data, []byte("PK\x03\x04")) || strings.HasSuffix(lowerFn, ".docx") || strings.HasSuffix(lowerFn, ".xlsx") || strings.HasSuffix(lowerFn, ".pptx") ||
+		strings.HasSuffix(lowerFn, ".docm") || strings.HasSuffix(lowerFn, ".xlsm") || strings.HasSuffix(lowerFn, ".pptm") {
 		if zr, zErr := zip.NewReader(bytes.NewReader(data), int64(len(data))); zErr == nil {
 			var docText strings.Builder
 			for _, zf := range zr.File {
 				zName := strings.ToLower(zf.Name)
-				if (strings.HasPrefix(zName, "word/") && strings.HasSuffix(zName, ".xml")) ||
-					(strings.HasPrefix(zName, "xl/") && strings.HasSuffix(zName, ".xml")) ||
-					(strings.HasPrefix(zName, "ppt/slides/") && strings.HasSuffix(zName, ".xml")) {
-					if rc, err := zf.Open(); err == nil {
-						content, _ := io.ReadAll(io.LimitReader(rc, 4*1024*1024))
-						_ = rc.Close()
-						clean := stripXMLTags(string(content))
-						if clean != "" {
-							if docText.Len() > 0 {
-								docText.WriteString(" ")
-							}
-							docText.WriteString(clean)
-							if docText.Len() > 80000 {
-								break
-							}
+				keep := false
+				switch {
+				case strings.HasPrefix(zName, "word/") && strings.HasSuffix(zName, ".xml"):
+					keep = true
+				case strings.HasPrefix(zName, "xl/") && strings.HasSuffix(zName, ".xml"):
+					keep = true
+				case strings.HasPrefix(zName, "ppt/slides/") && strings.HasSuffix(zName, ".xml"):
+					keep = true
+				case strings.HasPrefix(zName, "ppt/notesslides/") && strings.HasSuffix(zName, ".xml"):
+					keep = true
+				case strings.Contains(zName, "sharedstrings.xml"):
+					keep = true
+				case (strings.HasPrefix(zName, "ppt/charts/") || strings.HasPrefix(zName, "word/charts/") || strings.HasPrefix(zName, "xl/charts/")) && strings.HasSuffix(zName, ".xml"):
+					keep = true
+				}
+				if !keep {
+					continue
+				}
+				if rc, err := zf.Open(); err == nil {
+					content, _ := io.ReadAll(io.LimitReader(rc, 4*1024*1024))
+					_ = rc.Close()
+					clean := stripXMLTags(string(content))
+					if clean != "" {
+						if docText.Len() > 0 {
+							docText.WriteString(" ")
+						}
+						docText.WriteString(clean)
+						if docText.Len() > 80000 {
+							break
 						}
 					}
 				}
@@ -1477,6 +1513,13 @@ func extractFileTextFallback(data []byte, filename string) string {
 				}
 				return s
 			}
+		}
+	}
+	// 1b. UTF-16LE BOM plain text
+	if len(data) >= 4 && data[0] == 0xff && data[1] == 0xfe {
+		u16 := decodeUTF16LEPrintable(data[2:], 80000)
+		if len(u16) > 3 {
+			return u16
 		}
 	}
 	// 2. Extract ASCII strings (for .exe, .bin, .so, etc.)
@@ -1507,22 +1550,12 @@ func extractFileTextFallback(data []byte, filename string) string {
 
 	// 3. Extract UTF-16LE strings (common in Windows .exe binaries)
 	if sb.Len() < 40000 && len(data) >= 8 {
-		var u16 strings.Builder
-		for i := 0; i+1 < len(data); i += 2 {
-			if data[i] >= 32 && data[i] <= 126 && data[i+1] == 0 {
-				u16.WriteByte(data[i])
-			} else {
-				if u16.Len() >= 4 {
-					if sb.Len() > 0 {
-						sb.WriteByte(' ')
-					}
-					sb.WriteString(u16.String())
-					if sb.Len() > 80000 {
-						break
-					}
-				}
-				u16.Reset()
+		u16 := decodeUTF16LEPrintable(data, 80000-sb.Len())
+		if len(u16) >= 4 {
+			if sb.Len() > 0 {
+				sb.WriteByte(' ')
 			}
+			sb.WriteString(u16)
 		}
 	}
 
@@ -1531,6 +1564,73 @@ func extractFileTextFallback(data []byte, filename string) string {
 		return res
 	}
 	return ""
+}
+
+func decodeUTF16LEPrintable(data []byte, limit int) string {
+	if limit <= 0 || len(data) < 2 {
+		return ""
+	}
+	var out strings.Builder
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() >= 4 {
+			if out.Len() > 0 {
+				out.WriteByte(' ')
+			}
+			out.WriteString(cur.String())
+		}
+		cur.Reset()
+	}
+	for i := 0; i+1 < len(data); i += 2 {
+		if data[i] >= 32 && data[i] <= 126 && data[i+1] == 0 {
+			cur.WriteByte(data[i])
+			continue
+		}
+		flush()
+		if out.Len() >= limit {
+			break
+		}
+	}
+	flush()
+	return strings.TrimSpace(out.String())
+}
+
+func extractPDFLiteralStringsFallback(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	for i := 0; i < len(data); i++ {
+		if data[i] != '(' {
+			continue
+		}
+		j := i + 1
+		var cur strings.Builder
+		for j < len(data) && j-i < 4000 {
+			c := data[j]
+			if c == ')' && j > i && data[j-1] != '\\' {
+				break
+			}
+			if c >= 32 && c <= 126 {
+				cur.WriteByte(c)
+			} else if c == '\n' || c == '\r' || c == '\t' {
+				cur.WriteByte(' ')
+			}
+			j++
+		}
+		s := strings.TrimSpace(cur.String())
+		if len(s) >= 4 {
+			if out.Len() > 0 {
+				out.WriteByte('\n')
+			}
+			out.WriteString(s)
+			if out.Len() > 80000 {
+				break
+			}
+		}
+		i = j
+	}
+	return strings.TrimSpace(out.String())
 }
 
 // looksLikeImageBytes reports whether data starts with a known image container signature.

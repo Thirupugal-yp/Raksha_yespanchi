@@ -2882,9 +2882,23 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
 
     extracted_parts = []
 
+    # 1.35 Email / MHTML — MIME headers + bodies + attachment text
+    if fext in (".eml", ".mhtml", ".mht", ".mime") or (
+        raw_b.lstrip()[:64].lower().startswith((b"from:", b"from ", b"mime-version:", b"received:"))
+        or b"Content-Type: multipart/" in raw_b[:4096]
+    ):
+        try:
+            from extract_office_backend import _extract_eml_mhtml_text
+
+            eml_txt = (_extract_eml_mhtml_text(raw_b, fname) or "").strip()
+            if eml_txt:
+                extracted_parts.append(eml_txt)
+        except Exception as _eml_exc:
+            print(f"[Gateway Guard] EML/MHTML extract failed | {fname}: {_eml_exc}", flush=True)
+
     # 1.4 Explicit CSV / TSV (always text — never binary path)
     if fext in (".csv", ".tsv") or "csv" in ct or "tab-separated" in ct:
-        for enc in ("utf-8-sig", "utf-8", "utf-16", "cp1252", "latin-1"):
+        for enc in ("utf-8-sig", "utf-8", "utf-16", "utf-16-le", "utf-16-be", "cp1252", "gb18030", "latin-1"):
             try:
                 dec = raw_b.decode(enc, errors="strict").strip()
                 if len(dec) >= 1:
@@ -3157,14 +3171,28 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
         ".yaml", ".yml", ".toml", ".md", ".txt", ".log", ".ini", ".cfg", ".conf", ".env",
     )
     if not extracted_parts and (fext in _code_exts or ct.startswith("text/") or "javascript" in ct or "json" in ct):
-        for enc in ("utf-8-sig", "utf-8", "utf-16", "utf-16-le", "utf-16-be", "cp1252", "latin-1"):
+        # JSON flatten first so nested secrets are visible to rules
+        if fext in (".json", ".jsonl", ".ndjson") or "json" in ct:
             try:
-                dec = raw_b.decode(enc, errors="strict").strip()
-                if len(dec) >= 1 and dec.count("\x00") < max(1, len(dec) * 0.02):
-                    extracted_parts.append(dec)
-                    break
+                from extract_office_backend import _extract_json_structured_text
+
+                jtxt = (_extract_json_structured_text(raw_b, fname) or "").strip()
+                if jtxt:
+                    extracted_parts.append(jtxt)
             except Exception:
-                continue
+                pass
+        if not extracted_parts:
+            for enc in (
+                "utf-8-sig", "utf-8", "utf-16", "utf-16-le", "utf-16-be",
+                "cp1252", "cp1251", "gb18030", "big5", "shift_jis", "latin-1",
+            ):
+                try:
+                    dec = raw_b.decode(enc, errors="strict").strip()
+                    if len(dec) >= 1 and dec.count("\x00") < max(1, len(dec) * 0.02):
+                        extracted_parts.append(dec)
+                        break
+                except Exception:
+                    continue
 
     # Real binaries (image / PDF / archive / media / exe) must never be "decoded" as text —
     # that produced huge garbage text that could falsely match rules.
@@ -3181,41 +3209,71 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
         _ctrl = sum(1 for b in _sample if b < 9 or (13 < b < 32))
         _looks_binary = _ctrl > len(_sample) * 0.10 and not (raw_b[:2] in (b"\xff\xfe", b"\xfe\xff"))
 
-    # 4. Standard text/code decoding (UTF-8, UTF-16, Latin-1, CP1252)
+    # 4. Standard text/code decoding (multi-encoding)
     if not extracted_parts and not _looks_binary:
-        for enc in ("utf-8-sig", "utf-8", "utf-16", "utf-16-le", "utf-16-be", "latin-1", "cp1252"):
-            try:
-                dec = raw_b.decode(enc, errors="strict").strip()
-                if len(dec) >= 2 and dec.count("\x00") < len(dec) * 0.05:
-                    extracted_parts.append(dec)
-                    break
-            except Exception:
-                continue
+        try:
+            from extract_office_backend import _extract_plain_text_bytes
 
-    # 5. Binary Printable Strings Fallback (ASCII + UTF-16LE) — not for images/PDF/archives
+            plain = (_extract_plain_text_bytes(raw_b) or "").strip()
+            if plain:
+                extracted_parts.append(plain)
+        except Exception:
+            for enc in (
+                "utf-8-sig", "utf-8", "utf-16", "utf-16-le", "utf-16-be",
+                "latin-1", "cp1252", "gb18030", "big5", "shift_jis",
+            ):
+                try:
+                    dec = raw_b.decode(enc, errors="strict").strip()
+                    if len(dec) >= 2 and dec.count("\x00") < len(dec) * 0.05:
+                        extracted_parts.append(dec)
+                        break
+                except Exception:
+                    continue
+
+    # 4.5 SQLite DB uploads
+    if not extracted_parts and (
+        fext in (".db", ".sqlite", ".sqlite3", ".db3") or raw_b.startswith(b"SQLite format 3\x00")
+    ):
+        try:
+            from extract_office_backend import _extract_sqlite_text
+
+            db_txt = (_extract_sqlite_text(raw_b, fname) or "").strip()
+            if db_txt:
+                extracted_parts.append(db_txt)
+        except Exception:
+            pass
+
+    # 5. Binary Printable Strings Fallback (ASCII + UTF-16LE/BE) — not for images/PDF/archives
     # (OCR / PDF / ZIP extractors above own those; strings from them are noise).
     _skip_strings = raw_b.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"%PDF", b"PK\x03\x04", b"\x1f\x8b", b"RIFF")) or fext in (
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".pdf", ".zip", ".gz", ".tgz")
     if not extracted_parts and len(raw_b) >= 4 and not _skip_strings:
-        bin_parts = []
         try:
-            strs = re.findall(rb'[\x20-\x7E]{4,}', raw_b)
-            for s_bytes in strs:
-                s_dec = s_bytes.decode("ascii", errors="ignore").strip()
-                if len(s_dec) >= 4:
-                    bin_parts.append(s_dec)
+            from extract_office_backend import _extract_binary_strings
+
+            bin_txt = (_extract_binary_strings(raw_b) or "").strip()
+            if bin_txt:
+                extracted_parts.append(bin_txt)
         except Exception:
-            pass
-        try:
-            u16_strs = re.findall(rb'(?:[\x20-\x7E]\x00){4,}', raw_b)
-            for u_bytes in u16_strs:
-                u_dec = u_bytes.decode("utf-16le", errors="ignore").strip()
-                if len(u_dec) >= 4 and u_dec not in bin_parts:
-                    bin_parts.append(u_dec)
-        except Exception:
-            pass
-        if bin_parts:
-            extracted_parts.append(" ".join(bin_parts))
+            bin_parts = []
+            try:
+                strs = re.findall(rb'[\x20-\x7E]{4,}', raw_b)
+                for s_bytes in strs:
+                    s_dec = s_bytes.decode("ascii", errors="ignore").strip()
+                    if len(s_dec) >= 4:
+                        bin_parts.append(s_dec)
+            except Exception:
+                pass
+            try:
+                u16_strs = re.findall(rb'(?:[\x20-\x7E]\x00){4,}', raw_b)
+                for u_bytes in u16_strs:
+                    u_dec = u_bytes.decode("utf-16le", errors="ignore").strip()
+                    if len(u_dec) >= 4 and u_dec not in bin_parts:
+                        bin_parts.append(u_dec)
+            except Exception:
+                pass
+            if bin_parts:
+                extracted_parts.append(" ".join(bin_parts))
 
     result = "\n".join(p for p in extracted_parts if p.strip()).strip()
     return result or raw_text
@@ -3814,20 +3872,61 @@ def _check_prompt_raw(
             text, ok, ms = extract_file_content_timed(raw_b, file_name=fname, content_type=ctype, raw_text=ftext)
             return _fi, text, ok, ms
 
-        workers = min(8, max(1, len(_extract_jobs)))
+        try:
+            from config_caches_rules import bulk_extract_workers as _bulk_workers
+            workers = _bulk_workers(len(_extract_jobs), floor=4, ceiling=32)
+        except Exception:
+            try:
+                _cpu = int(os.cpu_count() or 4)
+            except Exception:
+                _cpu = 4
+            workers = min(32, max(4, min(len(_extract_jobs), max(_cpu * 2, 8))))
+        print(
+            f"[Gateway Guard] Bulk file extract | files={len(_extract_jobs)} | workers={workers}",
+            flush=True,
+        )
+        _done = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             for _fi, text, ok, ms in pool.map(_job_extract, _extract_jobs):
+                _done += 1
                 f = files_list[_fi]
                 if not isinstance(f, dict):
                     continue
+                fname_j = str(f.get("name") or "").strip() or "file"
                 if text:
                     f["extracted_text"] = text
+                else:
+                    # Never leave a file with silent empty extract when bytes were present.
+                    raw_len = int(f.get("received_bytes") or 0)
+                    if raw_len > 0:
+                        text = f"[UNSCANNED: {fname_j}] file type could not be read"
+                        f["extracted_text"] = text
+                        ok = False
                 f["extract_ok"] = ok
                 f["extract_ms"] = int(ms or 0)
                 f["extract_pct"] = 100 if ok and text else (100 if ok else 0)
                 f["extract_chars"] = len(text or "")
                 if not ok:
                     f["extract_failed"] = True
+                if _done == len(_extract_jobs) or _done % 50 == 0:
+                    print(
+                        f"[Gateway Guard] Bulk extract progress {_done}/{len(_extract_jobs)}",
+                        flush=True,
+                    )
+        # Guarantee every job slot was written — pool.map can skip if a worker died hard.
+        for _fi, fname, _ctype, _ftext, raw_b in _extract_jobs:
+            f = files_list[_fi] if _fi < len(files_list) else None
+            if not isinstance(f, dict):
+                continue
+            if f.get("extracted_text") or f.get("extract_ok") is not None or f.get("extract_failed"):
+                continue
+            marker = f"[UNSCANNED: {fname or 'file'}] extract worker returned no result"
+            f["extracted_text"] = marker
+            f["extract_ok"] = False
+            f["extract_failed"] = True
+            f["extract_pct"] = 0
+            f["extract_chars"] = len(marker)
+            f["extract_ms"] = 0
 
     for f in files_list:
         if isinstance(f, dict):

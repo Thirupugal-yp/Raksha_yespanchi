@@ -624,14 +624,47 @@ _UPLOAD_FILE_CACHE: dict[str, dict] = {}
 _UPLOAD_FILE_QUEUES: dict[str, list[dict]] = {}
 _UPLOAD_FILE_CACHE_LOCK = threading.Lock()
 _UPLOAD_FILE_CACHE_TTL = 15 * 60  # 15 minutes — keep bytes for View/Download
-_UPLOAD_FILE_CACHE_MAX = 2500
-_UPLOAD_FILE_QUEUE_MAX = 1000  # one Send may attach 100–1000 files; never drop mid-batch
+
+
+def _env_int(name: str, default: int, *, lo: int = 1, hi: int = 50_000) -> int:
+    try:
+        v = int(str(os.getenv(name, str(default)) or default).strip())
+    except Exception:
+        v = default
+    return max(lo, min(hi, v))
+
+
+# One Send may attach 1000+ files. Defaults keep EVERY file in the batch (no silent mid-batch drop).
+# Override with GATEWAY_UPLOAD_FILE_QUEUE_MAX / GATEWAY_UPLOAD_FILE_CACHE_MAX if needed.
+_UPLOAD_FILE_CACHE_MAX = _env_int("GATEWAY_UPLOAD_FILE_CACHE_MAX", 10_000, lo=100, hi=50_000)
+_UPLOAD_FILE_QUEUE_MAX = _env_int("GATEWAY_UPLOAD_FILE_QUEUE_MAX", 5_000, lo=100, hi=50_000)
 # Only treat "latest upload" as this Send's file if the upload was this recent.
 # Prevents typed prompts from becoming "[FILE UPLOAD] attachment" after an old pick.
 # No short Send window: any upload still waiting for its Send (not yet consumed, still in
 # cache) belongs to the next Send, however long the user took. Was 45s / 15s.
 _UPLOAD_LATEST_MATCH_TTL = _UPLOAD_FILE_CACHE_TTL
-_MULTI_FILE_VISION_MAX = 20  # images sent together to Guard Bot on one Send
+_MULTI_FILE_VISION_MAX = _env_int("GATEWAY_MULTI_FILE_VISION_MAX", 40, lo=1, hi=200)
+
+
+def bulk_extract_workers(n_jobs: int, *, floor: int = 4, ceiling: int = 32) -> int:
+    """Scale extract/scan threads for large multi-file Sends (1000+ files) without oversubscribing."""
+    try:
+        n_jobs = int(n_jobs or 0)
+    except Exception:
+        n_jobs = 0
+    if n_jobs <= 1:
+        return 1
+    try:
+        cpu = int(os.cpu_count() or 4)
+    except Exception:
+        cpu = 4
+    # Prefer more workers on big batches; cap so OCR/PDF locks do not thrash.
+    try:
+        ceiling = _env_int("GATEWAY_BULK_EXTRACT_WORKERS", ceiling, lo=floor, hi=64)
+    except Exception:
+        pass
+    target = max(floor, min(ceiling, max(cpu * 2, 8), n_jobs))
+    return max(1, min(n_jobs, target))
 
 # Sticky map: client IP → last admin Target Website (CDN uploads often omit Referer).
 _CLIENT_TARGET_STICKY: dict[str, tuple[str, float]] = {}
