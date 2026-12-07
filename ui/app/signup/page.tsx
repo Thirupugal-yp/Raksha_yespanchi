@@ -31,6 +31,12 @@ const CODE_RESEND_COOLDOWN_SECONDS = 120;
 
 export default function SignupPage() {
 	const branding = useBranding();
+
+	useEffect(() => {
+		const name = branding.brandName || branding.productName || PRODUCT_NAME || "YP-RAKSHA";
+		document.title = `${name} | Create Account`;
+	}, [branding.brandName, branding.productName]);
+
 	const [username, setUsername] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
@@ -253,10 +259,16 @@ export default function SignupPage() {
 					font-family: "Sora", "DM Sans", ui-sans-serif, system-ui, sans-serif;
 				}
 			`}</style>
-			<div className="pointer-events-none absolute inset-0">
+			<div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
 				<div className="absolute inset-x-0 top-0 h-[480px] bg-[radial-gradient(ellipse_80%_70%_at_50%_-10%,#c9dbff_0%,rgba(243,246,251,0)_72%)]" />
 				<div className="absolute left-[-8%] top-24 h-64 w-64 rounded-full bg-[#9ec0ff]/20 blur-3xl" />
 				<div className="absolute right-[-6%] top-40 h-72 w-72 rounded-full bg-[#b9d4ff]/25 blur-3xl" />
+				{/* Home-page style brand watermark — centered */}
+				<div className="absolute inset-0 flex items-center justify-center select-none opacity-[0.05]">
+					<span className="yp-display text-[clamp(4.5rem,14vw,11rem)] font-semibold tracking-[-0.04em] text-[#0a1628] uppercase">
+						{branding.brandName || branding.productName || PRODUCT_NAME || "YP-RAKSHA"}
+					</span>
+				</div>
 			</div>
 
 			<header className="relative z-20 shrink-0 border-b border-[#e0e8f4]/80 bg-white/70 backdrop-blur-xl">
@@ -302,8 +314,8 @@ export default function SignupPage() {
 					<div className="grid w-full items-start gap-10 lg:grid-cols-2 lg:gap-12">
 					<section className="hidden flex-col justify-center lg:flex lg:pt-6">
 						<div className="space-y-5">
-							<p className="yp-display text-[12px] font-semibold tracking-[0.2em] text-[#2f6bff] uppercase">
-								{branding.brandName || PRODUCT_NAME}
+							<p className="yp-display text-[14px] font-semibold tracking-[0.22em] text-[#b8922a] uppercase">
+								{branding.brandName || branding.productName || PRODUCT_NAME || "YP-RAKSHA"}
 							</p>
 							<h1 className="max-w-lg text-[2.35rem] font-semibold tracking-[-0.04em] text-[#0b1b3a] leading-[1.08]">
 								Create your account. Join the control plane.

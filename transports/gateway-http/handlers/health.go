@@ -107,11 +107,11 @@ func (h *HealthHandler) getBranding(ctx *fasthttp.RequestCtx) {
 	// Home-page brand mark (operator product name). In-app / email copy uses product_name.
 	brandName := strings.TrimSpace(gatewayEnv("BRAND_NAME"))
 	if brandName == "" {
-		brandName = "Gateway"
+		brandName = "YP-RAKSHA"
 	}
 	prodName := strings.TrimSpace(gatewayEnv("PRODUCT_NAME"))
 	if prodName == "" {
-		prodName = "Gateway"
+		prodName = "YP-RAKSHA"
 	}
 	prodSubtitle := strings.TrimSpace(gatewayEnv("PRODUCT_SUBTITLE"))
 	if prodSubtitle == "" {
@@ -137,7 +137,7 @@ func (h *HealthHandler) getBranding(ctx *fasthttp.RequestCtx) {
 	footerCopyright := strings.TrimSpace(gatewayEnv("FOOTER_COPYRIGHT"))
 	footerSubtitle := strings.TrimSpace(gatewayEnv("FOOTER_SUBTITLE"))
 	if footerSubtitle == "" {
-		footerSubtitle = "Gateway - Real-time AI Knowledge Screening & Hazard Audit"
+		footerSubtitle = "YP-RAKSHA - Real-time AI Knowledge Screening & Hazard Audit"
 	}
 	if footerCopyright == "" {
 		footerCopyright = fmt.Sprintf("© %d %s. All rights reserved. %s", time.Now().Year(), companyName, footerSubtitle)

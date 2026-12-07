@@ -356,13 +356,13 @@ export const IS_ENTERPRISE = gatewayEnv("IS_ENTERPRISE") === "true";
 export const TRIAL_EXPIRY = parseTrialExpiry(gatewayEnv("ENTERPRISE_TRIAL_EXPIRY"));
 
 /**
- * Home-page brand mark only - always "Raksha" unless GATEWAY_BRAND_NAME is set.
+ * Home-page brand mark — GATEWAY_BRAND_NAME, else YP-RAKSHA.
  * Container names (CONTAINER_NAME=raksha_...) stay branded; setting keys use GATEWAY_*.
  */
-export const BRAND_NAME = gatewayEnv("BRAND_NAME") || "Raksha";
+export const BRAND_NAME = gatewayEnv("BRAND_NAME") || "YP-RAKSHA";
 
-/** In-app product name - common default "Gateway". */
-export const PRODUCT_NAME = gatewayEnv("PRODUCT_NAME") || "Gateway";
+/** In-app product name — GATEWAY_PRODUCT_NAME, else YP-RAKSHA. */
+export const PRODUCT_NAME = gatewayEnv("PRODUCT_NAME") || "YP-RAKSHA";
 export const PRODUCT_FULL_NAME =
 	gatewayEnv("PRODUCT_FULL_NAME") || gatewayEnv("PRODUCT_SUBTITLE") || "Real-time AI Knowledge Screening & Hazard Audit";
 
