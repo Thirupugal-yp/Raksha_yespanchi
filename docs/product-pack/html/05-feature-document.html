@@ -1,0 +1,1512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>YP-Raksha — Feature Document (v1.5)</title>
+  <link rel="stylesheet" href="../_shared/print.css" />
+  <style>
+    img.arch-img { max-width: 100%; height: auto; }
+  </style>
+</head>
+<body>
+  <section class="title-page">
+    <div class="cover-inner">
+      <img class="logo" src="../_shared/assets/yp-raksha-logo.png" alt="YP-Raksha" />
+      <p class="brand">YP-Raksha</p>
+      <div class="version-badge">Document Version 1.5</div>
+      <h1>Feature Document</h1>
+      <p class="doc-type">Complete feature reference for implementation and solution teams</p>
+      <div class="meta-card">
+        <div class="row"><span class="label">Product</span><span class="value">YP-Raksha Enterprise AI Gateway &amp; Governance</span></div>
+        <div class="row"><span class="label">Version</span><span class="value">1.5</span></div>
+        <div class="row"><span class="label">Date</span><span class="value">December 2026</span></div>
+        <div class="row"><span class="label">Audience</span><span class="value">Complete feature reference for implementation and solution teams</span></div>
+        <div class="row"><span class="label">Classification</span><span class="value">Confidential — Client Delivery</span></div>
+      </div>
+    </div>
+    <p class="footer-brand">YesPanchi · YP-Raksha Documentation Suite</p>
+  </section>
+
+  <section class="doc-control doc-body">
+    <h2>Document control</h2>
+    <p>This document is part of the official YP-Raksha client documentation pack. Use the matching PDF for formal distribution; Markdown and HTML sources are maintained for revision control.</p>
+    <div class="control-grid">
+      <div class="control-box"><strong>Document</strong><span>YP-Raksha — Feature Document</span></div>
+      <div class="control-box"><strong>Version</strong><span>1.5</span></div>
+      <div class="control-box"><strong>Status</strong><span>Released for client delivery</span></div>
+      <div class="control-box"><strong>Owner</strong><span>YesPanchi Product Documentation</span></div>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Revision</th><th>Date</th><th>Summary</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1.5</td><td>December 2026</td><td>Client delivery pack — full feature document content</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <main class="doc-body">
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Document</strong></td>
+<td>CLIENT-DELIVERY Feature Document</td>
+</tr>
+<tr>
+<td><strong>Product</strong></td>
+<td>YP-Raksha</td>
+</tr>
+<tr>
+<td><strong>Version</strong></td>
+<td>1.5</td>
+</tr>
+<tr>
+<td><strong>Audience</strong></td>
+<td>Customer administrators, security teams, platform operators, and power users responsible for deploying, governing, and operating YP-Raksha in production</td>
+</tr>
+</tbody></table>
+<p>This document describes every major capability exposed in the YP-Raksha workspace console and the platform behavior behind it. It is intended for client delivery: use it to plan rollouts, assign access, and align operational runbooks with what the product actually does.</p>
+<p>For a high-level view of how components connect, see the architecture diagram:</p>
+<div class="architecture-thumb"><img src="../_shared/assets/yp-raksha-architecture.svg" class="arch-img" alt="YP-Raksha Architecture"><p class="caption">Figure — YP-Raksha architecture overview</p></div>
+<hr>
+<div class="toc"><h2 id="toc">Table of Contents</h2>
+<ol>
+<li><a href="#1-authentication--access">Authentication &amp; Access</a></li>
+<li><a href="#2-governance--organizations">Governance &amp; Organizations</a></li>
+<li><a href="#3-prompt-repository">Prompt Repository</a></li>
+<li><a href="#4-skills-repository">Skills Repository</a></li>
+<li><a href="#5-observability--analytics">Observability &amp; Analytics</a></li>
+<li><a href="#6-models--routing">Models &amp; Routing</a></li>
+<li><a href="#7-mcp-gateway">MCP Gateway</a></li>
+<li><a href="#8-guardrails--clustering">Guardrails &amp; Clustering</a></li>
+<li><a href="#9-browser-ai">Browser AI</a></li>
+<li><a href="#10-plugins">Plugins</a></li>
+<li><a href="#11-platform-settings">Platform Settings</a></li>
+<li><a href="#12-feature-flags--section-grants">Feature Flags &amp; Section Grants</a></li>
+</ol>
+<hr>
+</div><h2>1. Authentication &amp; Access</h2>
+<h3>Purpose / business value</h3>
+<p>Authentication and access control are the foundation of YP-Raksha’s enterprise posture. They ensure that only approved identities can reach the workspace and inference APIs, that credentials meet policy, and that each role sees only the console areas and backend routes aligned with their job function. Together, login, sessions, password lifecycle, lockout protections, and workspace grants reduce credential theft impact, support auditability, and let you delegate administration without handing every sub-admin full platform control.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>Super Admin (<code>admin</code>)</th>
+<th>Sub Admin (<code>sub_admin</code>)</th>
+<th>End User (<code>user</code>)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Login / logout</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Change own password</td>
+<td>Yes (unless SSO-only enterprise)</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Configure Security settings (dashboard auth, origins, inference auth)</td>
+<td>Yes, with RBAC <em>Security</em> or <em>Settings</em> update</td>
+<td>Only if granted RBAC + <em>Settings</em> section</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Workspace section visibility</td>
+<td>All sections when <code>allowed_sections</code> is empty (unrestricted admin)</td>
+<td>Only explicitly granted sections in Workspace Access</td>
+<td>Prompt Repository always; additional sections only if granted</td>
+</tr>
+<tr>
+<td>API inference with session</td>
+<td>Per Security / virtual key policy</td>
+<td>Same</td>
+<td>Same</td>
+</tr>
+</tbody></table>
+<p><strong>RBAC</strong> applies to mutating actions inside granted sections (for example creating virtual keys, updating providers). <strong>Workspace Access</strong> (<code>allowed_sections</code>) is a comma-separated list of section keys (for example <code>governance</code>, <code>models/routing-rules</code>) stored on the user record. It gates sidebar visibility and matching <code>/api</code> routes. Custom RBAC roles can further refine resource × operation permissions within Governance.</p>
+<p><strong>Super Admin</strong> is the built-in administrator configured under <strong>Settings → Security</strong> (username/password) or environment bootstrap. That account is exempt from account-level login lockout (per-IP limits still apply). Database-backed admin users are subject to normal lockout rules.</p>
+<p><strong>Sub-admin</strong> with empty Workspace Access can sign in but sees a “no sections assigned” state; only bootstrap APIs (config, permissions, preferences, WebSocket ticket, temporary password change) are available until an admin assigns sections.</p>
+<p><strong>End users</strong> always retain access to <strong>Prompt Repository</strong> even when no other Workspace Access checkboxes are selected; granting additional sections adds capabilities on top of that baseline.</p>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Login</td>
+<td><code>/login</code></td>
+</tr>
+<tr>
+<td>Self-service signup (when enabled)</td>
+<td><code>/signup</code></td>
+</tr>
+<tr>
+<td>Forgot password / username</td>
+<td>Linked from login</td>
+</tr>
+<tr>
+<td>Security &amp; dashboard auth</td>
+<td><code>/workspace/config/security</code></td>
+</tr>
+<tr>
+<td>User password change (forced temporary password)</td>
+<td>Presented automatically after login when <code>must_change_password</code> is set</td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<p><strong>Login</strong></p>
+<ul>
+<li>Session-based authentication using HTTP-only session cookies after successful credential validation.</li>
+<li>Supports built-in Super Admin credentials (Security settings) and database users (Governance → Users).</li>
+<li>Login accepts username or email aliases where configured; lockout counters normalize to the canonical stored username.</li>
+<li>Optional <strong>dashboard authentication disabled</strong> (<code>auth_config.is_enabled</code>): workspace may be reachable without login in controlled environments (not recommended for production).</li>
+<li>Enterprise deployments may use <strong>SSO</strong>; when SSO is active, local password sections in Security may be hidden.</li>
+</ul>
+<p><strong>Signup (self-registration)</strong></p>
+<ul>
+<li>Public route <code>/signup</code> posts to <code>/api/session/register</code> with email verification via OTP (<code>/api/session/register/verify</code>, resend with cooldown).</li>
+<li>Registrations can require admin <strong>approval</strong> before the account can sign in (<code>isApproved</code> gate on session).</li>
+<li>Optional signup <strong>team</strong> selection from publicly listed teams (<code>/api/session/teams</code>).</li>
+<li>Rate limits protect registration and demo request endpoints (per-hour caps at the gateway).</li>
+</ul>
+<p><strong>Sessions</strong></p>
+<ul>
+<li>Sessions expire based on server configuration; invalid or expired tokens are rejected for protected APIs.</li>
+<li><code>/api/session/is-auth-enabled</code> returns auth state, role, <code>allowed_sections</code>, and <code>must_change_password</code> for the UI router.</li>
+<li>WebSocket connectivity uses short-lived <strong>WS tickets</strong> (<code>/api/session/ws-ticket</code>) for authenticated streaming where applicable.</li>
+<li>Logout clears the session server-side.</li>
+</ul>
+<p><strong>Password change</strong></p>
+<ul>
+<li>Users with <strong>temporary passwords</strong> (admin-provisioned users) must call <code>/api/session/change-temporary-password</code> before any other workspace API is allowed.</li>
+<li><strong>Forgot password</strong> flow: OTP email, tokenized reset (<code>verify-otp</code>, <code>reset-password</code>), with cooldowns and per-target hourly limits.</li>
+<li>Password policy for new passwords: minimum 8 characters, uppercase, lowercase, digit, and special character (enforced in Security UI and server validation).</li>
+</ul>
+<p><strong>Lockout &amp; brute-force protection</strong></p>
+<ul>
+<li><strong>Per-account lockout</strong> after repeated failed login attempts (default behavior: three failures trigger lockout for database users and non-bootstrap admins).</li>
+<li><strong>Per-IP</strong> rate limiting on login and forgot-password flows; responses include retry-after guidance in minutes.</li>
+<li>Built-in Super Admin is exempt from account lockout but not from abusive IP throttling.</li>
+<li>Forgot-password attempts respect active lockout on username and email identifiers.</li>
+</ul>
+<p><strong>MFA</strong></p>
+<ul>
+<li>YP-Raksha <strong>1.5</strong> does not ship a standalone TOTP/MFA enrollment inside the dashboard. Multi-factor authentication is typically provided by <strong>enterprise SSO</strong> (OIDC/SAML) or external IdP policies when <code>authType</code> is SSO. Plan IdP-enforced MFA for regulated environments.</li>
+</ul>
+<p><strong>Workspace grants (preview)</strong></p>
+<ul>
+<li>Stored per user as <code>allowed_sections</code>; expanded to URL prefixes for route guards. See <a href="#12-feature-flags--section-grants">Chapter 12</a> for the full grant model.</li>
+</ul>
+<p><strong>Inference authentication (related)</strong></p>
+<ul>
+<li><strong>Settings → Security</strong>: <code>enforce_auth_on_inference</code> requires validated credentials on LLM/MCP traffic; <code>allow_direct_keys</code> controls whether provider API keys may bypass gateway governance when permitted.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Unapproved or disabled users receive 403 on session use even with a valid cookie.</li>
+<li>CORS and header policies in Security (<code>allowed_origins</code>, <code>allowed_headers</code>, <code>required_headers</code>, <code>whitelisted_routes</code>) apply to browser clients calling gateway APIs.</li>
+<li>SMTP or Microsoft Outlook email configuration in Security enables login notifications, user-create emails, and password reset delivery.</li>
+<li>Product <strong>user seat limits</strong> (license) may block creation of additional dashboard users across roles; Browser AI agent seats are licensed separately (see Browser AI chapter).</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>MFA is IdP-driven in enterprise SSO mode, not a first-class YP-Raksha TOTP feature in v1.5.</li>
+<li>Disabling dashboard auth exposes the console to anyone who can reach the URL; pair with network controls.</li>
+<li>Sub-admins without grants cannot perform operational work until Workspace Access is assigned.</li>
+<li>Session auth cache on the client is short-lived (~30s); role or grant changes may require refresh or re-login to propagate everywhere.</li>
+</ul>
+<hr>
+<h2>2. Governance &amp; Organizations</h2>
+<h3>Purpose / business value</h3>
+<p>Governance centralizes <strong>who</strong> may consume AI capacity, <strong>how much</strong> they may spend, and <strong>what</strong> organizational context applies to usage logging and policy. Virtual keys connect applications to meters and limits; users, teams, business units, and customers model the org chart; SCIM automates provisioning; RBAC and access profiles express fine-grained permissions; audit logs provide a tamper-evident trail of administrative change.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Child area</th>
+<th>Typical operators</th>
+<th>Workspace grant key</th>
+<th>Additional RBAC resources</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Virtual Keys</td>
+<td>Admin, sub-admin with governance</td>
+<td><code>governance</code> or <code>governance/virtual-keys</code></td>
+<td><em>VirtualKeys</em> view/create/update/delete</td>
+</tr>
+<tr>
+<td>Users</td>
+<td>Admin</td>
+<td><code>governance/users</code></td>
+<td><em>Users</em></td>
+</tr>
+<tr>
+<td>Teams</td>
+<td>Admin</td>
+<td><code>governance/teams</code></td>
+<td><em>Teams</em></td>
+</tr>
+<tr>
+<td>Business Units</td>
+<td>Admin</td>
+<td><code>governance/business-units</code></td>
+<td><em>BusinessUnits</em> (flag <code>section.business-units</code>)</td>
+</tr>
+<tr>
+<td>Customers</td>
+<td>Admin</td>
+<td><code>governance/customers</code></td>
+<td><em>Customers</em></td>
+</tr>
+<tr>
+<td>User Provisioning (SCIM)</td>
+<td>Admin</td>
+<td><code>governance/user-provisioning</code> + <code>section.scim</code></td>
+<td><em>SCIM</em></td>
+</tr>
+<tr>
+<td>Roles &amp; Permissions</td>
+<td>Admin</td>
+<td><code>governance/roles-permissions</code></td>
+<td><em>RBAC</em></td>
+</tr>
+<tr>
+<td>Access Profiles</td>
+<td>Admin</td>
+<td><code>governance/access-profiles</code> + <code>section.access-profiles</code></td>
+<td><em>AccessProfiles</em></td>
+</tr>
+<tr>
+<td>Audit Logs</td>
+<td>Admin, security</td>
+<td><code>governance/audit-logs</code> + <code>section.audit-logs</code></td>
+<td><em>AuditLogs</em> view</td>
+</tr>
+</tbody></table>
+<p>End users generally <strong>do not</strong> manage governance entities; they receive <strong>virtual keys</strong>, <strong>budgets</strong>, and <strong>prompt repository</strong> scopes assigned by admins. Users may self-check key usage on designated self-service endpoints where enabled.</p>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Governance home</td>
+<td><code>/workspace/governance</code></td>
+</tr>
+<tr>
+<td>Virtual Keys</td>
+<td><code>/workspace/governance/virtual-keys</code></td>
+</tr>
+<tr>
+<td>Users</td>
+<td><code>/workspace/governance/users</code></td>
+</tr>
+<tr>
+<td>Teams</td>
+<td><code>/workspace/governance/teams</code></td>
+</tr>
+<tr>
+<td>Business Units</td>
+<td><code>/workspace/governance/business-units</code></td>
+</tr>
+<tr>
+<td>Customers</td>
+<td><code>/workspace/governance/customers</code></td>
+</tr>
+<tr>
+<td>User Provisioning (SCIM)</td>
+<td><code>/workspace/scim</code></td>
+</tr>
+<tr>
+<td>Roles &amp; Permissions</td>
+<td><code>/workspace/governance/rbac</code></td>
+</tr>
+<tr>
+<td>Access Profiles</td>
+<td><code>/workspace/governance/access-profiles</code></td>
+</tr>
+<tr>
+<td>Audit Logs</td>
+<td><code>/workspace/audit-logs</code></td>
+</tr>
+</tbody></table>
+<p>Legacy redirects: <code>/workspace/virtual-keys</code> → governance virtual keys; <code>/workspace/rbac</code> → governance RBAC.</p>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Virtual Keys</h4>
+<ul>
+<li>Issue <strong>virtual keys (VKs)</strong> as gateway credentials mapping to budgets, rate limits, teams, customers, model allow lists, and metadata.</li>
+<li>Rotate, revoke, and scope keys per environment or application.</li>
+<li>Attach keys to <strong>teams</strong> and <strong>business units</strong> for data-access classification (DAC) in RBAC (<code>own-data</code>, <code>team-data</code>, <code>all-data</code>).</li>
+<li>Optional linking to <strong>access profiles</strong> for multi-entity permission bundles.</li>
+<li>Export and auditing of key mutations appear in audit logs when enabled.</li>
+</ul>
+<h4>Users</h4>
+<ul>
+<li>Create, approve, disable, and delete dashboard users with roles: <code>admin</code>, <code>sub_admin</code>, <code>user</code>, or custom RBAC role names.</li>
+<li>Set <strong>Workspace Access</strong> and per-user <strong>allowed prompt repositories</strong> where prompt scoping is required.</li>
+<li>Assign <strong>budgets</strong> and <strong>rate limits</strong> at user level; sync to live governance meters.</li>
+<li>Provision with <strong>temporary password</strong> emailed to the user; force password change on first login.</li>
+<li>Filter and review <strong>pending registrations</strong> from self-signup flows.</li>
+</ul>
+<h4>Teams</h4>
+<ul>
+<li>Group users for metering, RBAC DAC, and signup team selection.</li>
+<li>Associate virtual keys and usage rollups at team granularity.</li>
+</ul>
+<h4>Business Units</h4>
+<ul>
+<li>Higher-level org grouping above teams for enterprise structuring and policy (feature-flagged <code>section.business-units</code>).</li>
+</ul>
+<h4>Customers</h4>
+<ul>
+<li>Represent external tenants or client orgs for MSP / multi-customer gateways; tie keys and reporting to customer records.</li>
+</ul>
+<h4>User Provisioning (SCIM)</h4>
+<ul>
+<li>SCIM 2.0 endpoints for automated user and group sync from corporate directories (Active Directory, Okta, Entra ID, Google Workspace, Keycloak, Zitadel, etc.).</li>
+<li>Map directory attributes to roles, teams, and business units per Helm/value or UI-provisioned configuration.</li>
+<li>Gated by <code>section.scim</code>; disabled flag hides UI and rejects SCIM APIs.</li>
+</ul>
+<h4>Roles &amp; Permissions (RBAC)</h4>
+<ul>
+<li>Define custom roles as sets of <strong>resource × operation</strong> permissions (view/create/update/delete) across gateway resources (providers, plugins, guardrails, MCP, users, virtual keys, settings, feature flags, prompts, skills, browser AI, etc.).</li>
+<li>Assign RBAC roles to users; combine with Workspace Access so API enforcement matches UI visibility.</li>
+<li>Built-in Super Admin with empty custom RBAC and empty section restriction remains <strong>unrestricted</strong> on APIs.</li>
+</ul>
+<h4>Access Profiles</h4>
+<ul>
+<li>Reusable policy objects attaching permissions across entities (keys, teams, models) for complex enterprises (<code>section.access-profiles</code>).</li>
+</ul>
+<h4>Audit Logs</h4>
+<ul>
+<li>Record administrative actions: user/role changes, virtual key lifecycle, configuration mutations, and other governed events.</li>
+<li>Can be disabled globally via audit settings (not recommended); when disabled, middleware skips write amplification (<code>section.audit-logs</code>).</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Virtual key usage feeds <strong>Observability</strong> dashboards and <strong>Models</strong> budget enforcement.</li>
+<li>Deleting or disabling users invalidates ongoing governance meters after sync.</li>
+<li>RBAC middleware maps each <code>/api</code> route to required permissions and optional section keys; missing mapping denies non-read calls for scoped admins.</li>
+<li>Helm charts can seed default governance roles for GitOps-driven installs.</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Workspace Access without matching RBAC permission still blocks mutations even if a page is visible.</li>
+<li>SCIM, access profiles, business units, and audit logs are independently feature-flagged; turning off a flag hides UI and rejects APIs even if grants exist.</li>
+<li>End users cannot access governance pages unless explicitly granted (unusual).</li>
+</ul>
+<hr>
+<h2>3. Prompt Repository</h2>
+<h3>Purpose / business value</h3>
+<p>The Prompt Repository gives organizations a <strong>curated library</strong> of approved prompts—versioned, searchable, and shareable—so application teams and end users draw from consistent, compliant templates instead of ad-hoc strings. It integrates with the prompts plugin in the gateway request path and supports folder organization and per-user repository scoping for large enterprises.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Access</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>user</strong></td>
+<td>Always has <code>prompt-repository</code> section; may be limited to <strong>allowed prompt repos</strong> list on their user record</td>
+</tr>
+<tr>
+<td><strong>sub_admin</strong></td>
+<td>Visible when <code>prompt-repository</code> or parent grant is in Workspace Access; RBAC <em>PromptRepository</em> for edit</td>
+</tr>
+<tr>
+<td><strong>admin</strong></td>
+<td>Full access by default</td>
+</tr>
+</tbody></table>
+<p>RBAC operations typically include view/create/update/delete on prompts and folders.</p>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Prompt Repository</td>
+<td><code>/workspace/prompt-repo</code></td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<ul>
+<li><strong>Folders and prompts</strong>: hierarchical organization with create, rename, move, delete (subject to RBAC).</li>
+<li><strong>Prompt content</strong>: store system/user template text, metadata, and tags for discovery.</li>
+<li><strong>Files attachment dialog</strong>: associate auxiliary files with repository entries where enabled in UI.</li>
+<li><strong>Runtime resolution</strong>: built-in <strong>prompts</strong> plugin (always-on) can inject repository content into governed inference requests based on configuration.</li>
+<li><strong>Per-user scoping</strong>: admins assign <code>allowed_prompt_repos</code> on users to restrict which repository IDs appear.</li>
+<li><strong>Cache reload</strong>: user lifecycle hooks can reload prompt plugin caches after provisioning changes.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Feature flag <code>section.prompt-repository</code> can disable the section platform-wide.</li>
+<li>Default post-login path for <strong>user</strong> role is <code>/workspace/prompt-repo</code>.</li>
+<li>Prompt changes may affect Browser AI and connector flows that reference repository IDs.</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Users always see Prompt Repository in Workspace Access UI as checked and non-optional—this is intentional product policy.</li>
+<li>If the section flag is off, APIs and UI hide the repository even for users.</li>
+</ul>
+<hr>
+<h2>4. Skills Repository</h2>
+<h3>Purpose / business value</h3>
+<p>Skills Repository stores <strong>agent skill definitions</strong> (structured instructions and assets) centrally so Cursor-style or gateway-mediated agents load consistent capabilities from the workspace instead of from local ungoverned files. This supports standardization, review, and Git-backed workflows where integrated.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Access</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>admin / sub_admin</strong></td>
+<td>Full management when <code>skills-repository</code> granted and RBAC allows</td>
+</tr>
+<tr>
+<td><strong>user</strong></td>
+<td>Typically read-only or no access unless explicitly granted the section</td>
+</tr>
+</tbody></table>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Skills Repository</td>
+<td><code>/workspace/skills-repo</code></td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<ul>
+<li>Upload, edit, and delete <strong>skill</strong> packages and metadata stored in workspace configuration store.</li>
+<li><strong>Reserved name validation</strong> and routing integration for Git smart HTTP where skills sync from repositories is configured.</li>
+<li>Serve skills to authorized clients through gateway APIs aligned with product skill consumption patterns.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Gated by <code>section.skills-repository</code>.</li>
+<li>Complements Prompt Repository: prompts are conversational templates; skills are procedural agent capabilities.</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Skill consumption depends on client integration (IDE/agent) supporting workspace skill URLs.</li>
+<li>Large skill artifacts may require performance tuning and caching settings (Platform Settings).</li>
+</ul>
+<hr>
+<h2>5. Observability &amp; Analytics</h2>
+<h3>Purpose / business value</h3>
+<p>Observability turns gateway traffic into <strong>actionable insight</strong>: latency, cost, errors, model mix, MCP tool usage, and connector health. Operators detect regressions after routing changes, prove compliance with retention policies, and feed FinOps with token and spend analytics.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Child area</th>
+<th>Grant key</th>
+<th>RBAC</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Dashboard</td>
+<td><code>observability</code> or <code>observability/dashboard</code></td>
+<td><em>Observability</em> view</td>
+</tr>
+<tr>
+<td>LLM Logs</td>
+<td><code>observability/llm-logs</code></td>
+<td><em>Logs</em></td>
+</tr>
+<tr>
+<td>MCP Logs</td>
+<td><code>observability/mcp-logs</code></td>
+<td><em>MCPLogs</em></td>
+</tr>
+<tr>
+<td>Connectors</td>
+<td><code>observability/connectors</code></td>
+<td><em>Connectors</em></td>
+</tr>
+<tr>
+<td>Logs Settings</td>
+<td><code>observability/logs-settings</code></td>
+<td><em>Logging</em> update</td>
+</tr>
+</tbody></table>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Dashboard</td>
+<td><code>/workspace/dashboard</code></td>
+</tr>
+<tr>
+<td>LLM Logs</td>
+<td><code>/workspace/logs</code></td>
+</tr>
+<tr>
+<td>MCP Logs</td>
+<td><code>/workspace/mcp-logs</code></td>
+</tr>
+<tr>
+<td>Connectors</td>
+<td><code>/workspace/observability</code></td>
+</tr>
+<tr>
+<td>Logs Settings</td>
+<td><code>/workspace/config/logging</code></td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Dashboard</h4>
+<ul>
+<li>Aggregated KPIs: request volume, token usage, cost estimates, error rates, top models, and time-series charts.</li>
+<li>Filters by time range, virtual key, team, model, and status.</li>
+</ul>
+<h4>LLM Logs</h4>
+<ul>
+<li>Request/response metadata for governed inference (prompt hashes, model, latency, status, governance IDs).</li>
+<li>Drill-down for troubleshooting provider failures and guardrail blocks.</li>
+</ul>
+<h4>MCP Logs</h4>
+<ul>
+<li>Tool invocations across MCP Gateway: server, tool name, duration, errors, session correlation.</li>
+</ul>
+<h4>Connectors</h4>
+<ul>
+<li>Health and configuration overview for observability <strong>connectors</strong> plugin (always-on) exporting to external systems (webhooks, SIEM, metrics backends—per deployment configuration).</li>
+</ul>
+<h4>Logs Settings</h4>
+<ul>
+<li>Retention, sampling, PII redaction toggles, and storage parameters for logstore.</li>
+<li>Control verbosity and whether bodies vs metadata are persisted.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li><strong>Logging</strong> plugin is built-in and always-on; disabling observability via feature flag hides UI but does not stop minimal operational logging unless separately configured.</li>
+<li>Browser AI prompt/search logs are managed under Browser AI tabs but may correlate with LLM logs via shared IDs where integrated.</li>
+<li>Pricing displays depend on <strong>Models → Pricing</strong> configuration.</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>High-cardinality deployments should tune retention and sampling in Logs Settings to control storage cost.</li>
+<li><code>section.observability</code> off hides all child areas and rejects related APIs.</li>
+</ul>
+<hr>
+<h2>6. Models &amp; Routing</h2>
+<h3>Purpose / business value</h3>
+<p>Models &amp; Routing is the <strong>control plane for intelligence</strong>: connect providers, curate the model catalog, enforce budgets, route requests by complexity or CEL rules, protect availability with circuit breakers, and override pricing for showback/chargeback. Adaptive Routing adds closed-loop optimization based on observed performance and cost.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Child area</th>
+<th>Grant key</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Model Providers</td>
+<td><code>models</code> or <code>models/model-providers</code></td>
+</tr>
+<tr>
+<td>Model Catalog</td>
+<td><code>models/model-catalog</code></td>
+</tr>
+<tr>
+<td>Budgets &amp; Limits</td>
+<td><code>models/budgets-limits</code></td>
+</tr>
+<tr>
+<td>Complexity Router</td>
+<td><code>models/complexity-router</code></td>
+</tr>
+<tr>
+<td>Routing Rules</td>
+<td><code>models/routing-rules</code></td>
+</tr>
+<tr>
+<td>Circuit Breaker</td>
+<td><code>models/circuit-breaker</code></td>
+</tr>
+<tr>
+<td>Pricing Overrides</td>
+<td><code>models/pricing-overrides</code></td>
+</tr>
+<tr>
+<td>Model Settings</td>
+<td><code>models/model-settings</code></td>
+</tr>
+<tr>
+<td>Adaptive Routing</td>
+<td><code>adaptive-routing</code> (separate section)</td>
+</tr>
+</tbody></table>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Model Providers</td>
+<td><code>/workspace/providers</code></td>
+</tr>
+<tr>
+<td>Model Catalog</td>
+<td><code>/workspace/model-catalog</code></td>
+</tr>
+<tr>
+<td>Budgets &amp; Limits</td>
+<td><code>/workspace/model-limits</code></td>
+</tr>
+<tr>
+<td>Complexity Router</td>
+<td><code>/workspace/complexity-router</code></td>
+</tr>
+<tr>
+<td>Routing Rules</td>
+<td><code>/workspace/routing-rules</code></td>
+</tr>
+<tr>
+<td>Circuit Breaker</td>
+<td><code>/workspace/circuit-breaker</code></td>
+</tr>
+<tr>
+<td>Pricing Overrides</td>
+<td><code>/workspace/custom-pricing/overrides</code></td>
+</tr>
+<tr>
+<td>Model Settings</td>
+<td><code>/workspace/custom-pricing</code></td>
+</tr>
+<tr>
+<td>Adaptive Routing Dashboard</td>
+<td><code>/workspace/adaptive-routing</code></td>
+</tr>
+<tr>
+<td>Adaptive Routing Settings</td>
+<td><code>/workspace/adaptive-routing/settings</code></td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Model Providers</h4>
+<ul>
+<li>Configure upstream LLM providers (OpenAI-compatible, Anthropic, Azure, Bedrock, local OpenAI-compatible endpoints, etc.).</li>
+<li>Store API keys as secrets; health-check and balance across multiple credentials.</li>
+</ul>
+<h4>Model Catalog</h4>
+<ul>
+<li>Enable/disable models per provider; set display names, context limits, and capability flags exposed to clients.</li>
+</ul>
+<h4>Budgets &amp; Limits</h4>
+<ul>
+<li>Global and per-entity budgets (virtual key, user, team) with token or cost ceilings; soft/hard enforcement behaviors tied to governance meters.</li>
+</ul>
+<h4>Complexity Router</h4>
+<ul>
+<li>Classify incoming requests (lightweight vs heavy) and route to economical vs capable models using router configuration and thresholds.</li>
+</ul>
+<h4>Routing Rules (CEL)</h4>
+<ul>
+<li><strong>Common Expression Language</strong> rules for request-time model selection based on headers, metadata, virtual key, time, or payload attributes.</li>
+</ul>
+<h4>Circuit Breaker</h4>
+<ul>
+<li>Automatically shed traffic to unhealthy provider/model combinations; cooldown and half-open retry semantics.</li>
+</ul>
+<h4>Pricing Overrides / Model Settings</h4>
+<ul>
+<li>Define custom per-model unit pricing for analytics when provider invoices differ from defaults; override hierarchies for FinOps accuracy.</li>
+</ul>
+<h4>Adaptive Routing</h4>
+<ul>
+<li>Dashboard: live view of routing decisions, savings, and SLA impact.</li>
+<li>Settings: goals (cost vs quality), exploration rate, and constraints paired with observability feedback loops.</li>
+<li>Feature flag <code>section.adaptive-routing</code>.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li><strong>model-catalog-resolver</strong> plugin (always-on) participates in catalog resolution at inference.</li>
+<li>Guardrails and plugins run after model selection in the plugin chain order.</li>
+<li>Feature flag <code>section.models</code> gates the entire models menu family except Adaptive Routing (separate flag).</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Misconfigured CEL rules can drop requests; test in staging with shadow traffic.</li>
+<li>Circuit breaker trips appear as user-visible errors—monitor dashboards during provider outages.</li>
+<li>Path matching treats <code>/workspace/custom-pricing/overrides</code> distinctly from <code>/workspace/custom-pricing</code> to avoid grant misrouting.</li>
+</ul>
+<hr>
+<h2>7. MCP Gateway</h2>
+<h3>Purpose / business value</h3>
+<p>The MCP Gateway operationalizes <strong>Model Context Protocol</strong> servers as managed enterprise tools: register catalogs, install from library templates, group tools for least privilege, track OAuth sessions, and apply gateway-level auth and rate policies. It lets AI clients use tools without exposing raw server credentials to every user.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Child area</th>
+<th>Grant key</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>MCP Catalog</td>
+<td><code>mcp-gateway</code> or <code>mcp-gateway/mcp-catalog</code></td>
+</tr>
+<tr>
+<td>MCP Library</td>
+<td><code>mcp-gateway/mcp-library</code></td>
+</tr>
+<tr>
+<td>Tool Groups</td>
+<td><code>mcp-gateway/tool-groups</code></td>
+</tr>
+<tr>
+<td>Auth Sessions</td>
+<td><code>mcp-gateway/auth-sessions</code></td>
+</tr>
+<tr>
+<td>OAuth Grants</td>
+<td><code>mcp-gateway/oauth-grants</code></td>
+</tr>
+<tr>
+<td>MCP Settings</td>
+<td><code>mcp-gateway/mcp-settings</code></td>
+</tr>
+</tbody></table>
+<p>End users may complete <strong>per-user OAuth</strong> flows when installing library servers that require individual consent, if admins permit.</p>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>MCP Catalog</td>
+<td><code>/workspace/mcp-registry</code></td>
+</tr>
+<tr>
+<td>MCP Library</td>
+<td><code>/workspace/mcp-registry/library</code></td>
+</tr>
+<tr>
+<td>Tool Groups</td>
+<td><code>/workspace/mcp-tool-groups</code></td>
+</tr>
+<tr>
+<td>Auth Sessions</td>
+<td><code>/workspace/mcp-sessions</code></td>
+</tr>
+<tr>
+<td>OAuth Grants</td>
+<td><code>/workspace/oauth-grants</code></td>
+</tr>
+<tr>
+<td>MCP Settings</td>
+<td><code>/workspace/mcp-settings</code></td>
+</tr>
+<tr>
+<td>OAuth callback (public)</td>
+<td><code>/workspace/oauth</code>, <code>/workspace/mcp-sessions/auth*</code></td>
+</tr>
+</tbody></table>
+<p>Legacy <code>/workspace/mcp-gateway</code> redirects to MCP Catalog.</p>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>MCP Catalog</h4>
+<ul>
+<li>Register MCP servers (stdio, HTTP/SSE) with command, args, env secrets, headers, and transport options.</li>
+<li>Enable/disable servers; view live status and recent errors.</li>
+</ul>
+<h4>MCP Library</h4>
+<ul>
+<li>Install curated templates with guided forms for OAuth (authorize URL, token URL, client ID, redirect URI, dynamic registration URL).</li>
+<li>Supports RFC 7591 dynamic client registration when provider publishes <code>registration_endpoint</code>.</li>
+</ul>
+<h4>Tool Groups</h4>
+<ul>
+<li>Bundle tools into named groups; assign groups to virtual keys or roles for least-privilege tool exposure.</li>
+</ul>
+<h4>Auth Sessions</h4>
+<ul>
+<li>View and revoke active MCP auth sessions; troubleshoot user-specific tool failures.</li>
+<li>Optional <strong>anonymous session</strong> modes controlled in MCP Settings (generally disabled in production).</li>
+</ul>
+<h4>OAuth Grants</h4>
+<ul>
+<li>Inventory issued OAuth grants per user and server; revoke to force re-consent.</li>
+</ul>
+<h4>MCP Settings</h4>
+<ul>
+<li>Global MCP behavior: default auth mode (headers vs OAuth), session TTL, whether inference may use MCP without dashboard session, tool timeout caps, and OAuth hardening options.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>MCP traffic appears in <strong>MCP Logs</strong> and Observability dashboards.</li>
+<li>Feature flag <code>section.mcp-gateway</code> controls section availability.</li>
+<li>Duplicate server names may trigger install lockouts until resolved (administrative escape hatch documented in server handlers).</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>OAuth providers without dynamic registration require manual client ID/secret creation in the vendor console.</li>
+<li>Public OAuth callback routes are intentionally reachable without sidebar grants but still validate state tokens.</li>
+</ul>
+<hr>
+<h2>8. Guardrails &amp; Clustering</h2>
+<h3>Purpose / business value</h3>
+<p>Guardrails enforce <strong>safety and compliance policies</strong> on prompts and responses (PII, toxicity, jailbreak patterns, custom regex, external classifier providers). Cluster configuration supports <strong>multi-node</strong> deployments with load-aware routing and high availability for large enterprise footprints.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Child area</th>
+<th>Grant key</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Rules</td>
+<td><code>guardrails</code> or <code>guardrails/rules</code></td>
+</tr>
+<tr>
+<td>Rule Providers</td>
+<td><code>guardrails/providers</code></td>
+</tr>
+<tr>
+<td>Cluster Config</td>
+<td><code>guardrails/cluster-config</code> or legacy <code>cluster-config</code></td>
+</tr>
+</tbody></table>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Rules</td>
+<td><code>/workspace/guardrails/configuration</code></td>
+</tr>
+<tr>
+<td>Rule Providers</td>
+<td><code>/workspace/guardrails/providers</code></td>
+</tr>
+<tr>
+<td>Cluster Config</td>
+<td><code>/workspace/cluster</code></td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Rules</h4>
+<ul>
+<li>Define guardrail pipelines: input/output stages, block vs log vs anonymize actions.</li>
+<li>Order rules and set severity; attach to global default or per virtual key routes via plugin config.</li>
+</ul>
+<h4>Rule Providers</h4>
+<ul>
+<li>Integrate third-party moderation/classification APIs with failover and API keys.</li>
+<li>Map provider responses to gateway decisions.</li>
+</ul>
+<h4>Cluster Config</h4>
+<ul>
+<li>Configure node registry, health checks, load balancer affinity, and HA failover parameters (<code>section.cluster</code> / <code>section.guardrails</code>).</li>
+<li>Legacy grants using top-level <code>cluster-config</code> still unlock cluster navigation under Guardrails.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li><strong>guardrails</strong> plugin is always-on in the gateway process; disabling the UI section does not remove enforcement unless rules are emptied and plugin config disables checks.</li>
+<li>Guardrail blocks surface in LLM Logs with explicit statuses.</li>
+<li>Browser AI <strong>Guard Rules</strong> are separate browser-side policies (see Chapter 9) but may align with the same organizational standards.</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>External providers add latency; use Performance Tuning and circuit breaking where needed.</li>
+<li>Cluster features require infrastructure outside single-node compose installs.</li>
+</ul>
+<hr>
+<h2>9. Browser AI</h2>
+<h3>Purpose / business value</h3>
+<p>Browser AI extends YP-Raksha protection to <strong>employee browsers and desktop AI applications</strong>: monitor and govern interactions with public AI websites (ChatGPT, Claude, Gemini, etc.) and native AI apps through a managed <strong>YP_Raksha Guard</strong> agent and browser extension. Security teams gain prompt visibility, data-loss prevention style rules, agent inventory, and telemetry without blocking productivity outright.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Child tab</th>
+<th>Grant key</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Overview</td>
+<td><code>browser-ai</code> or <code>browser-ai/overview</code></td>
+</tr>
+<tr>
+<td>Target Websites</td>
+<td><code>browser-ai/targets</code></td>
+</tr>
+<tr>
+<td>Target Apps</td>
+<td><code>browser-ai/target-apps</code></td>
+</tr>
+<tr>
+<td>Guard Rules</td>
+<td><code>browser-ai/rules</code></td>
+</tr>
+<tr>
+<td>Prompt Logs</td>
+<td><code>browser-ai/logs</code></td>
+</tr>
+<tr>
+<td>Search Logs</td>
+<td><code>browser-ai/search-logs</code></td>
+</tr>
+<tr>
+<td>Guard Agents</td>
+<td><code>browser-ai/agents</code></td>
+</tr>
+<tr>
+<td>Guard Insights</td>
+<td><code>browser-ai/telemetry</code></td>
+</tr>
+<tr>
+<td>Setup</td>
+<td><code>browser-ai/setup</code></td>
+</tr>
+<tr>
+<td>Browser Settings</td>
+<td><code>browser-ai/settings</code></td>
+</tr>
+</tbody></table>
+<p>Legacy grant <code>observability/browser-ai</code> normalizes to <code>browser-ai</code>. RBAC resources cover browser AI configuration and log export where assigned.</p>
+<p><strong>Scoping</strong>: Browser AI policies can target URL patterns, desktop app binaries, organizational units via agent enrollment, and identity correlation (primary Guard user email vs secondary Chrome/AI login emails).</p>
+<h3>UI paths</h3>
+<p>All primary navigation uses a single route with tab query parameters:</p>
+<p><code>/workspace/browser-ai?tab=overview|targets|target-apps|rules|logs|search-logs|agents|telemetry|setup|settings</code></p>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Overview</h4>
+<ul>
+<li>Posture summary: active agents, blocked/allowed events, top targets, license seat utilization, and quick links to setup.</li>
+</ul>
+<h4>Target Websites</h4>
+<ul>
+<li>Define <strong>URL patterns</strong> (domains, paths) where the extension injects governance hooks.</li>
+<li>Enable or disable monitoring per target; associate default guard rule sets.</li>
+</ul>
+<h4>Target Apps (desktop AI apps)</h4>
+<ul>
+<li>Register <strong>desktop applications</strong> (Electron/native clients) the Guard agent watches via OS-level integrations.</li>
+<li>Package-specific hooks for major AI clients as provided in release channels.</li>
+</ul>
+<h4>Guard Rules</h4>
+<ul>
+<li>Browser-side DLP-style policies: block submit, warn, redact, or log when prompts or uploads match patterns (PII, secrets, keywords).</li>
+<li>Map rules to targets; precedence and exceptions per business unit where configured.</li>
+</ul>
+<h4>Prompt Logs</h4>
+<ul>
+<li>Capture prompt submissions intercepted by Guard (when <code>browser.prompt_guard</code> feature flag enabled).</li>
+<li>If <code>browser.prompt_guard</code> is off, prompts forward without storage in Prompt Logs.</li>
+</ul>
+<h4>Search Logs</h4>
+<ul>
+<li>Record on-page search queries on governed sites where search instrumentation is active—useful for leakage via search boxes.</li>
+</ul>
+<h4>Guard Agents</h4>
+<ul>
+<li>Inventory laptops/desktops running <strong>YP_Raksha</strong> agent or extension; last seen, version, policy bundle, uninstall state.</li>
+<li>Seat enforcement against <strong>browser AI license</strong> limits for new agent registrations.</li>
+</ul>
+<h4>Guard Insights (telemetry)</h4>
+<ul>
+<li>Aggregate charts: policy hits, blocks, active users, geographic or OU breakdowns as configured.</li>
+<li>Export or connect to SIEM via platform logging integrations.</li>
+</ul>
+<h4>Setup</h4>
+<ul>
+<li>Distribution artifacts: macOS universal app, Windows installer (<code>/VERYSILENT</code> enterprise flags), portable executable, browser extension sideload instructions, MDM deployment guidance.</li>
+<li>Company config payload the agent pulls on enroll.</li>
+</ul>
+<h4>Browser Settings</h4>
+<ul>
+<li>Global toggles: default policy mode, update channel, extension vs agent precedence, file upload scanning (<code>browser.file_scan</code> flag), telemetry opt-in/out, identity binding rules.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Feature flags: <code>section.browser-ai</code>, <code>browser.prompt_guard</code>, <code>browser.file_scan</code> (see Chapter 12).</li>
+<li>Identity model: <strong>Primary</strong> = Guard dashboard user email; <strong>Secondary</strong> = Chrome profile / AI site login emails for correlation.</li>
+<li>Public signup and agent enroll respect <strong>PRODUCT_USER_LIMIT</strong> and browser seat licensing errors with vendor contact messaging.</li>
+<li>Prompt/file events may be omitted entirely when respective browser.* flags are disabled (fail-open forward behavior).</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Browser AI requires endpoint software deployment; web-only gateway installs do not replace agents.</li>
+<li>macOS/Windows releases are platform-specific; verify CPU architecture packages in Setup.</li>
+<li>File scan and prompt guard off modes improve privacy/minimal logging but reduce forensic value—document choices for legal/compliance stakeholders.</li>
+<li>Sub-admins need explicit <code>browser-ai</code> grants; it is no longer nested under Observability in new configurations.</li>
+</ul>
+<hr>
+<h2>10. Plugins</h2>
+<h3>Purpose / business value</h3>
+<p>Plugins are the gateway’s <strong>extensibility layer</strong>: hook into the inference pipeline for governance, logging, transformations, and custom enterprise logic. YP-Raksha ships built-ins that always participate in the runtime, plus optional custom shared objects (<code>.so</code>) whose order determines execution sequence.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Access</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>admin / sub_admin</strong></td>
+<td><code>plugins</code> section; RBAC <em>Plugins</em> create/update for custom plugins</td>
+</tr>
+<tr>
+<td><strong>user</strong></td>
+<td>No access</td>
+</tr>
+</tbody></table>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Plugins</td>
+<td><code>/workspace/plugins</code></td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Built-in always-on plugins</h4>
+<p>The console displays these as running inside the gateway process; they cannot be disabled from the UI:</p>
+<table>
+<thead>
+<tr>
+<th>Plugin</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>governance</code></td>
+<td>Meters, budgets, virtual key validation</td>
+</tr>
+<tr>
+<td><code>logging</code></td>
+<td>Observability log emission</td>
+</tr>
+<tr>
+<td><code>prompts</code></td>
+<td>Prompt repository resolution</td>
+</tr>
+<tr>
+<td><code>guardrails</code></td>
+<td>Policy enforcement</td>
+</tr>
+<tr>
+<td><code>connectors</code></td>
+<td>External observability connectors</td>
+</tr>
+<tr>
+<td><code>compat</code></td>
+<td>API compatibility shims</td>
+</tr>
+<tr>
+<td><code>model-catalog-resolver</code></td>
+<td>Catalog resolution</td>
+</tr>
+</tbody></table>
+<h4>Custom plugins</h4>
+<ul>
+<li>Upload/load <strong>custom <code>.so</code></strong> plugins with JSON configuration per plugin.</li>
+<li><strong>Enable/disable</strong> toggles persist configuration; disabled plugins show grey status even if previously loaded until restart/reload cycles complete.</li>
+<li><strong>Plugin order</strong> editor (<code>PluginSequenceSheet</code>) defines pipeline ordering relative to built-ins and other customs.</li>
+<li>View runtime status: <code>active</code>, <code>disabled</code>, <code>error</code> with recent logs in UI.</li>
+<li>Add new plugin wizard validates name collisions and config schema.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Feature flag <code>section.plugins</code> gates the Plugins page and management APIs.</li>
+<li>Ordering changes affect all traffic—schedule changes during maintenance windows.</li>
+<li>Failed custom plugins report <code>error</code> status without crashing the gateway (built-ins remain active).</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Custom <code>.so</code> must match gateway OS/arch and ABI; test in staging before production rollout.</li>
+<li>Built-ins cannot be reordered out of the process; only custom plugins participate in user-defined sequencing among customs.</li>
+</ul>
+<hr>
+<h2>11. Platform Settings</h2>
+<h3>Purpose / business value</h3>
+<p>Platform Settings centralize <strong>cross-cutting runtime configuration</strong>: branding/client behavior, API compatibility modes, caching strategy, security hardening, egress proxy, static API keys, performance knobs, and experimental/feature toggles. Changes here affect every workspace section and all inference/MCP traffic patterns.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Child area</th>
+<th>Grant key</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Client Settings</td>
+<td><code>settings</code> or <code>settings/client-settings</code></td>
+<td><strong>Settings section is never feature-flagged off</strong></td>
+</tr>
+<tr>
+<td>Compatibility</td>
+<td><code>settings/compatibility</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Caching</td>
+<td><code>settings/caching</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Security</td>
+<td><code>settings/security</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Proxy</td>
+<td><code>settings/proxy</code></td>
+<td></td>
+</tr>
+<tr>
+<td>API Keys</td>
+<td><code>settings/api-keys</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Performance Tuning</td>
+<td><code>settings/performance-tuning</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Feature Flags</td>
+<td><code>settings/feature-flags</code></td>
+<td></td>
+</tr>
+</tbody></table>
+<p>Sub-admins require both <strong>settings</strong> Workspace Access and RBAC on <em>Settings</em> / <em>Security</em> / <em>FeatureFlags</em> as appropriate.</p>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Client Settings</td>
+<td><code>/workspace/config/client-settings</code></td>
+</tr>
+<tr>
+<td>Compatibility</td>
+<td><code>/workspace/config/compatibility</code></td>
+</tr>
+<tr>
+<td>Caching</td>
+<td><code>/workspace/config/caching</code></td>
+</tr>
+<tr>
+<td>Security</td>
+<td><code>/workspace/config/security</code></td>
+</tr>
+<tr>
+<td>Proxy</td>
+<td><code>/workspace/config/proxy</code></td>
+</tr>
+<tr>
+<td>API Keys</td>
+<td><code>/workspace/config/api-keys</code></td>
+</tr>
+<tr>
+<td>Performance Tuning</td>
+<td><code>/workspace/config/performance-tuning</code></td>
+</tr>
+<tr>
+<td>Feature Flags</td>
+<td><code>/workspace/config/feature-flags</code></td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Client Settings</h4>
+<ul>
+<li>Product branding hooks, default client identifiers, public URL hints, and workspace UX defaults (within YP-Raksha branding constraints for client delivery).</li>
+</ul>
+<h4>Compatibility</h4>
+<ul>
+<li>OpenAI-compatible API quirks, header aliases, streaming behavior, and legacy client support toggles.</li>
+</ul>
+<h4>Caching</h4>
+<ul>
+<li>Response cache (<code>cache.responses</code> flag) for direct and semantic caching policies, TTLs, and cache key rules.</li>
+</ul>
+<h4>Security</h4>
+<ul>
+<li>Dashboard authentication enablement and Super Admin credentials.</li>
+<li>CORS <code>allowed_origins</code>, allowed/required headers, route whitelist for unauthenticated access.</li>
+<li><code>enforce_auth_on_inference</code> and <code>allow_direct_keys</code>.</li>
+<li>SMTP / Microsoft Outlook for security emails; login and user-create notification toggles.</li>
+</ul>
+<h4>Proxy</h4>
+<ul>
+<li>HTTP/HTTPS forward proxy for upstream provider and MCP egress from restricted networks.</li>
+</ul>
+<h4>API Keys</h4>
+<ul>
+<li>Manage static gateway API keys separate from virtual keys where deployments use dual authentication modes.</li>
+</ul>
+<h4>Performance Tuning</h4>
+<ul>
+<li>Worker pools, timeouts, max body sizes, connection limits, and provider concurrency caps.</li>
+</ul>
+<h4>Feature Flags</h4>
+<ul>
+<li>UI to toggle registered flags (see Chapter 12); enterprise-only flags may appear disabled in OSS builds.</li>
+</ul>
+<p><strong>Related dedicated config pages outside Settings parent but operated by same roles:</strong></p>
+<ul>
+<li><strong>Logging</strong> (Observability): <code>/workspace/config/logging</code></li>
+<li><strong>MCP Settings</strong>: <code>/workspace/mcp-settings</code></li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Security changes may require gateway restart or hot reload depending on field.</li>
+<li>Caching interacts with Models routing and Observability cost charts.</li>
+<li>Proxy misconfiguration surfaces as provider health failures in Model Providers.</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Settings section visibility is not gated by <code>section.*</code> flags so operators can recover from mis-flagged installs.</li>
+<li>Secrets display as redacted placeholders; re-save requires providing new secret values when rotating.</li>
+</ul>
+<hr>
+<h2>12. Feature Flags &amp; Section Grants</h2>
+<h3>Purpose / business value</h3>
+<p>Feature flags let operators <strong>gradually roll out</strong> or <strong>emergency-disable</strong> entire product areas without redeploying binaries. Workspace Access (section grants) complements flags by scoping which admins and users see which areas. Together they implement defense in depth: flags are global; grants are per identity.</p>
+<h3>Who can use it (admin / sub_admin / user + RBAC / Workspace Access)</h3>
+<table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Who manages</th>
+<th>Who affected</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Feature flags (<code>section.*</code>, <code>browser.*</code>, <code>cache.*</code>)</td>
+<td>Super Admin / admins with <em>FeatureFlags</em> update</td>
+<td>All users—menus and APIs hide when off</td>
+</tr>
+<tr>
+<td>Workspace Access picker</td>
+<td>Admins in Governance → Users</td>
+<td><code>sub_admin</code>, <code>user</code>, custom roles; admin unrestricted when empty</td>
+</tr>
+</tbody></table>
+<h3>UI paths</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Path</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Feature Flags admin</td>
+<td><code>/workspace/config/feature-flags</code></td>
+</tr>
+<tr>
+<td>Workspace Access picker</td>
+<td>Governance → Users → create/edit user (Workspace Access panel)</td>
+</tr>
+</tbody></table>
+<h3>Capabilities &amp; key settings (complete)</h3>
+<h4>Built-in <code>section.*</code> flags (default <strong>enabled</strong> on fresh install)</h4>
+<table>
+<thead>
+<tr>
+<th>Flag ID</th>
+<th>Gated capability</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>section.observability</code></td>
+<td>Observability section and APIs</td>
+</tr>
+<tr>
+<td><code>section.browser-ai</code></td>
+<td>Browser AI section</td>
+</tr>
+<tr>
+<td><code>section.models</code></td>
+<td>Models section</td>
+</tr>
+<tr>
+<td><code>section.mcp-gateway</code></td>
+<td>MCP Gateway section</td>
+</tr>
+<tr>
+<td><code>section.plugins</code></td>
+<td>Plugins section</td>
+</tr>
+<tr>
+<td><code>section.governance</code></td>
+<td>Governance section (core)</td>
+</tr>
+<tr>
+<td><code>section.guardrails</code></td>
+<td>Guardrails section</td>
+</tr>
+<tr>
+<td><code>section.adaptive-routing</code></td>
+<td>Adaptive Routing section</td>
+</tr>
+<tr>
+<td><code>section.prompt-repository</code></td>
+<td>Prompt Repository</td>
+</tr>
+<tr>
+<td><code>section.skills-repository</code></td>
+<td>Skills Repository</td>
+</tr>
+<tr>
+<td><code>section.cluster</code></td>
+<td>Cluster Config capabilities</td>
+</tr>
+<tr>
+<td><code>section.scim</code></td>
+<td>SCIM provisioning</td>
+</tr>
+<tr>
+<td><code>section.audit-logs</code></td>
+<td>Audit Logs</td>
+</tr>
+<tr>
+<td><code>section.access-profiles</code></td>
+<td>Access Profiles</td>
+</tr>
+<tr>
+<td><code>section.business-units</code></td>
+<td>Business Units</td>
+</tr>
+</tbody></table>
+<p><strong>Settings</strong> (<code>settings</code> section key) is <strong>never</strong> gated by a <code>section.*</code> flag so operators retain a recovery path.</p>
+<h4>Additional platform flags (examples)</h4>
+<table>
+<thead>
+<tr>
+<th>Flag ID</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>browser.prompt_guard</code></td>
+<td>Store/evaluate browser prompts; off = forward without Prompt Logs storage</td>
+</tr>
+<tr>
+<td><code>browser.file_scan</code></td>
+<td>Scan uploads in Browser AI agents</td>
+</tr>
+<tr>
+<td><code>cache.responses</code></td>
+<td>Honor Caching settings on inference</td>
+</tr>
+</tbody></table>
+<p>Custom flags may be registered in code with IDs matching <code>^[a-z0-9]+([._-][a-z0-9]+)*$</code>; stale DB rows without registration show UI warnings.</p>
+<h4>Workspace Access picker behavior</h4>
+<ul>
+<li>Lists <strong>parent sections</strong> and expandable <strong>child items</strong> from the workspace catalog.</li>
+<li>Selecting all children auto-collapses to parent key on save (compact storage).</li>
+<li>Partial child selection stores granular keys like <code>models/routing-rules</code>.</li>
+<li><strong>Admin</strong> with all parents checked stores <strong>empty string</strong> meaning unrestricted.</li>
+<li><strong>Sub-admin</strong> must have explicit keys; empty means no sections (bootstrap only).</li>
+<li><strong>User</strong> role: Prompt Repository checkbox is <strong>forced on</strong> and disabled in UI; additional sections optional.</li>
+<li><strong>Legacy</strong>: <code>cluster-config</code> grant maps to cluster item under Guardrails; <code>observability/browser-ai</code> maps to <code>browser-ai</code>.</li>
+</ul>
+<p><strong>Grant expansion</strong></p>
+<ul>
+<li>Parent grant adds all child paths.</li>
+<li>Child grant adds only that path; section default route may still load if any child granted.</li>
+<li>Browser AI tabs match on full path including <code>?tab=</code> for fine-grained grants.</li>
+<li>Longest-prefix path matching avoids <code>/workspace/custom-pricing</code> swallowing <code>/overrides</code>.</li>
+</ul>
+<p><strong>API enforcement</strong></p>
+<ul>
+<li>RBAC middleware checks <code>SectionRequirementFor</code> on <code>/api</code> routes in addition to resource permissions.</li>
+<li>Feature flag off rejects APIs even if user has grant—flags win globally.</li>
+</ul>
+<h3>Related behaviors</h3>
+<ul>
+<li>Sidebar hides sections when flag off <strong>or</strong> grant missing.</li>
+<li><code>getDefaultPathForSections</code> sends users to first granted section; users default to Prompt Repository.</li>
+<li>Enterprise-only flags show disabled toggles with Enterprise badge in OSS builds (<code>IsEnabled</code> false).</li>
+</ul>
+<h3>Limitations / notes</h3>
+<ul>
+<li>Turning off <code>section.governance</code> can lock out user management—use break-glass Super Admin and config file overrides if needed.</li>
+<li>Grants do not override disabled feature flags.</li>
+<li>Sub-admin partial grants are easy to misconfigure; document intended grant templates per job role (FinOps, Security, MCP admin).</li>
+</ul>
+<hr>
+<h2>Document control</h2>
+<table>
+<thead>
+<tr>
+<th>Version</th>
+<th>Date</th>
+<th>Summary</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1.5</td>
+<td>2026</td>
+<td>Full client-delivery feature catalog aligned to YP-Raksha workspace sections, RBAC, and feature-flag registry</td>
+</tr>
+</tbody></table>
+<p>For implementation-level API references and deployment guides, use companion documents in the YP-Raksha product pack and architecture deliverables.</p>
+
+  </main>
+</body>
+</html>

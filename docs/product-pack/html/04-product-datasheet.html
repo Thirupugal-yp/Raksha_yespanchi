@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>YP-Raksha — Product Datasheet (v1.5)</title>
+  <link rel="stylesheet" href="../_shared/print.css" />
+  <style>
+    img.arch-img { max-width: 100%; height: auto; }
+  </style>
+</head>
+<body>
+  <section class="title-page">
+    <div class="cover-inner">
+      <img class="logo" src="../_shared/assets/yp-raksha-logo.png" alt="YP-Raksha" />
+      <p class="brand">YP-Raksha</p>
+      <div class="version-badge">Document Version 1.5</div>
+      <h1>Product Datasheet</h1>
+      <p class="doc-type">Executive capabilities, platform support, and deployment overview</p>
+      <div class="meta-card">
+        <div class="row"><span class="label">Product</span><span class="value">YP-Raksha Enterprise AI Gateway &amp; Governance</span></div>
+        <div class="row"><span class="label">Version</span><span class="value">1.5</span></div>
+        <div class="row"><span class="label">Date</span><span class="value">December 2026</span></div>
+        <div class="row"><span class="label">Audience</span><span class="value">Sales, Procurement, IT Leadership, Program Management</span></div>
+        <div class="row"><span class="label">Classification</span><span class="value">Confidential — Client Delivery</span></div>
+      </div>
+    </div>
+    <p class="footer-brand">YesPanchi · YP-Raksha Documentation Suite</p>
+  </section>
+
+  <section class="doc-control doc-body">
+    <h2>Document control</h2>
+    <p>This document is part of the official YP-Raksha client documentation pack. Use the matching PDF for formal distribution; Markdown and HTML sources are maintained for revision control.</p>
+    <div class="control-grid">
+      <div class="control-box"><strong>Document</strong><span>YP-Raksha — Product Datasheet</span></div>
+      <div class="control-box"><strong>Version</strong><span>1.5</span></div>
+      <div class="control-box"><strong>Status</strong><span>Released for client delivery</span></div>
+      <div class="control-box"><strong>Owner</strong><span>YesPanchi Product Documentation</span></div>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Revision</th><th>Date</th><th>Summary</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1.5</td><td>December 2026</td><td>Client delivery pack — full product datasheet content</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <main class="doc-body">
+<p><strong>Version 1.5</strong> · Enterprise AI Gateway &amp; Governance · YesPanchi</p>
+<hr>
+<div class="toc"><h2 id="toc">Table of Contents</h2>
+<ol>
+<li><a href="#1-product-snapshot">Product snapshot</a></li>
+<li><a href="#2-key-capabilities">Key capabilities</a></li>
+<li><a href="#3-platform-support-matrix">Platform support matrix</a></li>
+<li><a href="#4-security-and-compliance-highlights">Security and compliance highlights</a></li>
+<li><a href="#5-architecture-overview">Architecture overview</a></li>
+<li><a href="#6-deployment-topologies">Deployment topologies</a></li>
+<li><a href="#7-packaging-and-licensing">Packaging and licensing</a></li>
+</ol>
+<hr>
+</div><h2>1. Product snapshot</h2>
+<h3>Positioning</h3>
+<p><strong>YP-Raksha</strong> is an enterprise-grade <strong>AI gateway and governance platform</strong> for organizations that must control how employees and applications use large language models, MCP tool servers, and browser-based AI services. It delivers a single control plane for policy, routing, audit, and endpoint protection—optimized for <strong>on-premises</strong>, private cloud, and regulated industries.</p>
+<p>Where generic API proxies stop at rate limits, YP-Raksha adds <strong>virtual keys</strong>, <strong>budgets</strong>, <strong>guardrails</strong>, <strong>MCP governance</strong>, <strong>full request observability</strong>, and <strong>Browser Guard</strong>—a laptop agent that governs ChatGPT, Claude, Gemini, and other web AI without forcing all user traffic through a datacenter choke point.</p>
+<h3>Who it is for</h3>
+<table>
+<thead>
+<tr>
+<th>Buyer / role</th>
+<th>Primary value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>CISO / Risk</strong></td>
+<td>DLP on prompts and file uploads; enforceable policies on browser AI</td>
+</tr>
+<tr>
+<td><strong>Platform / AI engineering</strong></td>
+<td>One OpenAI-compatible gateway to many providers and MCP tools</td>
+</tr>
+<tr>
+<td><strong>IT operations</strong></td>
+<td>Docker, Kubernetes, and standard databases; no mandatory SaaS control plane</td>
+</tr>
+<tr>
+<td><strong>Compliance / audit</strong></td>
+<td>Centralized logs, RBAC, and retention-friendly storage in customer databases</td>
+</tr>
+</tbody></table>
+<h3>What ships in v1.5</h3>
+<ul>
+<li>Unified <strong>admin workspace</strong> for governance, models, guardrails, MCP, prompts, and analytics</li>
+<li><strong>HTTP/WebSocket gateway</strong> with plugin-extensible pipeline</li>
+<li><strong>Browser Guard</strong> agents for Windows and macOS with local MitM, PAC, extension pairing, and file DLP</li>
+<li><strong>Docker Compose</strong> production stack and <strong>Helm</strong> chart for Kubernetes</li>
+<li>Document set <strong>Version 1.5</strong> (this datasheet and companion technical document)</li>
+</ul>
+<hr>
+<h2>2. Key capabilities</h2>
+<h3>AI Gateway</h3>
+<ul>
+<li>OpenAI-compatible REST and streaming interfaces for applications and automation</li>
+<li>Multi-provider catalog: commercial APIs, private endpoints, and on-prem inference where configured</li>
+<li>Virtual keys with per-key provider, model, and MCP scoping</li>
+<li>Automatic fallbacks and circuit-aware routing for resilience</li>
+</ul>
+<h3>Governance</h3>
+<ul>
+<li>Organizations, teams, users, and hierarchical <strong>budgets</strong></li>
+<li>Virtual key lifecycle, rotation, and assignment to teams or customers</li>
+<li>Usage metering tied to governance and observability views</li>
+<li><strong>v1.5.0+</strong> secure allow-list defaults (empty lists deny) with optional legacy compatibility mode</li>
+</ul>
+<h3>Guardrails</h3>
+<ul>
+<li>Real-time <strong>input and output</strong> inspection (PII, moderation, custom policies)</li>
+<li>Integration with major moderation and safety providers</li>
+<li>Configurable actions: block, mask, log, or route to safer models</li>
+<li>Cluster-aware guardrail state for multi-node deployments</li>
+</ul>
+<h3>Intelligent routing</h3>
+<ul>
+<li>CEL-based routing rules and adaptive load balancing across provider keys</li>
+<li>Complexity- or cost-aware model selection when configured</li>
+<li>Pricing tier overrides and six-tier commercial pricing models support</li>
+</ul>
+<h3>MCP (Model Context Protocol)</h3>
+<ul>
+<li>Central registry of MCP servers (stdio, SSE, and supported transports)</li>
+<li>Per–virtual-key <strong>tool allow-lists</strong> and wildcard policies where explicitly granted</li>
+<li>Tool groups, OAuth grants, and health-monitored reconnect loops</li>
+<li>MCP request logging alongside LLM traces</li>
+</ul>
+<h3>Observability</h3>
+<ul>
+<li>End-to-end <strong>request and response logging</strong> with streaming awareness</li>
+<li>Analytics dashboards for usage, latency, and error patterns</li>
+<li>MCP and plugin telemetry; optional <strong>OpenTelemetry</strong> export</li>
+<li>Browser AI–specific prompt, search, and file DLP audit views</li>
+</ul>
+<h3>Browser AI (endpoint governance)</h3>
+<ul>
+<li><strong>YP-Raksha Guard</strong> on employee laptops: local TLS MitM, PAC, and browser extensions</li>
+<li>Admin-defined <strong>target websites</strong> and search-engine logging policies</li>
+<li><strong>File upload DLP</strong>: type detection, text extraction, and rule enforcement before content reaches external AI</li>
+<li>Optional requirement that a live extension pairs on target AI pages (<code>GATEWAY_REQUIRE_BROWSER_EXTENSION</code>)</li>
+<li>Agent heartbeat, version management, and auto-update from the customer’s own YP-Raksha backend</li>
+</ul>
+<hr>
+<h2>3. Platform support matrix</h2>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Supported options</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>YP-Raksha backend</strong></td>
+<td>Linux containers (Docker); Kubernetes via Helm</td>
+</tr>
+<tr>
+<td><strong>Admin UI</strong></td>
+<td>Modern evergreen browsers accessing the hosted workspace on <code>SERVER_DOMAIN</code></td>
+</tr>
+<tr>
+<td><strong>Browser Guard OS</strong></td>
+<td><strong>Windows</strong> (Setup EXE, portable EXE); <strong>macOS</strong> (signed app bundle, installer scripts)</td>
+</tr>
+<tr>
+<td><strong>Browser Guard browsers</strong></td>
+<td>Chromium (Chrome, Edge), Firefox, Safari (platform-specific extension packaging)</td>
+</tr>
+<tr>
+<td><strong>Databases</strong></td>
+<td><strong>PostgreSQL</strong> (production Compose default); SQLite, MySQL/MariaDB, Oracle, SQL Server</td>
+</tr>
+<tr>
+<td><strong>LLM upstreams</strong></td>
+<td>Customer-configured (public cloud APIs, private links, on-prem Ollama/vLLM-class endpoints)</td>
+</tr>
+<tr>
+<td><strong>MCP</strong></td>
+<td>Customer-hosted MCP servers registered in the admin console</td>
+</tr>
+</tbody></table>
+<p><strong>Scale guidance:</strong> Vertical scaling plus multi-replica Kubernetes deployments with YP-Raksha <strong>cluster configuration</strong> for shared guardrail and config state. Browser Guard scales with endpoint count (one agent per laptop); backend sizing depends on log volume and concurrent API throughput.</p>
+<hr>
+<h2>4. Security and compliance highlights</h2>
+<table>
+<thead>
+<tr>
+<th>Theme</th>
+<th>YP-Raksha approach</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Deployment sovereignty</strong></td>
+<td>Full stack runs in customer infrastructure; no mandatory external control plane</td>
+</tr>
+<tr>
+<td><strong>Data residency</strong></td>
+<td>Governance, audit logs, and Browser AI metadata stored in customer-managed databases</td>
+</tr>
+<tr>
+<td><strong>Authentication</strong></td>
+<td>Session-based admin access; API access via virtual keys; Guard agents authenticated with shared secret</td>
+</tr>
+<tr>
+<td><strong>Authorization</strong></td>
+<td>Built-in <strong>admin</strong>, <strong>sub_admin</strong>, and <strong>user</strong> roles plus granular RBAC section grants</td>
+</tr>
+<tr>
+<td><strong>Egress control</strong></td>
+<td>Policies and guardrails evaluated before traffic leaves the gateway to upstream LLM/MCP</td>
+</tr>
+<tr>
+<td><strong>Endpoint DLP</strong></td>
+<td>File and prompt controls on browser AI; optional extension enforcement on target sites</td>
+</tr>
+<tr>
+<td><strong>Encryption</strong></td>
+<td>TLS in transit; <code>GATEWAY_ENCRYPTION_KEY</code> for platform secret handling; customer-managed keys</td>
+</tr>
+<tr>
+<td><strong>Auditability</strong></td>
+<td>Immutable-style operational logging (DB-backed) for API and Browser AI events</td>
+</tr>
+<tr>
+<td><strong>Secure defaults</strong></td>
+<td>v1.5 allow-list semantics deny when lists are empty unless legacy config version is declared</td>
+</tr>
+<tr>
+<td><strong>Least privilege</strong></td>
+<td>Sub-admin and custom roles limit workspace sections (MCP, guardrails, Browser AI logs, cluster, etc.)</td>
+</tr>
+</tbody></table>
+<p>YP-Raksha supports control frameworks that require demonstrable access control, logging, and data-locality; customers map specific regulatory attestations to their deployment architecture and retention policies.</p>
+<hr>
+<h2>5. Architecture overview</h2>
+<p>YP-Raksha layers a <strong>transport entry</strong>, <strong>orchestration core</strong>, <strong>framework services</strong>, <strong>plugins</strong>, and optional <strong>Browser Guard</strong> endpoints around customer data stores.</p>
+<div class="architecture-thumb"><img src="../_shared/assets/yp-raksha-architecture.svg" class="arch-img" alt="YP-Raksha Architecture"><p class="caption">Figure — YP-Raksha architecture overview</p></div>
+<p><em>Figure 1 — YP-Raksha platform architecture (admin UI, gateway, plugins, providers/MCP, and Browser Guard).</em></p>
+<p><strong>At a glance:</strong></p>
+<ul>
+<li>Applications call the <strong>gateway</strong> with virtual keys; employees using web AI are steered through <strong>Guard MitM</strong> on the laptop.</li>
+<li><strong>Governance</strong> and <strong>guardrails</strong> plugins enforce policy in the request path before upstream calls.</li>
+<li><strong>Logging</strong> and <strong>observability</strong> capture outcomes to the customer database.</li>
+<li>Administrators manage the entire estate from the <strong>YP-Raksha workspace</strong> UI.</li>
+</ul>
+<p>For layer-by-layer detail, request-path diagrams, hook lifecycle, and port matrices, see the companion <strong>YP-Raksha Technical Document</strong> (<code>03-technical-document.md</code>) in this product pack.</p>
+<hr>
+<h2>6. Deployment topologies</h2>
+<h3>Topology A — Standard enterprise (recommended)</h3>
+<pre><code class="language-text">┌─────────────────────────────────────────────────────────────┐
+│  Customer data center / private cloud                       │
+│  ┌──────────────┐    ┌─────────────┐    ┌───────────────┐ │
+│  │ YP-Raksha    │───►│ PostgreSQL  │    │ Object/file   │ │
+│  │ (Compose/K8s)│    │ (or choice) │    │ volumes       │ │
+│  └──────┬───────┘    └─────────────┘    └───────────────┘ │
+│         │ HTTPS (SERVER_DOMAIN)                            │
+└─────────┼──────────────────────────────────────────────────┘
+          │
+    ┌─────▼─────┐  virtual key          ┌──────────────────┐
+    │ Internal  │──────────────────────►│ LLM / MCP        │
+    │ apps      │                       │ (approved egress)│
+    └───────────┘                       └──────────────────┘
+
+    Each laptop: YP-Raksha Guard EXE ──► local MitM + PAC ──► same backend
+</code></pre>
+<ul>
+<li>Backend deployed with <strong>Docker Compose</strong> or <strong>Helm</strong></li>
+<li>Employees receive <strong>Guard installers</strong> from the customer’s YP-Raksha release bundle (published after <code>make configure</code> or UI Setup)</li>
+<li>PAC and MitM addresses (<code>GATEWAY_PROXY_ADDR</code>, <code>PAC_HTTP_*</code>) are defined once in <code>.env</code> and synced to all agents</li>
+</ul>
+<p><strong>Benefits:</strong> Minimal network architecture change; DLP and prompt capture at the endpoint; backend holds policy and audit.</p>
+<h3>Topology B — Shared network proxy (optional)</h3>
+<p>For lab, VDI, or office networks that prefer a <strong>central PAC</strong> target:</p>
+<ul>
+<li>Enable Docker Compose profile <strong><code>network-proxy</code></strong></li>
+<li>PAC URL references the shared proxy host and <code>PROXY_PORT</code></li>
+<li>MitM script loaded from published Guard proxy code on the server volume</li>
+</ul>
+<p><strong>Typical use:</strong> Pilot rooms, contractors on a managed VLAN, or environments where laptop EXE MitM is supplemented—not replaced—by a shared proxy.</p>
+<p>Most production desktop fleets still rely on <strong>Topology A</strong> (per-laptop Guard EXE).</p>
+<h3>Topology C — Kubernetes multi-replica</h3>
+<ul>
+<li>Helm chart with ingress TLS termination</li>
+<li>Multiple gateway replicas behind a Service</li>
+<li><strong>Cluster configuration</strong> enabled for consistent guardrails and config across nodes</li>
+<li>External managed PostgreSQL or in-cluster database per customer standards</li>
+</ul>
+<hr>
+<h2>7. Packaging and licensing</h2>
+<h3>Delivery components</h3>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Platform media</strong></td>
+<td>Container images or build tree for YP-Raksha gateway + embedded admin UI</td>
+</tr>
+<tr>
+<td><strong>Browser Guard media</strong></td>
+<td>Windows and macOS installers, browser extensions, and synchronized <code>gateway_guard_config.json</code></td>
+</tr>
+<tr>
+<td><strong>Documentation pack</strong></td>
+<td>Technical document, product datasheet, architecture SVG, and PDF build scripts (<code>docs/product-pack/_shared/</code>)</td>
+</tr>
+<tr>
+<td><strong>Configuration</strong></td>
+<td><code>.env.example</code> template; <code>configure_env.py</code> / <code>make configure</code> for Guard and backend sync</td>
+</tr>
+</tbody></table>
+<h3>Version alignment (v1.5 delivery)</h3>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Reference version</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Product documentation</td>
+<td><strong>1.5</strong></td>
+</tr>
+<tr>
+<td>Application / Helm appVersion</td>
+<td><strong>1.5.x</strong></td>
+</tr>
+<tr>
+<td>Core and built-in plugins</td>
+<td><strong>~1.6.2</strong> (module pin)</td>
+</tr>
+<tr>
+<td>Browser Guard</td>
+<td><strong>1.5.x</strong></td>
+</tr>
+<tr>
+<td>Admin UI package</td>
+<td><strong>0.1.0</strong></td>
+</tr>
+</tbody></table>
+<h3>Licensing and engagement</h3>
+<p>YP-Raksha is licensed for enterprise deployment. <strong>Pricing, entitlements, support tiers, and professional services</strong> (architecture review, HA design, Guard rollout, and custom plugin development) are provided by <strong>YesPanchi</strong>.</p>
+<p><strong>Contact YesPanchi</strong> for:</p>
+<ul>
+<li>Evaluation licenses and proof-of-concept scoping</li>
+<li>Production subscription and maintenance</li>
+<li>Bank-grade or sector-specific deployment packs</li>
+<li>Training for administrators and security operators</li>
+</ul>
+<hr>
+<h2>Quick reference card</h2>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>What problem does YP-Raksha solve?</td>
+<td>Governed, auditable AI access for apps <strong>and</strong> employee browser AI</td>
+</tr>
+<tr>
+<td>Where does it run?</td>
+<td>Customer-controlled infrastructure (Docker/Kubernetes)</td>
+</tr>
+<tr>
+<td>How are apps connected?</td>
+<td>Virtual keys to an OpenAI-compatible gateway</td>
+</tr>
+<tr>
+<td>How is browser AI controlled?</td>
+<td>YP-Raksha Guard agent + optional extension on each endpoint</td>
+</tr>
+<tr>
+<td>Default production database?</td>
+<td>PostgreSQL (Compose); multiple engines supported</td>
+</tr>
+<tr>
+<td>How do I configure ports and secrets?</td>
+<td>Root <code>.env</code> + <code>make configure</code></td>
+</tr>
+</tbody></table>
+<hr>
+<p><em>YP-Raksha is a YesPanchi product. Names of third-party LLM providers and browsers are used descriptively; trademarks belong to their respective owners.</em></p>
+
+  </main>
+</body>
+</html>

@@ -4,26 +4,19 @@ Welcome to the **YP-Raksha Platform Documentation Suite**. This repository conta
 
 ---
 
-## Complete Section Documentation Sitemap
+## Product documentation pack (v1.5)
 
-Every module in the YP-Raksha platform has a dedicated, production-grade architectural and operational guide:
+Client-delivery manuals live under [`docs/product-pack/`](docs/product-pack/) (Markdown · HTML · PDF). Each PDF has a title page with **Document Version 1.5** and continuous page numbers.
 
-| Section | Documentation File | Description & Capabilities |
+| Document | Markdown | PDF |
 | :--- | :--- | :--- |
-| **Authentication & Access** | [Login.md](file:///d:/unifai_project/md/Login.md) | Authentication flows, session cookies, MFA, lockout thresholds, temporary passwords, and login security. |
-| **Governance & Organizations** | [Governance.md](file:///d:/unifai_project/md/Governance.md) | Virtual Keys, Users, Teams, Business Units, Customers, SCIM provisioning, RBAC roles, and Audit Logs. |
-| **Prompt Repository** | [Prompt_Repository.md](file:///d:/unifai_project/md/Prompt_Repository.md) | Prompt templates, folder trees, versioning, playground sessions, model params, and bidirectional Governance sync. |
-| **Skills Repository** | [Skills_Repository.md](file:///d:/unifai_project/md/Skills_Repository.md) | Agent skills catalog, `SKILL.md` bundles, versioning, and top-priority LLM system message injection. |
-| **Observability & Analytics** | [Observability.md](file:///d:/unifai_project/md/Observability.md) | Real-time analytics dashboard, LLM request/response tracing, MCP logs, APM connectors, and retention settings. |
-| **Models & Routing** | [Models.md](file:///d:/unifai_project/md/Models.md) | Multi-provider catalog, rate limits, CEL routing rules, Circuit Breakers, complexity routing, and 6-tier pricing overrides. |
-| **MCP Gateway** | [MCP_Gateway.md](file:///d:/unifai_project/md/MCP_Gateway.md) | Model Context Protocol servers (SSE & Stdio), tool whitelists, wildcard execution (`*`), OAuth grants, and tool groups. |
-| **Guardrails & Clustering** | [Guardrails.md](file:///d:/unifai_project/md/Guardrails.md) | Real-time input/output DLP guardrails, PII masking, moderation providers, and cross-node cluster state replication. |
-| **Adaptive Routing** | [Adaptive_Routing.md](file:///d:/unifai_project/md/Adaptive_Routing.md) | Dynamic multi-provider load balancing, weighted key rotation, fallback pruning, and automatic failure rerouting. |
-| **Browser AI** | [Browser_AI.md](file:///d:/unifai_project/md/Browser_AI.md) | Client-side extension DLP for external web AI (ChatGPT, Claude, Gemini), target site rules, and prompt audit logs. |
-| **Cluster & High Availability** | [Cluster_Config.md](file:///d:/unifai_project/md/Cluster_Config.md) | Multi-node HA cluster setup, peer mesh/broker topologies, heartbeat health, and distributed sync. |
-| **Governance Architecture & Keys** | [Governance_Architecture.md](file:///d:/unifai_project/md/Governance_Architecture.md) | Virtual Key universal assignment, multi-tier budget hierarchy, cross-customer isolation, and DB sync. |
-| **Plugin Subsystem** | [Plugins.md](file:///d:/unifai_project/md/Plugins.md) | Extensible hook lifecycle (`PreRequestHook`, `PreLLMHook`, `PostLLMHook`), native built-ins, and custom `.so` plugins. |
-| **Platform Settings** | [Settings.md](file:///d:/unifai_project/md/Settings.md) | Client CORS, upstream API compatibility shims, multi-tier caching (Redis/Semantic), forward proxy, and performance tuning. |
+| **Administrator Manual** | [01-admin-manual.md](docs/product-pack/01-admin-manual.md) | [PDF](docs/product-pack/pdf/01-admin-manual.pdf) |
+| **User Manual** | [02-user-manual.md](docs/product-pack/02-user-manual.md) | [PDF](docs/product-pack/pdf/02-user-manual.pdf) |
+| **Technical Document** | [03-technical-document.md](docs/product-pack/03-technical-document.md) | [PDF](docs/product-pack/pdf/03-technical-document.pdf) |
+| **Product Datasheet** | [04-product-datasheet.md](docs/product-pack/04-product-datasheet.md) | [PDF](docs/product-pack/pdf/04-product-datasheet.pdf) |
+| **Feature Document** | [05-feature-document.md](docs/product-pack/05-feature-document.md) | [PDF](docs/product-pack/pdf/05-feature-document.pdf) |
+
+Feature-level detail for Authentication, Governance, Prompts, Skills, Observability, Models & Routing, MCP, Guardrails, Adaptive Routing, Browser AI, Plugins, and Settings is covered in the **Feature Document**. Full architecture diagram: [`docs/architecture/yp-raksha-architecture.svg`](docs/architecture/yp-raksha-architecture.svg) (also embedded in the Technical Document / Datasheet).
 
 ---
 
@@ -61,11 +54,10 @@ flowchart TD
 
 ---
 
-## Banking deployment pack
+## Architecture
 
-- [YP-Raksha Technical Documentation — Word](docs/bank-deployment-pack/01-yp-raksha-technical-documentation.docx) · [PDF](docs/bank-deployment-pack/01-yp-raksha-technical-documentation.pdf) · [Markdown](docs/bank-deployment-pack/01-technical-documentation.md)
-- [YP-Raksha Product Datasheet — Word](docs/bank-deployment-pack/02-yp-raksha-product-datasheet.docx) · [PDF](docs/bank-deployment-pack/02-yp-raksha-product-datasheet.pdf) · [Markdown](docs/bank-deployment-pack/02-product-datasheet.md)
-- [On-Premises Deployment Architecture — Word](docs/bank-deployment-pack/03-on-premises-deployment-architecture.docx) · [PDF](docs/bank-deployment-pack/03-on-premises-deployment-architecture.pdf) · [Markdown](docs/bank-deployment-pack/03-on-premises-deployment-architecture.md) — DC, DR, UAT, 120,000-endpoint sizing, platform support, and India-only data flow.
+- [Full architecture (SVG)](docs/architecture/yp-raksha-architecture.svg) · [HTML](docs/architecture/yp-raksha-architecture.html) · [PDF](docs/architecture/YP-Raksha-Full-Architecture.pdf)
+- Pack index: [`docs/product-pack/README.md`](docs/product-pack/README.md)
 
 ---
 
@@ -73,5 +65,5 @@ flowchart TD
 
 * **Live Frontend:** `http://localhost:3100`
 * **Gateway API Base:** `http://localhost:6000`
-* **Swagger / OpenAPI Schema:** `d:\unifai_project\transports\config.schema.json`
-* **Configuration Sync:** Run `configure_env.py` to synchronize environment settings.
+* **Configuration Sync:** Run `configure_env.py` / `make configure` to synchronize environment settings.
+* **Product docs (v1.5):** [`docs/product-pack/`](docs/product-pack/)
