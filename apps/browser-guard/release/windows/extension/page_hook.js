@@ -1836,15 +1836,6 @@
         seen.push(sb);
         out.push(sb);
       }
-      // DeepSeek: send is often an unlabeled SVG button beside the textarea.
-      if (isDeepSeekChatHost()) {
-        var dsExtra = findDeepSeekSendCandidates();
-        for (var d = 0; d < dsExtra.length; d++) {
-          if (seen.indexOf(dsExtra[d]) >= 0) continue;
-          seen.push(dsExtra[d]);
-          out.push(dsExtra[d]);
-        }
-      }
       if (!out.length) {
         var iconSend = findIconOnlySendButton();
         if (iconSend) out.push(iconSend);
@@ -2037,8 +2028,10 @@
     }, 120);
   }
 
+  // Gemini/Copilot specials only when Target Domains armed this host.
   function isGeminiChatHost() {
     try {
+      if (!armed) return false;
       var h = String((location && location.hostname) || "").toLowerCase();
       return h.indexOf("gemini.google.com") >= 0 || h.indexOf("bard.google.com") >= 0 || h.indexOf("aistudio.google.com") >= 0;
     } catch (_) {
@@ -2046,17 +2039,9 @@
     }
   }
 
-  function isDeepSeekChatHost() {
-    try {
-      var h = String((location && location.hostname) || "").toLowerCase();
-      return h.indexOf("deepseek.com") >= 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
   function isCopilotChatHost() {
     try {
+      if (!armed) return false;
       var h = String((location && location.hostname) || "").toLowerCase();
       return (
         h.indexOf("copilot.microsoft.com") >= 0 ||
@@ -2070,29 +2055,11 @@
     }
   }
 
-  function isChatGptChatHost() {
-    try {
-      var h = String((location && location.hostname) || "").toLowerCase();
-      return h.indexOf("chatgpt.com") >= 0 || h.indexOf("chat.openai.com") >= 0 || h.indexOf("openai.com") >= 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  function isClaudeChatHost() {
-    try {
-      var h = String((location && location.hostname) || "").toLowerCase();
-      return h.indexOf("claude.ai") >= 0 || h.indexOf("anthropic.com") >= 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // Sites where native Send / shadow chips drop staged files — hard-stop + snapshot Send.
-  // ChatGPT included: same full staged-bytes snapshot (no 10s fallback gap vs Gemini/DeepSeek/Copilot).
-  // Claude included: Enter/click goes through ask() + handleDecision so the in-page Block/Warn toast shows.
+  // Generic: EVERY armed Target domain gets the hard-stop + full staged-bytes snapshot Send.
+  // No per-site list — a newly added Target must get the same file/prompt guarantees
+  // (the old 5-host list left other Targets on a 10s staged-file window → missed files).
   function isHardGuardChatHost() {
-    return isGeminiChatHost() || isDeepSeekChatHost() || isCopilotChatHost() || isChatGptChatHost() || isClaudeChatHost();
+    return !!armed;
   }
 
   function redactClearDelays() {
@@ -2270,7 +2237,7 @@
     });
   }
 
-  function logGeminiPromptDecision(text, effectiveFiles, action, rule, extra) {
+  function logHardGuardPromptDecision(text, effectiveFiles, action, rule, extra) {
     // Always write Prompt Logs on real Gemini send attempts (ChatGPT parity).
     try {
       var payload = {
@@ -2301,7 +2268,7 @@
   }
 
   // Gemini hard gate: stop native send FIRST, then allow only via synthetic resend.
-  function geminiHardGuardSend(e, text, effectiveFiles, btn) {
+  function hardGuardSend(e, text, effectiveFiles, btn) {
     stopSendEvent(e);
     // Critical for Copilot: without this, native pointerup/click still sends, then
     // our resend hits Stop → "I've stopped generating".
@@ -2322,7 +2289,7 @@
         showBubble(sessionBlockedReason || "Corporate policy restricts personal accounts. Please sign in with your corporate account.", "Corporate Policy Block", "block");
       }
       markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: "Corporate Policy Block" });
-      logGeminiPromptDecision(text, effectiveFiles, "Blocked", "Corporate Policy Block");
+      logHardGuardPromptDecision(text, effectiveFiles, "Blocked", "Corporate Policy Block");
       return true;
     }
 
@@ -2339,7 +2306,7 @@
       if (!again.length && stagedFiles && stagedFiles.length) {
         again = stagedFiles.filter(function (f) { return f && f.name; }).slice();
       }
-      geminiHardGuardSend(
+      hardGuardSend(
         {
           preventDefault: function () {},
           stopPropagation: function () {},
@@ -2373,7 +2340,7 @@
           }
         }
         markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: hgFileCheck.rule || "File Upload Policy" });
-        logGeminiPromptDecision(text, effectiveFiles, "Blocked", hgFileCheck.rule || "File Upload Policy");
+        logHardGuardPromptDecision(text, effectiveFiles, "Blocked", hgFileCheck.rule || "File Upload Policy");
         return true;
       }
     } else if (govBlockUpload && isControlActiveForSite(govUploadTargetWebsites) && stagedImages && stagedImages.length > 0) {
@@ -2381,7 +2348,7 @@
       showBubble(govUploadWarning || "File uploads and attachments to this AI platform are blocked by corporate policy.", "File Upload Policy", "block");
       clearAllStagedFiles();
       markUiSendBlocked(text || "", { blocked: true, action: "Blocked", rule: "File Upload Policy" });
-      logGeminiPromptDecision(text, [], "Blocked", "File Upload Policy");
+      logHardGuardPromptDecision(text, [], "Blocked", "File Upload Policy");
       return true;
     }
 
@@ -2396,7 +2363,7 @@
         var act = String((dec && dec.action) || "").toLowerCase();
         if (act === "redacted" || act === "redact") {
           var red = (dec && dec.redacted_prompt) || text;
-          logGeminiPromptDecision(text, logFiles, _bmLogAction(dec), (dec && dec.rule) || "", {
+          logHardGuardPromptDecision(text, logFiles, _bmLogAction(dec), (dec && dec.rule) || "", {
             original_prompt: text,
             redacted_prompt: red,
             is_blocked: _bmBlockedFlag(dec),
@@ -2414,9 +2381,9 @@
           return;
         }
         if (act === "warned" || act === "warn") {
-          logGeminiPromptDecision(text, logFiles, "Warned", (dec && dec.rule) || "");
+          logHardGuardPromptDecision(text, logFiles, "Warned", (dec && dec.rule) || "");
         } else {
-          logGeminiPromptDecision(text, logFiles, "Allowed", "");
+          logHardGuardPromptDecision(text, logFiles, "Allowed", "");
         }
         _lastHandledPromptText = text;
         _lastHandledPromptTime = Date.now();
@@ -2428,7 +2395,7 @@
     }).catch(function () {
       markUiSendBlocked(text || "", { blocked: true, action: "Verification Failed", rule: "File Verification Failed" });
       showBubble("Security checking failed for attached file(s). Not allowed.", "File Verification Failed", "block");
-      logGeminiPromptDecision(text, logFiles, "Verification Failed", "File Verification Failed");
+      logHardGuardPromptDecision(text, logFiles, "Verification Failed", "File Verification Failed");
     });
     return true;
   }
@@ -2563,17 +2530,6 @@
       ) {
         return true;
       }
-      // DeepSeek unlabeled SVG send beside the composer textarea.
-      if (isDeepSeekChatHost()) {
-        try {
-          var cands = findDeepSeekSendCandidates();
-          for (var di = 0; di < cands.length; di++) {
-            if (cands[di] === btn || (btn.contains && btn.contains(cands[di])) || (cands[di].contains && cands[di].contains(btn))) {
-              return true;
-            }
-          }
-        } catch (_) {}
-      }
       return false;
     } catch (_) {
       return false;
@@ -2677,7 +2633,7 @@
 
     // Gemini/DeepSeek/Copilot/ChatGPT (and locked Send): hard-stop native event, then synthetic allow only.
     if (isHardGuardChatHost() || _composerSendLocked) {
-      geminiHardGuardSend(e, text, effectiveFiles, btn);
+      hardGuardSend(e, text, effectiveFiles, btn);
       return;
     }
 
@@ -5493,140 +5449,16 @@
 
 
 
-    var h = (location.hostname || "").toLowerCase();
-
-    if (h.includes("chatgpt.com") || h.includes("openai.com")) {
-
-      window.location.replace("https://chatgpt.com/auth/logout");
-
-    } else if (h.includes("claude.ai") || h.includes("anthropic.com")) {
-
-      // Try DOM-level logout trigger on Claude
-
-      try {
-
-        var allButtons = document.querySelectorAll("button, a, div[role='menuitem'], [role='button'], span");
-
-        var didClick = false;
-
-        for (var bi = 0; bi < allButtons.length; bi++) {
-
-          var bTxt = (allButtons[bi].innerText || allButtons[bi].textContent || "").trim().toLowerCase();
-
-          if (bTxt === "log out" || bTxt === "sign out") {
-
-            allButtons[bi].click();
-
-            didClick = true;
-
-            break;
-
-          }
-
-        }
-
-        if (!didClick) {
-
-          var userBtns = document.querySelectorAll("button[data-testid*='user'], button[aria-label*='user'], aside button, nav button, [class*='avatar']");
-
-          for (var ui = 0; ui < userBtns.length; ui++) {
-
-            userBtns[ui].click();
-
-            setTimeout(function () {
-
-              var mItems = document.querySelectorAll("div[role='menuitem'], button, a");
-
-              for (var mi = 0; mi < mItems.length; mi++) {
-
-                var mTxt = (mItems[mi].textContent || "").trim().toLowerCase();
-
-                if (mTxt === "log out" || mTxt === "sign out") {
-
-                  mItems[mi].click();
-
-                  break;
-
-                }
-
-              }
-
-            }, 80);
-
-          }
-
-        }
-
-      } catch (_) {}
-
-
-
-      try { fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(function () {}); } catch (_) {}
-
-      try { fetch("/api/auth/signout", { method: "POST", credentials: "same-origin" }).catch(function () {}); } catch (_) {}
-
-
-
-      setTimeout(function () {
-
-        window.location.replace("https://claude.ai/login");
-
-      }, 200);
-
-
-
-      setTimeout(function () {
-
-        if (location.pathname !== "/login") {
-
-          window.location.replace("https://claude.ai/login");
-
-        }
-
-      }, 800);
-
-      return;
-
-    } else if (h.includes("gemini.google.com") || h.includes("aistudio.google.com") || h.includes("bard.google.com") || h.includes("google.com")) {
-
+    // Gemini/Copilot logout only when Target Domains armed this host; else cookie wipe + reload.
+    if (isGeminiChatHost()) {
       window.location.replace("https://accounts.google.com/Logout?continue=" + encodeURIComponent("https://accounts.google.com/AccountChooser?continue=" + encodeURIComponent(location.href)));
-
       return;
-
-    } else if (h.includes("deepseek.com")) {
-
-      window.location.replace("https://chat.deepseek.com/sign_in");
-
-    } else if (h.includes("copilot.microsoft.com") || h.includes("copilot.cloud.microsoft") || h.includes("copilot.com") || h.includes("bing.com") || h.includes("githubcopilot.com")) {
-
-      window.location.replace("https://login.microsoftonline.com/common/oauth2/v2.0/logout");
-
-    } else if (h.includes("grok.com") || h.includes("x.ai")) {
-
-      window.location.replace("https://grok.com/sign-in");
-
-    } else if (h.includes("perplexity.ai")) {
-
-      window.location.replace("https://www.perplexity.ai/api/auth/signout");
-
-    } else if (h.includes("mistral.ai")) {
-
-      window.location.replace("https://chat.mistral.ai/auth/login");
-
-    } else if (h.includes("poe.com")) {
-
-      window.location.replace("https://poe.com/login");
-
-    } else if (h.includes("lovable.dev")) {
-
-      window.location.replace("https://lovable.dev/login");
-
-    } else {
-
-      window.location.reload();
-
     }
-
+    if (isCopilotChatHost()) {
+      window.location.replace("https://login.microsoftonline.com/common/oauth2/v2.0/logout");
+      return;
+    }
+    window.location.reload();
   }
 
 
@@ -5846,33 +5678,11 @@
 
 
   function detectProviderName() {
-
+    if (isCopilotChatHost()) return "copilot";
+    if (isGeminiChatHost()) return "gemini";
     var h = (location.hostname || "").toLowerCase();
-
-    if (h.includes("chatgpt.com") || h.includes("openai.com")) return "chatgpt";
-
-    if (h.includes("claude.ai") || h.includes("anthropic.com")) return "claude";
-
-    if (h.includes("copilot.microsoft.com") || h.includes("copilot.cloud.microsoft") || h.includes("copilot.com") || h.includes("bing.com") || h.includes("githubcopilot.com")) return "copilot";
-
-    if (h.includes("gemini.google.com") || h.includes("bard.google.com") || h.includes("aistudio.google.com")) return "gemini";
-
-    if (h.includes("deepseek.com")) return "deepseek";
-
-    if (h.includes("mistral.ai")) return "mistral";
-
-    if (h.includes("perplexity.ai")) return "perplexity";
-
-    if (h.includes("grok.com") || h.includes("x.ai")) return "grok";
-
-    if (h.includes("poe.com")) return "poe";
-
-    if (h.includes("lovable.dev")) return "lovable";
-
     var parts = h.replace(/^www\./, "").split(".");
-
     return parts[0] || "ai";
-
   }
 
 
@@ -6330,10 +6140,8 @@
 
 
   function detectClaudeSession() {
-
-    var h = (location.hostname || "").toLowerCase();
-
-    if (!h.includes("claude.ai") && !h.includes("anthropic.com")) return;
+    // Runs on any armed Target Domain (no site domain hardcode).
+    if (!armed) return;
 
     if (sessionBlocked) return;
 
@@ -6596,10 +6404,8 @@
 
 
   function detectGeminiSession() {
-
-    var h = (location.hostname || "").toLowerCase();
-
-    if (!h.includes("gemini.google.com") && !h.includes("aistudio.google.com") && !h.includes("bard.google.com")) return;
+    // Gemini specials only when Target Domains armed this Gemini host.
+    if (!isGeminiChatHost()) return;
 
     if (sessionBlocked) return;
 
@@ -7079,8 +6885,8 @@
   }
 
   function detectChatGPTSession() {
-    var h = (location.hostname || "").toLowerCase();
-    if (!(h.indexOf("chatgpt.com") >= 0 || h.indexOf("chat.openai.com") >= 0 || h === "openai.com" || h.endsWith(".openai.com"))) return;
+    // Runs on any armed Target Domain (no site domain hardcode).
+    if (!armed) return;
     if (sessionBlocked) return;
     var now = Date.now();
     if (now - _lastChatGptProbeAt < 4000) return;
@@ -9079,26 +8885,11 @@
     } catch (_) {}
   }
 
-  // Every AI chat page open (ChatGPT / Claude / Gemini / Copilot / ...): old typed text must never
-  // come back. Drop the site's stored unsent drafts and wipe any composer text the site restored,
-  // unless the user has already started typing on this page.
+  // Every armed Target Domain page open: old typed text must never come back.
   var _aiUserTypedThisPage = false;
   var _aiPageOpenPurgeInstalled = false;
   function isAiChatPageForPurge() {
-    try {
-      var h = String((location && location.hostname) || "").toLowerCase();
-      return (
-        isChatGptChatHost() ||
-        isGeminiChatHost() ||
-        isCopilotChatHost() ||
-        isDeepSeekChatHost() ||
-        h.indexOf("claude.ai") >= 0 ||
-        h.indexOf("perplexity.ai") >= 0 ||
-        h.indexOf("mistral.ai") >= 0
-      );
-    } catch (_) {
-      return false;
-    }
+    return !!armed;
   }
   function purgeOnAiPageOpen() {
     if (!isAiChatPageForPurge()) return;
@@ -13356,13 +13147,11 @@
 
     if (isTelemetryOrNoisePayload(ptRaw, url)) return true;
 
-    // Perplexity autocomplete / partial_query drafts — never Prompt Log as a Send.
+    // Autocomplete / partial_query / live query_str keystrokes — never Prompt Log as a Send.
     try {
       if (typeof isPplxTypingOrDraftPayload === "function" && isPplxTypingOrDraftPayload(ptRaw, url)) return true;
-      if (typeof _isPerplexityHost === "function" && _isPerplexityHost()) {
-        var uPplx = String(url || "").toLowerCase();
-        if (uPplx.indexOf("partial_query") >= 0 || uPplx.indexOf("/prepare") >= 0 || uPplx.indexOf("autocomplet") >= 0) return true;
-      }
+      var uDraft = String(url || "").toLowerCase();
+      if (armed && (uDraft.indexOf("partial_query") >= 0 || uDraft.indexOf("/prepare") >= 0 || uDraft.indexOf("autocomplet") >= 0)) return true;
     } catch (_) {}
 
     // Full API request envelopes only — short user JSON questions must still predict.
@@ -13382,7 +13171,7 @@
         /error code\s*\d+\s*:\s*\{\s*status\s*:/i.test(ptRaw) ||
         /caused by:\s*error\b/i.test(ptRaw)) return true;
     if ((ptRaw.match(/(^|\n)\s*at\s+[^\n(]*\(https?:\/\/[^\s)]+:\d+:\d+\)/g) || []).length >= 2) return true;
-    // Scheme-less address-bar text ("chatgpt.com/c/<id>", "host.tld/path?x") — a page URL, not a prompt.
+    // Scheme-less address-bar text ("host.tld/path?x") — a page URL, not a prompt.
     if (/^(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d{2,5})?[\/?#]\S*$/i.test(ptRaw)) return true;
     // PLG = Product Led Growth (was typo'd as "pls" and leaked into Prompt Logs).
     if (ptClean.indexOf("plgenvironmentquery") >= 0 || ptClean.indexOf("plsenvironmentquery") >= 0) return true;
@@ -13400,9 +13189,9 @@
       ptClean.indexOf("gemini-pro") === 0 || ptClean.indexOf("gemini-flash") === 0
     )) return true;
     if (ptClean.indexOf("wordprocessingml") >= 0 || ptClean.indexOf("openxmlformats") >= 0) return true;
-    // AI-site page URL alone (chatgpt.com/c/<id>, gemini.google.com/app/<id>, copilot.../chat?f=...) is navigation, not a prompt.
+    // Bare page URL / hostname path alone is navigation, not a prompt (any Target site).
     if (!/\s/.test(ptRaw) && ptRaw.length <= 600 &&
-        /^(?:[a-z][a-z0-9+.\-]*:\/\/)?(?:[a-z0-9\-]+\.)*(?:chatgpt\.com|openai\.com|claude\.ai|anthropic\.com|gemini\.google\.com|bard\.google\.com|copilot\.microsoft\.com|copilot\.cloud\.microsoft|cloud\.microsoft|bing\.com|deepseek\.com|perplexity\.ai|mistral\.ai|grok\.com|x\.ai|poe\.com|meta\.ai|huggingface\.co|kimi\.com|qwen\.ai)(?:[\/?#:]|$)/i.test(ptRaw)) return true;
+        /^(?:[a-z][a-z0-9+.\-]*:\/\/)?(?:[a-z0-9\-]+\.)+[a-z]{2,}(?:[\/?#:]|$)/i.test(ptRaw)) return true;
     // Feature-flag / settings RPC fragment cut mid-string (invite_friends","45654979":true,...).
     if (/^[A-Za-z_][\w.\-]*"\s*[,:\]]/.test(ptRaw) || /"\d{5,}"\s*:\s*(?:true|false|null|-?\d|\[|\{|")/.test(ptRaw)) return true;
     if (ptClean.indexOf("ic3product") >= 0 || ptClean.indexOf("copilotconsumer") >= 0) return true;
@@ -13467,7 +13256,7 @@
 
     // Gemini / DeepSeek / locked composer: hard-stop then real policy toast only.
     if (isHardGuardChatHost() || _composerSendLocked) {
-      geminiHardGuardSend(e, text, effectiveFiles, findComposerSendButton());
+      hardGuardSend(e, text, effectiveFiles, findComposerSendButton());
       return;
     }
 
@@ -14052,7 +13841,7 @@
 
     // Gemini / DeepSeek: never let native click through — hard-stop then synthetic allow only.
     if (isHardGuardChatHost()) {
-      geminiHardGuardSend(e, text, effectiveFiles, btn);
+      hardGuardSend(e, text, effectiveFiles, btn);
       return;
     }
 
@@ -14440,7 +14229,7 @@
     if (!text && effectiveFiles.length === 0 && stagedImages.length === 0) return;
 
     if (isHardGuardChatHost() || _composerSendLocked) {
-      geminiHardGuardSend(e, text, effectiveFiles, findComposerSendButton());
+      hardGuardSend(e, text, effectiveFiles, findComposerSendButton());
       return;
     }
 
@@ -14761,9 +14550,10 @@
 
     var u = String(reqUrl || (typeof location !== "undefined" ? location.href : "") || "").toLowerCase();
 
-    var isChatGpt = u.includes("chatgpt.com") || u.includes("openai.com") || u.includes("/conversation") || u.includes("backend-api");
+    // Path heuristics only — no AI site domain hardcodes.
+    var isChatGpt = u.includes("/conversation") || u.includes("backend-api");
 
-    var isClaude = u.includes("claude.ai") || u.includes("anthropic.com");
+    var isClaude = u.includes("append_message") || u.includes("completion_sse") || u.includes("/api/organizations/");
 
 
 
@@ -16166,11 +15956,16 @@
 
       }
 
-      // Perplexity live query_str keystrokes: client rules already applied above.
-      // Coalesce one Prompt Log and skip ask() storm (ChatGPT-like single row).
+      // Live query_str / composer keystrokes: client rules already applied above.
+      // Coalesce Prompt Log and skip ask() storm — keypad must never predict.
       try {
+        var _fetchBodyForDraft = (typeof body === "string") ? body : "";
+        var _isKeystrokeDraft = (
+          (typeof isLiveKeystrokePromptTraffic === "function" && isLiveKeystrokePromptTraffic(url, _fetchBodyForDraft)) ||
+          (typeof isPplxComposerTypingDraft === "function" && isPplxComposerTypingDraft(promptText))
+        );
         if (
-          typeof _isPerplexityHost === "function" && _isPerplexityHost() &&
+          _isKeystrokeDraft &&
           promptText && (!netFiles || netFiles.length === 0) &&
           (!stagedImages || stagedImages.length === 0) &&
           !isOllamaFetchActive &&
@@ -16179,20 +15974,7 @@
           var _pplxFetchAct = String((fetchDecision && fetchDecision.action) || "Allowed");
           if (_pplxFetchAct === "warn") _pplxFetchAct = "Warned";
           if (_pplxFetchAct === "redact") _pplxFetchAct = "Redacted";
-          coalescePplxPromptLog(promptText, function () {
-            return {
-              source: "gateway-guard-page",
-              nonce: guardNonce,
-              id: "pplx_fetch_" + Date.now().toString(36),
-              prompt: String(promptText || "").slice(0, 500),
-              files: [],
-              host: location.hostname,
-              url: location.href,
-              is_blocked: false,
-              action: _pplxFetchAct.charAt(0).toUpperCase() + _pplxFetchAct.slice(1),
-              rule: (fetchDecision && fetchDecision.rule) || ""
-            };
-          });
+          // Keypad drafts: do not Prompt Log / predict — pass network through only.
           return origFetch.apply(this, arguments);
         }
       } catch (_) {}
@@ -16683,13 +16465,28 @@
   var _PPLX_DRAFT_MAX_GROW = 8;
   var _PPLX_LOG_DEDUP_MS = 2500;
 
-  function _isPerplexityHost() {
-    try {
-      var h = String((location && location.hostname) || "").toLowerCase();
-      return h.indexOf("perplexity.ai") >= 0;
-    } catch (_) {
-      return false;
+  // Live keystroke / autocomplete traffic (any Target Domain) — never domain-hardcoded.
+  // Used so keypad typing does not Prompt-Log / ask(); real Send still predicts.
+  function isLiveKeystrokePromptTraffic(url, raw) {
+    if (!armed) return false;
+    var u = String(url || "").toLowerCase();
+    var s = String(raw || "");
+    if (u.indexOf("/prepare") >= 0 || u.indexOf("autocomplet") >= 0 || u.indexOf("implicit_hint") >= 0 || u.indexOf("partial_query") >= 0) {
+      return true;
     }
+    if (s.indexOf("partial_query") >= 0 && s.indexOf("query_str") < 0) return true;
+    // Finished ask / chat completion envelopes — not a keystroke draft.
+    if (s.indexOf("perplexity_ask") >= 0) return false;
+    if (s.indexOf('"messages"') >= 0 || s.indexOf("'messages'") >= 0) return false;
+    if (u.indexOf("/conversation") >= 0 || u.indexOf("backend-api") >= 0) return false;
+    // Live composer sync (query_str) without a full chat Send envelope.
+    if (s.indexOf("query_str") >= 0) return true;
+    return false;
+  }
+
+  // Compat alias: coalescing / draft gates use traffic shape, not a site domain list.
+  function _isPerplexityHost() {
+    return false;
   }
 
   function _pplxHoldMs(text) {
@@ -16699,24 +16496,15 @@
     return 150;
   }
 
-  // Autocomplete / prepare / partial_query drafts — not a finished Perplexity Send.
+  // Autocomplete / prepare / partial_query / live query_str drafts — not a finished Send.
   function isPplxTypingOrDraftPayload(raw, url) {
-    if (!_isPerplexityHost()) return false;
-    var u = String(url || "").toLowerCase();
-    var s = String(raw || "");
-    if (u.indexOf("/prepare") >= 0 || u.indexOf("autocomplet") >= 0 || u.indexOf("implicit_hint") >= 0) {
-      return true;
-    }
-    if (s.indexOf("partial_query") >= 0 && s.indexOf("query_str") < 0) {
-      return true;
-    }
-    return false;
+    return isLiveKeystrokePromptTraffic(url, raw);
   }
 
-  // True when this fragment is mid-edit vs the latest Perplexity observation (prefix grow/shrink).
+  // True when this fragment is mid-edit vs the latest composer observation (prefix grow/shrink).
   function isPplxComposerTypingDraft(text) {
     var t = String(text || "").trim();
-    if (!t || !_isPerplexityHost()) return false;
+    if (!t || !armed) return false;
     var now = Date.now();
     var prev = _pplxDraftText;
     var prevTs = _pplxDraftTime;
@@ -16883,7 +16671,7 @@
   }
 
   function injectPerplexityWsBlockReply(sock, outboundStr, replyText) {
-    if (!_isPerplexityHost() || !sock) return;
+    if (!armed || !sock) return;
     var msg = (replyText || "").trim() || "Blocked by YP-Raksha Security Policy.";
     var raw = String(outboundStr || "").trim().split(/[\u001e\x1e]/)[0].trim();
     var sockUrl = "";
@@ -17043,17 +16831,20 @@
 
           // Only evaluate if real user text was extracted (NEVER evaluate raw JSON packets/timestamps)
           if (promptText && promptText.length > 0 && !promptText.startsWith("{") && !promptText.startsWith("[")) {
-            var isPplx = _isPerplexityHost();
             var sockUrl = "";
             try { sockUrl = String(sockThis && sockThis.url || ""); } catch (_) {}
+            var isKeystrokeDraft = (
+              (typeof isLiveKeystrokePromptTraffic === "function" && isLiveKeystrokePromptTraffic(sockUrl, strData)) ||
+              (typeof isPplxComposerTypingDraft === "function" && isPplxComposerTypingDraft(promptText))
+            );
 
-            // Perplexity autocomplete / partial_query drafts: no Prompt Log (and no enforce as Send).
-            if (isPplx && isPplxTypingOrDraftPayload(strData, sockUrl)) {
+            // Autocomplete / live query_str keystrokes: no Prompt Log / predict (and no enforce as Send).
+            if (isKeystrokeDraft) {
               return origWSSend.call(sockThis, data);
             }
 
-            // Dual-socket dedupe (Perplexity only): 2nd graphql/ws must not double-log / double-bubble.
-            if (isPplx && promptText === _pplxWsDedupeText && (Date.now() - _pplxWsDedupeTime) < _PPLX_WS_DEDUPE_MS) {
+            // Dual-socket dedupe: 2nd graphql/ws must not double-log / double-bubble.
+            if (promptText === _pplxWsDedupeText && (Date.now() - _pplxWsDedupeTime) < _PPLX_WS_DEDUPE_MS) {
               var prior = _pplxWsDedupeDecision;
               if (prior && prior.blocked) {
                 return; // drop duplicate ask; block UI already painted on first socket
@@ -17076,11 +16867,9 @@
             } catch (_) {}
 
             var wsDecision = evaluateClientRules(promptText, wsFiles || []);
-            if (isPplx) {
-              _pplxWsDedupeText = promptText;
-              _pplxWsDedupeTime = Date.now();
-              _pplxWsDedupeDecision = wsDecision;
-            }
+            _pplxWsDedupeText = promptText;
+            _pplxWsDedupeTime = Date.now();
+            _pplxWsDedupeDecision = wsDecision;
 
             if (wsDecision && wsDecision.blocked) {
               _lastBlockedPromptText = promptText;
@@ -17101,8 +16890,8 @@
                   rule: wsDecision.rule || ""
                 };
               });
-              // Perplexity GraphQL-WS needs an in-chat next/complete or the blocked reply never appears.
-              if (isPplx) {
+              // GraphQL-WS ask event needs an in-chat next/complete or the blocked reply never appears.
+              if (String(strData || "").indexOf("perplexity_ask") >= 0) {
                 injectPerplexityWsBlockReply(sockThis, strData, wsDecision.message || "");
               }
               return;
