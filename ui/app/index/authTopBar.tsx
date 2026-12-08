@@ -9,10 +9,10 @@ type AuthTopBarProps = {
 	activeAuth: "login" | "signup";
 };
 
-/** Centered brand watermark — same light weight as home hero (opacity 0.045) */
+/** Fixed brand watermark — stays put while page content scrolls */
 export function AuthBrandBackdrop({ name }: { name: string }) {
 	return (
-		<div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+		<div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden>
 			<div className="absolute inset-0 bg-[radial-gradient(ellipse_55%_40%_at_50%_50%,rgba(47,107,255,0.08),transparent_60%)]" />
 			<div className="absolute inset-0 flex items-center justify-center select-none opacity-[0.045]">
 				<span className="yp-display text-[clamp(5rem,14vw,11rem)] font-semibold tracking-[-0.04em] text-[#0a1628] uppercase">

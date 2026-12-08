@@ -44,9 +44,8 @@ export function SecurityBlock({ compact = false }: { compact?: boolean }) {
 					))}
 				</div>
 
-				<div className="mt-6 inline-flex items-center gap-2 rounded-full border border-[#d5deed] bg-white px-3 py-1.5 text-[11px] font-medium text-slate-500">
-					<span className="size-1.5 rounded-full bg-emerald-500" />
-					99.99% availability target · status available on request
+				<div className="mt-6 inline-flex items-center rounded-full border border-[#d5deed] bg-white px-3 py-1.5 text-[11px] font-medium text-slate-500">
+					99.99% availability target — status available on request
 				</div>
 			</div>
 		</section>

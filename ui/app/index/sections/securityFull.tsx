@@ -57,7 +57,7 @@ export function SecurityFull() {
 							<Server className="h-5 w-5 text-[#2f6bff]" />
 							<div>
 								<div className="text-sm font-semibold text-[#0b1b3a]">Control plane / Gateway</div>
-								<div className="text-xs text-slate-500">Policy · cache · virtual keys · audit</div>
+								<div className="text-xs text-slate-500">Policy, cache, virtual keys, audit</div>
 							</div>
 						</div>
 						<div className="my-3 flex justify-center text-xs font-semibold tracking-wide text-slate-400 uppercase">↓ governed</div>

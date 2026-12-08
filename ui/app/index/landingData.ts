@@ -65,11 +65,11 @@ export const PAGE_META: Record<LandingNavId, { title: string; description: strin
 export const TRUST_LOGOS = ["Northwind Bank", "Helix Health", "Apex Cloud", "Meridian Legal", "Orbit Systems", "Vertex Labs"];
 
 export const LIVE_EVENTS = [
-	{ t: "14:02:11", msg: "PII redacted · chatgpt.com", tone: "ok" as const },
-	{ t: "14:02:08", msg: "File scan passed · claude.ai", tone: "ok" as const },
-	{ t: "14:01:54", msg: "Policy blocked · secrets upload", tone: "block" as const },
-	{ t: "14:01:41", msg: "Cache hit · 0 tokens billed", tone: "ok" as const },
-	{ t: "14:01:22", msg: "VK budget warn · eng-team", tone: "warn" as const },
+	{ t: "14:02:11", msg: "PII redacted — chatgpt.com", tone: "ok" as const },
+	{ t: "14:02:08", msg: "File scan passed — claude.ai", tone: "ok" as const },
+	{ t: "14:01:54", msg: "Policy blocked — secrets upload", tone: "block" as const },
+	{ t: "14:01:41", msg: "Cache hit — 0 tokens billed", tone: "ok" as const },
+	{ t: "14:01:22", msg: "VK budget warn — eng-team", tone: "warn" as const },
 ];
 
 export const PROOF_STATS = [
@@ -171,8 +171,8 @@ console.log(response.choices[0].message.content);`,
 };
 
 export const SUPPORTED_MODELS = [
-	{ name: "OpenAI GPT-4o", provider: "OpenAI", modality: "Chat · Tools · Vision", note: "Chat, tools, and vision on one route." },
-	{ name: "Anthropic Claude 3.7", provider: "Anthropic", modality: "Chat · Long context", note: "Long context and careful reasoning." },
+	{ name: "OpenAI GPT-4o", provider: "OpenAI", modality: "Chat, Tools, Vision", note: "Chat, tools, and vision on one route." },
+	{ name: "Anthropic Claude 3.7", provider: "Anthropic", modality: "Chat, Long context", note: "Long context and careful reasoning." },
 	{ name: "Google Gemini 2.0", provider: "Google", modality: "Multimodal", note: "Multimodal requests on the same API." },
 	{ name: "DeepSeek R1", provider: "DeepSeek", modality: "Reasoning", note: "Reasoning models without a second client." },
 	{ name: "Meta Llama 3.3", provider: "Meta", modality: "Open weights", note: "Open models behind the same virtual key." },

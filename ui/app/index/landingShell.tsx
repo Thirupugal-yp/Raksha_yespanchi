@@ -432,9 +432,8 @@ export function LandingShell({
 						</div>
 						<div className="mt-10 flex flex-col gap-2 border-t border-[#e8eef8] pt-6 text-[11px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
 							<span>{branding.footerText}</span>
-							<span className="inline-flex items-center gap-2 tracking-wide text-slate-400 uppercase">
-								<span className="size-1.5 rounded-full bg-emerald-500" />
-								99.99% target · Enterprise AI perimeter
+							<span className="tracking-wide text-slate-400 uppercase">
+								99.99% target — Enterprise AI perimeter
 							</span>
 						</div>
 					</div>

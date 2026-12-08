@@ -17,12 +17,13 @@ import {
 	Loader2,
 	Lock,
 	Mail,
+	Search,
 	ShieldAlert,
 	User,
 	Users,
 	X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 // Must match the server's per-account resend cooldown; a resend inside it is silently dropped.
 const CODE_RESEND_COOLDOWN_SECONDS = 120;
@@ -53,6 +54,13 @@ export default function SignupPage() {
 	const [teamsOpen, setTeamsOpen] = useState(false);
 	const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
 	const [teamID, setTeamID] = useState("");
+	const [teamSearch, setTeamSearch] = useState("");
+
+	const filteredTeams = useMemo(() => {
+		const q = teamSearch.trim().toLowerCase();
+		if (!q) return teams;
+		return teams.filter((team) => team.name.toLowerCase().includes(q));
+	}, [teams, teamSearch]);
 
 	const clearFieldError = (field: string) => {
 		setFieldErrors((prev) => {
@@ -564,16 +572,22 @@ export default function SignupPage() {
 										</div>
 
 										<div className="space-y-1.5">
-											<div className="relative">
+											<div className="relative z-20">
 												<button
 													type="button"
-													onClick={() => setTeamsOpen((open) => !open)}
+													onClick={() => {
+														setTeamsOpen((open) => {
+															if (open) setTeamSearch("");
+															return !open;
+														});
+													}}
 													className="relative flex h-10 w-full items-center rounded-xl border border-[#e3ebf8] bg-[#f7f9ff] pl-10 pr-16 text-left text-sm cursor-pointer"
 													data-testid="signup-team-trigger"
+													aria-expanded={teamsOpen}
 												>
 													<Users className="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-500" />
 													{teamID ? (
-														<span className="text-[#0b1b3a]">{teams.find((team) => team.id === teamID)?.name}</span>
+														<span className="truncate text-[#0b1b3a]">{teams.find((team) => team.id === teamID)?.name}</span>
 													) : (
 														<>
 															<span className="text-[#0b1b3a]">Teams</span>
@@ -592,56 +606,80 @@ export default function SignupPage() {
 															e.preventDefault();
 															e.stopPropagation();
 															setTeamID("");
+															setTeamSearch("");
 															setTeamsOpen(false);
 														}}
 													>
 														<X className="h-3.5 w-3.5" />
 													</button>
 												) : null}
-											</div>
-											{teamsOpen && (
-												<div id="signup-team" className="overflow-hidden rounded-xl border border-[#e3ebf8] bg-white">
-													<button
-														type="button"
-														data-testid="signup-team-none"
-														onClick={() => {
-															setTeamID("");
-															setTeamsOpen(false);
-														}}
-														className={`flex h-10 w-full items-center px-3.5 text-left text-sm cursor-pointer ${
-															!teamID
-																? "bg-[#eef3ff] font-medium text-[#2f6bff]"
-																: "text-slate-500 hover:bg-[#f7f9ff]"
-														}`}
+
+												{/* Opens upward — does not push the form longer */}
+												{teamsOpen && (
+													<div
+														id="signup-team"
+														className="absolute bottom-full left-0 right-0 z-30 mb-1.5 flex max-h-52 flex-col overflow-hidden rounded-xl border border-[#e3ebf8] bg-white shadow-[0_12px_32px_rgba(15,23,42,0.12)]"
 													>
-														No team
-													</button>
-													{teams.length === 0 ? (
-														<p className="flex h-10 items-center px-3.5 text-sm text-slate-400">No teams yet</p>
-													) : (
-														teams.map((team) => (
+														<div className="shrink-0 border-b border-[#e8eef6] p-2">
+															<div className="relative">
+																<Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+																<input
+																	type="text"
+																	value={teamSearch}
+																	onChange={(e) => setTeamSearch(e.target.value)}
+																	placeholder="Search teams..."
+																	className="h-9 w-full rounded-lg border border-[#e3ebf8] bg-[#f7f9ff] pl-8 pr-3 text-sm text-[#0b1b3a] outline-none placeholder:text-slate-400 focus:border-[#2f6bff]"
+																	autoFocus
+																	data-testid="signup-team-search"
+																/>
+															</div>
+														</div>
+														<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 															<button
-																key={team.id}
 																type="button"
+																data-testid="signup-team-none"
 																onClick={() => {
-																	setTeamID(team.id);
+																	setTeamID("");
+																	setTeamSearch("");
 																	setTeamsOpen(false);
 																}}
-																className={`flex h-10 w-full items-center px-3.5 text-left text-sm cursor-pointer ${
-																	teamID === team.id
+																className={`flex h-10 w-full shrink-0 items-center px-3.5 text-left text-sm cursor-pointer ${
+																	!teamID
 																		? "bg-[#eef3ff] font-medium text-[#2f6bff]"
-																		: "text-[#0b1b3a] hover:bg-[#f7f9ff]"
+																		: "text-slate-500 hover:bg-[#f7f9ff]"
 																}`}
 															>
-																{team.name}
+																No team
 															</button>
-														))
-													)}
-												</div>
-											)}
-											{teamsOpen && (
-												<p className="text-[11px] text-slate-400">You join this team only after an admin approves your account.</p>
-											)}
+															{teams.length === 0 ? (
+																<p className="flex h-10 items-center px-3.5 text-sm text-slate-400">No teams yet</p>
+															) : filteredTeams.length === 0 ? (
+																<p className="flex h-10 items-center px-3.5 text-sm text-slate-400">No matches</p>
+															) : (
+																filteredTeams.map((team) => (
+																	<button
+																		key={team.id}
+																		type="button"
+																		onClick={() => {
+																			setTeamID(team.id);
+																			setTeamSearch("");
+																			setTeamsOpen(false);
+																		}}
+																		className={`flex h-10 w-full shrink-0 items-center px-3.5 text-left text-sm cursor-pointer ${
+																			teamID === team.id
+																				? "bg-[#eef3ff] font-medium text-[#2f6bff]"
+																				: "text-[#0b1b3a] hover:bg-[#f7f9ff]"
+																		}`}
+																	>
+																		{team.name}
+																	</button>
+																))
+															)}
+														</div>
+													</div>
+												)}
+											</div>
+											<p className="text-[11px] text-slate-400">You join this team only after an admin approves your account.</p>
 										</div>
 
 										<Button
