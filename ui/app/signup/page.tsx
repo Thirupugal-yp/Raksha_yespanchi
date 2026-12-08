@@ -28,6 +28,51 @@ import { useEffect, useMemo, useState } from "react";
 // Must match the server's per-account resend cooldown; a resend inside it is silently dropped.
 const CODE_RESEND_COOLDOWN_SECONDS = 120;
 
+type SignupStep = "create" | "otp" | "password" | "done";
+
+function StepRail({ active }: { active: SignupStep }) {
+	const steps = [
+		{ id: "create" as const, label: "Request" },
+		{ id: "otp" as const, label: "Verify" },
+		{ id: "password" as const, label: "Password" },
+		{ id: "done" as const, label: "Pending" },
+	];
+	const activeIdx = steps.findIndex((s) => s.id === active);
+	return (
+		<div className="flex items-center gap-1.5 pb-1">
+			{steps.map((step, i) => {
+				const done = i < activeIdx;
+				const current = i === activeIdx;
+				return (
+					<div key={step.id} className="flex min-w-0 flex-1 items-center gap-1.5">
+						<div
+							className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold transition-colors ${
+								current
+									? "bg-[#2f6bff] text-white"
+									: done
+										? "bg-[#dbe6ff] text-[#2f6bff]"
+										: "bg-[#eef2f8] text-slate-400"
+							}`}
+						>
+							{i + 1}
+						</div>
+						<span
+							className={`hidden truncate text-[11px] font-medium sm:inline ${
+								current ? "text-[#0b1b3a]" : done ? "text-[#2f6bff]" : "text-slate-400"
+							}`}
+						>
+							{step.label}
+						</span>
+						{i < steps.length - 1 ? (
+							<div className={`h-px min-w-[8px] flex-1 ${i < activeIdx ? "bg-[#2f6bff]/50" : "bg-[#e3ebf8]"}`} />
+						) : null}
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
 export default function SignupPage() {
 	const branding = useBranding();
 
@@ -43,9 +88,9 @@ export default function SignupPage() {
 	const [showPassword, setShowPassword] = useState(false);
 	const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 	const [errorMessage, setErrorMessage] = useState("");
-	const [isSubmitted, setIsSubmitted] = useState(false);
 	const [isLoading, setIsLoading] = useState(false);
-	const [needsCode, setNeedsCode] = useState(false);
+	const [step, setStep] = useState<SignupStep>("create");
+	const [setPasswordToken, setSetPasswordToken] = useState("");
 	const [code, setCode] = useState("");
 	const [codeInfo, setCodeInfo] = useState("");
 	const [resendCooldown, setResendCooldown] = useState(0);
@@ -112,6 +157,15 @@ export default function SignupPage() {
 
 	const apiError = (data: any, fallback: string) => data?.error?.message || data?.message || data?.error || fallback;
 
+	const goToPasswordStep = (token: string) => {
+		setSetPasswordToken(token);
+		setPassword("");
+		setConfirmPassword("");
+		setFieldErrors({});
+		setErrorMessage("");
+		setStep("password");
+	};
+
 	const handleVerifyCode = async (e: React.FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
 		setErrorMessage("");
@@ -138,8 +192,11 @@ export default function SignupPage() {
 				setErrorMessage(apiError(data, "Verification failed"));
 				return;
 			}
-			setNeedsCode(false);
-			setIsSubmitted(true);
+			if (data?.set_password_required && data?.set_password_token) {
+				goToPasswordStep(String(data.set_password_token));
+				return;
+			}
+			setStep("done");
 		} catch {
 			setErrorMessage("Could not reach the server. Please try again.");
 		} finally {
@@ -171,35 +228,22 @@ export default function SignupPage() {
 		}
 	};
 
-	const handleSignup = async (e: React.FormEvent<HTMLFormElement>) => {
+	const handleSetPassword = async (e: React.FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
 		setErrorMessage("");
-
 		const newErrors: Record<string, string> = {};
-		if (!username.trim()) {
-			newErrors.username = "Please fill in this field";
-		}
-		if (!email.trim()) {
-			newErrors.email = "Please fill in this field";
-		}
-		if (!password) {
-			newErrors.password = "Please fill in this field";
-		}
-		if (!confirmPassword) {
-			newErrors.confirmPassword = "Please fill in this field";
-		}
+		if (!password) newErrors.password = "Please fill in this field";
+		if (!confirmPassword) newErrors.confirmPassword = "Please fill in this field";
 		if (Object.keys(newErrors).length > 0) {
 			setFieldErrors(newErrors);
 			setErrorMessage("Please fill in all required fields");
 			return;
 		}
-
 		if (password !== confirmPassword) {
 			setFieldErrors({ confirmPassword: "Passwords do not match" });
 			setErrorMessage("Passwords do not match");
 			return;
 		}
-
 		if (password.length > 128) {
 			setErrorMessage("Password must not exceed 128 characters");
 			return;
@@ -214,6 +258,52 @@ export default function SignupPage() {
 			setErrorMessage("Password must include " + policyFails.join(", "));
 			return;
 		}
+		if (!setPasswordToken) {
+			setErrorMessage("Sign-up session expired. Verify your email again.");
+			return;
+		}
+
+		setIsLoading(true);
+		try {
+			const res = await fetch(`${getApiBaseUrl()}/session/register/set-password`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					token: setPasswordToken,
+					password,
+					confirm_password: confirmPassword,
+				}),
+			});
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				setErrorMessage(apiError(data, "Could not save password"));
+				return;
+			}
+			setSetPasswordToken("");
+			setStep("done");
+		} catch {
+			setErrorMessage("Could not reach the server. Please try again.");
+		} finally {
+			setIsLoading(false);
+		}
+	};
+
+	const handleSignup = async (e: React.FormEvent<HTMLFormElement>) => {
+		e.preventDefault();
+		setErrorMessage("");
+
+		const newErrors: Record<string, string> = {};
+		if (!username.trim()) {
+			newErrors.username = "Please fill in this field";
+		}
+		if (!email.trim()) {
+			newErrors.email = "Please fill in this field";
+		}
+		if (Object.keys(newErrors).length > 0) {
+			setFieldErrors(newErrors);
+			setErrorMessage("Please fill in all required fields");
+			return;
+		}
 
 		setIsLoading(true);
 		try {
@@ -223,7 +313,6 @@ export default function SignupPage() {
 				body: JSON.stringify({
 					username: username.trim(),
 					email: email.trim(),
-					password,
 					role: "user",
 					team_id: teamID,
 				}),
@@ -236,7 +325,7 @@ export default function SignupPage() {
 				);
 				if (res.status === 409 && /waiting for email verification/i.test(message)) {
 					setCodeInfo(message);
-					setNeedsCode(true);
+					setStep("otp");
 					return;
 				}
 				setErrorMessage(message);
@@ -245,10 +334,14 @@ export default function SignupPage() {
 			if (data?.verification_required) {
 				setCodeInfo(data.message || "We emailed you a 6-digit code.");
 				setResendCooldown(CODE_RESEND_COOLDOWN_SECONDS);
-				setNeedsCode(true);
+				setStep("otp");
 				return;
 			}
-			setIsSubmitted(true);
+			if (data?.set_password_required && data?.set_password_token) {
+				goToPasswordStep(String(data.set_password_token));
+				return;
+			}
+			setStep("done");
 		} catch {
 			setErrorMessage("Could not reach the server. Please try again.");
 		} finally {
@@ -273,9 +366,9 @@ export default function SignupPage() {
 
 			<AuthTopBar activeAuth="signup" />
 
-			<main className="relative z-10 flex-1">
-			<div className="mx-auto flex w-full max-w-[1440px] items-start justify-center px-5 py-8 sm:px-6 lg:px-10">
-					<div className="grid w-full items-start gap-8 lg:grid-cols-2 lg:gap-12">
+			<main className="relative z-10 flex flex-1 flex-col">
+			<div className="mx-auto flex w-full max-w-[1440px] flex-1 items-center justify-center px-5 py-6 sm:px-6 lg:px-10">
+					<div className="grid w-full items-center gap-8 lg:grid-cols-2 lg:gap-12">
 					<div className="space-y-1.5 text-center lg:hidden">
 						<p className="yp-display text-[12px] font-semibold tracking-[0.2em] text-[#b8922a] uppercase">
 							{branding.brandName || branding.productName || PRODUCT_NAME || "YP-RAKSHA"}
@@ -283,7 +376,7 @@ export default function SignupPage() {
 						<p className="text-sm text-slate-500">Request access — admin approval required.</p>
 					</div>
 
-					<section className="hidden flex-col justify-center lg:flex lg:pt-6">
+					<section className="hidden flex-col justify-center lg:flex">
 						<div className="space-y-4">
 							<p className="yp-display text-[13px] font-semibold tracking-[0.2em] text-[#b8922a] uppercase">
 								Get started
@@ -292,21 +385,25 @@ export default function SignupPage() {
 								Create your account. Join the control plane.
 							</h1>
 							<p className="max-w-md text-sm leading-relaxed text-slate-600">
-								Request access for your org. An admin reviews before you can sign in.
+								Browser Guard and Gateway in one place — request access for your org, then start securing AI usage.
 							</p>
 						</div>
 						<AuthSignupAside />
 					</section>
 
-					<section className="flex items-start justify-center">
+					<section className="flex items-center justify-center">
 						<div className="w-full max-w-[440px] rounded-2xl border border-[#d5deed] bg-white/80 p-6 shadow-[0_28px_70px_rgba(15,23,42,0.08)] backdrop-blur-sm sm:p-7">
-							{needsCode ? (
+							<div className="mb-5">
+								<StepRail active={step} />
+							</div>
+
+							{step === "otp" ? (
 								<div className="space-y-6">
 									<div className="flex items-center justify-between">
 										<button
 											type="button"
 											onClick={() => {
-												setNeedsCode(false);
+												setStep("create");
 												setErrorMessage("");
 												setCode("");
 											}}
@@ -372,7 +469,7 @@ export default function SignupPage() {
 											disabled={isLoading}
 											className="h-11 w-full rounded-xl bg-[#2f6bff] font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6] disabled:opacity-40"
 										>
-											{isLoading ? "Verifying..." : "Verify & Complete"}
+											{isLoading ? "Verifying..." : "Verify code"}
 										</Button>
 									</form>
 
@@ -380,7 +477,7 @@ export default function SignupPage() {
 										<button
 											type="button"
 											onClick={() => {
-												setNeedsCode(false);
+												setStep("create");
 												setErrorMessage("");
 												setCode("");
 											}}
@@ -408,12 +505,118 @@ export default function SignupPage() {
 										</button>
 									</div>
 								</div>
-							) : !isSubmitted ? (
+							) : step === "password" ? (
+								<div className="space-y-6">
+									<div className="space-y-1.5">
+										<h2 className="text-2xl font-semibold tracking-tight text-[#0b1b3a]">Set Password</h2>
+										<p className="text-xs leading-relaxed text-slate-500">
+											Choose a password for <span className="font-semibold text-[#0b1b3a]">{username}</span>. Next, an admin can Accept, Reject, or Delete.
+										</p>
+									</div>
+
+									{errorMessage && (
+										<div className="flex items-center gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-800">
+											<ShieldAlert className="h-4 w-4 shrink-0 text-rose-700" />
+											<span>{errorMessage}</span>
+										</div>
+									)}
+
+									<form onSubmit={handleSetPassword} noValidate className="space-y-3.5">
+										<div className="space-y-1.5">
+											<div className="flex items-center justify-between">
+												<Label htmlFor="password" className="text-xs font-medium text-slate-700">
+													Password <span className="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span>
+												</Label>
+												{fieldErrors.password && (
+													<span className="text-[11px] font-medium text-rose-400 animate-in fade-in flex items-center gap-1">
+														<span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+														{fieldErrors.password}
+													</span>
+												)}
+											</div>
+											<div className="relative">
+												<Lock className="absolute top-1/2 left-3.5 -translate-y-1/2 h-4 w-4 text-slate-500" />
+												<Input
+													id="password"
+													type={showPassword ? "text" : "password"}
+													placeholder="Create a strong password"
+													value={password}
+													onChange={(e) => {
+														setPassword(e.target.value);
+														clearFieldError("password");
+													}}
+													className={`h-10 pl-10 pr-10 rounded-xl bg-[#f7f9ff] text-sm text-[#0b1b3a] placeholder:text-slate-400 transition-all ${
+														fieldErrors.password
+															? "border-rose-500/80 ring-1 ring-rose-500/30 focus:border-rose-500 focus:ring-rose-500/40"
+															: "border-[#e3ebf8] focus:border-[#2f6bff] focus:ring-1 focus:ring-[#2f6bff]/25"
+													}`}
+													autoComplete="new-password"
+												/>
+												<button
+													type="button"
+													onClick={() => setShowPassword(!showPassword)}
+													className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-500 hover:text-[#0b1b3a] cursor-pointer"
+												>
+													{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+												</button>
+											</div>
+										</div>
+
+										<div className="space-y-1.5">
+											<div className="flex items-center justify-between">
+												<Label htmlFor="confirm-password" className="text-xs font-medium text-slate-700">
+													Confirm Password <span className="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span>
+												</Label>
+												{fieldErrors.confirmPassword && (
+													<span className="text-[11px] font-medium text-rose-400 animate-in fade-in flex items-center gap-1">
+														<span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+														{fieldErrors.confirmPassword}
+													</span>
+												)}
+											</div>
+											<div className="relative">
+												<Lock className="absolute top-1/2 left-3.5 -translate-y-1/2 h-4 w-4 text-slate-500" />
+												<Input
+													id="confirm-password"
+													type={showConfirmPassword ? "text" : "password"}
+													placeholder="Repeat your password"
+													value={confirmPassword}
+													onChange={(e) => {
+														setConfirmPassword(e.target.value);
+														clearFieldError("confirmPassword");
+													}}
+													className={`h-10 pl-10 pr-10 rounded-xl bg-[#f7f9ff] text-sm text-[#0b1b3a] placeholder:text-slate-400 transition-all ${
+														fieldErrors.confirmPassword
+															? "border-rose-500/80 ring-1 ring-rose-500/30 focus:border-rose-500 focus:ring-rose-500/40"
+															: "border-[#e3ebf8] focus:border-[#2f6bff] focus:ring-1 focus:ring-[#2f6bff]/25"
+													}`}
+													autoComplete="new-password"
+												/>
+												<button
+													type="button"
+													onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+													className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-500 hover:text-[#0b1b3a] cursor-pointer"
+												>
+													{showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+												</button>
+											</div>
+										</div>
+
+										<Button
+											type="submit"
+											disabled={isLoading}
+											className="mt-2 h-11 w-full rounded-xl bg-[#2f6bff] font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6] disabled:opacity-40"
+										>
+											{isLoading ? "Saving password..." : "Save password & continue"}
+										</Button>
+									</form>
+								</div>
+							) : step === "create" ? (
 								<div className="space-y-6">
 									<div className="space-y-1.5">
 										<h2 className="text-2xl font-semibold tracking-tight text-[#0b1b3a]">Create Account</h2>
 										<p className="text-xs leading-relaxed text-slate-500">
-											Request a user account. An admin will review and approve before you can sign in.
+											Request a user account. Next you verify email, set a password, then an admin Accept / Reject / Delete.
 										</p>
 									</div>
 
@@ -492,86 +695,6 @@ export default function SignupPage() {
 										</div>
 
 										<div className="space-y-1.5">
-											<div className="flex items-center justify-between">
-												<Label htmlFor="password" className="text-xs font-medium text-slate-700">
-													Password <span className="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span>
-												</Label>
-												{fieldErrors.password && (
-													<span className="text-[11px] font-medium text-rose-400 animate-in fade-in flex items-center gap-1">
-														<span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-														{fieldErrors.password}
-													</span>
-												)}
-											</div>
-											<div className="relative">
-												<Lock className="absolute top-1/2 left-3.5 -translate-y-1/2 h-4 w-4 text-slate-500" />
-												<Input
-													id="password"
-													type={showPassword ? "text" : "password"}
-													placeholder="Create a strong password"
-													value={password}
-													onChange={(e) => {
-														setPassword(e.target.value);
-														clearFieldError("password");
-													}}
-													className={`h-10 pl-10 pr-10 rounded-xl bg-[#f7f9ff] text-sm text-[#0b1b3a] placeholder:text-slate-400 transition-all ${
-														fieldErrors.password
-															? "border-rose-500/80 ring-1 ring-rose-500/30 focus:border-rose-500 focus:ring-rose-500/40"
-															: "border-[#e3ebf8] focus:border-[#2f6bff]"
-													}`}
-													autoComplete="new-password"
-												/>
-												<button
-													type="button"
-													onClick={() => setShowPassword(!showPassword)}
-													className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-500 hover:text-[#0b1b3a] cursor-pointer"
-												>
-													{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-												</button>
-											</div>
-										</div>
-
-										<div className="space-y-1.5">
-											<div className="flex items-center justify-between">
-												<Label htmlFor="confirm-password" className="text-xs font-medium text-slate-700">
-													Confirm Password <span className="text-rose-400 font-bold ml-0.5" aria-hidden="true">*</span>
-												</Label>
-												{fieldErrors.confirmPassword && (
-													<span className="text-[11px] font-medium text-rose-400 animate-in fade-in flex items-center gap-1">
-														<span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-														{fieldErrors.confirmPassword}
-													</span>
-												)}
-											</div>
-											<div className="relative">
-												<Lock className="absolute top-1/2 left-3.5 -translate-y-1/2 h-4 w-4 text-slate-500" />
-												<Input
-													id="confirm-password"
-													type={showConfirmPassword ? "text" : "password"}
-													placeholder="Repeat your password"
-													value={confirmPassword}
-													onChange={(e) => {
-														setConfirmPassword(e.target.value);
-														clearFieldError("confirmPassword");
-													}}
-													className={`h-10 pl-10 pr-10 rounded-xl bg-[#f7f9ff] text-sm text-[#0b1b3a] placeholder:text-slate-400 transition-all ${
-														fieldErrors.confirmPassword
-															? "border-rose-500/80 ring-1 ring-rose-500/30 focus:border-rose-500 focus:ring-rose-500/40"
-															: "border-[#e3ebf8] focus:border-[#2f6bff]"
-													}`}
-													autoComplete="new-password"
-												/>
-												<button
-													type="button"
-													onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-													className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-500 hover:text-[#0b1b3a] cursor-pointer"
-												>
-													{showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-												</button>
-											</div>
-										</div>
-
-										<div className="space-y-1.5">
 											<div className="relative z-20">
 												<button
 													type="button"
@@ -614,7 +737,6 @@ export default function SignupPage() {
 													</button>
 												) : null}
 
-												{/* Opens upward — does not push the form longer */}
 												{teamsOpen && (
 													<div
 														id="signup-team"
@@ -687,7 +809,7 @@ export default function SignupPage() {
 											disabled={isLoading}
 											className="mt-2 h-11 w-full rounded-xl bg-[#2f6bff] font-semibold text-white shadow-[0_12px_28px_rgba(47,107,255,0.28)] transition hover:bg-[#2457d6] disabled:opacity-40"
 										>
-											{isLoading ? "Creating account..." : "Create Account"}
+											{isLoading ? "Sending code..." : "Create Account"}
 										</Button>
 									</form>
 
@@ -711,7 +833,7 @@ export default function SignupPage() {
 									<div className="space-y-2">
 										<h2 className="text-2xl font-semibold tracking-tight text-[#0b1b3a]">Submitted for approval</h2>
 										<p className="mx-auto max-w-sm text-xs leading-relaxed text-slate-500">
-											Your request for <span className="font-semibold text-[#0b1b3a]">{username}</span> was received. An administrator must approve your account before you can sign in.
+											Your request for <span className="font-semibold text-[#0b1b3a]">{username}</span> is in the admin queue. An administrator can Accept, Reject, or Delete before you can sign in.
 										</p>
 									</div>
 

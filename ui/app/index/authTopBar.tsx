@@ -177,36 +177,52 @@ export function AuthLoginAside() {
 	);
 }
 
-/** Signup: approval journey — different from login aside */
+/** Signup: product path — steps live only in the form rail on the right */
 export function AuthSignupAside() {
 	return (
-		<div className="mt-9 max-w-md space-y-5">
-			<ol className="space-y-0 overflow-hidden rounded-2xl border border-[#d7e0ee] bg-white/55 backdrop-blur-[2px]">
+		<div className="mt-9 max-w-md space-y-6">
+			<div className="grid grid-cols-2 gap-3">
+				<div className="rounded-xl border border-[#d7e0ee] bg-white/55 px-4 py-3.5 backdrop-blur-[2px]">
+					<div className="flex items-center gap-2 text-[#2f6bff]">
+						<Shield className="h-3.5 w-3.5" />
+						<span className="text-[11px] font-semibold tracking-wide uppercase">Browser Guard</span>
+					</div>
+					<p className="mt-2 text-sm font-semibold text-[#0b1b3a]">AI chat DLP</p>
+					<p className="mt-1 text-[12px] leading-relaxed text-slate-500">Screen prompts before they leave the browser</p>
+				</div>
+				<div className="rounded-xl border border-[#d7e0ee] bg-white/55 px-4 py-3.5 backdrop-blur-[2px]">
+					<div className="flex items-center gap-2 text-[#0b1b3a]">
+						<Zap className="h-3.5 w-3.5" />
+						<span className="text-[11px] font-semibold tracking-wide uppercase">Gateway</span>
+					</div>
+					<p className="mt-2 text-sm font-semibold text-[#0b1b3a]">Unified AI control</p>
+					<p className="mt-1 text-[12px] leading-relaxed text-slate-500">Keys, budgets, routing, audit in one plane</p>
+				</div>
+			</div>
+			<ul className="space-y-2.5">
 				{[
-					{ step: "1", title: "Submit request", desc: "Username, email, and a strong password." },
-					{ step: "2", title: "Admin review", desc: "Your org admin approves access." },
-					{ step: "3", title: "Sign in", desc: "Open Browser Guard + Gateway workspace." },
-				].map((item, i) => (
-					<li
-						key={item.step}
-						className={`flex gap-3.5 px-4 py-3.5 ${i > 0 ? "border-t border-[#e8eef6]" : ""}`}
-					>
-						<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#eaf0ff] text-[12px] font-bold text-[#2f6bff]">
-							{item.step}
-						</span>
-						<div>
-							<p className="text-sm font-semibold text-[#0b1b3a]">{item.title}</p>
-							<p className="mt-0.5 text-[12px] leading-relaxed text-slate-500">{item.desc}</p>
-						</div>
+					"Protect ChatGPT, Claude, Gemini & more",
+					"Org-wide policies and spend caps",
+					"One workspace after admin approval",
+				].map((line) => (
+					<li key={line} className="flex items-center gap-2.5 text-[13px] text-slate-600">
+						<CheckCircle2 className="h-4 w-4 shrink-0 text-[#2f6bff]" />
+						{line}
 					</li>
 				))}
-			</ol>
-			<p className="text-[12px] leading-relaxed text-slate-500">
-				Already approved?{" "}
-				<Link to="/login" className="font-semibold text-[#2f6bff] hover:underline">
-					Sign in here
+			</ul>
+			<div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+				<Link to="/products" className="font-semibold text-[#2f6bff] hover:underline">
+					View product suite →
 				</Link>
-			</p>
+				<span className="text-slate-400">·</span>
+				<p className="text-slate-500">
+					Already approved?{" "}
+					<Link to="/login" className="font-semibold text-[#2f6bff] hover:underline">
+						Sign in
+					</Link>
+				</p>
+			</div>
 		</div>
 	);
 }

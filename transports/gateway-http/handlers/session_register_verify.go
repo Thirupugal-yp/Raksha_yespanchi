@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -13,18 +16,99 @@ import (
 
 const registrationVerifyGeneric = "If a sign-up is waiting for verification, a new code was sent by email"
 
+type registrationPasswordTokenClaims struct {
+	Username string `json:"usr"`
+	Email    string `json:"eml"`
+	Exp      int64  `json:"exp"`
+	Purpose  string `json:"pur"`
+}
+
+func issueRegistrationPasswordToken(username, email string) (string, error) {
+	key, err := getResetTokenSecretKey()
+	if err != nil {
+		return "", err
+	}
+	claims := registrationPasswordTokenClaims{
+		Username: username,
+		Email:    email,
+		Exp:      time.Now().Add(15 * time.Minute).Unix(),
+		Purpose:  "reg_set_pw",
+	}
+	data, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	payloadB64 := base64.RawURLEncoding.EncodeToString(data)
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(payloadB64))
+	sigB64 := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return payloadB64 + "." + sigB64, nil
+}
+
+func verifyRegistrationPasswordToken(tokenStr string) (*registrationPasswordTokenClaims, error) {
+	key, err := getResetTokenSecretKey()
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(tokenStr, ".")
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("malformed token")
+	}
+	payloadB64, sigB64 := parts[0], parts[1]
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(payloadB64))
+	expected := mac.Sum(nil)
+	actual, err := base64.RawURLEncoding.DecodeString(sigB64)
+	if err != nil || !hmac.Equal(expected, actual) {
+		return nil, fmt.Errorf("invalid token signature")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid token payload")
+	}
+	var claims registrationPasswordTokenClaims
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return nil, err
+	}
+	if claims.Purpose != "reg_set_pw" || claims.Username == "" || time.Now().Unix() > claims.Exp {
+		return nil, fmt.Errorf("token expired or invalid")
+	}
+	return &claims, nil
+}
+
+func withSetPasswordFields(resp map[string]any, user *tables.TableUser) map[string]any {
+	if user == nil || !user.MustChangePassword {
+		return resp
+	}
+	token, err := issueRegistrationPasswordToken(user.Username, user.Email)
+	if err != nil {
+		logger.Warn("sign-up set-password token failed username=%s: %v", user.Username, err)
+		return resp
+	}
+	resp["set_password_required"] = true
+	resp["set_password_token"] = token
+	return resp
+}
+
 // respondRegistered finishes register(): either emails a sign-up code or reports the admin queue.
 // discardOnSendFailure removes the just-written sign-up when the code email fails, so the
 // username and email are not held by a sign-up nobody can verify.
 func (h *SessionHandler) respondRegistered(ctx *fasthttp.RequestCtx, user *tables.TableUser, verifyEmail, discardOnSendFailure bool) {
 	if !verifyEmail {
-		h.notifyAdminsPendingRegistration(ctx, user)
-		SendJSON(ctx, map[string]any{
+		resp := map[string]any{
 			"message": "Sent to the admin waiting for approval",
 			"id":      user.ID,
 			"status":  user.Status,
 			"role":    user.Role,
-		})
+		}
+		// No email OTP path: still require password before admin review when deferred.
+		if user.MustChangePassword {
+			resp["message"] = "Set your password to finish sign-up. An administrator must then approve your account."
+			resp = withSetPasswordFields(resp, user)
+		} else {
+			h.notifyAdminsPendingRegistration(ctx, user)
+		}
+		SendJSON(ctx, resp)
 		return
 	}
 	if err := h.sendRegistrationCode(ctx, user); err != nil {
@@ -66,13 +150,13 @@ func (h *SessionHandler) sendRegistrationCode(ctx *fasthttp.RequestCtx, user *ta
 		return err
 	}
 	body := fmt.Sprintf(
-		"Hello %s,\n\nYour Gateway sign-up verification code is: %s\n\nIt expires in %d minutes. After you verify, an administrator must approve your account.\nIf you did not sign up, ignore this email.\n",
+		"Hello %s,\n\nYour Gateway sign-up verification code is: %s\n\nIt expires in %d minutes. After you verify, set your password, then an administrator must approve your account.\nIf you did not sign up, ignore this email.\n",
 		user.Username, otp, int(passwordResetOTPTTL.Minutes()),
 	)
 	return sendAuthEmail(h.configStore, ctx, user.Email, "Gateway sign-up verification code", body)
 }
 
-// verifyRegistration handles POST /api/session/register/verify — email code → admin approval queue.
+// verifyRegistration handles POST /api/session/register/verify — email code → set password (if deferred) → admin queue.
 func (h *SessionHandler) verifyRegistration(ctx *fasthttp.RequestCtx) {
 	if h.configStore == nil {
 		SendError(ctx, fasthttp.StatusServiceUnavailable, "User registration is not available")
@@ -118,6 +202,24 @@ func (h *SessionHandler) verifyRegistration(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	_ = h.configStore.MarkPasswordResetOTPUsed(ctx, row.ID)
+
+	// Password-deferred sign-ups stay email_unverified until set-password —
+	// only then do they enter the admin Accept / Reject / Delete queue.
+	if user.MustChangePassword {
+		user.UpdatedAt = time.Now()
+		if err := h.configStore.UpdateUser(ctx, user); err != nil {
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to submit registration")
+			return
+		}
+		resp := map[string]any{
+			"message": "Email verified. Set your password to finish sign-up. An administrator must then approve your account.",
+			"id":      user.ID,
+			"status":  user.Status,
+		}
+		resp = withSetPasswordFields(resp, user)
+		SendJSON(ctx, resp)
+		return
+	}
 
 	user.Status = tables.UserStatusPending
 	user.UpdatedAt = time.Now()
@@ -165,6 +267,87 @@ func (h *SessionHandler) resendRegistrationCode(ctx *fasthttp.RequestCtx) {
 		_ = h.configStore.UpdateUser(ctx, user)
 	}
 	SendJSON(ctx, generic)
+}
+
+// setRegistrationPassword handles POST /api/session/register/set-password —
+// after OTP verify (or no-SMTP register), user chooses a permanent password, then admin Accept/Reject/Delete applies.
+func (h *SessionHandler) setRegistrationPassword(ctx *fasthttp.RequestCtx) {
+	if h.configStore == nil {
+		SendError(ctx, fasthttp.StatusServiceUnavailable, "User registration is not available")
+		return
+	}
+	var payload struct {
+		Token           string `json:"token"`
+		Password        string `json:"password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := json.Unmarshal(ctx.PostBody(), &payload); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	claims, err := verifyRegistrationPasswordToken(strings.TrimSpace(payload.Token))
+	if err != nil {
+		SendError(ctx, fasthttp.StatusUnauthorized, "Invalid or expired sign-up session. Verify your email again.")
+		return
+	}
+	if strings.TrimSpace(payload.Password) == "" || strings.TrimSpace(payload.ConfirmPassword) == "" {
+		SendError(ctx, fasthttp.StatusBadRequest, "Password and confirmation are required")
+		return
+	}
+	if len(payload.Password) > 128 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Password exceeds maximum allowed length (128 characters)")
+		return
+	}
+	if payload.Password != payload.ConfirmPassword {
+		SendError(ctx, fasthttp.StatusBadRequest, "Passwords do not match")
+		return
+	}
+	if failures := getPasswordPolicyFailures(payload.Password); len(failures) > 0 {
+		SendError(ctx, fasthttp.StatusBadRequest, "Password must include "+strings.Join(failures, ", "))
+		return
+	}
+
+	user, err := h.configStore.GetUserByUsername(ctx, claims.Username)
+	if err != nil || user == nil {
+		SendError(ctx, fasthttp.StatusUnauthorized, "Invalid or expired sign-up session. Verify your email again.")
+		return
+	}
+	if !strings.EqualFold(user.Email, claims.Email) {
+		SendError(ctx, fasthttp.StatusUnauthorized, "Invalid or expired sign-up session. Verify your email again.")
+		return
+	}
+	// Password is set while waiting for admin Accept / Reject / Delete.
+	if user.Status != tables.UserStatusPending && user.Status != tables.UserStatusEmailUnverified {
+		SendError(ctx, fasthttp.StatusConflict, "This sign-up is no longer waiting for a password")
+		return
+	}
+	if !user.MustChangePassword {
+		SendError(ctx, fasthttp.StatusBadRequest, "Password already set for this sign-up")
+		return
+	}
+
+	hashed, err := encrypt.Hash(payload.Password)
+	if err != nil {
+		SendError(ctx, fasthttp.StatusInternalServerError, "Failed to hash password")
+		return
+	}
+	user.Password = hashed
+	user.MustChangePassword = false
+	// Ensure they land in the admin review queue after password is chosen.
+	if user.Status == tables.UserStatusEmailUnverified {
+		user.Status = tables.UserStatusPending
+	}
+	user.UpdatedAt = time.Now()
+	if err := h.configStore.UpdateUser(ctx, user); err != nil {
+		SendError(ctx, fasthttp.StatusInternalServerError, "Failed to save password")
+		return
+	}
+	h.notifyAdminsPendingRegistration(ctx, user)
+	SendJSON(ctx, map[string]any{
+		"message": "Password saved. Sent to the admin waiting for approval",
+		"id":      user.ID,
+		"status":  user.Status,
+	})
 }
 
 func maskEmail(email string) string {

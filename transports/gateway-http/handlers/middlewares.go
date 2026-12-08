@@ -1847,6 +1847,7 @@ func (m *AuthMiddleware) APIMiddleware() schemas.GatewayHTTPMiddleware {
 		"/api/session/register",
 		"/api/session/register/verify",
 		"/api/session/register/resend",
+		"/api/session/register/set-password",
 		"/api/session/forgot-password",
 		"/api/session/verify-otp",
 		"/api/session/reset-password",

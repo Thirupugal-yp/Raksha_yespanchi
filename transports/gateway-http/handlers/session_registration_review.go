@@ -125,7 +125,7 @@ func (h *SessionHandler) notifyAdminsPendingRegistration(ctx *fasthttp.RequestCt
 	if strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_ADMIN_REGISTRATION_EMAIL"))) != "true" {
 		return
 	}
-	if h == nil || h.configStore == nil || user == nil || user.Status != tables.UserStatusPending {
+	if h == nil || h.configStore == nil || user == nil || user.Status != tables.UserStatusPending || user.MustChangePassword {
 		return
 	}
 	if !smtpEnabled(h.configStore, ctx) {
@@ -220,8 +220,8 @@ func (h *SessionHandler) reviewRegistrationByToken(ctx *fasthttp.RequestCtx) {
 			h.writeReviewHTML(ctx, fasthttp.StatusOK, "Already approved", html.EscapeString(user.Username)+" can already sign in.")
 			return
 		}
-		if user.Status == tables.UserStatusEmailUnverified {
-			h.writeReviewHTML(ctx, fasthttp.StatusConflict, "Email not verified", "The applicant must enter the email verification code before you can accept this account. You can Deny the request from Governance → Users.")
+		if user.Status == tables.UserStatusEmailUnverified || user.MustChangePassword {
+			h.writeReviewHTML(ctx, fasthttp.StatusConflict, "Sign-up incomplete", "The applicant must verify email and set a password before you can accept this account. You can Deny or Delete the request from Governance → Users.")
 			return
 		}
 		if user.Status != tables.UserStatusPending {
@@ -236,17 +236,14 @@ func (h *SessionHandler) reviewRegistrationByToken(ctx *fasthttp.RequestCtx) {
 			h.writeReviewHTML(ctx, fasthttp.StatusInternalServerError, "Failed", "Could not approve this registration. Try again from Governance → Users.")
 			return
 		}
+		// Approval is committed — side effects must not flip this into a failure page.
 		if err := h.assignRequestedTeam(ctx, user); err != nil {
 			logger.Error("registration review could not assign user %s to requested team: %v", user.Username, err)
-			h.writeReviewHTML(ctx, fasthttp.StatusInternalServerError, "Team assignment failed", "The user was approved, but their requested team could not be assigned. Try again from Governance → Users.")
-			return
 		}
 		h.syncUserGovernanceMemory(ctx, user)
 		if h.promptLifecycle != nil {
 			if err := h.promptLifecycle.OnUserCreated(ctx, user, true); err != nil {
 				logger.Error("registration review could not sync Prompt Repository for user %s: %v", user.ID, err)
-				h.writeReviewHTML(ctx, fasthttp.StatusInternalServerError, "Prompt Repository setup failed", "The user was approved, but Prompt Repository setup failed. Try again from Governance → Users.")
-				return
 			}
 		}
 		_, _ = trySendRegistrationDecisionEmail(h.configStore, ctx, user.Username, user.Email, "approved")
@@ -258,6 +255,34 @@ func (h *SessionHandler) reviewRegistrationByToken(ctx *fasthttp.RequestCtx) {
 		}
 		if user.Status != tables.UserStatusPending && user.Status != tables.UserStatusEmailUnverified {
 			h.writeReviewHTML(ctx, fasthttp.StatusConflict, "Cannot deny", "Only pending sign-ups can be denied from this link.")
+			return
+		}
+		// Incomplete (never finished password) sign-ups: remove instead of Rejected,
+		// matching Governance Deny so Accept cannot later bypass OTP/password.
+		if user.Status == tables.UserStatusEmailUnverified || user.MustChangePassword {
+			username := user.Username
+			userID := user.ID
+			if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
+				if err := h.configStore.DeleteSessionsByUsername(ctx, username, tx); err != nil {
+					return fmt.Errorf("revoke incomplete user's sessions: %w", err)
+				}
+				if err := h.configStore.DeleteUser(ctx, userID, tx); err != nil {
+					return fmt.Errorf("delete incomplete registration: %w", err)
+				}
+				return nil
+			}); err != nil {
+				logger.Error("registration review failed to remove incomplete registration id=%s: %v", userID, err)
+				h.writeReviewHTML(ctx, fasthttp.StatusInternalServerError, "Failed", "Could not remove this incomplete registration. Try again from Governance → Users.")
+				return
+			}
+			GetAuthCache().InvalidateUserSessions(username)
+			h.evictUserGovernanceMemory(ctx, userID)
+			if h.promptLifecycle != nil {
+				if err := h.promptLifecycle.OnUserDeleted(ctx, user); err != nil {
+					logger.Error("incomplete registration removed but Prompt Repository archive failed id=%s: %v", userID, err)
+				}
+			}
+			h.writeReviewHTML(ctx, fasthttp.StatusOK, "Removed", html.EscapeString(username)+" incomplete sign-up was removed.")
 			return
 		}
 		now := time.Now()
@@ -278,6 +303,12 @@ func (h *SessionHandler) reviewRegistrationByToken(ctx *fasthttp.RequestCtx) {
 			return
 		}
 		GetAuthCache().InvalidateUserSessions(user.Username)
+		h.evictUserGovernanceMemory(ctx, user.ID)
+		if h.promptLifecycle != nil {
+			if err := h.promptLifecycle.OnUserDeleted(ctx, user); err != nil {
+				logger.Error("user rejection persisted but Prompt Repository archive failed id=%s: %v", user.ID, err)
+			}
+		}
 		_, _ = trySendRegistrationDecisionEmail(h.configStore, ctx, user.Username, user.Email, "rejected")
 		h.writeReviewHTML(ctx, fasthttp.StatusOK, "Denied", html.EscapeString(user.Username)+" cannot sign in. The request is removed from the Governance pending list.")
 	default:

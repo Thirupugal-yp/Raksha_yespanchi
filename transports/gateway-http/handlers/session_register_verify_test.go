@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -109,6 +110,95 @@ func TestSignupWithoutSMTPGoesStraightToApproval(t *testing.T) {
 	_ = json.Unmarshal(ctx.Response.Body(), &resp)
 	if ctx.Response.StatusCode() != http.StatusOK || resp["status"] != tables.UserStatusPending || resp["verification_required"] != nil {
 		t.Fatalf("without SMTP sign-up must go to the admin queue, got %d %v", ctx.Response.StatusCode(), resp)
+	}
+}
+
+// Create → OTP → set password → admin Accept (deferred-password public signup).
+func TestSignupDeferredPasswordOTPThenAdminAccept(t *testing.T) {
+	_ = os.Setenv("PASSWORD_RESET_SECRET", "super-secret-key-that-is-at-least-32-chars-long!")
+	store := setupTestStore(t)
+	enableTestSMTP(store)
+	sent := captureAuthMail(t)
+	handler := NewSessionHandler(store, nil)
+	const ip = "192.168.7.55"
+
+	reg := makeFastHTTPCtx("POST", "/api/session/register", map[string]string{
+		"username": "deferred_user", "email": "deferred@example.com",
+	}, ip)
+	handler.register(reg)
+	if reg.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("register without password: %d %s", reg.Response.StatusCode(), reg.Response.Body())
+	}
+	var regResp map[string]any
+	_ = json.Unmarshal(reg.Response.Body(), &regResp)
+	if regResp["verification_required"] != true {
+		t.Fatalf("expected OTP step, got %v", regResp)
+	}
+	u, _ := store.GetUserByUsername(nil, "deferred_user")
+	if u == nil || !u.MustChangePassword || u.Status != tables.UserStatusEmailUnverified {
+		t.Fatalf("deferred signup must be unverified + must_change_password, got %+v", u)
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("expected one verification email, got %d", len(*sent))
+	}
+	code := sixDigits.FindString((*sent)[0].Body)
+	if code == "" {
+		t.Fatal("verification email missing OTP")
+	}
+
+	verify := makeFastHTTPCtx("POST", "/api/session/register/verify", map[string]string{
+		"username": "deferred_user", "otp": code,
+	}, ip)
+	handler.verifyRegistration(verify)
+	if verify.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("verify: %d %s", verify.Response.StatusCode(), verify.Response.Body())
+	}
+	var verifyResp map[string]any
+	_ = json.Unmarshal(verify.Response.Body(), &verifyResp)
+	token, _ := verifyResp["set_password_token"].(string)
+	if verifyResp["set_password_required"] != true || token == "" {
+		t.Fatalf("expected set-password token after OTP, got %v", verifyResp)
+	}
+	u, _ = store.GetUserByUsername(nil, "deferred_user")
+	if u == nil || u.Status != tables.UserStatusEmailUnverified || !u.MustChangePassword {
+		t.Fatalf("after OTP (before password) must stay out of pending queue, got %+v", u)
+	}
+
+	adminToken := getAdminSessionToken(t, handler)
+	earlyApprove := makeFastHTTPCtx("POST", "/api/session/users/"+u.ID+"/approve", nil, ip)
+	earlyApprove.SetUserValue("id", u.ID)
+	earlyApprove.Request.Header.Set("Authorization", "Bearer "+adminToken)
+	handler.approveUser(earlyApprove)
+	if earlyApprove.Response.StatusCode() == http.StatusOK {
+		t.Fatal("Accept must fail before password is set")
+	}
+
+	setPW := makeFastHTTPCtx("POST", "/api/session/register/set-password", map[string]string{
+		"token": token, "password": "FinalPassword123!", "confirm_password": "FinalPassword123!",
+	}, ip)
+	handler.setRegistrationPassword(setPW)
+	if setPW.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("set-password: %d %s", setPW.Response.StatusCode(), setPW.Response.Body())
+	}
+	u, _ = store.GetUserByUsername(nil, "deferred_user")
+	if u == nil || u.Status != tables.UserStatusPending || u.MustChangePassword {
+		t.Fatalf("after password must be pending ready for admin, got %+v", u)
+	}
+
+	approve := makeFastHTTPCtx("POST", "/api/session/users/"+u.ID+"/approve", nil, ip)
+	approve.SetUserValue("id", u.ID)
+	approve.Request.Header.Set("Authorization", "Bearer "+adminToken)
+	handler.approveUser(approve)
+	if approve.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("Accept after password: %d %s", approve.Response.StatusCode(), approve.Response.Body())
+	}
+
+	login := makeFastHTTPCtx("POST", "/api/session/login", map[string]string{
+		"username": "deferred_user", "password": "FinalPassword123!",
+	}, "192.168.7.56")
+	handler.login(login)
+	if login.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("login after Accept: %d %s", login.Response.StatusCode(), login.Response.Body())
 	}
 }
 

@@ -1221,7 +1221,8 @@ export default function UsersView() {
 	};
 
 	const approvedUsers = users.filter((u) => (u.status || "approved") === "approved");
-	const unapprovedUsers = users.filter((u) => u.status === "pending");
+	// Only show after Create → OTP → password — incomplete sign-ups stay out of Accept/Reject/Delete.
+	const unapprovedUsers = users.filter((u) => u.status === "pending" && !u.must_change_password);
 	const rejectedUsers = users.filter((u) => u.status === "rejected");
 	const blockedUsers = users.filter((u) => u.status === "disabled");
 
@@ -1519,7 +1520,7 @@ export default function UsersView() {
 								</h2>
 							</div>
 							<p className="text-muted-foreground text-xs">
-								Accept activates the account (after email verification). Deny blocks sign-in and removes the request from this list. Admins also receive Accept/Deny email links when SMTP is enabled.
+								These requests finished email verify + password. Accept activates the account. Reject (Deny) blocks sign-in. Delete removes the request entirely.
 							</p>
 						</div>
 					</div>
@@ -1583,11 +1584,12 @@ export default function UsersView() {
 														disabled={
 															actionBusyId === user.id ||
 															!hasUpdateAccess ||
-															user.status === "email_unverified"
+															user.status === "email_unverified" ||
+															!!user.must_change_password
 														}
 														title={
-															user.status === "email_unverified"
-																? "Applicant must verify email before Accept"
+															user.status === "email_unverified" || user.must_change_password
+																? "Applicant must finish verify + password before Accept"
 																: "Accept — activate account"
 														}
 														onClick={() => handleApprove(user)}
@@ -1606,22 +1608,20 @@ export default function UsersView() {
 														data-testid="user-registration-deny"
 													>
 														<X className="h-3.5 w-3.5" />
-														Deny
+														Reject
 													</Button>
-													{user.status === "pending" ? (
-														<Button
-															size="sm"
-															variant="outline"
-															disabled={actionBusyId === user.id || !hasUpdateAccess}
-															onClick={() => handleBlock(user)}
-															className="h-8 gap-1 border-amber-500/40 text-amber-400 hover:bg-amber-950/40"
-															title="Block without approving — Unblock returns the user to Pending Approvals"
-															data-testid="user-registration-block"
-														>
-															<Ban className="h-3.5 w-3.5" />
-															Block
-														</Button>
-													) : null}
+													<Button
+														size="sm"
+														variant="outline"
+														disabled={actionBusyId === user.id || !hasDeleteAccess}
+														onClick={() => openDeleteModal(user)}
+														className="h-8 gap-1 border-slate-500/40 text-slate-300 hover:bg-slate-900/40"
+														title="Delete — remove this registration request"
+														data-testid="user-registration-delete"
+													>
+														<Trash2 className="h-3.5 w-3.5" />
+														Delete
+													</Button>
 												</div>
 											</TableCell>
 										</TableRow>

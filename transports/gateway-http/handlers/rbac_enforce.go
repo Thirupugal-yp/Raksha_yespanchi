@@ -73,6 +73,7 @@ func RBACMiddleware(store configstore.ConfigStore) func(fasthttp.RequestHandler)
 				path == "/api/session/register" ||
 				path == "/api/session/register/verify" ||
 				path == "/api/session/register/resend" ||
+				path == "/api/session/register/set-password" ||
 				path == "/api/session/forgot-password" ||
 				path == "/api/session/verify-otp" ||
 				path == "/api/session/reset-password" ||

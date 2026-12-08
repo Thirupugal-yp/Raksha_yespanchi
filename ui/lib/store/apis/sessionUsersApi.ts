@@ -6,6 +6,8 @@ export interface SessionUser {
 	email?: string;
 	role: string;
 	status?: string;
+	/** True until the applicant finishes set-password after OTP. */
+	must_change_password?: boolean;
 	budget: number;
 	rate_limit: number;
 	budget_id?: string | null;

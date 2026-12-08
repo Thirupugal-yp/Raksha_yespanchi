@@ -201,6 +201,7 @@ func (h *SessionHandler) RegisterRoutes(r *router.Router, middlewares ...schemas
 	r.POST("/api/session/register", lib.ChainMiddlewares(h.register, middlewares...))
 	r.POST("/api/session/register/verify", lib.ChainMiddlewares(h.verifyRegistration, middlewares...))
 	r.POST("/api/session/register/resend", lib.ChainMiddlewares(h.resendRegistrationCode, middlewares...))
+	r.POST("/api/session/register/set-password", lib.ChainMiddlewares(h.setRegistrationPassword, middlewares...))
 	r.POST("/api/session/forgot-password", lib.ChainMiddlewares(h.forgotPassword, middlewares...))
 	r.POST("/api/session/verify-otp", lib.ChainMiddlewares(h.verifyOTP, middlewares...))
 	r.POST("/api/session/reset-password", lib.ChainMiddlewares(h.resetPassword, middlewares...))
@@ -1026,6 +1027,7 @@ func (h *SessionHandler) getUsers(ctx *fasthttp.RequestCtx) {
 			"email":                u.Email,
 			"role":                 u.Role,
 			"status":               u.Status,
+			"must_change_password": u.MustChangePassword,
 			"budget":               u.Budget,
 			"rate_limit":           u.RateLimit,
 			"budget_id":            u.BudgetID,
@@ -2738,8 +2740,10 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 	}
 	payload.Username = strings.TrimSpace(payload.Username)
 	payload.Email = strings.TrimSpace(strings.ToLower(payload.Email))
-	if payload.Username == "" || payload.Password == "" {
-		SendError(ctx, fasthttp.StatusBadRequest, "Username and password are required")
+	payload.Password = strings.TrimSpace(payload.Password)
+	passwordDeferred := payload.Password == ""
+	if payload.Username == "" {
+		SendError(ctx, fasthttp.StatusBadRequest, "Username is required")
 		return
 	}
 	if len(payload.Username) > 128 || len(payload.Password) > 128 || len(payload.Email) > 254 {
@@ -2767,9 +2771,18 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	if failures := getPasswordPolicyFailures(payload.Password); len(failures) > 0 {
-		SendError(ctx, fasthttp.StatusBadRequest, "Password must include "+strings.Join(failures, ", "))
-		return
+	if !passwordDeferred {
+		if failures := getPasswordPolicyFailures(payload.Password); len(failures) > 0 {
+			SendError(ctx, fasthttp.StatusBadRequest, "Password must include "+strings.Join(failures, ", "))
+			return
+		}
+	} else {
+		generated, genErr := generateTemporaryPassword()
+		if genErr != nil {
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to prepare registration")
+			return
+		}
+		payload.Password = generated
 	}
 	// Public registration always assigns the default "user" role.
 	// Elevated/Admin privileges must be explicitly granted by an existing administrator.
@@ -2817,9 +2830,16 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 		// real owner then unknowingly activates by entering their code.
 		if existing.Status == tables.UserStatusEmailUnverified {
 			if wait := time.Until(existing.UpdatedAt.Add(passwordResetOTPTTL)); wait > 0 {
-				// The owner resubmitting (page refresh, "Edit details") proves it with the same
-				// password: keep the hold and email a fresh code instead of a dead-end 409.
-				if ok, cmpErr := encrypt.CompareHash(existing.Password, payload.Password); cmpErr == nil && ok {
+				// Owner resubmitting: same password, or deferred-password flow with matching email.
+				samePassword := false
+				if !passwordDeferred {
+					if ok, cmpErr := encrypt.CompareHash(existing.Password, payload.Password); cmpErr == nil && ok {
+						samePassword = true
+					}
+				} else if strings.EqualFold(existing.Email, payload.Email) {
+					samePassword = true
+				}
+				if samePassword {
 					if !strings.EqualFold(existing.Email, payload.Email) {
 						if !h.assertEmailAvailable(ctx, payload.Email, existing.ID) {
 							return
@@ -2829,6 +2849,9 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 					existing.Status = initialStatus
 					existing.RequestedTeamID = requestedTeamID
 					existing.UpdatedAt = now
+					if passwordDeferred {
+						existing.MustChangePassword = true
+					}
 					if err := h.configStore.UpdateUser(ctx, existing); err != nil {
 						SendError(ctx, fasthttp.StatusInternalServerError, "Failed to submit registration")
 						return
@@ -2866,6 +2889,7 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 		existing.UpdatedAt = now
 		// Drop any leftover grants from a prior denied/abandoned row so Accept cannot revive them.
 		h.clearRegistrationReuseGrants(existing)
+		existing.MustChangePassword = passwordDeferred
 		if err := h.configStore.UpdateUser(ctx, existing); err != nil {
 			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to submit registration")
 			return
@@ -2887,15 +2911,16 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 	}
 
 	user := &tables.TableUser{
-		ID:              uuid.New().String(),
-		Username:        payload.Username,
-		Email:           payload.Email,
-		Password:        hashedPassword,
-		Role:            payload.Role,
-		Status:          initialStatus,
-		RequestedTeamID: requestedTeamID,
-		CreatedAt:       now,
-		UpdatedAt:       now,
+		ID:                 uuid.New().String(),
+		Username:           payload.Username,
+		Email:              payload.Email,
+		Password:           hashedPassword,
+		Role:               payload.Role,
+		Status:             initialStatus,
+		RequestedTeamID:    requestedTeamID,
+		MustChangePassword: passwordDeferred,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	if err := h.configStore.CreateUser(ctx, user); err != nil {
 		logger.Error("failed to register user username=%s: %v", payload.Username, err)
@@ -2963,6 +2988,10 @@ func (h *SessionHandler) reviewTargetGuard(ctx *fasthttp.RequestCtx, user *table
 	if forApprove {
 		if user.Status == tables.UserStatusEmailUnverified {
 			SendError(ctx, fasthttp.StatusConflict, "This sign-up has not verified email yet. Wait for verification, or Deny to remove the request.")
+			return false
+		}
+		if user.MustChangePassword {
+			SendError(ctx, fasthttp.StatusConflict, "This sign-up must set a password before Accept. Wait for the applicant to finish, or Deny / Delete the request.")
 			return false
 		}
 		if user.Status != tables.UserStatusPending && user.Status != tables.UserStatusRejected && user.Status != tables.UserStatusDisabled {
