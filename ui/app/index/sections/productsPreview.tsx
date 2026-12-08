@@ -8,7 +8,7 @@ export function ProductsPreview() {
 				<div className="mx-auto max-w-2xl text-center">
 					<p className="text-[13px] font-semibold tracking-[0.16em] text-[#2f6bff] uppercase">Products</p>
 					<h2 className="mt-4 text-[2rem] font-semibold tracking-[-0.035em] text-[#0a1628] sm:text-[2.45rem]">
-						One perimeter. Two products.
+						One perimeter Two products
 					</h2>
 				</div>
 

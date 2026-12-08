@@ -30,7 +30,7 @@ export function FeaturesGrid() {
 				<div className="mx-auto max-w-2xl text-center">
 					<p className="text-[13px] font-semibold tracking-[0.16em] text-[#2f6bff] uppercase">Capabilities</p>
 					<h2 className="mt-4 text-[2rem] font-semibold tracking-[-0.035em] text-[#0a1628] sm:text-[2.45rem]">
-						Everything you need. Nothing extra.
+						Everything you need Nothing extra
 					</h2>
 				</div>
 

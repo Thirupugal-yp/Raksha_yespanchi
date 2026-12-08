@@ -23,11 +23,11 @@ export function HeroSection() {
 					{productName}
 				</p>
 				<h1 className="yp-rise-2 mx-auto mt-5 max-w-[18ch] text-[2.85rem] font-semibold tracking-[-0.05em] text-[#0a1628] sm:text-[3.5rem] lg:text-[4.1rem] lg:leading-[1.04]">
-					Secure AI.
-					<span className="mt-2 block text-[#2f6bff]">Govern every model call.</span>
+					Secure AI
+					<span className="mt-2 block text-[#2f6bff]">Govern every model call</span>
 				</h1>
 				<p className="yp-rise-3 mx-auto mt-5 max-w-2xl text-[17px] leading-relaxed text-slate-500 sm:text-[18px]">
-					Endpoint DLP for ChatGPT & Claude. OpenAI-compatible gateway for production LLMs. One control plane.
+					Endpoint DLP for ChatGPT & Claude OpenAI-compatible gateway for production LLMs One control plane.
 				</p>
 				<div className="yp-rise-3 mt-9 flex flex-wrap items-center justify-center gap-3.5">
 					<button
