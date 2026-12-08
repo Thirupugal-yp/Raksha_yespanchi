@@ -92,8 +92,8 @@ export function BookDemoFull() {
 						</ul>
 						<p className="yp-rise-3 mt-5 text-[12px] text-white/40">
 							Prefer email?{" "}
-							<a className="font-semibold text-[#9cbcff] hover:text-white" href="mailto:sales@yp-raksha.com">
-								sales@yp-raksha.com
+							<a className="font-semibold text-[#9cbcff] hover:text-white" href="mailto:security@yespanchi.com">
+								security@yespanchi.com
 							</a>
 						</p>
 					</div>

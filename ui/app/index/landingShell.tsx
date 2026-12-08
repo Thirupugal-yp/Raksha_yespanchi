@@ -110,7 +110,8 @@ export function LandingShell({
 
 	const openDemo = () => setIsDemoModalOpen(true);
 	/** Dark translucent nav over navy PageHero on inner routes — home stays light */
-	const darkNav = activeNav !== "home" && !scrolled && !mobileMenuOpen;
+	// Book demo is a split light/dark page — keep the top bar white like home
+	const darkNav = activeNav !== "home" && activeNav !== "book-demo" && !scrolled && !mobileMenuOpen;
 
 	const ctx = useMemo(
 		() => ({ isLoggedIn, openDemo, productName }),
@@ -408,8 +409,8 @@ export function LandingShell({
 										<Link to="/security" className="hover:text-[#2f6bff]">
 											Security
 										</Link>
-										<a href="mailto:sales@yp-raksha.com" className="hover:text-[#2f6bff]">
-											Contact sales
+										<a href="mailto:security@yespanchi.com" className="hover:text-[#2f6bff]">
+											Contact security
 										</a>
 									</div>
 								</div>

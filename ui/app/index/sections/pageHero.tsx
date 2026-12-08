@@ -42,7 +42,7 @@ const WAVE_SETS: Record<HeroWave, WaveLine[]> = {
 		{
 			d: "M40 180 C 260 40, 420 300, 640 160 S 920 40, 1100 200 S 1360 340, 1480 120",
 			base: "rgba(212,175,55,0.12)",
-			beam: "rgba(100,155,255,0.4)",
+			beam: "rgba(212,175,55,0.28)",
 			baseW: 1,
 			beamW: 1.5,
 			beamClass: "yp-wave-beam yp-wave-beam-3",
@@ -67,8 +67,8 @@ const WAVE_SETS: Record<HeroWave, WaveLine[]> = {
 		},
 		{
 			d: "M20 360 C 260 200, 520 400, 780 220 S 1100 80, 1340 260 S 1500 400, 1600 180",
-			base: "rgba(100,155,255,0.14)",
-			beam: "rgba(100,155,255,0.45)",
+			base: "rgba(148,163,184,0.12)",
+			beam: "rgba(148,163,184,0.4)",
 			baseW: 1,
 			beamW: 1.5,
 			beamClass: "yp-wave-beam yp-wave-beam-4",
@@ -77,8 +77,8 @@ const WAVE_SETS: Record<HeroWave, WaveLine[]> = {
 	models: [
 		{
 			d: "M-50 140 C 160 300, 340 60, 560 240 S 860 360, 1080 120 S 1320 40, 1540 220",
-			base: "rgba(100,155,255,0.16)",
-			beam: "rgba(120,170,255,0.7)",
+			base: "rgba(148,163,184,0.14)",
+			beam: "rgba(212,175,55,0.45)",
 			baseW: 1,
 			beamW: 1.8,
 			beamClass: "yp-wave-beam yp-wave-beam-fast",
@@ -94,7 +94,7 @@ const WAVE_SETS: Record<HeroWave, WaveLine[]> = {
 		{
 			d: "M60 340 C 280 180, 500 400, 760 260 S 1060 100, 1280 300 S 1480 420, 1600 200",
 			base: "rgba(148,163,184,0.14)",
-			beam: "rgba(180,205,255,0.5)",
+			beam: "rgba(148,163,184,0.38)",
 			baseW: 1,
 			beamW: 1.5,
 			beamClass: "yp-wave-beam yp-wave-beam-2",
@@ -102,7 +102,7 @@ const WAVE_SETS: Record<HeroWave, WaveLine[]> = {
 		{
 			d: "M100 100 C 320 240, 540 20, 800 180 S 1100 320, 1340 80 S 1500 40, 1620 200",
 			base: "rgba(212,175,55,0.1)",
-			beam: "rgba(100,155,255,0.4)",
+			beam: "rgba(212,175,55,0.28)",
 			baseW: 0.9,
 			beamW: 1.4,
 			beamClass: "yp-wave-beam yp-wave-beam-4",
@@ -129,8 +129,8 @@ const WAVE_SETS: Record<HeroWave, WaveLine[]> = {
 	developers: [
 		{
 			d: "M-40 120 L 180 280 C 300 360, 420 80, 560 200 S 780 340, 940 140 S 1180 40, 1360 260 L 1560 180",
-			base: "rgba(100,155,255,0.16)",
-			beam: "rgba(120,170,255,0.65)",
+			base: "rgba(148,163,184,0.14)",
+			beam: "rgba(212,175,55,0.42)",
 			baseW: 1.1,
 			beamW: 1.7,
 			beamClass: "yp-wave-beam yp-wave-beam-fast",
@@ -181,8 +181,8 @@ const WAVE_SETS: Record<HeroWave, WaveLine[]> = {
 		},
 		{
 			d: "M-20 340 C 200 220, 360 420, 580 280 S 880 120, 1100 320 S 1340 400, 1560 240",
-			base: "rgba(100,155,255,0.14)",
-			beam: "rgba(100,155,255,0.5)",
+			base: "rgba(148,163,184,0.12)",
+			beam: "rgba(148,163,184,0.42)",
 			baseW: 1,
 			beamW: 1.55,
 			beamClass: "yp-wave-beam yp-wave-beam-4",
@@ -241,7 +241,7 @@ export function PageHero({
 			}`}
 		>
 			<div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-				<div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_55%_at_75%_15%,rgba(30,58,110,0.45),transparent_60%)]" />
+				<div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_55%_at_75%_15%,rgba(148,163,184,0.12),transparent_60%)]" />
 				<div className="absolute inset-0 bg-[radial-gradient(ellipse_40%_35%_at_10%_90%,rgba(212,175,55,0.1),transparent_55%)]" />
 				<svg
 					className="absolute inset-0 h-full w-full"

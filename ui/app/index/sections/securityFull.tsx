@@ -76,7 +76,7 @@ export function SecurityFull() {
 					</div>
 					<div className="flex flex-wrap gap-2.5">
 						<a
-							href="mailto:security@yp-raksha.com?subject=Security%20pack%20request"
+							href="mailto:security@yespanchi.com?subject=Security%20pack%20request"
 							className="yp-btn yp-btn-secondary"
 						>
 							<FileText className="h-4 w-4 text-[#2f6bff]" />
