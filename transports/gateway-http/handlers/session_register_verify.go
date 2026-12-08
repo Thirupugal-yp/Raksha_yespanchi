@@ -76,18 +76,18 @@ func verifyRegistrationPasswordToken(tokenStr string) (*registrationPasswordToke
 	return &claims, nil
 }
 
-func withSetPasswordFields(resp map[string]any, user *tables.TableUser) map[string]any {
+func withSetPasswordFields(resp map[string]any, user *tables.TableUser) (map[string]any, error) {
 	if user == nil || !user.MustChangePassword {
-		return resp
+		return resp, nil
 	}
 	token, err := issueRegistrationPasswordToken(user.Username, user.Email)
 	if err != nil {
 		logger.Warn("sign-up set-password token failed username=%s: %v", user.Username, err)
-		return resp
+		return resp, err
 	}
 	resp["set_password_required"] = true
 	resp["set_password_token"] = token
-	return resp
+	return resp, nil
 }
 
 // respondRegistered finishes register(): either emails a sign-up code or reports the admin queue.
@@ -104,7 +104,12 @@ func (h *SessionHandler) respondRegistered(ctx *fasthttp.RequestCtx, user *table
 		// No email OTP path: still require password before admin review when deferred.
 		if user.MustChangePassword {
 			resp["message"] = "Set your password to finish sign-up. An administrator must then approve your account."
-			resp = withSetPasswordFields(resp, user)
+			var tokenErr error
+			resp, tokenErr = withSetPasswordFields(resp, user)
+			if tokenErr != nil || resp["set_password_token"] == nil {
+				SendError(ctx, fasthttp.StatusServiceUnavailable, "Sign-up password step is not configured on this server. Please contact your administrator.")
+				return
+			}
 		} else {
 			h.notifyAdminsPendingRegistration(ctx, user)
 		}
@@ -216,7 +221,12 @@ func (h *SessionHandler) verifyRegistration(ctx *fasthttp.RequestCtx) {
 			"id":      user.ID,
 			"status":  user.Status,
 		}
-		resp = withSetPasswordFields(resp, user)
+		var tokenErr error
+		resp, tokenErr = withSetPasswordFields(resp, user)
+		if tokenErr != nil || resp["set_password_token"] == nil {
+			SendError(ctx, fasthttp.StatusServiceUnavailable, "Sign-up password step is not configured on this server. Please contact your administrator.")
+			return
+		}
 		SendJSON(ctx, resp)
 		return
 	}

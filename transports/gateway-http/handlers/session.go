@@ -2821,6 +2821,19 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if existing != nil {
+		// No-SMTP deferred sign-up stuck on set-password: same email may re-open and get a fresh token
+		// instead of a permanent 409 that leaves username/email held with no UI path forward.
+		if existing.Status == tables.UserStatusPending && existing.MustChangePassword &&
+			passwordDeferred && strings.EqualFold(existing.Email, payload.Email) {
+			existing.RequestedTeamID = requestedTeamID
+			existing.UpdatedAt = now
+			if err := h.configStore.UpdateUser(ctx, existing); err != nil {
+				SendError(ctx, fasthttp.StatusInternalServerError, "Failed to submit registration")
+				return
+			}
+			h.respondRegistered(ctx, existing, false, false)
+			return
+		}
 		if existing.IsApproved() || existing.Status == tables.UserStatusPending {
 			SendError(ctx, fasthttp.StatusConflict, alreadyRegisteredMessage(existing))
 			return
@@ -3094,33 +3107,34 @@ func (h *SessionHandler) rejectUser(ctx *fasthttp.RequestCtx) {
 	if !h.reviewTargetGuard(ctx, user, false) {
 		return
 	}
-	// Never-verified sign-ups must not land in Rejected Users with Accept — that would
-	// bypass email OTP. Remove the incomplete registration instead of marking rejected.
-	if user.Status == tables.UserStatusEmailUnverified {
+	// Incomplete sign-ups (never finished OTP and/or password) must not land in Rejected Users —
+	// that would let Accept later bypass the remaining steps. Remove them instead (matches email review).
+	if user.Status == tables.UserStatusEmailUnverified ||
+		(user.MustChangePassword && user.Status == tables.UserStatusPending) {
 		username := user.Username
 		userID := user.ID
 		if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
 			if err := h.configStore.DeleteSessionsByUsername(ctx, username, tx); err != nil {
-				return fmt.Errorf("revoke unverified user's sessions: %w", err)
+				return fmt.Errorf("revoke incomplete user's sessions: %w", err)
 			}
 			if err := h.configStore.DeleteUser(ctx, userID, tx); err != nil {
-				return fmt.Errorf("delete unverified registration: %w", err)
+				return fmt.Errorf("delete incomplete registration: %w", err)
 			}
 			return nil
 		}); err != nil {
-			logger.Error("failed to remove unverified registration id=%s: %v", userID, err)
-			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to remove unverified registration: "+err.Error())
+			logger.Error("failed to remove incomplete registration id=%s: %v", userID, err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to remove incomplete registration: "+err.Error())
 			return
 		}
 		GetAuthCache().InvalidateUserSessions(username)
 		h.evictUserGovernanceMemory(ctx, userID)
 		if h.promptLifecycle != nil {
 			if err := h.promptLifecycle.OnUserDeleted(ctx, user); err != nil {
-				logger.Error("unverified registration removed but Prompt Repository archive failed id=%s: %v", userID, err)
+				logger.Error("incomplete registration removed but Prompt Repository archive failed id=%s: %v", userID, err)
 			}
 		}
 		SendJSON(ctx, map[string]any{
-			"message": "Unverified registration removed",
+			"message": "Incomplete registration removed",
 			"id":      userID,
 			"status":  "deleted",
 		})

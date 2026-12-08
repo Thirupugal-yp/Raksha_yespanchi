@@ -26,6 +26,7 @@ import {
 	User,
 	Ban,
 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 
 type AuthMode = "login" | "forgot" | "reset" | "forgot_username" | "force_change_password";
@@ -623,6 +624,14 @@ export default function LoginView() {
 									<p className="text-rose-900 leading-relaxed text-[11px] pl-6">
 										{errorMessage}
 									</p>
+									{mode === "login" && /verify your email|sign up page/i.test(errorMessage) ? (
+										<p className="pl-6 pt-1 text-[11px]">
+											<Link to="/signup" className="font-semibold text-[#2f6bff] underline-offset-2 hover:underline">
+												Open Create Account
+											</Link>
+											{" "}to enter the emailed code.
+										</p>
+									) : null}
 								</div>
 							) : null}
 

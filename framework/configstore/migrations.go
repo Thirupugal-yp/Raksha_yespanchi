@@ -496,6 +496,103 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"model_parameters_widen_data_to_longtext_mysql"}, run: migrationWidenModelParametersDataMySQL},
 	{IDs: []string{"create_user_preferences_table"}, run: migrationCreateUserPreferencesTable},
 	{IDs: []string{"configstore_widen_all_text_columns_to_longtext_mysql"}, run: migrationWidenAllTextColumnsMySQL},
+	// folders.type/entity_id/description were added to TableFolder after the original
+	// add_prompt_repo_tables CreateTable — existing DBs never got those columns, which
+	// breaks PromptLifecycle on Accept / Block / Delete (SQLSTATE 42703).
+	{IDs: []string{"add_folder_type_entity_description_columns"}, run: migrationAddFolderTypeEntityDescriptionColumns},
+	// Some older folders tables are missing parent_id (and other struct fields) as well —
+	// AutoMigrate brings the live schema in line with TableFolder.
+	{IDs: []string{"ensure_folders_table_schema_v2"}, run: migrationEnsureFoldersTableSchemaV2},
+}
+
+// migrationAddFolderTypeEntityDescriptionColumns ensures folders.type (and related
+// PromptLifecycle columns) exist on databases created before those fields were added
+// to TableFolder. Without type, Accept/create-user Prompt Repository sync fails.
+func migrationAddFolderTypeEntityDescriptionColumns(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "add_folder_type_entity_description_columns"
+	logger.Info("[configstore] starting migration %s", migrationName)
+	defer logger.Info("[configstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			if !tx.Migrator().HasTable(&tables.TableFolder{}) {
+				return nil
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "Type"); err != nil {
+				return fmt.Errorf("add folders.type: %w", err)
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "EntityID"); err != nil {
+				return fmt.Errorf("add folders.entity_id: %w", err)
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "Description"); err != nil {
+				return fmt.Errorf("add folders.description: %w", err)
+			}
+			// Backfill NULL/empty type so EnsureSystemFolder lookups stay valid.
+			if err := tx.Exec(`UPDATE folders SET type = 'custom' WHERE type IS NULL OR type = ''`).Error; err != nil {
+				logger.Warn("[configstore] %s: backfill folders.type skipped: %v", migrationName, err)
+			}
+			return nil
+		},
+		Rollback: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			_ = dropColumnIfExists(tx, logger, &tables.TableFolder{}, "description")
+			_ = dropColumnIfExists(tx, logger, &tables.TableFolder{}, "entity_id")
+			return dropColumnIfExists(tx, logger, &tables.TableFolder{}, "type")
+		},
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error running %s migration: %w", migrationName, err)
+	}
+	return nil
+}
+
+// migrationEnsureFoldersTableSchemaV2 AutoMigrates folders so legacy tables missing
+// parent_id / config_hash / timestamps match TableFolder used by PromptLifecycle.
+func migrationEnsureFoldersTableSchemaV2(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
+	migrationName := "ensure_folders_table_schema_v2"
+	logger.Info("[configstore] starting migration %s", migrationName)
+	defer logger.Info("[configstore] finished migration %s", migrationName)
+	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
+		ID: migrationName,
+		Migrate: func(tx *gorm.DB) error {
+			tx = tx.WithContext(ctx)
+			if !tx.Migrator().HasTable(&tables.TableFolder{}) {
+				logger.Info("[configstore] %s: creating folders table", migrationName)
+				return tx.Migrator().CreateTable(&tables.TableFolder{})
+			}
+			logger.Info("[configstore] %s: auto-migrating folders table", migrationName)
+			if err := tx.AutoMigrate(&tables.TableFolder{}); err != nil {
+				return fmt.Errorf("auto-migrate folders: %w", err)
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "ParentID"); err != nil {
+				return fmt.Errorf("add folders.parent_id: %w", err)
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "Type"); err != nil {
+				return fmt.Errorf("add folders.type: %w", err)
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "EntityID"); err != nil {
+				return fmt.Errorf("add folders.entity_id: %w", err)
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "Description"); err != nil {
+				return fmt.Errorf("add folders.description: %w", err)
+			}
+			if err := addColumnIfNotExists(tx, logger, &tables.TableFolder{}, "ConfigHash"); err != nil {
+				return fmt.Errorf("add folders.config_hash: %w", err)
+			}
+			if err := tx.Exec(`UPDATE folders SET type = 'custom' WHERE type IS NULL OR type = ''`).Error; err != nil {
+				logger.Warn("[configstore] %s: backfill folders.type skipped: %v", migrationName, err)
+			}
+			return nil
+		},
+		Rollback: func(tx *gorm.DB) error {
+			return nil
+		},
+	}})
+	if err := m.Migrate(); err != nil {
+		return fmt.Errorf("error running %s migration: %w", migrationName, err)
+	}
+	return nil
 }
 
 // migrationCreateUserPreferencesTable creates the per-user UI preferences table.

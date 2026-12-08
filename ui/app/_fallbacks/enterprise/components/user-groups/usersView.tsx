@@ -1071,7 +1071,9 @@ export default function UsersView() {
 		setActionBusyId(user.id);
 		try {
 			const result = await rejectUser(user.id).unwrap();
-			if (result?.email_sent) {
+			if (result?.status === "deleted") {
+				toast.success(`${user.username} incomplete sign-up removed`);
+			} else if (result?.email_sent) {
 				toast.success(`${user.username} denied — notification email sent`);
 			} else if (result?.email_error) {
 				toast.warning(`${user.username} denied, but email failed: ${result.email_error}`);
@@ -1221,8 +1223,9 @@ export default function UsersView() {
 	};
 
 	const approvedUsers = users.filter((u) => (u.status || "approved") === "approved");
-	// Only show after Create → OTP → password — incomplete sign-ups stay out of Accept/Reject/Delete.
-	const unapprovedUsers = users.filter((u) => u.status === "pending" && !u.must_change_password);
+	// Ready for Accept: pending + password set. Incomplete (OTP / set-password still open) also listed
+	// so admins can Reject/Delete stuck username+email holds — Accept stays disabled for those rows.
+	const unapprovedUsers = users.filter((u) => u.status === "email_unverified" || u.status === "pending");
 	const rejectedUsers = users.filter((u) => u.status === "rejected");
 	const blockedUsers = users.filter((u) => u.status === "disabled");
 
@@ -1520,7 +1523,7 @@ export default function UsersView() {
 								</h2>
 							</div>
 							<p className="text-muted-foreground text-xs">
-								These requests finished email verify + password. Accept activates the account. Reject (Deny) blocks sign-in. Delete removes the request entirely.
+								Finished verify + password → Accept activates. Incomplete (email / password still open) stay listed so you can Reject or Delete; Accept stays off until they finish.
 							</p>
 						</div>
 					</div>
@@ -1558,6 +1561,11 @@ export default function UsersView() {
 												{user.status === "email_unverified" && (
 													<span className="ml-2 inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
 														Email not verified
+													</span>
+												)}
+												{user.must_change_password && user.status !== "email_unverified" && (
+													<span className="ml-2 inline-flex rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-400">
+														Password not set
 													</span>
 												)}
 											</TableCell>
