@@ -321,7 +321,31 @@ export function BusinessUnitsView() {
 	const teamById = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
 	const customerNameById = useMemo(() => new Map(customers.map((c) => [c.id, c.name])), [customers]);
 
+	const customerAvailableForBU = (customerId: string, period: string, excludeBuId?: string) => {
+		const customer = customers.find((c) => c.id === customerId);
+		const customerBudget = (customer?.budgets || []).find((b) => b.reset_duration === period);
+		if (!customerBudget) return null;
+		const allotted = units
+			.filter((u) => u.id !== excludeBuId && u.customer_id === customerId && u.budget?.reset_duration === period)
+			.reduce((sum, u) => sum + (u.budget?.max_limit || 0), 0);
+		return { limit: customerBudget.max_limit, available: Math.max(0, customerBudget.max_limit - allotted) };
+	};
+
+	const assertBUBudgetFitsCustomer = (customerId: string, limit: number | undefined, period: string, excludeBuId?: string) => {
+		if (!customerId || limit == null || !(limit > 0)) return true;
+		const allocation = customerAvailableForBU(customerId, period || "1M", excludeBuId);
+		if (!allocation) return true;
+		if (limit > allocation.available + 1e-9) {
+			toast.error(
+				`Business unit budget exceeds the customer's remaining budget (${formatCurrency(allocation.available)} of ${formatCurrency(allocation.limit)} available)`,
+			);
+			return false;
+		}
+		return true;
+	};
+
 	const create = async () => {
+		if (!assertBUBudgetFitsCustomer(createCustomerId, budgetLimit, budgetReset)) return;
 		try {
 			const created = await createUnit({
 				name: name.trim(),
@@ -378,6 +402,7 @@ export function BusinessUnitsView() {
 
 	const handleUpdate = async () => {
 		if (!unitToEdit || !editName.trim()) return;
+		if (!assertBUBudgetFitsCustomer(editCustomerId, editBudgetLimit, editBudgetReset, unitToEdit.id)) return;
 		const previousIds = unitToEdit.team_ids || [];
 		const previous = new Set(previousIds);
 		const next = new Set(editTeamIds);
@@ -754,6 +779,18 @@ export function BusinessUnitsView() {
 							options={budgetDurationOptions}
 							placeholder="No limit"
 						/>
+						{createCustomerId &&
+							budgetLimit != null &&
+							budgetLimit > 0 &&
+							(() => {
+								const allocation = customerAvailableForBU(createCustomerId, budgetReset || "1M");
+								return allocation ? (
+									<p className="text-muted-foreground text-xs">
+										Customer budget {formatCurrency(allocation.limit)} — available for this business unit:{" "}
+										{formatCurrency(allocation.available)}
+									</p>
+								) : null;
+							})()}
 						<NumberAndSelect
 							id="bu-tokens"
 							label="Maximum Tokens"
@@ -819,6 +856,19 @@ export function BusinessUnitsView() {
 							options={budgetDurationOptions}
 							placeholder="No limit"
 						/>
+						{editCustomerId &&
+							editBudgetLimit != null &&
+							editBudgetLimit > 0 &&
+							unitToEdit &&
+							(() => {
+								const allocation = customerAvailableForBU(editCustomerId, editBudgetReset || "1M", unitToEdit.id);
+								return allocation ? (
+									<p className="text-muted-foreground text-xs">
+										Customer budget {formatCurrency(allocation.limit)} — available for this business unit:{" "}
+										{formatCurrency(allocation.available)}
+									</p>
+								) : null;
+							})()}
 						<NumberAndSelect
 							id="bu-edit-tokens"
 							label="Maximum Tokens"

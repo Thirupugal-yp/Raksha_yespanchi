@@ -115,6 +115,10 @@ func (h *GovernanceHandler) addTeamMember(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusConflict, "Only approved users can be added to a team")
 		return
 	}
+	if err := checkUsersUnderTeamBudget(ctx, h.configStore, teamID, user.ID, user.Budget, nil, true); err != nil {
+		sendBudgetAllocationError(ctx, err)
+		return
+	}
 	// Strict Rule: A user can belong to only ONE team across the organization.
 	// The store repeats this check under a lock, so parallel adds cannot both succeed.
 	existingTeams, err := ws.ListTeamsForUser(ctx, body.UserID)

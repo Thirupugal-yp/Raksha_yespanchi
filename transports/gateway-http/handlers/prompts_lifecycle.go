@@ -2303,69 +2303,29 @@ func (m *PromptLifecycleManager) resolveTeamPlacement(ctx context.Context, paren
 	}
 }
 
-// teamMoveFitsCustomerBudget rejects a drag that would allot more than the destination customer's budget.
+// teamMoveFitsCustomerBudget rejects a drag that would break customer or BU budget hierarchy.
 func (m *PromptLifecycleManager) teamMoveFitsCustomerBudget(ctx context.Context, teamID, parentFolderID string) error {
-	customerID, _, err := m.resolveTeamPlacement(ctx, parentFolderID)
+	customerID, businessUnitID, err := m.resolveTeamPlacement(ctx, parentFolderID)
 	if err != nil {
 		return err
 	}
-	if customerID == nil || *customerID == "" || m == nil || m.store == nil || m.store.DB() == nil {
+	if m == nil || m.store == nil {
 		return nil
 	}
-	db := m.store.DB().WithContext(ctx)
-	if !db.Migrator().HasTable(&tables.TableBudget{}) {
+	team, err := m.store.GetTeam(ctx, teamID)
+	if err != nil || team == nil {
 		return nil
 	}
-	var customerBudgets []tables.TableBudget
-	if err := db.Where("customer_id = ?", *customerID).Find(&customerBudgets).Error; err != nil {
-		return err
-	}
-	customerLimits := map[string]float64{}
-	for _, b := range customerBudgets {
-		customerLimits[b.ResetDuration] += b.MaxLimit
-	}
-	if len(customerLimits) == 0 {
-		return nil
-	}
-	var siblings []tables.TableTeam
-	if err := db.Select("id").Where("customer_id = ? AND id <> ?", *customerID, teamID).Find(&siblings).Error; err != nil {
-		return err
-	}
-	ids := make([]string, 0, len(siblings)+1)
-	for _, s := range siblings {
-		ids = append(ids, s.ID)
-	}
-	allotted := map[string]float64{}
-	if len(ids) > 0 {
-		var other []tables.TableBudget
-		if err := db.Where("team_id IN ?", ids).Find(&other).Error; err != nil {
+	teamLimits := budgetLimitsByPeriod(team.Budgets)
+	if customerID != nil && *customerID != "" {
+		if err := checkCustomerTeamBudgetAllocation(ctx, m.store, nil, *customerID, teamID, teamLimits, nil); err != nil {
 			return err
 		}
-		for _, b := range other {
-			allotted[b.ResetDuration] += b.MaxLimit
-		}
 	}
-	var mine []tables.TableBudget
-	if err := db.Where("team_id = ?", teamID).Find(&mine).Error; err != nil {
-		return err
-	}
-	teamLimits := map[string]float64{}
-	for _, b := range mine {
-		teamLimits[b.ResetDuration] += b.MaxLimit
-		allotted[b.ResetDuration] += b.MaxLimit
-	}
-	for period, customerLimit := range customerLimits {
-		total := allotted[period]
-		if total <= customerLimit+1e-9 {
-			continue
+	if businessUnitID != nil && *businessUnitID != "" {
+		if err := checkTeamsUnderBUBudget(ctx, m.store, nil, *businessUnitID, teamID, teamLimits, nil); err != nil {
+			return err
 		}
-		available := customerLimit - (total - teamLimits[period])
-		if available < 0 {
-			available = 0
-		}
-		return fmt.Errorf(
-			"team budgets under this customer would total $%.2f per %s, above the customer budget of $%.2f (available for this team: $%.2f)",
-			total, period, customerLimit, available)
 	}
 	return nil
 }
@@ -2479,86 +2439,34 @@ func (m *PromptLifecycleManager) resolveBusinessUnitPlacement(ctx context.Contex
 	}
 }
 
-// buMoveFitsCustomerBudget rejects a drag of a BU that would allot more than the destination customer's budget.
+// buMoveFitsCustomerBudget rejects a drag of a BU that would break customer budget hierarchy
+// (BU budget ≤ customer, and the BU's teams still fitting under that customer as teams).
 func (m *PromptLifecycleManager) buMoveFitsCustomerBudget(ctx context.Context, buID, parentFolderID string) error {
 	customerID, _, err := m.resolveBusinessUnitPlacement(ctx, parentFolderID)
 	if err != nil {
 		return err
 	}
-	if customerID == nil || *customerID == "" || m == nil || m.store == nil || m.store.DB() == nil {
+	if customerID == nil || *customerID == "" || m == nil || m.store == nil {
 		return nil
 	}
-	db := m.store.DB().WithContext(ctx)
-	if !db.Migrator().HasTable(&tables.TableBudget{}) {
+	bu, err := loadBusinessUnit(ctx, m.store, nil, buID)
+	if err != nil || bu == nil {
 		return nil
 	}
-	var customerBudgets []tables.TableBudget
-	if err := db.Where("customer_id = ?", *customerID).Find(&customerBudgets).Error; err != nil {
+	buLimits := buLimitsFromBU(bu)
+	if err := checkCustomerBUBudgetAllocation(ctx, m.store, nil, *customerID, buID, buLimits, nil); err != nil {
 		return err
 	}
-	customerLimits := map[string]float64{}
-	for _, b := range customerBudgets {
-		customerLimits[b.ResetDuration] += b.MaxLimit
-	}
-	if len(customerLimits) == 0 {
-		return nil
-	}
-
-	var buTeams []tables.TableTeam
-	_ = db.Where("business_unit_id = ?", buID).Find(&buTeams).Error
-	buTeamIDs := make([]string, 0, len(buTeams))
-	for _, t := range buTeams {
-		buTeamIDs = append(buTeamIDs, t.ID)
-	}
-
-	var siblings []tables.TableTeam
-	query := db.Select("id").Where("customer_id = ?", *customerID)
-	if len(buTeamIDs) > 0 {
-		query = query.Where("id NOT IN ?", buTeamIDs)
-	}
-	if err := query.Find(&siblings).Error; err != nil {
+	// Teams under this BU also carry customer_id after the move; ensure their sum still fits.
+	teams, err := loadTeamsForBusinessUnit(ctx, m.store, nil, buID)
+	if err != nil {
 		return err
 	}
-	siblingIDs := make([]string, 0, len(siblings))
-	for _, s := range siblings {
-		siblingIDs = append(siblingIDs, s.ID)
-	}
-
-	allotted := map[string]float64{}
-	if len(siblingIDs) > 0 {
-		var other []tables.TableBudget
-		if err := db.Where("team_id IN ?", siblingIDs).Find(&other).Error; err != nil {
+	for _, team := range teams {
+		teamLimits := budgetLimitsByPeriod(team.Budgets)
+		if err := checkCustomerTeamBudgetAllocation(ctx, m.store, nil, *customerID, team.ID, teamLimits, nil); err != nil {
 			return err
 		}
-		for _, b := range other {
-			allotted[b.ResetDuration] += b.MaxLimit
-		}
-	}
-
-	buTeamLimits := map[string]float64{}
-	if len(buTeamIDs) > 0 {
-		var mine []tables.TableBudget
-		if err := db.Where("team_id IN ?", buTeamIDs).Find(&mine).Error; err != nil {
-			return err
-		}
-		for _, b := range mine {
-			buTeamLimits[b.ResetDuration] += b.MaxLimit
-			allotted[b.ResetDuration] += b.MaxLimit
-		}
-	}
-
-	for period, customerLimit := range customerLimits {
-		total := allotted[period]
-		if total <= customerLimit+1e-9 {
-			continue
-		}
-		available := customerLimit - (total - buTeamLimits[period])
-		if available < 0 {
-			available = 0
-		}
-		return fmt.Errorf(
-			"business unit teams under this customer would total $%.2f per %s, above customer budget of $%.2f (available: $%.2f)",
-			total, period, customerLimit, available)
 	}
 	return nil
 }

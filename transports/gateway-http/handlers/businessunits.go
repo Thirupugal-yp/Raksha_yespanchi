@@ -250,6 +250,12 @@ func (h *WorkspaceHandler) createBusinessUnit(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
+	if custID != nil && *custID != "" && h.store != nil && h.store.ConfigStore != nil {
+		if err := checkCustomerBUBudgetAllocation(ctx, h.store.ConfigStore, nil, *custID, "", buLimitsFromBU(&row), nil); err != nil {
+			sendBudgetAllocationError(ctx, err)
+			return
+		}
+	}
 	if err := store.CreateBusinessUnit(ctx, &row); err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to save business unit")
 		return
@@ -339,6 +345,22 @@ func (h *WorkspaceHandler) updateBusinessUnit(ctx *fasthttp.RequestCtx) {
 		if err := applyBusinessUnitRateLimit(row, *body.RateLimit); err != nil {
 			SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 			return
+		}
+	}
+	if h.store != nil && h.store.ConfigStore != nil {
+		buLimits := buLimitsFromBU(row)
+		targetCustomer := strPtrValue(row.CustomerID)
+		if targetCustomer != "" && (body.Budget != nil || body.CustomerID != nil) {
+			if err := checkCustomerBUBudgetAllocation(ctx, h.store.ConfigStore, nil, targetCustomer, row.ID, buLimits, nil); err != nil {
+				sendBudgetAllocationError(ctx, err)
+				return
+			}
+		}
+		if body.Budget != nil {
+			if err := checkTeamsUnderBUBudget(ctx, h.store.ConfigStore, nil, row.ID, "", nil, buLimits); err != nil {
+				sendBudgetAllocationError(ctx, err)
+				return
+			}
 		}
 	}
 	row.UpdatedAt = time.Now().UTC()
@@ -589,6 +611,19 @@ func (h *WorkspaceHandler) updateBusinessUnitGovernance(ctx *fasthttp.RequestCtx
 	if err := applyBusinessUnitRateLimit(row, body.RateLimit); err != nil {
 		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
+	}
+	if h.store != nil && h.store.ConfigStore != nil {
+		buLimits := buLimitsFromBU(row)
+		if cust := strPtrValue(row.CustomerID); cust != "" {
+			if err := checkCustomerBUBudgetAllocation(ctx, h.store.ConfigStore, nil, cust, row.ID, buLimits, nil); err != nil {
+				sendBudgetAllocationError(ctx, err)
+				return
+			}
+		}
+		if err := checkTeamsUnderBUBudget(ctx, h.store.ConfigStore, nil, row.ID, "", nil, buLimits); err != nil {
+			sendBudgetAllocationError(ctx, err)
+			return
+		}
 	}
 	row.UpdatedAt = time.Now().UTC()
 	if err := store.UpdateBusinessUnit(ctx, row); err != nil {

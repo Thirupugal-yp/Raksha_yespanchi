@@ -58,6 +58,7 @@ import {
 	useRejectSessionUserMutation,
 	useUpdateSessionUserMutation,
 	useGetTeamsQuery,
+	useGetTeamMembersQuery,
 	useGetUserTeamsQuery,
 	useAddTeamMemberMutation,
 	useRemoveTeamMemberMutation,
@@ -73,7 +74,7 @@ import {
 	useSetVirtualKeyUserMutation,
 } from "@enterprise/lib/store/apis/virtualKeyUsersApi";
 import { cn } from "@/lib/utils";
-import { describeTeamVirtualKey, mapBusinessUnitIdsByTeam, virtualKeysForTeam } from "@/lib/utils/governance";
+import { describeTeamVirtualKey, formatCurrency, mapBusinessUnitIdsByTeam, virtualKeysForTeam } from "@/lib/utils/governance";
 import {
 	useGetBrowserAiAgentsQuery,
 	useUpdateBrowserAiAgentContactEmailMutation,
@@ -398,6 +399,35 @@ export default function UsersView() {
 		: [];
 
 	const selectedTeam = teams.find((t) => t.id === teamId);
+	const { data: selectedTeamMembersData } = useGetTeamMembersQuery(teamId, { skip: !teamId });
+	const teamBudgetCap = useMemo(() => {
+		const budgets = selectedTeam?.budgets || [];
+		if (budgets.length === 0) return null;
+		const monthly = budgets.find((b) => b.reset_duration === "1M");
+		const pick = monthly || budgets[0];
+		return { period: pick.reset_duration, limit: pick.max_limit };
+	}, [selectedTeam]);
+	const teamBudgetAvailableForUser = useMemo(() => {
+		if (!teamBudgetCap) return null;
+		const others = (selectedTeamMembersData?.members || [])
+			.filter((m) => (m.user_id || m.id) !== selectedUser?.id)
+			.reduce((sum, m) => sum + (m.budget || 0), 0);
+		return {
+			period: teamBudgetCap.period,
+			limit: teamBudgetCap.limit,
+			available: Math.max(0, teamBudgetCap.limit - others),
+		};
+	}, [teamBudgetCap, selectedTeamMembersData, selectedUser?.id]);
+	const assertUserBudgetFitsTeam = () => {
+		if (!teamId || !canAssignBillingAndPromptScope(role) || !(budget > 0) || !teamBudgetAvailableForUser) return true;
+		if (budget > teamBudgetAvailableForUser.available + 1e-9) {
+			toast.error(
+				`User budget exceeds the team's remaining budget (${formatCurrency(teamBudgetAvailableForUser.available)} of ${formatCurrency(teamBudgetAvailableForUser.limit)} available per ${teamBudgetAvailableForUser.period})`,
+			);
+			return false;
+		}
+		return true;
+	};
 	const inheritedVirtualKeys = selectedTeam
 		? virtualKeysForTeam(virtualKeys, selectedTeam, buIdsByTeam.get(selectedTeam.id))
 		: [];
@@ -895,6 +925,7 @@ export default function UsersView() {
 			toast.warning(nextErrors.username || nextErrors.email || "Please fix the highlighted fields");
 			return;
 		}
+		if (!assertUserBudgetFitsTeam()) return;
 		setFormFieldErrors({});
 		setIsCreating(true);
 		try {
@@ -980,6 +1011,7 @@ export default function UsersView() {
 			toast.warning(nextErrors.username || nextErrors.email || "Please fix the highlighted fields");
 			return;
 		}
+		if (!assertUserBudgetFitsTeam()) return;
 		setFormFieldErrors({});
 		setIsUpdating(true);
 		try {
@@ -2328,6 +2360,12 @@ export default function UsersView() {
 											placeholder="USD / Month"
 											className="bg-muted/20 border-border/50 focus:border-teal-500/50"
 										/>
+										{teamBudgetAvailableForUser && (
+											<p className="text-muted-foreground text-xs">
+												Team budget {formatCurrency(teamBudgetAvailableForUser.limit)} — available for this user:{" "}
+												{formatCurrency(teamBudgetAvailableForUser.available)}
+											</p>
+										)}
 									</div>
 									<div className="space-y-2">
 										<label className="text-muted-foreground flex items-center gap-1 text-sm font-medium">
@@ -2523,6 +2561,12 @@ export default function UsersView() {
 										placeholder="USD / Month"
 										className="bg-muted/20 border-border/50 focus:border-teal-500/50"
 									/>
+									{teamBudgetAvailableForUser && (
+										<p className="text-muted-foreground text-xs">
+											Team budget {formatCurrency(teamBudgetAvailableForUser.limit)} — available for this user:{" "}
+											{formatCurrency(teamBudgetAvailableForUser.available)}
+										</p>
+									)}
 								</div>
 								<div className="space-y-2">
 									<label className="text-muted-foreground flex items-center gap-1 text-sm font-medium">

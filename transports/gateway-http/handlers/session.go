@@ -1897,6 +1897,9 @@ func (h *SessionHandler) assignRequestedTeam(ctx context.Context, user *tables.T
 		}
 		return nil
 	}
+	if err := checkUsersUnderTeamBudget(ctx, h.configStore, teamID, user.ID, user.Budget, nil, true); err != nil {
+		return err
+	}
 	if err := ws.AddTeamMember(ctx, teamID, user.ID); err != nil {
 		return fmt.Errorf("add approved user %s to team %s: %w", user.Username, teamID, err)
 	}
@@ -1904,6 +1907,30 @@ func (h *SessionHandler) assignRequestedTeam(ctx context.Context, user *tables.T
 	user.UpdatedAt = time.Now()
 	if err := h.configStore.UpdateUser(ctx, user); err != nil {
 		return fmt.Errorf("clear requested team for user %s: %w", user.Username, err)
+	}
+	return nil
+}
+
+// checkUserBudgetAgainstTeams rejects a user budget that would overflow any team the user is on.
+func (h *SessionHandler) checkUserBudgetAgainstTeams(ctx context.Context, userID string, userBudget float64) error {
+	if h == nil || h.configStore == nil || userID == "" {
+		return nil
+	}
+	ws, ok := configstore.AsWorkspaceStore(h.configStore)
+	if !ok || ws == nil {
+		return nil
+	}
+	links, err := ws.ListTeamsForUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, link := range links {
+		if link.TeamID == "" {
+			continue
+		}
+		if err := checkUsersUnderTeamBudget(ctx, h.configStore, link.TeamID, userID, userBudget, nil, true); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -2560,6 +2587,10 @@ func (h *SessionHandler) updateUser(ctx *fasthttp.RequestCtx) {
 	if payload.Budget != nil {
 		if *payload.Budget < 0 {
 			SendError(ctx, fasthttp.StatusBadRequest, "Budget cannot be negative")
+			return
+		}
+		if err := h.checkUserBudgetAgainstTeams(ctx, existingUser.ID, *payload.Budget); err != nil {
+			sendBudgetAllocationError(ctx, err)
 			return
 		}
 		existingUser.Budget = *payload.Budget

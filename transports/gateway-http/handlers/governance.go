@@ -2945,8 +2945,14 @@ func (h *GovernanceHandler) createTeam(ctx *fasthttp.RequestCtx) {
 	// Creating team in database
 	var team configstoreTables.TableTeam
 	if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
+		teamLimits := requestedLimitsByPeriod(req.Budgets)
 		if req.CustomerID != nil && *req.CustomerID != "" && len(req.Budgets) > 0 {
-			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, *req.CustomerID, "", requestedLimitsByPeriod(req.Budgets), nil); err != nil {
+			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, *req.CustomerID, "", teamLimits, nil); err != nil {
+				return err
+			}
+		}
+		if requestedBU != "" && len(req.Budgets) > 0 {
+			if err := h.checkTeamsUnderBUWithTx(ctx, tx, requestedBU, "", teamLimits, nil); err != nil {
 				return err
 			}
 		}
@@ -3189,12 +3195,27 @@ func (h *GovernanceHandler) updateTeam(ctx *fasthttp.RequestCtx) {
 			return err
 		}
 		team = &lockedTeam
+		teamLimits := budgetLimitsByPeriod(team.Budgets)
+		if req.Budgets != nil {
+			teamLimits = requestedLimitsByPeriod(req.Budgets)
+		}
 		if targetCustomerID != "" && (req.Budgets != nil || customerChanged) {
-			teamLimits := budgetLimitsByPeriod(team.Budgets)
-			if req.Budgets != nil {
-				teamLimits = requestedLimitsByPeriod(req.Budgets)
-			}
 			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, targetCustomerID, team.ID, teamLimits, nil); err != nil {
+				return err
+			}
+		}
+		targetBU := strPtrValue(team.BusinessUnitID)
+		if req.BusinessUnitID != nil {
+			targetBU = strPtrValue(req.BusinessUnitID)
+		}
+		buChanged := strPtrValue(team.BusinessUnitID) != targetBU
+		if targetBU != "" && (req.Budgets != nil || buChanged) {
+			if err := h.checkTeamsUnderBUWithTx(ctx, tx, targetBU, team.ID, teamLimits, nil); err != nil {
+				return err
+			}
+		}
+		if req.Budgets != nil {
+			if err := h.checkUsersUnderTeam(ctx, team.ID, "", 0, teamLimits, false); err != nil {
 				return err
 			}
 		}
@@ -3721,7 +3742,11 @@ func (h *GovernanceHandler) updateCustomer(ctx *fasthttp.RequestCtx) {
 			}
 		}
 		if effectiveBudgets != nil {
-			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, customer.ID, "", nil, requestedLimitsByPeriod(*effectiveBudgets)); err != nil {
+			newCustomerLimits := requestedLimitsByPeriod(*effectiveBudgets)
+			if err := h.checkCustomerBudgetAllocationWithTx(ctx, tx, customer.ID, "", nil, newCustomerLimits); err != nil {
+				return err
+			}
+			if err := h.checkCustomerBUAllocationWithTx(ctx, tx, customer.ID, "", nil, newCustomerLimits); err != nil {
 				return err
 			}
 			if err := h.reconcileCustomerBudgets(ctx, tx, customer, *effectiveBudgets); err != nil {

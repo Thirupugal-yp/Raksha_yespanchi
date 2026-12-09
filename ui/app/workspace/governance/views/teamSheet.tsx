@@ -32,7 +32,8 @@ import { CreateTeamRequest, Customer, Team, UpdateTeamRequest } from "@/lib/type
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/utils/governance";
 import { Validator } from "@/lib/utils/validation";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
+import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
 import { formatDistanceToNow } from "date-fns";
 import isEqual from "lodash.isequal";
 import { useEffect, useMemo, useState } from "react";
@@ -239,6 +240,10 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 		isError: customerTeamsFailed,
 		error: customerTeamsError,
 	} = useGetTeamsQuery({ customer_id: formData.customerId, limit: 500, offset: 0 }, { skip: !formData.customerId });
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+	const { data: businessUnitsData } = useGetBusinessUnitsQuery(undefined, { skip: !hasBusinessUnitsAccess });
+	const linkedBusinessUnitId = team?.business_unit_id || "";
+	const { data: allTeamsData } = useGetTeamsQuery({ limit: 500, offset: 0 }, { skip: !linkedBusinessUnitId });
 	const customerAllocation = useMemo(() => {
 		const byPeriod = new Map<string, { limit: number; available: number }>();
 		const customer = customers.find((c) => c.id === formData.customerId);
@@ -254,12 +259,30 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 		return byPeriod;
 	}, [customers, formData.customerId, customerTeamsData, teamId]);
 
+	const buAllocation = useMemo(() => {
+		const byPeriod = new Map<string, { limit: number; available: number }>();
+		if (!linkedBusinessUnitId) return byPeriod;
+		const bu = (businessUnitsData?.business_units || []).find((u) => u.id === linkedBusinessUnitId);
+		if (!bu?.budget?.max_limit || !bu.budget.reset_duration) return byPeriod;
+		const siblingTeams = (allTeamsData?.teams ?? []).filter((t) => t.business_unit_id === linkedBusinessUnitId && t.id !== teamId);
+		const allotted = siblingTeams
+			.flatMap((t) => t.budgets ?? [])
+			.filter((b) => b.reset_duration === bu.budget!.reset_duration)
+			.reduce((sum, b) => sum + b.max_limit, 0);
+		byPeriod.set(bu.budget.reset_duration, {
+			limit: bu.budget.max_limit,
+			available: Math.max(0, bu.budget.max_limit - allotted),
+		});
+		return byPeriod;
+	}, [linkedBusinessUnitId, businessUnitsData, allTeamsData, teamId]);
+
 	// Validation
 	const validator = useMemo(() => {
 		// Per-row budget validation plus cross-row uniqueness on reset_duration.
 		const budgetValidators = formData.budgets.flatMap((row, idx) => {
 			if (row.maxLimit === undefined || row.maxLimit === null) return [];
 			const allocation = customerAllocation.get(row.resetDuration);
+			const buCap = buAllocation.get(row.resetDuration);
 			return [
 				Validator.minValue(row.maxLimit, 0.01, `Budget #${idx + 1} max limit must be greater than $0.01`),
 				Validator.required(row.resetDuration, `Budget #${idx + 1} reset duration is required`),
@@ -268,6 +291,14 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 							Validator.custom(
 								row.maxLimit <= allocation.available + 1e-9,
 								`Budget #${idx + 1} exceeds the customer's remaining budget (${formatCurrency(allocation.available)} available)`,
+							),
+						]
+					: []),
+				...(buCap
+					? [
+							Validator.custom(
+								row.maxLimit <= buCap.available + 1e-9,
+								`Budget #${idx + 1} exceeds the business unit's remaining budget (${formatCurrency(buCap.available)} available)`,
 							),
 						]
 					: []),
@@ -300,7 +331,7 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 					]
 				: []),
 		]);
-	}, [formData, tokenMaxLimitNum, requestMaxLimitNum, customerAllocation]);
+	}, [formData, tokenMaxLimitNum, requestMaxLimitNum, customerAllocation, buAllocation]);
 
 	const updateField = <K extends keyof TeamFormData>(field: K, value: TeamFormData[K]) => {
 		if (field === "name") {
@@ -525,6 +556,12 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 										<p className="text-muted-foreground text-xs" data-testid={`team-budget-customer-available-${idx}`}>
 											Customer budget {formatCurrency(customerAllocation.get(row.resetDuration)?.limit)} — available for this team:{" "}
 											{formatCurrency(customerAllocation.get(row.resetDuration)?.available)}
+										</p>
+									)}
+									{buAllocation.has(row.resetDuration) && (
+										<p className="text-muted-foreground text-xs" data-testid={`team-budget-bu-available-${idx}`}>
+											Business unit budget {formatCurrency(buAllocation.get(row.resetDuration)?.limit)} — available for this team:{" "}
+											{formatCurrency(buAllocation.get(row.resetDuration)?.available)}
 										</p>
 									)}
 								</div>
