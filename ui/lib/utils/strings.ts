@@ -71,13 +71,26 @@ const OPENAI_COMPAT_API_RESOURCES = new Set([
 ]);
 
 /**
+ * Clean paste noise before normalize/validate: trim, strip wrapping quotes/backticks,
+ * prepend https:// when scheme is missing (e.g. llm.chutes.ai/v1).
+ */
+export function prepareProviderBaseURL(raw: string): string {
+	let s = raw.trim().replace(/^['"`]+|['"`]+$/g, "").trim();
+	if (!s) return s;
+	if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
+		s = `https://${s}`;
+	}
+	return s;
+}
+
+/**
  * Host root for providers that append `/v1/...` paths themselves.
- * Accepts host-only, trailing `/v1`, or full endpoint pastes (`/v1/chat/completions`,
- * `/v1/messages`, …) so every method connects without `/v1/v1/...` errors.
+ * Accepts host-only, trailing `/v1`, full endpoint pastes, scheme-less hosts, and quotes
+ * so every method connects without `/v1/v1/...` errors.
  * Keeps `/v1beta`, `/v2`, `/v4`, and mounts like `/v1/openai`.
  */
 export function normalizeOpenAICompatibleBaseURL(baseURL: string): string {
-	const trimmed = baseURL.trim().replace(/\/+$/, "");
+	const trimmed = prepareProviderBaseURL(baseURL).replace(/\/+$/, "");
 	if (!trimmed) return trimmed;
 
 	try {
@@ -122,4 +135,17 @@ export function normalizeOpenAICompatibleBaseURL(baseURL: string): string {
 		}
 		return url;
 	}
+}
+
+/**
+ * Resolve the stored Base URL for a custom provider base format.
+ * Gemini/Bedrock keep versioned paths; OpenAI-compat family strips trailing /v1.
+ */
+export function resolveProviderBaseURL(raw: string, baseFormat?: string): string {
+	const prepared = prepareProviderBaseURL(raw);
+	if (!prepared) return prepared;
+	if (baseFormat === "gemini" || baseFormat === "bedrock") {
+		return prepared.replace(/\/+$/, "");
+	}
+	return normalizeOpenAICompatibleBaseURL(prepared);
 }

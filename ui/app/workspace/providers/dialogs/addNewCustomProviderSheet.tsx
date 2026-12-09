@@ -13,11 +13,11 @@ import {
 import { getErrorMessage, useCreateProviderMutation } from "@/lib/store";
 import { BaseProvider, ModelProviderName } from "@/lib/types/config";
 import { allowedRequestsSchema } from "@/lib/types/schemas";
-import { normalizeOpenAICompatibleBaseURL } from "@/lib/utils/strings";
+import { prepareProviderBaseURL, resolveProviderBaseURL } from "@/lib/utils/strings";
 import { cleanPathOverrides } from "@/lib/utils/validation";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -26,7 +26,10 @@ import { AllowedRequestsFields } from "../fragments/allowedRequestsFields";
 const formSchema = z.object({
 	name: z.string().min(1),
 	baseFormat: z.string().min(1),
-	base_url: z.string().min(1, "Base URL is required").url("Must be a valid URL"),
+	base_url: z.preprocess(
+		(val) => prepareProviderBaseURL(typeof val === "string" ? val : ""),
+		z.string().min(1, "Base URL is required").url("Must be a valid URL"),
+	),
 	allowed_requests: allowedRequestsSchema,
 	request_path_overrides: z.record(z.string(), z.string().optional()).optional(),
 	is_key_less: z.boolean().optional(),
@@ -105,13 +108,20 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 		}
 	}, [show]);
 
+	const watchedBaseURL = form.watch("base_url");
+	const connectsAs = useMemo(() => {
+		const raw = (watchedBaseURL || "").trim();
+		if (!raw) return "";
+		try {
+			return resolveProviderBaseURL(raw, selectedBaseFormat || undefined);
+		} catch {
+			return "";
+		}
+	}, [watchedBaseURL, selectedBaseFormat]);
+
 	const onSubmit = (data: FormData) => {
-		// Gemini keeps /v1beta in the host path; other formats strip a trailing /v1 so
-		// list/chat/embed (and every allowed method) never hit /v1/v1/...
-		const baseURL =
-			data.baseFormat === "gemini" || data.baseFormat === "bedrock"
-				? data.base_url.trim().replace(/\/+$/, "")
-				: normalizeOpenAICompatibleBaseURL(data.base_url);
+		// Gemini keeps /v1beta; OpenAI-compat strips /v1 so list/chat/embed never hit /v1/v1/...
+		const baseURL = resolveProviderBaseURL(String(data.base_url || ""), data.baseFormat);
 		const payload = {
 			provider: data.name as ModelProviderName,
 			custom_provider_config: {
@@ -216,10 +226,15 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 										</FormControl>
 										<FormDescription className="space-y-1">
 											<span className="block">
-												Paste host root — with or without trailing <code className="text-xs">/v1</code> is fine.{" "}
-												{PRODUCT_NAME} normalizes it and appends the right paths for every method (models, chat, embeddings,
-												…).
+												Any common paste works — host only, with/without <code className="text-xs">https://</code>, with/without{" "}
+												<code className="text-xs">/v1</code>, or a full docs URL. {PRODUCT_NAME} normalizes it and appends the
+												right paths for every method (models, chat, embeddings, …).
 											</span>
+											{connectsAs ? (
+												<span className="block" data-testid="base-url-connects-as">
+													Connects as: <code className="text-xs">{connectsAs}</code>
+												</span>
+											) : null}
 											<span className="block">
 												Examples: OpenAI <code className="text-xs">{CustomProviderBaseUrlExamples.openai}</code>
 												{" · "}Anthropic <code className="text-xs">{CustomProviderBaseUrlExamples.anthropic}</code>

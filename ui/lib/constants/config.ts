@@ -219,7 +219,7 @@ export const isKeyRequiredByProvider: Record<ProviderName, boolean> = {
 
 /** Host-root Base URL examples for custom providers by base format (trailing /v1 optional — normalized on save). */
 export const CustomProviderBaseUrlExamples: Record<string, string> = {
-	openai: "https://api.siliconflow.com",
+	openai: "https://llm.chutes.ai/v1",
 	anthropic: "https://api.anthropic.com",
 	gemini: "https://generativelanguage.googleapis.com/v1beta",
 	cohere: "https://api.cohere.ai",

@@ -302,11 +302,12 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 			return
 		}
 		if payload.NetworkConfig.BaseURL != "" {
+			// Normalize before validate so scheme-less / trailing-/v1 pastes are accepted.
+			payload.NetworkConfig.BaseURL = normalizeProviderBaseURL(payload.NetworkConfig.BaseURL, payload.CustomProviderConfig)
 			if err := gateway.ValidateExternalURL(payload.NetworkConfig.BaseURL, payload.NetworkConfig.AllowPrivateNetwork); err != nil {
 				SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid base URL: %v", err))
 				return
 			}
-			payload.NetworkConfig.BaseURL = normalizeProviderBaseURL(payload.NetworkConfig.BaseURL, payload.CustomProviderConfig)
 		}
 	}
 	// Check if provider already exists
@@ -494,11 +495,12 @@ func (h *ProviderHandler) updateProvider(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if nc.BaseURL != "" {
+		// Normalize before validate so scheme-less / trailing-/v1 pastes are accepted.
+		nc.BaseURL = normalizeProviderBaseURL(nc.BaseURL, payload.CustomProviderConfig)
 		if err := gateway.ValidateExternalURL(nc.BaseURL, nc.AllowPrivateNetwork); err != nil {
 			SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid base URL: %v", err))
 			return
 		}
-		nc.BaseURL = normalizeProviderBaseURL(nc.BaseURL, payload.CustomProviderConfig)
 	}
 
 	config.ConcurrencyAndBufferSize = &payload.ConcurrencyAndBufferSize
@@ -1323,9 +1325,10 @@ func getProviderFromCtx(ctx *fasthttp.RequestCtx) (schemas.ModelProvider, error)
 	return schemas.ModelProvider(decoded), nil
 }
 
-// normalizeProviderBaseURL strips a trailing /v1 for providers that append /v1/... paths,
-// so pasted SDK URLs still connect every method (models, chat, embeddings, …).
-// Gemini keeps /v1beta in the base; Bedrock uses AWS-style hosts — leave those alone.
+// normalizeProviderBaseURL cleans paste noise and strips a trailing /v1 for providers
+// that append /v1/... paths, so pasted SDK URLs still connect every method
+// (models, chat, embeddings, …). Gemini keeps /v1beta; Bedrock hosts are left alone
+// aside from prepare + trailing-slash trim.
 func normalizeProviderBaseURL(baseURL string, custom *schemas.CustomProviderConfig) string {
 	baseType := ""
 	if custom != nil {
@@ -1333,7 +1336,7 @@ func normalizeProviderBaseURL(baseURL string, custom *schemas.CustomProviderConf
 	}
 	switch baseType {
 	case "gemini", "bedrock":
-		return strings.TrimRight(strings.TrimSpace(baseURL), "/")
+		return strings.TrimRight(providerUtils.PrepareProviderBaseURL(baseURL), "/")
 	default:
 		return providerUtils.NormalizeOpenAICompatibleBaseURL(baseURL)
 	}

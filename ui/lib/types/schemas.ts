@@ -392,7 +392,17 @@ export const modelProviderKeySchema = z
 // Network config schema
 export const networkConfigSchema = z
 	.object({
-		base_url: z.union([z.string().url("Must be a valid URL"), z.string().length(0)]).optional(),
+		base_url: z
+			.union([
+				z.preprocess((val) => {
+					const s = typeof val === "string" ? val.trim().replace(/^['"`]+|['"`]+$/g, "").trim() : "";
+					if (!s) return s;
+					if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return s;
+					return `https://${s}`;
+				}, z.string().url("Must be a valid URL")),
+				z.string().length(0),
+			])
+			.optional(),
 		extra_headers: z.record(z.string(), z.string()).optional(),
 		default_request_timeout_in_seconds: z
 			.number()
@@ -423,17 +433,28 @@ export const networkConfigSchema = z
 		path: ["retry_backoff_initial"],
 	});
 
-// Network form schema - more lenient for form inputs
+// Network form schema - more lenient for form inputs.
+// Preprocess accepts scheme-less hosts / quoted pastes (e.g. llm.chutes.ai/v1).
 export const networkFormConfigSchema = z
 	.object({
 		base_url: z
 			.union([
-				z
-					.string()
-					.url("Must be a valid URL")
-					.refine((url) => url.startsWith("https://") || url.startsWith("http://"), {
-						message: "Must be a valid HTTP or HTTPS URL",
-					}),
+				z.preprocess(
+					(val) => {
+						const s = typeof val === "string" ? val.trim() : "";
+						if (!s) return s;
+						const cleaned = s.replace(/^['"`]+|['"`]+$/g, "").trim();
+						if (!cleaned) return cleaned;
+						if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(cleaned)) return cleaned;
+						return `https://${cleaned}`;
+					},
+					z
+						.string()
+						.url("Must be a valid URL")
+						.refine((url) => url.startsWith("https://") || url.startsWith("http://"), {
+							message: "Must be a valid HTTP or HTTPS URL",
+						}),
+				),
 				z.string().length(0),
 			])
 			.optional(),

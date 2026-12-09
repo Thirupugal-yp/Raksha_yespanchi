@@ -2761,12 +2761,29 @@ var openAICompatAPIResources = map[string]struct{}{
 	"vector_stores": {}, "vector-stores": {}, "realtime": {},
 }
 
+// PrepareProviderBaseURL cleans common paste noise before normalize/validate:
+// trim, strip wrapping quotes/backticks, and prepend https:// when scheme is missing
+// (e.g. "llm.chutes.ai/v1" → "https://llm.chutes.ai/v1").
+func PrepareProviderBaseURL(baseURL string) string {
+	baseURL = strings.TrimSpace(baseURL)
+	baseURL = strings.Trim(baseURL, "\"'`")
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return baseURL
+	}
+	if !strings.Contains(baseURL, "://") {
+		baseURL = "https://" + baseURL
+	}
+	return baseURL
+}
+
 // NormalizeOpenAICompatibleBaseURL trims trailing slashes, a trailing "/v1", and
 // accidental full endpoint paths like "/v1/chat/completions" or "/v1/messages".
 // Providers append those paths themselves; keeping them would 404 as "/v1/v1/...".
 // Paths such as "/v1/openai", "/v1/solar", and "/v1beta" are left intact.
+// Also runs PrepareProviderBaseURL so scheme-less / quoted pastes still connect.
 func NormalizeOpenAICompatibleBaseURL(baseURL string) string {
-	baseURL = strings.TrimSpace(baseURL)
+	baseURL = PrepareProviderBaseURL(baseURL)
 	baseURL = strings.TrimRight(baseURL, "/")
 	if baseURL == "" {
 		return baseURL

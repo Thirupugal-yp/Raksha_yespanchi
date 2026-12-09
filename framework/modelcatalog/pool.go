@@ -14,10 +14,10 @@ func (mc *ModelCatalog) UpsertLive(provider schemas.ModelProvider, keyID string,
 }
 
 // UpsertLiveFromResponse extracts model IDs from a GatewayListModelsResponse
-// (parsing "provider/model" prefixes, filtering by provider match,
-// deduplicating) and pushes them into the live cache. A nil resp is a no-op
-// so callers can't accidentally clear an existing cache entry by handing in
-// a missing response.
+// (parsing "provider/model" prefixes, keeping foreign-prefixed IDs for
+// OpenRouter-style catalogs, deduplicating) and pushes them into the live
+// cache. A nil resp is a no-op so callers can't accidentally clear an
+// existing cache entry by handing in a missing response.
 func (mc *ModelCatalog) UpsertLiveFromResponse(provider schemas.ModelProvider, keyID string, unfiltered bool, resp *schemas.GatewayListModelsResponse) {
 	if resp == nil {
 		return
@@ -89,9 +89,12 @@ func (mc *ModelCatalog) ConfiguredProviders() []schemas.ModelProvider {
 	return mc.keyconf.Providers()
 }
 
-// extractModelIDs flattens a list-models response into bare model
-// identifiers, filtering entries whose ID prefix doesn't match the
-// requested provider.
+// extractModelIDs flattens a list-models response into catalog model IDs.
+// Matching provider/ prefixes are stripped to the bare model name. Foreign
+// known-provider prefixes (e.g. openai/gpt-4 under openrouter or a custom
+// proxy) are kept as returned so the live catalog is complete. Bare IDs and
+// non-known prefixes (owner/repo) are stored as-is. Dedupes on the stored
+// string.
 func extractModelIDs(resp *schemas.GatewayListModelsResponse, provider schemas.ModelProvider) []string {
 	if resp == nil {
 		return nil
@@ -99,15 +102,31 @@ func extractModelIDs(resp *schemas.GatewayListModelsResponse, provider schemas.M
 	seen := make(map[string]struct{}, len(resp.Data))
 	out := make([]string, 0, len(resp.Data))
 	for _, m := range resp.Data {
-		parsedProvider, parsedModel := schemas.ParseModelString(m.ID, "")
-		if parsedProvider != "" && parsedProvider != provider {
+		id := m.ID
+		if id == "" {
 			continue
 		}
-		if _, ok := seen[parsedModel]; ok {
+		parsedProvider, parsedModel := schemas.ParseModelString(id, "")
+		storeID := id
+		switch {
+		case parsedProvider == "":
+			// Bare ID or non-known prefix (e.g. meta/llama-3) — keep as returned.
+			storeID = id
+		case parsedProvider == provider:
+			// Same provider prefix — store bare model (openai/gpt-4 → gpt-4).
+			storeID = parsedModel
+		default:
+			// Foreign known provider prefix — keep full upstream ID.
+			storeID = id
+		}
+		if storeID == "" {
 			continue
 		}
-		seen[parsedModel] = struct{}{}
-		out = append(out, parsedModel)
+		if _, ok := seen[storeID]; ok {
+			continue
+		}
+		seen[storeID] = struct{}{}
+		out = append(out, storeID)
 	}
 	return out
 }

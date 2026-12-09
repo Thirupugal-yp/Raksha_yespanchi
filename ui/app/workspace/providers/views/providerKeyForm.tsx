@@ -114,7 +114,16 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 
 		mutation
 			.unwrap()
-			.then(() => {
+			.then((savedKey) => {
+				if (savedKey.status === "success") {
+					toast.success(isEditing ? "Key updated — models discovered" : "Key added — models discovered");
+				} else if (savedKey.status === "list_models_failed") {
+					toast.error("Key saved, but model discovery failed", {
+						description: savedKey.description || "Use “Test key & discover models” on the key row to retry",
+					});
+				} else {
+					toast.success(isEditing ? "Key updated successfully" : "Key added successfully");
+				}
 				onSave();
 			})
 			.catch((err) => {

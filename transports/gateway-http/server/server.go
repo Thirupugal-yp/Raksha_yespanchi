@@ -1319,7 +1319,12 @@ func (s *GatewayHTTPServer) FetchAndStoreLiveForKey(ctx context.Context, provide
 		keyIDPtr = &keyID
 	}
 
-	var wg sync.WaitGroup
+	var (
+		wg                   sync.WaitGroup
+		filteredOK           bool
+		unfilteredModelCount int
+		mu                   sync.Mutex
+	)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
@@ -1340,6 +1345,9 @@ func (s *GatewayHTTPServer) FetchAndStoreLiveForKey(ctx context.Context, provide
 			return
 		}
 		s.Config.ModelCatalog.UpsertLiveFromResponse(provider, keyID, false, resp)
+		mu.Lock()
+		filteredOK = true
+		mu.Unlock()
 		if len(resp.KeyStatuses) > 0 && s.Config.ConfigStore != nil {
 			s.updateKeyStatus(ctx, resp.KeyStatuses)
 		}
@@ -1361,8 +1369,22 @@ func (s *GatewayHTTPServer) FetchAndStoreLiveForKey(ctx context.Context, provide
 			return
 		}
 		s.Config.ModelCatalog.UpsertLiveFromResponse(provider, keyID, true, resp)
+		mu.Lock()
+		unfilteredModelCount = len(resp.Data)
+		mu.Unlock()
 	}()
 	wg.Wait()
+
+	// If filtered failed but unfiltered still returned models, mark the key
+	// successful so the UI doesn't stay on list_models_failed with a live catalog.
+	// Filtered failures already write list_models_failed (+ description) via KeyStatuses.
+	if !filteredOK && unfilteredModelCount > 0 && s.Config.ConfigStore != nil {
+		s.updateKeyStatus(ctx, []schemas.KeyStatus{{
+			KeyID:    keyID,
+			Provider: provider,
+			Status:   schemas.KeyStatusSuccess,
+		}})
+	}
 }
 
 // ForceReloadPricing triggers an immediate pricing sync and resets the sync

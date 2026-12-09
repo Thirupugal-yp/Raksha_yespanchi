@@ -211,6 +211,8 @@ export const providersApi = baseApi.injectEndpoints({
 				method: "POST",
 				body: key,
 			}),
+			// Live catalog is refreshed server-side via OnKeyAdded — bust Models so pickers/catalog refetch.
+			invalidatesTags: ["Models", "DBKeys"],
 			async onQueryStarted({ provider }, { dispatch, queryFulfilled }) {
 				try {
 					const { data: newKey } = await queryFulfilled;
@@ -246,6 +248,7 @@ export const providersApi = baseApi.injectEndpoints({
 				method: "PUT",
 				body: key,
 			}),
+			invalidatesTags: ["Models", "DBKeys"],
 			async onQueryStarted({ provider, keyId }, { dispatch, queryFulfilled }) {
 				try {
 					const { data: updatedKey } = await queryFulfilled;
@@ -275,6 +278,7 @@ export const providersApi = baseApi.injectEndpoints({
 				url: `/providers/${encodeURIComponent(provider)}/keys/${encodeURIComponent(keyId)}/discover`,
 				method: "POST",
 			}),
+			invalidatesTags: ["Models"],
 			async onQueryStarted({ provider, keyId }, { dispatch, queryFulfilled }) {
 				try {
 					const { data: updatedKey } = await queryFulfilled;

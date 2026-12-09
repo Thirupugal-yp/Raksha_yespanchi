@@ -19,10 +19,10 @@ import { networkOnlyFormSchema, type SecretVar, type NetworkOnlyFormSchema } fro
 import { toSecretVarFormValue, toOptionalSecretVarPayload } from "@/lib/utils/secretVarForm";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect } from "react";
+import { resolveProviderBaseURL } from "@/lib/utils/strings";
+import { useEffect, useMemo } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { toast } from "sonner";
-import { normalizeOpenAICompatibleBaseURL } from "@/lib/utils/strings";
 import { buildProviderUpdatePayload } from "../views/utils";
 
 interface NetworkFormFragmentProps {
@@ -114,12 +114,8 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 		}
 		const rawBaseURL = (data.network_config?.base_url || "").trim();
 		const customBase = provider.custom_provider_config?.base_provider_type;
-		const skipV1Strip = customBase === "gemini" || customBase === "bedrock" || provider.name === "gemini";
-		const normalizedBaseURL = !rawBaseURL
-			? undefined
-			: skipV1Strip
-				? rawBaseURL.replace(/\/+$/, "")
-				: normalizeOpenAICompatibleBaseURL(rawBaseURL);
+		const formatForResolve = customBase || (provider.name === "gemini" ? "gemini" : undefined);
+		const normalizedBaseURL = !rawBaseURL ? undefined : resolveProviderBaseURL(rawBaseURL, formatForResolve);
 
 		// Create updated provider configuration
 		const updatedProvider = buildProviderUpdatePayload(provider, {
@@ -145,7 +141,13 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 			.unwrap()
 			.then(() => {
 				toast.success("Provider configuration updated successfully");
-				form.reset(data);
+				form.reset({
+					...data,
+					network_config: {
+						...data.network_config,
+						base_url: normalizedBaseURL,
+					},
+				});
 			})
 			.catch((err) => {
 				toast.error("Failed to update provider configuration", {
@@ -185,6 +187,17 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 	const customBaseFormat = provider.custom_provider_config?.base_provider_type;
 	const customBaseUrlExample =
 		(customBaseFormat && CustomProviderBaseUrlExamples[customBaseFormat]) || DefaultCustomProviderBaseUrlExample;
+	const watchedBaseURL = form.watch("network_config.base_url");
+	const connectsAs = useMemo(() => {
+		const raw = (watchedBaseURL || "").trim();
+		if (!raw) return "";
+		try {
+			const formatForResolve = customBaseFormat || (provider.name === "gemini" ? "gemini" : undefined);
+			return resolveProviderBaseURL(raw, formatForResolve);
+		} catch {
+			return "";
+		}
+	}, [watchedBaseURL, customBaseFormat, provider.name]);
 
 	return (
 		<Form {...form}>
@@ -210,10 +223,15 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 										{isCustomProvider ? (
 											<FormDescription className="space-y-1">
 												<span className="block">
-													Paste host root — with or without trailing <code className="text-xs">/v1</code> is fine.{" "}
-													{PRODUCT_NAME} normalizes it and appends the right paths for every method (models, chat, embeddings,
-													…).
+													Any common paste works — host only, with/without <code className="text-xs">https://</code>, with/without{" "}
+													<code className="text-xs">/v1</code>, or a full docs URL. {PRODUCT_NAME} normalizes it and appends the
+													right paths for every method (models, chat, embeddings, …).
 												</span>
+												{connectsAs ? (
+													<span className="block" data-testid="network-base-url-connects-as">
+														Connects as: <code className="text-xs">{connectsAs}</code>
+													</span>
+												) : null}
 												<span className="block">
 													Examples: OpenAI <code className="text-xs">{CustomProviderBaseUrlExamples.openai}</code>
 													{" · "}Anthropic <code className="text-xs">{CustomProviderBaseUrlExamples.anthropic}</code>
