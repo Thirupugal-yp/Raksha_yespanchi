@@ -8420,7 +8420,7 @@ func (gateway *Gateway) selectKeyFromProviderForModelWithPool(ctx *schemas.Gatew
 						return []schemas.Key{key}, false, nil
 					}
 				}
-				return nil, false, fmt.Errorf("no supported key found with id %q for provider: %v and model: %s", keyID, providerKey, model)
+				return nil, false, fmt.Errorf("no supported key found with id %q for provider: %v and model: %s (%s)", keyID, providerKey, model, describePinnedKeyRejection(keys, keyID, model, baseProviderType))
 			}
 		}
 		if keyName, ok := ctx.Value(schemas.GatewayContextKeyAPIKeyName).(string); ok {
@@ -8608,4 +8608,35 @@ func (gateway *Gateway) Shutdown() {
 		}
 	}
 	gateway.logger.Info("all request channels closed")
+}
+
+// describePinnedKeyRejection explains why an explicitly selected key could not serve the request,
+// so the UI can tell the user what to fix instead of a generic "no supported key".
+func describePinnedKeyRejection(keys []schemas.Key, keyID, model string, baseProviderType schemas.ModelProvider) string {
+	for i := range keys {
+		key := keys[i]
+		if key.ID != keyID {
+			continue
+		}
+		if key.Enabled != nil && !*key.Enabled {
+			return "the selected key is disabled; enable it in Model Providers"
+		}
+		if err := validateKey(baseProviderType, &key); err != nil {
+			return "the selected key is invalid: " + err.Error()
+		}
+		if strings.TrimSpace(key.Value.GetValue()) == "" && !CanProviderKeyValueBeEmpty(baseProviderType) {
+			return "the selected key has no API key value; re-enter it in Model Providers"
+		}
+		if key.BlacklistedModels.IsBlocked(model) {
+			return "this model is blacklisted on the selected key"
+		}
+		if !key.Models.IsAllowed(model) {
+			if key.Models.IsEmpty() {
+				return "the selected key allows no models; set Models to * (all) or add this model on the key in Model Providers"
+			}
+			return "this model is not in the selected key's allowed models list; add it on the key in Model Providers or pick a listed model"
+		}
+		return "the selected key does not support this model"
+	}
+	return "the selected key no longer exists for this provider; re-select a key in Prompt Repository settings"
 }

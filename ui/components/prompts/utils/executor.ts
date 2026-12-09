@@ -44,6 +44,8 @@ export interface ExecutionConfig {
 	mcpIncludeTools?: string[];
 	/** Internal retry flag when upstream model does not support image input (error 3051) */
 	_retryWithoutImages?: boolean;
+	/** Internal: lowered max_tokens after the provider said the account can only afford fewer tokens (402). */
+	_maxTokensOverride?: number;
 }
 
 function getBaseUrl() {
@@ -242,7 +244,13 @@ function formatPlaygroundError(raw: string, status?: number): string {
 		if (lower.includes("user budget exceeded")) {
 			return `User Budget Exhausted: ${text}. Your personal user budget allocation has been reached.`;
 		}
-		return `Budget is used up: ${text}. Please select another virtual key or contact your administrator.`;
+		if (/budget/i.test(text) && !/credits|subscription|openrouter|billing/i.test(text)) {
+			return `Budget is used up: ${text}. Please select another virtual key or contact your administrator.`;
+		}
+		return `Provider account has no credits or plan for this request (${status || 402}): ${text}. Add credits / a subscription on the provider's site, lower Max tokens, or pick another provider key.`;
+	}
+	if (lower.includes("need a subscription") || lower.includes("requires a subscription")) {
+		return `Provider plan required: ${text}. This provider API key's account has no active subscription for this API — upgrade the plan on the provider's site or use another key.`;
 	}
 	if (
 		status === 401 ||
@@ -1098,7 +1106,7 @@ export async function executePrompt(
 		if (rawParams.temperature !== undefined && rawParams.temperature !== null && !isNaN(Number(rawParams.temperature))) {
 			payload.temperature = Number(rawParams.temperature);
 		}
-		const rawMaxTokens = rawParams.max_tokens ?? 4096;
+		const rawMaxTokens = config._maxTokensOverride ?? rawParams.max_tokens ?? 4096;
 		if (rawMaxTokens !== undefined && rawMaxTokens !== null && !isNaN(Number(rawMaxTokens))) {
 			const tokens = Math.max(1, Math.round(Number(rawMaxTokens)));
 			payload.max_tokens = tokens;
@@ -1145,6 +1153,17 @@ export async function executePrompt(
 			if (isImageInputError && !config._retryWithoutImages) {
 				console.warn("Provider rejected image input (3051). Transparently retrying with OCR extracted text...");
 				return executePrompt(currentMessages, pendingMessage, { ...config, _retryWithoutImages: true }, callbacks, signal);
+			}
+
+			// OpenRouter-style credit limits: "You requested up to 4096 tokens, but can only afford 3077."
+			// Retry once with a max_tokens the account can pay for instead of failing the chat.
+			const affordMatch = /can only afford\s+(\d+)/i.exec(errorMessage);
+			if (affordMatch && !config._maxTokensOverride) {
+				const affordable = Math.floor(Number(affordMatch[1]) * 0.9);
+				if (affordable >= 16) {
+					console.warn(`Provider credit limit hit; retrying with max_tokens=${affordable}`);
+					return executePrompt(currentMessages, pendingMessage, { ...config, _maxTokensOverride: affordable }, callbacks, signal);
+				}
 			}
 
 			throw new Error(formatPlaygroundError(errorMessage, response.status));
