@@ -6,7 +6,7 @@ export interface SessionUser {
 	email?: string;
 	role: string;
 	status?: string;
-	/** True until the applicant finishes set-password after OTP. */
+	/** True until first permanent password is set (admin temp password or post-registration). */
 	must_change_password?: boolean;
 	budget: number;
 	rate_limit: number;

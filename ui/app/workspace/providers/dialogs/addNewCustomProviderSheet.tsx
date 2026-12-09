@@ -1,11 +1,15 @@
-import { PRODUCT_NAME } from "@/lib/constants/config";
-﻿import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { DefaultNetworkConfig } from "@/lib/constants/config";
+import {
+	CustomProviderBaseUrlExamples,
+	DefaultCustomProviderBaseUrlExample,
+	DefaultNetworkConfig,
+	PRODUCT_NAME,
+} from "@/lib/constants/config";
 import { getErrorMessage, useCreateProviderMutation } from "@/lib/store";
 import { BaseProvider, ModelProviderName } from "@/lib/types/config";
 import { allowedRequestsSchema } from "@/lib/types/schemas";
@@ -89,6 +93,10 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 			allow_private_network: false,
 		},
 	});
+
+	const selectedBaseFormat = form.watch("baseFormat");
+	const baseUrlExample =
+		(selectedBaseFormat && CustomProviderBaseUrlExamples[selectedBaseFormat]) || DefaultCustomProviderBaseUrlExample;
 
 	useEffect(() => {
 		if (show) {
@@ -192,17 +200,27 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 									<div>
 										<FormControl>
 											<Input
-												placeholder={"https://api.siliconflow.com"}
+												placeholder={baseUrlExample}
 												data-testid="base-url-input"
 												disabled={!hasProviderCreateAccess}
 												{...field}
 												value={field.value || ""}
 											/>
 										</FormControl>
-										<FormDescription>
-											Host only — do not include <code className="text-xs">/v1</code>. {PRODUCT_NAME} adds{" "}
-											<code className="text-xs">/v1/models</code>, <code className="text-xs">/v1/chat/completions</code>, etc.
-											Example: <code className="text-xs">https://api.siliconflow.com</code>
+										<FormDescription className="space-y-1">
+											<span className="block">
+												Host only — do not include <code className="text-xs">/v1</code>. {PRODUCT_NAME} appends API paths from the
+												selected base format.
+											</span>
+											<span className="block">
+												Examples: OpenAI <code className="text-xs">{CustomProviderBaseUrlExamples.openai}</code>
+												{" · "}Anthropic <code className="text-xs">{CustomProviderBaseUrlExamples.anthropic}</code>
+												{" · "}Gemini <code className="text-xs">{CustomProviderBaseUrlExamples.gemini}</code>
+												{" · "}Cohere <code className="text-xs">{CustomProviderBaseUrlExamples.cohere}</code>
+												{" · "}Bedrock <code className="text-xs">{CustomProviderBaseUrlExamples.bedrock}</code>
+												{" · "}Replicate <code className="text-xs">{CustomProviderBaseUrlExamples.replicate}</code>
+												{" · "}Fireworks <code className="text-xs">{CustomProviderBaseUrlExamples.fireworks}</code>
+											</span>
 										</FormDescription>
 										<FormMessage />
 									</div>

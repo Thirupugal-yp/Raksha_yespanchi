@@ -1,4 +1,3 @@
-import { PRODUCT_NAME } from "@/lib/constants/config";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { SecretVarInput } from "@/components/ui/secretVarInput";
@@ -7,7 +6,12 @@ import { HeadersTable } from "@/components/ui/headersTable";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { DefaultNetworkConfig } from "@/lib/constants/config";
+import {
+	CustomProviderBaseUrlExamples,
+	DefaultCustomProviderBaseUrlExample,
+	DefaultNetworkConfig,
+	PRODUCT_NAME,
+} from "@/lib/constants/config";
 import { getErrorMessage, setProviderFormDirtyState, useAppDispatch } from "@/lib/store";
 import { useUpdateProviderMutation } from "@/lib/store/apis/providersApi";
 import { ModelProvider, isKnownProvider } from "@/lib/types/config";
@@ -168,6 +172,9 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 
 	const baseURLRequired = isCustomProvider;
 	const hideBaseURL = provider.name === "vllm" || provider.name === "ollama" || provider.name === "sgl";
+	const customBaseFormat = provider.custom_provider_config?.base_provider_type;
+	const customBaseUrlExample =
+		(customBaseFormat && CustomProviderBaseUrlExamples[customBaseFormat]) || DefaultCustomProviderBaseUrlExample;
 
 	return (
 		<Form {...form}>
@@ -184,18 +191,27 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 										<FormLabel>Base URL {baseURLRequired ? "(Required)" : "(Optional)"}</FormLabel>
 										<FormControl>
 											<Input
-												placeholder={isCustomProvider ? "https://api.siliconflow.com" : "https://api.example.com"}
+												placeholder={isCustomProvider ? customBaseUrlExample : "https://api.example.com"}
 												{...field}
 												value={field.value || ""}
 												disabled={!hasUpdateProviderAccess}
 											/>
 										</FormControl>
 										{isCustomProvider ? (
-											<FormDescription>
-												Host only — do not include <code className="text-xs">/v1</code>. {PRODUCT_NAME} appends paths like{" "}
-												<code className="text-xs">/v1/models</code>. Example:{" "}
-												<code className="text-xs">https://api.siliconflow.com</code> (not{" "}
-												<code className="text-xs">…/v1</code>).
+											<FormDescription className="space-y-1">
+												<span className="block">
+													Host only — do not include <code className="text-xs">/v1</code>. {PRODUCT_NAME} appends API paths from the
+													selected base format.
+												</span>
+												<span className="block">
+													Examples: OpenAI <code className="text-xs">{CustomProviderBaseUrlExamples.openai}</code>
+													{" · "}Anthropic <code className="text-xs">{CustomProviderBaseUrlExamples.anthropic}</code>
+													{" · "}Gemini <code className="text-xs">{CustomProviderBaseUrlExamples.gemini}</code>
+													{" · "}Cohere <code className="text-xs">{CustomProviderBaseUrlExamples.cohere}</code>
+													{" · "}Bedrock <code className="text-xs">{CustomProviderBaseUrlExamples.bedrock}</code>
+													{" · "}Replicate <code className="text-xs">{CustomProviderBaseUrlExamples.replicate}</code>
+													{" · "}Fireworks <code className="text-xs">{CustomProviderBaseUrlExamples.fireworks}</code>
+												</span>
 											</FormDescription>
 										) : null}
 										<FormMessage />

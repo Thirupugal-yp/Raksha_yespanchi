@@ -217,6 +217,19 @@ export const isKeyRequiredByProvider: Record<ProviderName, boolean> = {
 	dashscopecn: true,
 };
 
+/** Host-only Base URL examples for custom providers by base format (do not include trailing /v1). */
+export const CustomProviderBaseUrlExamples: Record<string, string> = {
+	openai: "https://api.siliconflow.com",
+	anthropic: "https://api.anthropic.com",
+	gemini: "https://generativelanguage.googleapis.com/v1beta",
+	cohere: "https://api.cohere.ai",
+	bedrock: "https://bedrock-runtime.us-east-1.amazonaws.com",
+	replicate: "https://api.replicate.com",
+	fireworks: "https://api.fireworks.ai/inference",
+};
+
+export const DefaultCustomProviderBaseUrlExample = CustomProviderBaseUrlExamples.openai;
+
 export const DefaultNetworkConfig = {
 	base_url: "",
 	default_request_timeout_in_seconds: 300,

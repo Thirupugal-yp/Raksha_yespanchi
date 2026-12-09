@@ -310,6 +310,7 @@ export default function UsersView() {
 	const [isCreating, setIsCreating] = useState(false);
 	const [isUpdating, setIsUpdating] = useState(false);
 	const [isDeleting, setIsDeleting] = useState(false);
+	const [formFieldErrors, setFormFieldErrors] = useState<{ username?: string; email?: string }>({});
 
 	// Form states — Role (permission) and Team (org membership) are separate.
 	const [username, setUsername] = useState("");
@@ -860,7 +861,7 @@ export default function UsersView() {
 			sectionsOut = allowedSectionsToString(effectiveSections);
 		}
 		return {
-			username,
+			username: username.trim(),
 			email: email.trim() || undefined,
 			role,
 			budget: canAssignBillingAndPromptScope(role) ? budget : 0,
@@ -874,18 +875,27 @@ export default function UsersView() {
 	const handleCreateUser = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (isCreating) return;
-		if (!username) {
-			toast.error("Username is required");
-			return;
+		const nextErrors: { username?: string; email?: string } = {};
+		if (!username.trim()) {
+			nextErrors.username = "Username is required";
+		} else if (username.trim().length > 128) {
+			nextErrors.username = "Username must be at most 128 characters";
+		} else if (findDuplicateUsername(username)) {
+			nextErrors.username = "This username is already registered. Choose a different username.";
 		}
 		if (!email.trim()) {
-			toast.error("Email is required so welcome mail / password-reset OTP can work");
+			nextErrors.email = "Email is required so the temporary password welcome mail can be sent";
+		} else if (!/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email.trim())) {
+			nextErrors.email = "Please enter a valid email address";
+		} else if (findDuplicateEmail(email)) {
+			nextErrors.email = "This email is already registered with an existing account.";
+		}
+		if (Object.keys(nextErrors).length > 0) {
+			setFormFieldErrors(nextErrors);
+			toast.warning(nextErrors.username || nextErrors.email || "Please fix the highlighted fields");
 			return;
 		}
-		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-			toast.error("Please enter a valid email address");
-			return;
-		}
+		setFormFieldErrors({});
 		setIsCreating(true);
 		try {
 			// The server generates a temporary password, emails it, and forces a change on first login.
@@ -934,7 +944,13 @@ export default function UsersView() {
 			setIsCreateOpen(false);
 			resetForm();
 		} catch (err) {
-			toast.error(getErrorMessage(err));
+			const msg = getErrorMessage(err);
+			if (/username/i.test(msg) && /already/i.test(msg)) {
+				setFormFieldErrors({ username: msg });
+			} else if (/email/i.test(msg) && /already|belongs/i.test(msg)) {
+				setFormFieldErrors({ email: msg });
+			}
+			showUserSaveError(err);
 		} finally {
 			setIsCreating(false);
 		}
@@ -944,14 +960,27 @@ export default function UsersView() {
 		e.preventDefault();
 		if (isUpdating) return;
 		if (!selectedUser) return;
+		const nextErrors: { username?: string; email?: string } = {};
+		if (!username.trim()) {
+			nextErrors.username = "Username is required";
+		} else if (username.trim().length > 128) {
+			nextErrors.username = "Username must be at most 128 characters";
+		} else if (findDuplicateUsername(username, selectedUser.id)) {
+			nextErrors.username = "This username is already registered. Choose a different username.";
+		}
 		if (!email.trim()) {
-			toast.error("Email is required so welcome mail / password-reset OTP can work");
+			nextErrors.email = "Email is required for welcome mail and forgot-password OTP";
+		} else if (!/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email.trim())) {
+			nextErrors.email = "Please enter a valid email address";
+		} else if (findDuplicateEmail(email, selectedUser.id)) {
+			nextErrors.email = "This email is already registered with an existing account.";
+		}
+		if (Object.keys(nextErrors).length > 0) {
+			setFormFieldErrors(nextErrors);
+			toast.warning(nextErrors.username || nextErrors.email || "Please fix the highlighted fields");
 			return;
 		}
-		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-			toast.error("Please enter a valid email address");
-			return;
-		}
+		setFormFieldErrors({});
 		setIsUpdating(true);
 		try {
 			const updated = await updateUser({
@@ -1026,7 +1055,13 @@ export default function UsersView() {
 			setIsEditOpen(false);
 			resetForm();
 		} catch (err) {
-			toast.error(getErrorMessage(err));
+			const msg = getErrorMessage(err);
+			if (/username/i.test(msg) && /already|taken/i.test(msg)) {
+				setFormFieldErrors({ username: msg });
+			} else if (/email/i.test(msg) && /already|belongs/i.test(msg)) {
+				setFormFieldErrors({ email: msg });
+			}
+			showUserSaveError(err);
 		} finally {
 			setIsUpdating(false);
 		}
@@ -1144,6 +1179,37 @@ export default function UsersView() {
 		setWorkspaceSearch("");
 		setPromptRepoSearch("");
 		setGuardAgentId("");
+		setFormFieldErrors({});
+	};
+
+	const findDuplicateUsername = (name: string, exceptUserId?: string) => {
+		const needle = name.trim().toLowerCase();
+		if (!needle) return undefined;
+		return users.find(
+			(u) => u.username.trim().toLowerCase() === needle && (!exceptUserId || u.id !== exceptUserId),
+		);
+	};
+
+	const findDuplicateEmail = (mail: string, exceptUserId?: string) => {
+		const needle = mail.trim().toLowerCase();
+		if (!needle) return undefined;
+		return users.find(
+			(u) => (u.email || "").trim().toLowerCase() === needle && (!exceptUserId || u.id !== exceptUserId),
+		);
+	};
+
+	const showUserSaveError = (err: unknown) => {
+		const status =
+			typeof err === "object" && err && "status" in err ? Number((err as { status?: number }).status) : undefined;
+		const msg = getErrorMessage(err);
+		const isConflict =
+			status === 409 ||
+			/already (registered|taken|exists)|belongs to the built-in admin/i.test(msg);
+		if (isConflict) {
+			toast.warning(msg || "This username or email is already in use. Choose a different one.");
+			return;
+		}
+		toast.error(msg);
 	};
 
 	const openEditModal = (user: SessionUser) => {
@@ -1173,6 +1239,7 @@ export default function UsersView() {
 		setWorkspaceSearch("");
 		setPromptRepoSearch("");
 		setGuardAgentId("");
+		setFormFieldErrors({});
 		setIsEditOpen(true);
 	};
 
@@ -1395,6 +1462,7 @@ export default function UsersView() {
 						disabled={!hasCreateAccess || (!!userQuota?.limited && userQuota.remaining <= 0)}
 						onClick={() => {
 							resetForm();
+							setFormFieldErrors({});
 							setIsCreateOpen(true);
 						}}
 						title={
@@ -1651,7 +1719,7 @@ export default function UsersView() {
 								</h2>
 							</div>
 							<p className="text-muted-foreground text-xs">
-								Accounts that were previously denied. Admins can Accept (restores access and sends login details) or Block / Delete them.
+								Accounts that were previously denied. Same email/username cannot sign up again — only Accept here restores access (and sends login details). Admins can also Block or Delete.
 							</p>
 						</div>
 					</div>
@@ -2144,21 +2212,47 @@ export default function UsersView() {
 							<Input
 								required
 								value={username}
-								onChange={(e) => setUsername(e.target.value)}
+								onChange={(e) => {
+									setUsername(e.target.value);
+									if (formFieldErrors.username) setFormFieldErrors((prev) => ({ ...prev, username: undefined }));
+								}}
 								placeholder="e.g. janesmith"
-								className="bg-muted/20 border-border/50 focus:border-teal-500/50"
+								aria-invalid={!!formFieldErrors.username}
+								className={
+									formFieldErrors.username
+										? "border-rose-500/70 bg-rose-500/5 focus:border-rose-500"
+										: "bg-muted/20 border-border/50 focus:border-teal-500/50"
+								}
 							/>
+							{formFieldErrors.username ? (
+								<p className="text-rose-400 text-xs">{formFieldErrors.username}</p>
+							) : null}
 						</div>
 						<div className="space-y-2">
-							<label className="text-muted-foreground text-sm font-medium">Email (required for welcome mail / OTP)</label>
+							<label className="text-muted-foreground text-sm font-medium">Email (required for temporary password mail)</label>
 							<Input
 								type="email"
 								required
 								value={email}
-								onChange={(e) => setEmail(e.target.value)}
+								onChange={(e) => {
+									setEmail(e.target.value);
+									if (formFieldErrors.email) setFormFieldErrors((prev) => ({ ...prev, email: undefined }));
+								}}
 								placeholder="e.g. janesmith@company.com"
-								className="bg-muted/20 border-border/50 focus:border-teal-500/50"
+								aria-invalid={!!formFieldErrors.email}
+								className={
+									formFieldErrors.email
+										? "border-rose-500/70 bg-rose-500/5 focus:border-rose-500"
+										: "bg-muted/20 border-border/50 focus:border-teal-500/50"
+								}
 							/>
+							{formFieldErrors.email ? (
+								<p className="text-rose-400 text-xs">{formFieldErrors.email}</p>
+							) : (
+								<p className="text-muted-foreground text-xs">
+									A temporary password is emailed here. First login asks them to set a new password (no OTP on that step).
+								</p>
+							)}
 						</div>
 						{guardAgentPicker}
 						<div className="space-y-2">
@@ -2299,21 +2393,43 @@ export default function UsersView() {
 							<Input
 								required
 								value={username}
-								onChange={(e) => setUsername(e.target.value)}
+								onChange={(e) => {
+									setUsername(e.target.value);
+									if (formFieldErrors.username) setFormFieldErrors((prev) => ({ ...prev, username: undefined }));
+								}}
 								placeholder="e.g. janesmith"
-								className="bg-muted/20 border-border/50 focus:border-teal-500/50"
+								aria-invalid={!!formFieldErrors.username}
+								className={
+									formFieldErrors.username
+										? "border-rose-500/70 bg-rose-500/5 focus:border-rose-500"
+										: "bg-muted/20 border-border/50 focus:border-teal-500/50"
+								}
 							/>
+							{formFieldErrors.username ? (
+								<p className="text-rose-400 text-xs">{formFieldErrors.username}</p>
+							) : null}
 						</div>
 						<div className="space-y-2">
-							<label className="text-muted-foreground text-sm font-medium">Email (required for welcome mail / OTP)</label>
+							<label className="text-muted-foreground text-sm font-medium">Email (required for welcome mail / forgot-password OTP)</label>
 							<Input
 								type="email"
 								required
 								value={email}
-								onChange={(e) => setEmail(e.target.value)}
+								onChange={(e) => {
+									setEmail(e.target.value);
+									if (formFieldErrors.email) setFormFieldErrors((prev) => ({ ...prev, email: undefined }));
+								}}
 								placeholder="e.g. janesmith@company.com"
-								className="bg-muted/20 border-border/50 focus:border-teal-500/50"
+								aria-invalid={!!formFieldErrors.email}
+								className={
+									formFieldErrors.email
+										? "border-rose-500/70 bg-rose-500/5 focus:border-rose-500"
+										: "bg-muted/20 border-border/50 focus:border-teal-500/50"
+								}
 							/>
+							{formFieldErrors.email ? (
+								<p className="text-rose-400 text-xs">{formFieldErrors.email}</p>
+							) : null}
 						</div>
 						{guardAgentPicker}
 						<div className="border-border/50 bg-muted/10 flex items-center gap-2 rounded-lg border p-3">

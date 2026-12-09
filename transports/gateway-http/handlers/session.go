@@ -896,10 +896,12 @@ func (h *SessionHandler) assertEmailAvailable(ctx *fasthttp.RequestCtx, email, e
 	if exceptUserID != "" && other.ID == exceptUserID {
 		return true
 	}
-	// Rejected users (that own no teams/keys) or abandoned unverified sign-ups past OTP TTL may be reclaimed.
-	// Disabled and pending accounts are preserved in governance and strictly prevent duplicate emails.
-	if (other.Status == tables.UserStatusRejected && h.registrationMayReuse(ctx, other)) ||
-		(other.Status == tables.UserStatusEmailUnverified && time.Since(other.UpdatedAt) > passwordResetOTPTTL && strings.TrimSpace(other.ExternalID) == "") {
+	// Rejected emails stay reserved — restore only via admin Accept (not public re-signup).
+	// Abandoned unverified sign-ups past OTP TTL may be reclaimed so username/email are not held forever.
+	// Disabled and pending accounts also strictly prevent duplicate emails.
+	if other.Status == tables.UserStatusEmailUnverified &&
+		time.Since(other.UpdatedAt) > passwordResetOTPTTL &&
+		strings.TrimSpace(other.ExternalID) == "" {
 		if err := h.configStore.DeleteUser(ctx, other.ID); err == nil {
 			return true
 		}
@@ -2878,7 +2880,12 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 				return
 			}
 		}
-		// Denied or never-verified users may request access again — but never over an
+		// Rejected accounts stay denied until an admin Accepts them — no public re-signup bypass.
+		if existing.Status == tables.UserStatusRejected {
+			SendError(ctx, fasthttp.StatusConflict, alreadyRegisteredMessage(existing))
+			return
+		}
+		// Abandoned never-verified users may request access again — but never over an
 		// account the identity provider manages or one that still owns teams/keys, or the
 		// new sign-up would inherit a real employee's access once it is re-activated.
 		if !h.registrationMayReuse(ctx, existing) {
@@ -2958,8 +2965,13 @@ func (h *SessionHandler) register(ctx *fasthttp.RequestCtx) {
 }
 
 // registrationMayReuse reports whether a public sign-up may overwrite an existing row.
+// Rejected rows are never reusable — admin Accept is the only restore path.
+// Only abandoned email_unverified rows (OTP TTL expired, no IdP link, no teams/keys) may be overwritten.
 func (h *SessionHandler) registrationMayReuse(ctx *fasthttp.RequestCtx, existing *tables.TableUser) bool {
-	if existing.Status != tables.UserStatusRejected && existing.Status != tables.UserStatusEmailUnverified {
+	if existing.Status != tables.UserStatusEmailUnverified {
+		return false
+	}
+	if time.Since(existing.UpdatedAt) <= passwordResetOTPTTL {
 		return false
 	}
 	if strings.TrimSpace(existing.ExternalID) != "" {
@@ -3003,7 +3015,10 @@ func (h *SessionHandler) reviewTargetGuard(ctx *fasthttp.RequestCtx, user *table
 			SendError(ctx, fasthttp.StatusConflict, "This sign-up has not verified email yet. Wait for verification, or Deny to remove the request.")
 			return false
 		}
-		if user.MustChangePassword {
+		// Incomplete self-signup (still on set-password) cannot be Accepted from Pending.
+		// Rejected / disabled restores may still carry must_change_password (e.g. temp password) —
+		// admin Accept is allowed; first login enforces the password change.
+		if user.MustChangePassword && user.Status == tables.UserStatusPending {
 			SendError(ctx, fasthttp.StatusConflict, "This sign-up must set a password before Accept. Wait for the applicant to finish, or Deny / Delete the request.")
 			return false
 		}

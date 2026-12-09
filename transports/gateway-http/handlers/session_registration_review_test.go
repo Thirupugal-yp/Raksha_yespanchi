@@ -71,7 +71,7 @@ func TestRegistrationReviewToken_AcceptDenyAndGovernanceVisibility(t *testing.T)
 	}
 }
 
-func TestRejectedEmailReclaimedOnNewSignup(t *testing.T) {
+func TestRejectedEmailNotReclaimedOnNewSignup(t *testing.T) {
 	store := setupTestStore(t)
 	handler := NewSessionHandler(store, nil)
 	now := time.Now()
@@ -95,12 +95,41 @@ func TestRejectedEmailReclaimedOnNewSignup(t *testing.T) {
 		"password": "StrongPassword123!",
 	}, "192.168.1.41")
 	handler.register(regCtx)
-	if regCtx.Response.StatusCode() != fasthttp.StatusOK {
-		t.Fatalf("expected rejected email to be reclaimable, got %d %s", regCtx.Response.StatusCode(), regCtx.Response.Body())
+	if regCtx.Response.StatusCode() != fasthttp.StatusConflict {
+		t.Fatalf("expected rejected email to stay reserved (409), got %d %s", regCtx.Response.StatusCode(), regCtx.Response.Body())
 	}
-	got, _ := store.GetUserByID(nil, denied.ID)
-	if got != nil {
-		t.Fatal("denied row should have been deleted to free the email")
+	got, err := store.GetUserByID(nil, denied.ID)
+	if err != nil || got == nil || got.Status != tables.UserStatusRejected {
+		t.Fatalf("denied row must remain for admin Accept; got=%v err=%v", got, err)
+	}
+}
+
+func TestRejectedUsernameNotReusableOnSignup(t *testing.T) {
+	store := setupTestStore(t)
+	handler := NewSessionHandler(store, nil)
+	now := time.Now()
+	denied := &tables.TableUser{
+		ID:        "denied-user-1",
+		Username:  "denied_user",
+		Email:     "denied.user@example.com",
+		Password:  "x",
+		Role:      "user",
+		Status:    tables.UserStatusRejected,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := store.CreateUser(nil, denied); err != nil {
+		t.Fatal(err)
+	}
+
+	regCtx := makeFastHTTPCtx("POST", "/api/session/register", map[string]string{
+		"username": "denied_user",
+		"email":    "fresh.denied@example.com",
+		"password": "StrongPassword123!",
+	}, "192.168.1.43")
+	handler.register(regCtx)
+	if regCtx.Response.StatusCode() != fasthttp.StatusConflict {
+		t.Fatalf("expected rejected username blocked (409), got %d %s", regCtx.Response.StatusCode(), regCtx.Response.Body())
 	}
 }
 
@@ -109,14 +138,14 @@ func TestRegistrationReuseClearsPriorGrants(t *testing.T) {
 	handler := NewSessionHandler(store, nil)
 	sections := "dashboard,logs"
 	budgetID := "bud-old"
-	now := time.Now()
+	now := time.Now().Add(-passwordResetOTPTTL - time.Minute) // abandoned unverified past OTP TTL
 	existing := &tables.TableUser{
 		ID:                 "reuse-1",
 		Username:           "reuse_me",
 		Email:              "reuse@example.com",
 		Password:           "x",
 		Role:               "user",
-		Status:             tables.UserStatusRejected,
+		Status:             tables.UserStatusEmailUnverified,
 		AllowedSections:    sections,
 		AllowedPromptRepos: "p1,p2",
 		Budget:             99,

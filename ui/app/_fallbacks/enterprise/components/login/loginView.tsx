@@ -1020,6 +1020,26 @@ export default function LoginView() {
 											</div>
 										</div>
 
+										{(mode === "force_change_password" || (mode === "reset" && isOtpVerified)) && (
+											<ul className="space-y-1 rounded-xl border border-[#e3ebf8] bg-[#f7f9ff] px-3.5 py-2.5 text-[11px] text-slate-600">
+												{[
+													{ ok: has8Chars, label: "At least 8 characters" },
+													{ ok: hasUpper, label: "One uppercase letter" },
+													{ ok: hasLower, label: "One lowercase letter" },
+													{ ok: hasDigit, label: "One number" },
+													{ ok: hasSpecial, label: "One symbol (special character)" },
+													{ ok: passwordsMatch, label: "Passwords match" },
+												].map((item) => (
+													<li key={item.label} className="flex items-center gap-2">
+														<span
+															className={`inline-block h-1.5 w-1.5 rounded-full ${item.ok ? "bg-emerald-500" : "bg-slate-300"}`}
+														/>
+														<span className={item.ok ? "text-emerald-700" : undefined}>{item.label}</span>
+													</li>
+												))}
+											</ul>
+										)}
+
 									</>
 								)}
 
