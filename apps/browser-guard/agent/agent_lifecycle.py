@@ -350,7 +350,7 @@ def schedule_install_removal() -> None:
                 'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "YP_Raksha" /f >nul 2>&1',
                 'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "Gateway_Guard" /f >nul 2>&1',
                 # Stale ProxyPacUrl with Guard dead = ERR_PROXY_CONNECTION_FAILED (Claude/Chrome/Edge).
-                # Always strip PAC policies on uninstall — never leave browsers pointing at 127.0.0.1:18195.
+                # Always strip PAC policies on uninstall — never leave browsers pointing at a dead local PAC port.
                 'reg delete "HKCU\\Software\\Policies\\Google\\Chrome" /v ProxyMode /f >nul 2>&1',
                 'reg delete "HKCU\\Software\\Policies\\Google\\Chrome" /v ProxyPacUrl /f >nul 2>&1',
                 'reg delete "HKCU\\Software\\Policies\\Google\\Chrome" /v DnsOverHttpsMode /f >nul 2>&1',

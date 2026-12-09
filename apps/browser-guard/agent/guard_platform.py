@@ -1807,7 +1807,7 @@ def set_desktop_http_proxy_env(enable: bool) -> None:
     """Point desktop/IDE HTTP clients at MitM only when explicitly opted in AND listening.
 
     Node/Electron (Cursor, Antigravity, Copilot) honor HTTP_PROXY with NO PAC
-    DIRECT fallback. Default is OFF so sites/apps never die on a dead 18103.
+    DIRECT fallback. Default is OFF so sites/apps never die on a dead MitM port.
     """
     if enable:
         if not _desktop_http_proxy_opt_in():

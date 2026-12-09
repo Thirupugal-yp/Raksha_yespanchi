@@ -278,7 +278,7 @@ def main() -> None:
         except Exception as purge_ex:
             print(f"[Gateway Guard WARNING] purge_stale_proxy_leftovers: {purge_ex}")
 
-    # 1. Immediately ensure local PAC exists and start local PAC HTTP server on port 18195 (< 5ms)
+    # 1. Immediately ensure local PAC exists and start local PAC HTTP server (PAC_HTTP_PORT from .env)
     pac_file = local_pac_path()
     existing_pac = ""
     if os.path.isfile(pac_file):

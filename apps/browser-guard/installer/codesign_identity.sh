@@ -49,7 +49,9 @@ raksha_codesign_identity() {
 raksha_sign_app() {
   local app="$1" id
   id="$(raksha_codesign_identity)"
-  find "$app" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
+  # Interrupted codesign leaves *.cstemp* siblings that break later --deep seals
+  # ("cannot find code object on disk"). Strip those with Finder junk before signing.
+  find "$app" \( -name '._*' -o -name '.DS_Store' -o -name '*.cstemp' -o -name '*.cstemp.*' \) -delete 2>/dev/null || true
   local extra=()
   if printf '%s' "$(security find-identity -p codesigning 2>/dev/null | grep -F "$id")" | grep -q 'Developer ID Application'; then
     # Notarization needs hardened runtime + secure timestamp (+ PyInstaller entitlements).

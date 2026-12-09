@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
   "version": 1,
-  "serialNumber": "urn:uuid:135de8f8-8448-4226-8dbd-5c991a593be6",
+  "serialNumber": "urn:uuid:c586ceb1-6bc7-48ea-83bc-8362fac628fe",
   "metadata": {
-    "timestamp": "2026-10-13T05:15:16.576153000Z",
+    "timestamp": "2026-12-06T11:05:54.259435000Z",
     "tools": [
       {
         "vendor": "CycloneDX",
@@ -20,10 +20,10 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "path+file:///Users/runner/work/cramjam/cramjam#cramjam-python@2.14.0",
+      "bom-ref": "path+file:///Users/runner/work/cramjam/cramjam#cramjam-python@2.15.0",
       "author": "Miles Granger <miles59923@gmail.com>",
       "name": "cramjam-python",
-      "version": "2.14.0",
+      "version": "2.15.0",
       "description": "Thin Python bindings to de/compression algorithms in Rust",
       "scope": "required",
       "licenses": [
@@ -31,7 +31,7 @@
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:cargo/cramjam-python@2.14.0?download_url=file://.",
+      "purl": "pkg:cargo/cramjam-python@2.15.0?download_url=file://.",
       "externalReferences": [
         {
           "type": "vcs",
@@ -41,10 +41,10 @@
       "components": [
         {
           "type": "library",
-          "bom-ref": "path+file:///Users/runner/work/cramjam/cramjam#cramjam-python@2.14.0 bin-target-0",
+          "bom-ref": "path+file:///Users/runner/work/cramjam/cramjam#cramjam-python@2.15.0 bin-target-0",
           "name": "cramjam",
-          "version": "2.14.0",
-          "purl": "pkg:cargo/cramjam-python@2.14.0?download_url=file://.#src/lib.rs"
+          "version": "2.15.0",
+          "purl": "pkg:cargo/cramjam-python@2.15.0?download_url=file://.#src/lib.rs"
         }
       ]
     },
@@ -372,16 +372,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.4.2",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.5",
       "author": "Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com>",
       "name": "crc32fast",
-      "version": "1.4.2",
+      "version": "1.5.5",
       "description": "Fast, SIMD-accelerated CRC32 (IEEE) checksum computation",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a97769d94ddab943e4510d138150169a2758b5ef3eb191a9ee688de3e23ef7b3"
+          "content": "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64"
         }
       ],
       "licenses": [
@@ -389,7 +389,7 @@
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/crc32fast@1.4.2",
+      "purl": "pkg:cargo/crc32fast@1.5.5",
       "externalReferences": [
         {
           "type": "vcs",
@@ -530,15 +530,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#libcramjam@0.9.1",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#libcramjam@0.9.4",
       "name": "libcramjam",
-      "version": "0.9.1",
+      "version": "0.9.4",
       "description": "Compression library combining a plethora of algorithms in a similar as possible API",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "fed6283449aca00875945db516fe81ae7018cb773eb979701919886b87e1a861"
+          "content": "ab787ebf451e468b10542ed3315a9d927455d2f38e841687a3dd10044389774d"
         }
       ],
       "licenses": [
@@ -546,7 +546,13 @@
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:cargo/libcramjam@0.9.1"
+      "purl": "pkg:cargo/libcramjam@0.9.4",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/cramjam/libcramjam"
+        }
+      ]
     },
     {
       "type": "library",
@@ -805,16 +811,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.2",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.3",
       "author": "PyO3 Project and Contributors <https://github.com/PyO3>",
       "name": "pyo3-build-config",
-      "version": "0.29.2",
+      "version": "0.29.3",
       "description": "Build configuration for the PyO3 ecosystem",
       "scope": "excluded",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "f41027e41b4bd03f6e60f9f417fe24a6341a6bb744edd62b6f709f2a52ea30e9"
+          "content": "7b3fc0c4d08f6bb10e71fe39dfb9e2f59c6eb6854e22ec8092f50c69a4499adb"
         }
       ],
       "licenses": [
@@ -822,7 +828,7 @@
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/pyo3-build-config@0.29.2",
+      "purl": "pkg:cargo/pyo3-build-config@0.29.3",
       "externalReferences": [
         {
           "type": "website",
@@ -836,16 +842,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-ffi@0.29.2",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-ffi@0.29.3",
       "author": "PyO3 Project and Contributors <https://github.com/PyO3>",
       "name": "pyo3-ffi",
-      "version": "0.29.2",
+      "version": "0.29.3",
       "description": "Python-API bindings for the PyO3 ecosystem",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "e591a95526fead067432c3b3a33fc74770b87b1e04e73671090d9c2055a2b327"
+          "content": "dfc0b8e19df29aad7086cf977bb0c2a2f143e30567eb113e9cf72b62ca698330"
         }
       ],
       "licenses": [
@@ -853,7 +859,7 @@
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/pyo3-ffi@0.29.2",
+      "purl": "pkg:cargo/pyo3-ffi@0.29.3",
       "externalReferences": [
         {
           "type": "website",
@@ -871,16 +877,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros-backend@0.29.2",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros-backend@0.29.3",
       "author": "PyO3 Project and Contributors <https://github.com/PyO3>",
       "name": "pyo3-macros-backend",
-      "version": "0.29.2",
+      "version": "0.29.3",
       "description": "Code generation for PyO3 package",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "571575aa3749fa6216757dd47d2a3e7ef360f329a40f0666a9fbd14889024952"
+          "content": "6143877a16e82b5a727b7127ff4cd86858a24a28d745d72f43e6f227c7b1bdb3"
         }
       ],
       "licenses": [
@@ -888,7 +894,7 @@
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/pyo3-macros-backend@0.29.2",
+      "purl": "pkg:cargo/pyo3-macros-backend@0.29.3",
       "externalReferences": [
         {
           "type": "website",
@@ -902,16 +908,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros@0.29.2",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros@0.29.3",
       "author": "PyO3 Project and Contributors <https://github.com/PyO3>",
       "name": "pyo3-macros",
-      "version": "0.29.2",
+      "version": "0.29.3",
       "description": "Proc macros for PyO3 package",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "73225868fc1cd84eef2c3c230ddb91273bf1de46aeb8a4248da76d32a0924a1c"
+          "content": "6100e8a4b5eba53afaa5ed078364851a0b2499c553a44c31026b929049b49dc6"
         }
       ],
       "licenses": [
@@ -919,7 +925,7 @@
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/pyo3-macros@0.29.2",
+      "purl": "pkg:cargo/pyo3-macros@0.29.3",
       "externalReferences": [
         {
           "type": "website",
@@ -933,16 +939,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3@0.29.2",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3@0.29.3",
       "author": "PyO3 Project and Contributors <https://github.com/PyO3>",
       "name": "pyo3",
-      "version": "0.29.2",
+      "version": "0.29.3",
       "description": "Bindings to Python interpreter",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "4688ddedf473e32662b9b067670129a8afb8c18e351482c70d62ba4a88171e8b"
+          "content": "700d18fa267b73b9b521fd7e13580e2f446916f176cacee1ab63fcc8191f1655"
         }
       ],
       "licenses": [
@@ -950,7 +956,7 @@
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/pyo3@0.29.2",
+      "purl": "pkg:cargo/pyo3@0.29.3",
       "externalReferences": [
         {
           "type": "documentation",
@@ -1057,16 +1063,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#snap@1.1.1",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#snap@1.1.2",
       "author": "Andrew Gallant <jamslam@gmail.com>",
       "name": "snap",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "A pure Rust implementation of the Snappy compression algorithm. Includes streaming compression and decompression. ",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b"
+          "content": "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
         }
       ],
       "licenses": [
@@ -1074,7 +1080,7 @@
           "expression": "BSD-3-Clause"
         }
       ],
-      "purl": "pkg:cargo/snap@1.1.1",
+      "purl": "pkg:cargo/snap@1.1.2",
       "externalReferences": [
         {
           "type": "documentation",
@@ -1340,11 +1346,11 @@
   ],
   "dependencies": [
     {
-      "ref": "path+file:///Users/runner/work/cramjam/cramjam#cramjam-python@2.14.0",
+      "ref": "path+file:///Users/runner/work/cramjam/cramjam#cramjam-python@2.15.0",
       "dependsOn": [
-        "registry+https://github.com/rust-lang/crates.io-index#libcramjam@0.9.1",
-        "registry+https://github.com/rust-lang/crates.io-index#pyo3@0.29.2",
-        "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.2"
+        "registry+https://github.com/rust-lang/crates.io-index#libcramjam@0.9.4",
+        "registry+https://github.com/rust-lang/crates.io-index#pyo3@0.29.3",
+        "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.3"
       ]
     },
     {
@@ -1399,7 +1405,7 @@
       "ref": "registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.0"
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.4.2",
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.5",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.0"
       ]
@@ -1407,7 +1413,7 @@
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#flate2@1.1.10",
       "dependsOn": [
-        "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.4.2",
+        "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.5",
         "registry+https://github.com/rust-lang/crates.io-index#miniz_oxide@0.9.1",
         "registry+https://github.com/rust-lang/crates.io-index#zlib-rs@0.6.8"
       ]
@@ -1425,14 +1431,14 @@
       "ref": "registry+https://github.com/rust-lang/crates.io-index#libc@0.2.170"
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#libcramjam@0.9.1",
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#libcramjam@0.9.4",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#brotli@8.0.4",
         "registry+https://github.com/rust-lang/crates.io-index#bzip2@0.5.2",
         "registry+https://github.com/rust-lang/crates.io-index#flate2@1.1.10",
         "registry+https://github.com/rust-lang/crates.io-index#lz4@1.28.1",
         "registry+https://github.com/rust-lang/crates.io-index#lzma-sys@0.1.20",
-        "registry+https://github.com/rust-lang/crates.io-index#snap@1.1.1",
+        "registry+https://github.com/rust-lang/crates.io-index#snap@1.1.2",
         "registry+https://github.com/rust-lang/crates.io-index#xz2@0.1.7",
         "registry+https://github.com/rust-lang/crates.io-index#zstd@0.13.3"
       ]
@@ -1481,20 +1487,20 @@
       ]
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.2",
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.3",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#target-lexicon@0.13.5"
       ]
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-ffi@0.29.2",
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-ffi@0.29.3",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#libc@0.2.170",
-        "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.2"
+        "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.3"
       ]
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros-backend@0.29.2",
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros-backend@0.29.3",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#heck@0.5.0",
         "registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.93",
@@ -1503,23 +1509,23 @@
       ]
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros@0.29.2",
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros@0.29.3",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.93",
-        "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros-backend@0.29.2",
+        "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros-backend@0.29.3",
         "registry+https://github.com/rust-lang/crates.io-index#quote@1.0.38",
         "registry+https://github.com/rust-lang/crates.io-index#syn@2.0.98"
       ]
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3@0.29.2",
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#pyo3@0.29.3",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#libc@0.2.170",
         "registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4",
         "registry+https://github.com/rust-lang/crates.io-index#portable-atomic@1.11.0",
-        "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.2",
-        "registry+https://github.com/rust-lang/crates.io-index#pyo3-ffi@0.29.2",
-        "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros@0.29.2"
+        "registry+https://github.com/rust-lang/crates.io-index#pyo3-build-config@0.29.3",
+        "registry+https://github.com/rust-lang/crates.io-index#pyo3-ffi@0.29.3",
+        "registry+https://github.com/rust-lang/crates.io-index#pyo3-macros@0.29.3"
       ]
     },
     {
@@ -1535,7 +1541,7 @@
       "ref": "registry+https://github.com/rust-lang/crates.io-index#simd-adler32@0.3.10"
     },
     {
-      "ref": "registry+https://github.com/rust-lang/crates.io-index#snap@1.1.1"
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#snap@1.1.2"
     },
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#syn@2.0.98",

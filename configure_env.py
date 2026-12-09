@@ -121,6 +121,8 @@ def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
         bg_dir / "agent" / "gateway_guard_config.json",
         bg_dir / "release" / "gateway_guard_config.json",
         bg_dir / "release" / "mac" / "gateway_guard_config.json",
+        bg_dir / "release" / "mac-intel" / "gateway_guard_config.json",
+        bg_dir / "release" / "mac-universal" / "gateway_guard_config.json",
         bg_dir / "release" / "windows" / "gateway_guard_config.json",
         bg_dir / "installer" / "staging" / "gateway_guard_config.json",
         bg_dir / "installer" / "staging-mac" / "gateway_guard_config.json",
@@ -131,6 +133,10 @@ def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
         bg_dir / "installer" / "pkg-root" / "Applications" / "YP_Raksha.app" / "Contents" / "Resources" / "gateway_guard_config.json",
         bg_dir / "release" / "mac" / "YP_Raksha.app" / "Contents" / "Resources" / "gateway_guard_config.json",
         bg_dir / "release" / "mac" / "YP_Raksha.app" / "Contents" / "Frameworks" / "gateway_guard_config.json",
+        bg_dir / "release" / "mac-intel" / "YP_Raksha.app" / "Contents" / "Resources" / "gateway_guard_config.json",
+        bg_dir / "release" / "mac-intel" / "YP_Raksha.app" / "Contents" / "Frameworks" / "gateway_guard_config.json",
+        bg_dir / "release" / "mac-universal" / "YP_Raksha.app" / "Contents" / "Resources" / "gateway_guard_config.json",
+        bg_dir / "release" / "mac-universal" / "YP_Raksha.app" / "Contents" / "Frameworks" / "gateway_guard_config.json",
         bg_dir / "release" / "Gateway_Guard.app" / "Contents" / "Resources" / "gateway_guard_config.json",
         bg_dir / "release" / "YP_Raksha.app" / "Contents" / "Resources" / "gateway_guard_config.json",
         bg_dir / "release" / "YP_Raksha.app" / "Contents" / "Frameworks" / "gateway_guard_config.json",
@@ -144,6 +150,17 @@ def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
         candidates.append(Path(local_app_data) / "YP Raksha" / "gateway_guard_config.json")
         candidates.append(Path(local_app_data) / "Programs" / "Gateway" / "Guard" / "gateway_guard_config.json")
         candidates.append(Path(local_app_data) / "Gateway" / "Guard" / "gateway_guard_config.json")
+    home = Path.home()
+    candidates.extend(
+        [
+            home / "Library" / "Application Support" / "Gateway" / "Guard" / "gateway_guard_config.json",
+            home / "Library" / "Application Support" / "YP Raksha" / "gateway_guard_config.json",
+            home / ".local" / "share" / "Gateway" / "Guard" / "gateway_guard_config.json",
+            home / ".config" / "Gateway" / "Guard" / "gateway_guard_config.json",
+            home / "Applications" / "YP_Raksha.app" / "Contents" / "Resources" / "gateway_guard_config.json",
+            home / "Applications" / "YP_Raksha.app" / "Contents" / "Frameworks" / "gateway_guard_config.json",
+        ]
+    )
 
     # Purge any stale encrypted configs in standard directories first
     stale_enc_targets = [
@@ -151,6 +168,10 @@ def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
         bg_dir / "config" / "gateway_guard_config.enc",
         bg_dir / "release" / "gateway_guard_config.enc",
         bg_dir / "installer" / "staging" / "gateway_guard_config.enc",
+        home / "Library" / "Application Support" / "Gateway" / "Guard" / "gateway_guard_config.enc",
+        home / "Library" / "Application Support" / "YP Raksha" / "gateway_guard_config.enc",
+        home / ".local" / "share" / "Gateway" / "Guard" / "gateway_guard_config.enc",
+        home / ".config" / "Gateway" / "Guard" / "gateway_guard_config.enc",
     ]
     if local_app_data:
         stale_enc_targets.extend([
@@ -254,6 +275,9 @@ def update_extension_files(repo_root: Path, env_vars: dict[str, str]) -> int:
         repo_root / "apps" / "browser-guard" / "installer" / "staging" / "extension" / "endpoint.js",
         repo_root / "apps" / "browser-guard" / "installer" / "staging-mac" / "extension" / "endpoint.js",
         repo_root / "apps" / "browser-guard" / "release" / "mac" / "YP_Raksha.app" / "Contents" / "Resources" / "extension" / "endpoint.js",
+        repo_root / "apps" / "browser-guard" / "release" / "mac-intel" / "YP_Raksha.app" / "Contents" / "Resources" / "extension" / "endpoint.js",
+        repo_root / "apps" / "browser-guard" / "release" / "mac-universal" / "YP_Raksha.app" / "Contents" / "Resources" / "extension" / "endpoint.js",
+        repo_root / "apps" / "browser-guard" / "release" / "windows" / "extension" / "endpoint.js",
         repo_root / "apps" / "browser-guard" / "release" / "YP_Raksha.app" / "Contents" / "Resources" / "extension" / "endpoint.js",
     ]
     for endpoint_path in endpoint_targets:
@@ -455,6 +479,8 @@ def verify_env_propagated(repo_root: Path, env_vars: dict[str, str]) -> list[str
         bg / "release" / "gateway_guard_config.json",
         bg / "release" / "windows" / "gateway_guard_config.json",
         bg / "release" / "mac" / "gateway_guard_config.json",
+        bg / "release" / "mac-intel" / "gateway_guard_config.json",
+        bg / "release" / "mac-universal" / "gateway_guard_config.json",
     ]
     for path in json_paths:
         if not path.is_file():

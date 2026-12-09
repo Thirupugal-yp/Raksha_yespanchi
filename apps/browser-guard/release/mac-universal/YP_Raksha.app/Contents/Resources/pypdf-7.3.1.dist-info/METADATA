@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pypdf
-Version: 7.2.0
+Version: 7.3.1
 Summary: A pure-python PDF library capable of splitting, merging, cropping, and transforming PDF files
 Author-email: Mathieu Fenniak <biziqe@mathieu.fenniak.net>
 Maintainer: stefan6419846

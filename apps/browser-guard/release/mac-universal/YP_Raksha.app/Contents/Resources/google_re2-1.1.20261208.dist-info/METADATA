@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: google-re2
-Version: 1.1.20251105
+Version: 1.1.20261208
 Summary: RE2 Python bindings
 Home-page: https://github.com/google/re2
 Author: The RE2 Authors
@@ -9,8 +9,8 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: C++
-Classifier: Programming Language :: Python :: 3.9
-Requires-Python: ~=3.9
+Classifier: Programming Language :: Python :: 3.11
+Requires-Python: ~=3.11
 Description-Content-Type: text/plain
 License-File: LICENSE
 Dynamic: author

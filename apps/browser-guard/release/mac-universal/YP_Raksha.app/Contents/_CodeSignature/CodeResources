@@ -6,35 +6,35 @@
 	<dict>
 		<key>Resources/PIL/_avif.cpython-312-darwin.so</key>
 		<data>
-		bb+GY49DsIpC3Lg+9yNjG0vZTsY=
+		PMc+a5HoPJie03n2gmMWpFssG34=
 		</data>
 		<key>Resources/PIL/_imaging.cpython-312-darwin.so</key>
 		<data>
-		53qhtVAr4bwpGsYavVC5qIfJRa4=
+		P17VxT5/+rBzE/l+vuGnjMplmIk=
 		</data>
 		<key>Resources/PIL/_imagingcms.cpython-312-darwin.so</key>
 		<data>
-		OwR3KfL3SPIXZ+Mh/WQa/SVu8V0=
+		kn6A4jbP+s00yW/J7dwPnAUXHWs=
 		</data>
 		<key>Resources/PIL/_imagingft.cpython-312-darwin.so</key>
 		<data>
-		V2dk5JZk8acD/uvM08Ab1d23RYc=
+		f2N4f23RgMLnjk7NjWZenx39Oyc=
 		</data>
 		<key>Resources/PIL/_imagingmath.cpython-312-darwin.so</key>
 		<data>
-		DJS+sYr1CL7Jfb4Dn7W/6Ol0oSs=
+		H6cYP2GtSjip4q46juut/Vvm4Mo=
 		</data>
 		<key>Resources/PIL/_imagingmorph.cpython-312-darwin.so</key>
 		<data>
-		rgg7cHppOoV85EEQasE0pmTcjZo=
+		RRrF7+5aQeFvDpXIcAQaajpEUVg=
 		</data>
 		<key>Resources/PIL/_imagingtk.cpython-312-darwin.so</key>
 		<data>
-		tKfNYwtGVHb5pW5Xf2o+9vTs35w=
+		9reth3kTeOhPM/eiL0sPAaafduw=
 		</data>
 		<key>Resources/PIL/_webp.cpython-312-darwin.so</key>
 		<data>
-		c+5i6kIPKmECSg/1my76+cKX2b0=
+		yhJ15iTTsWoY2V6jONht3LfoB7E=
 		</data>
 		<key>Resources/PIL/py.typed</key>
 		<data>
@@ -46,15 +46,15 @@
 		</data>
 		<key>Resources/_brotli.cpython-312-darwin.so</key>
 		<data>
-		D/G7zGdnBSrvuY6nR02tZy7Yy+c=
+		WwCJC++MrO2YD+F0PDbhtKHgQ9o=
 		</data>
 		<key>Resources/_cffi_backend.cpython-312-darwin.so</key>
 		<data>
-		PivkyygGSdeXkR2u+4fSWP1X9D8=
+		bBVhs8fAdGXfNLI7l+2+C1ThGE0=
 		</data>
 		<key>Resources/_pillow_heif.cpython-312-darwin.so</key>
 		<data>
-		cax7xvJSXiBP42IvvgLNvU5sAw0=
+		Is/prQUEn4GWbS/uM7NoE9PDV5k=
 		</data>
 		<key>Resources/argon2_cffi-25.1.0.dist-info/INSTALLER</key>
 		<data>
@@ -106,7 +106,7 @@
 		</data>
 		<key>Resources/av-16.1.0.dist-info/RECORD</key>
 		<data>
-		Xyx33m3pyfjpJr/foV4CzvG33p8=
+		fNJL0LvwSDzM/khmZ1xCeNTWous=
 		</data>
 		<key>Resources/av-16.1.0.dist-info/REQUESTED</key>
 		<data>
@@ -134,7 +134,7 @@
 		</data>
 		<key>Resources/av-16.1.0.dist-info/licenses/__pycache__/AUTHORS.cpython-312.pyc</key>
 		<data>
-		IO3ASmAwjgKxH3HhyE1/zujhO4E=
+		9jMtnVXHDvmCeUmFRXH9zYid78g=
 		</data>
 		<key>Resources/av-16.1.0.dist-info/top_level.txt</key>
 		<data>
@@ -146,7 +146,7 @@
 		</data>
 		<key>Resources/av/_core.cpython-312-darwin.so</key>
 		<data>
-		jCzyjtSMUOweJbQ1Nf/aAKhpWl0=
+		XVGUa/dLiwssab5Tz+CccmzB1LU=
 		</data>
 		<key>Resources/av/_core.pyx</key>
 		<data>
@@ -158,7 +158,7 @@
 		</data>
 		<key>Resources/av/audio/codeccontext.cpython-312-darwin.so</key>
 		<data>
-		i+hd/67kWTRlJUqtxggEAD6Lcmc=
+		1Lxj1e33sHww1KDNVAeWwHCCVgI=
 		</data>
 		<key>Resources/av/audio/codeccontext.pxd</key>
 		<data>
@@ -166,7 +166,7 @@
 		</data>
 		<key>Resources/av/audio/fifo.cpython-312-darwin.so</key>
 		<data>
-		yvlm5gDQywuD+alp0KXBFF3f+s4=
+		cMtvSrxDgB7aM03AWDhtkJtmeCY=
 		</data>
 		<key>Resources/av/audio/fifo.pxd</key>
 		<data>
@@ -178,7 +178,7 @@
 		</data>
 		<key>Resources/av/audio/format.cpython-312-darwin.so</key>
 		<data>
-		5gfqe46PmswCyYw8ZSdKfUpy13o=
+		PSA/s3XFWukL7qxooerVzFOYJ3I=
 		</data>
 		<key>Resources/av/audio/format.pxd</key>
 		<data>
@@ -186,7 +186,7 @@
 		</data>
 		<key>Resources/av/audio/frame.cpython-312-darwin.so</key>
 		<data>
-		GujIQlSNwFpH2XNATjxRgIYnznc=
+		kHTMFOAtms1aHNWIgI5h0NG+vog=
 		</data>
 		<key>Resources/av/audio/frame.pxd</key>
 		<data>
@@ -194,7 +194,7 @@
 		</data>
 		<key>Resources/av/audio/layout.cpython-312-darwin.so</key>
 		<data>
-		7+Fu9Rjqfrg4hP9I4LpN0cqNgCg=
+		IuLJRv6vhkh0d1U+taWXl5dROwM=
 		</data>
 		<key>Resources/av/audio/layout.pxd</key>
 		<data>
@@ -206,7 +206,7 @@
 		</data>
 		<key>Resources/av/audio/plane.cpython-312-darwin.so</key>
 		<data>
-		ttTkIs1j30qnLooQRdFMi4rccqo=
+		IfCJme104uMAC1QiHmDYDIHrJIo=
 		</data>
 		<key>Resources/av/audio/plane.pxd</key>
 		<data>
@@ -214,7 +214,7 @@
 		</data>
 		<key>Resources/av/audio/resampler.cpython-312-darwin.so</key>
 		<data>
-		wQuK97IsEMhvKwd8ksMLl2AxHNg=
+		3lkwf1g8BEME4nmGrc2ZtDsoK/g=
 		</data>
 		<key>Resources/av/audio/resampler.pxd</key>
 		<data>
@@ -222,7 +222,7 @@
 		</data>
 		<key>Resources/av/audio/stream.cpython-312-darwin.so</key>
 		<data>
-		RiF7D5MUCYFjRgbNoCJUcASQSFo=
+		JCGqxQVxmmsZxU3embuh4gHu5aw=
 		</data>
 		<key>Resources/av/audio/stream.pxd</key>
 		<data>
@@ -230,7 +230,7 @@
 		</data>
 		<key>Resources/av/bitstream.cpython-312-darwin.so</key>
 		<data>
-		QkfslU2wIKxRlANR344NbRStvbg=
+		vwZR5iSfE+EzIKvkvEd0GDOWoZY=
 		</data>
 		<key>Resources/av/bitstream.pxd</key>
 		<data>
@@ -242,7 +242,7 @@
 		</data>
 		<key>Resources/av/buffer.cpython-312-darwin.so</key>
 		<data>
-		65bxVPjK6nCMS/jMD3JOXYUlk+s=
+		IiEHhnT2p74+v9E30ufNgytybMc=
 		</data>
 		<key>Resources/av/buffer.pxd</key>
 		<data>
@@ -254,7 +254,7 @@
 		</data>
 		<key>Resources/av/bytesource.cpython-312-darwin.so</key>
 		<data>
-		hY2rrCSJeQQufCQRP7sKgOdURK8=
+		+B5SfGlseb8mLgkCTcn2lsScjj8=
 		</data>
 		<key>Resources/av/bytesource.pxd</key>
 		<data>
@@ -270,7 +270,7 @@
 		</data>
 		<key>Resources/av/codec/codec.cpython-312-darwin.so</key>
 		<data>
-		fzWjiQcjuNhc8m1EMCq7gfeWLDI=
+		ls29iD+181OZE3GlDyqqbN4/hz0=
 		</data>
 		<key>Resources/av/codec/codec.pxd</key>
 		<data>
@@ -282,7 +282,7 @@
 		</data>
 		<key>Resources/av/codec/context.cpython-312-darwin.so</key>
 		<data>
-		ywa3X4Nf4wRlhTasuD1x1Eyn9f0=
+		SVz6bLOm4bUVyev224MKfxCFPdk=
 		</data>
 		<key>Resources/av/codec/context.pxd</key>
 		<data>
@@ -294,7 +294,7 @@
 		</data>
 		<key>Resources/av/codec/hwaccel.cpython-312-darwin.so</key>
 		<data>
-		4OPlg7+byRP3zCQaIIvvnUg6I68=
+		jgZ1rJ0GujaD65jMenIMMr73QzA=
 		</data>
 		<key>Resources/av/codec/hwaccel.pxd</key>
 		<data>
@@ -310,7 +310,7 @@
 		</data>
 		<key>Resources/av/container/core.cpython-312-darwin.so</key>
 		<data>
-		SQkAKfXY6c14fgqpVosM46E7qNw=
+		pLNfjnRIgpAZZxmBJ6IG0r1doWI=
 		</data>
 		<key>Resources/av/container/core.pxd</key>
 		<data>
@@ -322,7 +322,7 @@
 		</data>
 		<key>Resources/av/container/input.cpython-312-darwin.so</key>
 		<data>
-		IqA10+UnC3/BwtwMh6itb85pWmQ=
+		0MDXiA8DI/hWymrwiHrmJkHri2Q=
 		</data>
 		<key>Resources/av/container/input.pxd</key>
 		<data>
@@ -334,7 +334,7 @@
 		</data>
 		<key>Resources/av/container/output.cpython-312-darwin.so</key>
 		<data>
-		f3oQyLZSqVsKu5nPPUM/M4Km/Zc=
+		K6vGSikcupM2aiqw3iekc+PFD7Q=
 		</data>
 		<key>Resources/av/container/output.pxd</key>
 		<data>
@@ -342,7 +342,7 @@
 		</data>
 		<key>Resources/av/container/pyio.cpython-312-darwin.so</key>
 		<data>
-		IAPrNlYKP6cGrBHQGl7BapOuH1M=
+		lErOUL362D3IlHZpoJUvRu9Bgf4=
 		</data>
 		<key>Resources/av/container/pyio.pxd</key>
 		<data>
@@ -354,7 +354,7 @@
 		</data>
 		<key>Resources/av/container/streams.cpython-312-darwin.so</key>
 		<data>
-		9O5tvkCOzDVqBtllcyApVyv/spo=
+		nX4ndtC+jebdVQSeFyg1mObUpws=
 		</data>
 		<key>Resources/av/container/streams.pxd</key>
 		<data>
@@ -366,7 +366,7 @@
 		</data>
 		<key>Resources/av/descriptor.cpython-312-darwin.so</key>
 		<data>
-		NT4Sv1KPU96bxShLvaZ0nRychTA=
+		aJbENzL8lqDdPshYVHhftOTduq8=
 		</data>
 		<key>Resources/av/descriptor.pxd</key>
 		<data>
@@ -378,7 +378,7 @@
 		</data>
 		<key>Resources/av/dictionary.cpython-312-darwin.so</key>
 		<data>
-		qU5MyLWeCaVETyd8Sj55Tu49Uaw=
+		Tq2rOpJKSSzr4pLsHdHpejIYSqs=
 		</data>
 		<key>Resources/av/dictionary.pxd</key>
 		<data>
@@ -390,7 +390,7 @@
 		</data>
 		<key>Resources/av/error.cpython-312-darwin.so</key>
 		<data>
-		48A66+ftVooomO79GqJzZczB1Gk=
+		hFCmn33Z3pIb8Kwh8Uq8MFBAnew=
 		</data>
 		<key>Resources/av/error.pxd</key>
 		<data>
@@ -406,7 +406,7 @@
 		</data>
 		<key>Resources/av/filter/context.cpython-312-darwin.so</key>
 		<data>
-		BWoyQTicmOboTKoLH1xBl9DFUx8=
+		IgDRC8rsaLDG8JnorqcvNS+0RrY=
 		</data>
 		<key>Resources/av/filter/context.pxd</key>
 		<data>
@@ -418,7 +418,7 @@
 		</data>
 		<key>Resources/av/filter/filter.cpython-312-darwin.so</key>
 		<data>
-		BYKKiOJ+KwIxnYOd1sceZDV92p4=
+		ugGIdob3hWHwqK4RW+WLIGknvNg=
 		</data>
 		<key>Resources/av/filter/filter.pxd</key>
 		<data>
@@ -430,7 +430,7 @@
 		</data>
 		<key>Resources/av/filter/graph.cpython-312-darwin.so</key>
 		<data>
-		rSTOrmFixkzjyPPo1Rb9iMrJshM=
+		WkOCe10jZzzH5mIJ4hbWl0/15vM=
 		</data>
 		<key>Resources/av/filter/graph.pxd</key>
 		<data>
@@ -442,7 +442,7 @@
 		</data>
 		<key>Resources/av/filter/link.cpython-312-darwin.so</key>
 		<data>
-		8j2e/gOS0t9PRBm7hTPKK+N7XMM=
+		pbgrbF7hiohISoTTQMXYanoz4bc=
 		</data>
 		<key>Resources/av/filter/link.pxd</key>
 		<data>
@@ -454,7 +454,7 @@
 		</data>
 		<key>Resources/av/filter/loudnorm.cpython-312-darwin.so</key>
 		<data>
-		I3hJXdORbkcOTC2iWC0bXLys8jE=
+		JaXOFxF2KQq+ITD6ixTfu0R7/3w=
 		</data>
 		<key>Resources/av/filter/loudnorm.pxd</key>
 		<data>
@@ -470,7 +470,7 @@
 		</data>
 		<key>Resources/av/format.cpython-312-darwin.so</key>
 		<data>
-		Ts5YfkE62uisexPh4YWB9WDsU68=
+		6byiz8ygwSGySNMiW/IQY4ZGpTc=
 		</data>
 		<key>Resources/av/format.pxd</key>
 		<data>
@@ -482,7 +482,7 @@
 		</data>
 		<key>Resources/av/frame.cpython-312-darwin.so</key>
 		<data>
-		8daj+ITgxSmfz1bfP+2tiYV7AYg=
+		6vSW+v7tDRgctbjgEsMXM+N9JaE=
 		</data>
 		<key>Resources/av/frame.pxd</key>
 		<data>
@@ -490,7 +490,7 @@
 		</data>
 		<key>Resources/av/logging.cpython-312-darwin.so</key>
 		<data>
-		N4hBTZqbmizCKEEk/GKB6whOb7A=
+		z7AmOZS8YuYe7OoF48KcqYZucJ8=
 		</data>
 		<key>Resources/av/logging.pxd</key>
 		<data>
@@ -502,7 +502,7 @@
 		</data>
 		<key>Resources/av/opaque.cpython-312-darwin.so</key>
 		<data>
-		Y81l0nR7+N2xeM3DCeY+00YOqkU=
+		eWgkfh2bCjQGN+K8klKtORFjk1Y=
 		</data>
 		<key>Resources/av/opaque.pxd</key>
 		<data>
@@ -514,7 +514,7 @@
 		</data>
 		<key>Resources/av/option.cpython-312-darwin.so</key>
 		<data>
-		NQCCokhdkKuwgIkJXPtEbysdPmM=
+		r0qUxB+gv78tBe3W56F2YcZTnKY=
 		</data>
 		<key>Resources/av/option.pxd</key>
 		<data>
@@ -526,7 +526,7 @@
 		</data>
 		<key>Resources/av/packet.cpython-312-darwin.so</key>
 		<data>
-		w1/3hdjxjUGHBqqYJVoz82YZkwc=
+		qK/vBCOy3s56ccHFo/uebYaj7Wo=
 		</data>
 		<key>Resources/av/packet.pxd</key>
 		<data>
@@ -534,7 +534,7 @@
 		</data>
 		<key>Resources/av/plane.cpython-312-darwin.so</key>
 		<data>
-		aIpsJDiiGCg/OKbmR6YY89OD71s=
+		7dTrz17/PJUXG64+OuDTE/UHqqk=
 		</data>
 		<key>Resources/av/plane.pxd</key>
 		<data>
@@ -554,7 +554,7 @@
 		</data>
 		<key>Resources/av/sidedata/encparams.cpython-312-darwin.so</key>
 		<data>
-		q4eWlq4VFfUX3ne/5xWU6ryAfwQ=
+		rTdigq6MsGAdWIiQtYp2+fvDhA4=
 		</data>
 		<key>Resources/av/sidedata/encparams.pxd</key>
 		<data>
@@ -566,7 +566,7 @@
 		</data>
 		<key>Resources/av/sidedata/motionvectors.cpython-312-darwin.so</key>
 		<data>
-		f0axE4apajIJejRB73fxIJ9Nx/4=
+		vdwhBGio3k4wCHANp0zN1Sk5OdA=
 		</data>
 		<key>Resources/av/sidedata/motionvectors.pxd</key>
 		<data>
@@ -578,7 +578,7 @@
 		</data>
 		<key>Resources/av/sidedata/sidedata.cpython-312-darwin.so</key>
 		<data>
-		t+TgkkYmouEikXalG11kXzjnU3w=
+		cX/zY2kBLY8lZS64LPIpLXCfFIw=
 		</data>
 		<key>Resources/av/sidedata/sidedata.pxd</key>
 		<data>
@@ -590,7 +590,7 @@
 		</data>
 		<key>Resources/av/stream.cpython-312-darwin.so</key>
 		<data>
-		bzEt6enodsrjBmIUnHn2jpYJV9M=
+		dsmrXNXDigVRgIPJeJ8Vm4Xguy0=
 		</data>
 		<key>Resources/av/stream.pxd</key>
 		<data>
@@ -602,7 +602,7 @@
 		</data>
 		<key>Resources/av/subtitles/codeccontext.cpython-312-darwin.so</key>
 		<data>
-		VTxCWHr7mjytrMM44Q1JA3C9rvE=
+		bfF4z1umnFyPu9cSljyw2vAwa4s=
 		</data>
 		<key>Resources/av/subtitles/codeccontext.pxd</key>
 		<data>
@@ -610,7 +610,7 @@
 		</data>
 		<key>Resources/av/subtitles/stream.cpython-312-darwin.so</key>
 		<data>
-		wLB/+O0ol+W895xfztmJqNjLHes=
+		a3Uek9oNDpa5kn6ZrwQtethiUrA=
 		</data>
 		<key>Resources/av/subtitles/stream.pxd</key>
 		<data>
@@ -618,7 +618,7 @@
 		</data>
 		<key>Resources/av/subtitles/subtitle.cpython-312-darwin.so</key>
 		<data>
-		rjYXpI8c34OhdsTx3tgCLpt+CZo=
+		NT9RaqIJQdiKLXlMxmvvRfUdLls=
 		</data>
 		<key>Resources/av/subtitles/subtitle.pxd</key>
 		<data>
@@ -626,7 +626,7 @@
 		</data>
 		<key>Resources/av/utils.cpython-312-darwin.so</key>
 		<data>
-		CmsCAyWWjM3n1oR4k4NdNZVSgHs=
+		DPtE3GO0v7ZFbwyqKukqeVMpJfU=
 		</data>
 		<key>Resources/av/utils.pxd</key>
 		<data>
@@ -638,7 +638,7 @@
 		</data>
 		<key>Resources/av/video/codeccontext.cpython-312-darwin.so</key>
 		<data>
-		1vSipVJYeZ9QDOc6031ZbFElogA=
+		QSBc9ccjqVfhDCZnjrHDiUM+XL0=
 		</data>
 		<key>Resources/av/video/codeccontext.pxd</key>
 		<data>
@@ -650,7 +650,7 @@
 		</data>
 		<key>Resources/av/video/format.cpython-312-darwin.so</key>
 		<data>
-		CgXvjk59qEhPA8vCYk46yZ5Xi20=
+		K3QiIfb7tdjXEXU4nSAY8hPU8wg=
 		</data>
 		<key>Resources/av/video/format.pxd</key>
 		<data>
@@ -662,7 +662,7 @@
 		</data>
 		<key>Resources/av/video/frame.cpython-312-darwin.so</key>
 		<data>
-		fDWWTlq9nlvOTwijqXfXxpDCAOA=
+		+km7kbzLZ33Njdtt/fm3wrH3Mpc=
 		</data>
 		<key>Resources/av/video/frame.pxd</key>
 		<data>
@@ -670,7 +670,7 @@
 		</data>
 		<key>Resources/av/video/plane.cpython-312-darwin.so</key>
 		<data>
-		Ikj8LVIajx4vKlsFz/kGTWnZGv8=
+		OUfPXAnmZqO3E4IU7uUEjgtnF50=
 		</data>
 		<key>Resources/av/video/plane.pxd</key>
 		<data>
@@ -682,7 +682,7 @@
 		</data>
 		<key>Resources/av/video/reformatter.cpython-312-darwin.so</key>
 		<data>
-		lDCQqBpV4XlBoFWTLCXgsjII5zo=
+		MRQkLgXN3KejUrtr+7jskgv32Dg=
 		</data>
 		<key>Resources/av/video/reformatter.pxd</key>
 		<data>
@@ -694,7 +694,7 @@
 		</data>
 		<key>Resources/av/video/stream.cpython-312-darwin.so</key>
 		<data>
-		pn3Hu3rK3XP1JAdN3KFN6ZIgA+U=
+		/8FQg1aYdWnDYxw6JUYI0DYdC8Y=
 		</data>
 		<key>Resources/av/video/stream.pxd</key>
 		<data>
@@ -702,7 +702,7 @@
 		</data>
 		<key>Resources/base_library.zip</key>
 		<data>
-		9DtPqATi+oZtJZAe/27G4CN7JWU=
+		Jqg1NYvQuO7+TVcgRrhGWoF4vg4=
 		</data>
 		<key>Resources/browser_ai_proxy.py</key>
 		<data>
@@ -736,63 +736,63 @@
 		<data>
 		b7EeAv/g95t08cYDS0rm53F6afg=
 		</data>
-		<key>Resources/cramjam-2.14.0.dist-info/INSTALLER</key>
+		<key>Resources/cramjam-2.15.0.dist-info/INSTALLER</key>
 		<data>
 		16AxQdXWseiLa1nvCLZoHfISxZk=
 		</data>
-		<key>Resources/cramjam-2.14.0.dist-info/METADATA</key>
+		<key>Resources/cramjam-2.15.0.dist-info/METADATA</key>
 		<data>
-		FxWjDow6CEfRW+j+uTHScvxRVuM=
+		fuJtRIPZV7AK784IBmDUqJ6jIpQ=
 		</data>
-		<key>Resources/cramjam-2.14.0.dist-info/RECORD</key>
+		<key>Resources/cramjam-2.15.0.dist-info/RECORD</key>
 		<data>
-		J8Cj1v3idyD1pPm72r4J6K+xRG0=
+		NMqjqlXqXDXmgb+YunjqT1q/Rbs=
 		</data>
-		<key>Resources/cramjam-2.14.0.dist-info/REQUESTED</key>
+		<key>Resources/cramjam-2.15.0.dist-info/REQUESTED</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
-		<key>Resources/cramjam-2.14.0.dist-info/WHEEL</key>
+		<key>Resources/cramjam-2.15.0.dist-info/WHEEL</key>
 		<data>
-		0nil20POQvpPn7LquacNYa5DA/Q=
+		+MkbSpds4+atOCGNJz7+h48uKaw=
 		</data>
-		<key>Resources/cramjam-2.14.0.dist-info/licenses/LICENSE</key>
+		<key>Resources/cramjam-2.15.0.dist-info/licenses/LICENSE</key>
 		<data>
 		jI73WN947ZPngBMXYLhUpWYUoEI=
 		</data>
-		<key>Resources/cramjam-2.14.0.dist-info/sboms/cramjam-python.cyclonedx.json</key>
+		<key>Resources/cramjam-2.15.0.dist-info/sboms/cramjam-python.cyclonedx.json</key>
 		<data>
-		dLVr4raOQvWMfK84xsubLAXmcJo=
+		240HTtTx64Ygeb4UNg9TL1rAZCM=
 		</data>
 		<key>Resources/cramjam/cramjam.cpython-312-darwin.so</key>
 		<data>
-		A/Ky5LEamzG/Xfx4q6fdrYIslCA=
+		xFpZcxN8HvZr7CbVr9Uuh/jKKHk=
 		</data>
 		<key>Resources/cramjam/py.typed</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
-		<key>Resources/ctranslate2-4.9.1.dist-info/INSTALLER</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/INSTALLER</key>
 		<data>
 		16AxQdXWseiLa1nvCLZoHfISxZk=
 		</data>
-		<key>Resources/ctranslate2-4.9.1.dist-info/METADATA</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/METADATA</key>
 		<data>
-		ZbsoNlGhhMBLNLO2fUYVGNrfbIo=
+		0+Gu6D4nIahBbvBkArqXZVWfig8=
 		</data>
-		<key>Resources/ctranslate2-4.9.1.dist-info/RECORD</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/RECORD</key>
 		<data>
-		UcbWQQqcjAO56IhJQnbaGqPfAw8=
+		xweyPe+bk17K0tj85eqlIoBxUaU=
 		</data>
-		<key>Resources/ctranslate2-4.9.1.dist-info/WHEEL</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/WHEEL</key>
 		<data>
 		7KnINugRtgE8Ly/WKn6kROFaHaI=
 		</data>
-		<key>Resources/ctranslate2-4.9.1.dist-info/entry_points.txt</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/entry_points.txt</key>
 		<data>
 		kqqup14cGpHHeTZaj3+0uCHOYx0=
 		</data>
-		<key>Resources/ctranslate2-4.9.1.dist-info/top_level.txt</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/top_level.txt</key>
 		<data>
 		kAE9J6cyT76xeFbPSeyX/3Kwj8U=
 		</data>
@@ -802,7 +802,7 @@
 		</data>
 		<key>Resources/extension/content.js</key>
 		<data>
-		3Ca2EU5wrzxLJPG3NFkCbiA3Ep4=
+		wIJTk2kLTLvHw/qhcyfOZjOG2f4=
 		</data>
 		<key>Resources/extension/endpoint.js</key>
 		<data>
@@ -834,7 +834,7 @@
 		</data>
 		<key>Resources/extension/page_hook.js</key>
 		<data>
-		rmAfPKXBA3HRwAAYRUUeT/cAhww=
+		eZaBA7beqO1ctF9wGYPc3EDxkiA=
 		</data>
 		<key>Resources/extension/popup.html</key>
 		<data>
@@ -886,7 +886,7 @@
 		</data>
 		<key>Resources/flask-3.1.3.dist-info/RECORD</key>
 		<data>
-		0uPeu018LbT/0eV6FVGOFu5RIvA=
+		ptSwSAt6fUNnQ2W64YXBA5LzBig=
 		</data>
 		<key>Resources/flask-3.1.3.dist-info/WHEEL</key>
 		<data>
@@ -902,7 +902,7 @@
 		</data>
 		<key>Resources/gateway_guard_code.enc</key>
 		<data>
-		yk3n7E7AdgMFt6BH2oi72wSYoKc=
+		3lulpL8vwxqO569Joq0rD7aC34s=
 		</data>
 		<key>Resources/gateway_guard_config.json</key>
 		<data>
@@ -914,77 +914,77 @@
 		</data>
 		<key>Resources/gateway_proxy_parts/gateway_proxy_parts.enc</key>
 		<data>
-		gwmDmINIG9f+FxXZ4dJSheVcqpk=
+		j3x+t4zI9jZVtyh1GgyTenIP77M=
 		</data>
-		<key>Resources/google_re2-1.1.20251105.dist-info/INSTALLER</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/INSTALLER</key>
 		<data>
 		16AxQdXWseiLa1nvCLZoHfISxZk=
 		</data>
-		<key>Resources/google_re2-1.1.20251105.dist-info/METADATA</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/METADATA</key>
 		<data>
-		5c66sn+Air5VbpxtO+0hA0nfWKk=
+		fD0X/mp31SRadJDuc9TEPJTSyfM=
 		</data>
-		<key>Resources/google_re2-1.1.20251105.dist-info/RECORD</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/RECORD</key>
 		<data>
-		0pwB3XRnMprm43kI56JD3vG+LDo=
+		M97luNrEBpXzytkkfFuz4WtoNsg=
 		</data>
-		<key>Resources/google_re2-1.1.20251105.dist-info/REQUESTED</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/REQUESTED</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
-		<key>Resources/google_re2-1.1.20251105.dist-info/WHEEL</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/WHEEL</key>
 		<data>
-		svKFFeEXtK6fwXy17CyZCH7eVsg=
+		lmo8xwSU6o5m/VnzRdFvMb5cwTM=
 		</data>
-		<key>Resources/google_re2-1.1.20251105.dist-info/licenses/LICENSE</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/licenses/LICENSE</key>
 		<data>
 		4xAHbuT2UhkAO/riQnZG4CNsUUE=
 		</data>
-		<key>Resources/google_re2-1.1.20251105.dist-info/top_level.txt</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/top_level.txt</key>
 		<data>
 		eIAIX2vU1XUlbbswXPHfu8G5Y/s=
 		</data>
-		<key>Resources/httpcore2-2.17.0.dist-info/INSTALLER</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/INSTALLER</key>
 		<data>
 		16AxQdXWseiLa1nvCLZoHfISxZk=
 		</data>
-		<key>Resources/httpcore2-2.17.0.dist-info/METADATA</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/METADATA</key>
 		<data>
-		ykD3JNQSCwCFwNob+zqf8Y1OJtM=
+		sFnk8Ne/uYgYMnqj9xg7lQwW1Pg=
 		</data>
-		<key>Resources/httpcore2-2.17.0.dist-info/RECORD</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/RECORD</key>
 		<data>
-		7kXBB9vP8WJVKgqUan60CsYvLpw=
+		qNccNjZm/Qg778kao1CyM+enV5g=
 		</data>
-		<key>Resources/httpcore2-2.17.0.dist-info/WHEEL</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/WHEEL</key>
 		<data>
 		6qifHdf17iKZfTMjfxecW1/K74Y=
 		</data>
-		<key>Resources/httpcore2-2.17.0.dist-info/licenses/LICENSE.md</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/licenses/LICENSE.md</key>
 		<data>
 		dl0kN1RywrESYkiOmZhu9aYgjfw=
 		</data>
-		<key>Resources/httpx2-2.17.0.dist-info/INSTALLER</key>
+		<key>Resources/httpx2-2.18.1.dist-info/INSTALLER</key>
 		<data>
 		16AxQdXWseiLa1nvCLZoHfISxZk=
 		</data>
-		<key>Resources/httpx2-2.17.0.dist-info/METADATA</key>
+		<key>Resources/httpx2-2.18.1.dist-info/METADATA</key>
 		<data>
-		ATWml2cfTXa45+EZtz7yRQebJOw=
+		c7qy0Yy3FnsT4MxJxxFZPAoyP4Q=
 		</data>
-		<key>Resources/httpx2-2.17.0.dist-info/RECORD</key>
+		<key>Resources/httpx2-2.18.1.dist-info/RECORD</key>
 		<data>
-		bawNfKS/lRhVxTpegNUZt5LuUAw=
+		csstck/zqFkYmwzYD3TsbGKhnys=
 		</data>
-		<key>Resources/httpx2-2.17.0.dist-info/WHEEL</key>
+		<key>Resources/httpx2-2.18.1.dist-info/WHEEL</key>
 		<data>
 		6qifHdf17iKZfTMjfxecW1/K74Y=
 		</data>
-		<key>Resources/httpx2-2.17.0.dist-info/entry_points.txt</key>
+		<key>Resources/httpx2-2.18.1.dist-info/entry_points.txt</key>
 		<data>
 		pzsrnvESht5JcvUqfo/AY5KAC6k=
 		</data>
-		<key>Resources/httpx2-2.17.0.dist-info/licenses/LICENSE.md</key>
+		<key>Resources/httpx2-2.18.1.dist-info/licenses/LICENSE.md</key>
 		<data>
 		ahIxqmIpMpxzRTt1t9ctw7VJt5s=
 		</data>
@@ -1010,247 +1010,247 @@
 		</data>
 		<key>Resources/libSvtAv1Enc.3.1.2.dylib</key>
 		<data>
-		8td7g3OVTtoz8cgGchE63rI2Ngg=
+		KD6A1+9czkE6VQPROazQuiVuOe8=
 		</data>
 		<key>Resources/libXau.6.dylib</key>
 		<data>
-		Eses1ec8dJ5g+8JupCMlrnZA6ko=
+		NBZ0dVeDF1GKpCWZwF9V+MMX9qw=
 		</data>
 		<key>Resources/libaom.3.13.1.dylib</key>
 		<data>
-		3aq1KHwgRLemiKW8UO7aZAEuwuA=
+		uLntav+4CWMWapmxyzvuG8C6TWY=
 		</data>
 		<key>Resources/libavcodec.62.11.100.dylib</key>
 		<data>
-		aR3G1ktfBacKxwr/BxwDEKfZSF8=
+		tGY1J0O40G65/v8ybb6SKPEE9/U=
 		</data>
 		<key>Resources/libavdevice.62.1.100.dylib</key>
 		<data>
-		RXhCBoS7rSBSZce/sYtujX3jK0c=
+		AjR4iGw1oaChTMrYImWQQI17inY=
 		</data>
 		<key>Resources/libavfilter.11.4.100.dylib</key>
 		<data>
-		p4civCwdtTW4ggNzTwzEYUA08j0=
+		/vjUG+JeO1UhgdKGS8Eax3Q98/Q=
 		</data>
 		<key>Resources/libavformat.62.3.100.dylib</key>
 		<data>
-		kinY0JxsPJ3guckkDcf60whTnhk=
+		oYH3iY3sAp+JqCHsOvbO94EWo3I=
 		</data>
 		<key>Resources/libavif.16.4.2.dylib</key>
 		<data>
-		0CvIN7RqxEpv71e752lGFQQC6tQ=
+		rgnLAu7B3fRAptFEtMboy8GYW24=
 		</data>
 		<key>Resources/libavutil.60.8.100.dylib</key>
 		<data>
-		QCrvuRFhrh+cNBxB1U8DrsOmfjI=
+		SqMFroxkl4NGp+4vtgQqsp/dg/4=
 		</data>
 		<key>Resources/libbrotlicommon.1.2.0.dylib</key>
 		<data>
-		aUCBb238Y+JZbJiFgef0AvH1qdA=
+		rLdj0v5R7tYR9LQdT3dVL7FQxyc=
 		</data>
 		<key>Resources/libbrotlidec.1.2.0.dylib</key>
 		<data>
-		1oIP/dPuXdJrcdOjn3D8VLNBWhU=
+		AUs6HYv5l7M88lR1hGuWeQUT3xM=
 		</data>
 		<key>Resources/libbz2.dylib</key>
 		<data>
-		TjWup4cCTkB/jRhgyU0iv84NBbw=
+		a1X+Bw7wWakNtsP4r8aRajoW2N4=
 		</data>
 		<key>Resources/libcrypto.3.dylib</key>
 		<data>
-		HsJx967XIo+RwnTZ3V0D2R5mudg=
+		UdZPdr3McO4XGU1IG4L7AXubIhg=
 		</data>
 		<key>Resources/libctranslate2.4.9.1.dylib</key>
 		<data>
-		L1g7IhFkIeCyhUXMifdr619sxP4=
+		4SH5jxQSK5I/U8IkgptsvO67zaA=
 		</data>
 		<key>Resources/libdav1d.7.dylib</key>
 		<data>
-		FFHUxLwj/HJe5my1vbXYOpHPL3A=
+		um5YQOZ5LFIAPNh1DwhFJ9VbksY=
 		</data>
 		<key>Resources/libde265.0.2.3.dylib</key>
 		<data>
-		6mSiM0CcG0WkUFF3WwW/Epbz4ik=
+		XcV8/Q5+5jeJi+5SWpXUwyGGivc=
 		</data>
 		<key>Resources/libexpat.1.dylib</key>
 		<data>
-		wuHrEPVrk4bKw+BkOxTXCmUw/R8=
+		Tthvan16PAifkenZwRpw92l1JuE=
 		</data>
 		<key>Resources/libffi.8.dylib</key>
 		<data>
-		OQbYeQnYR6SFFoAqrlNHICl4r8M=
+		t+fUnOmb9u1uaqcRZeuGqYS1aSE=
 		</data>
 		<key>Resources/libfreetype.6.dylib</key>
 		<data>
-		Dtkcy0ZaNgywQGwbOR+A97oetC8=
+		TSoKiw66cH7K/BVj1CMMrn5ZVaQ=
 		</data>
 		<key>Resources/libharfbuzz.0.dylib</key>
 		<data>
-		q9627k+5dLm2DX/lOQlJeWRBBQc=
+		mHdHXVXIwQzOKjq1g5acoYw9Hxs=
 		</data>
 		<key>Resources/libheif.1.23.7.dylib</key>
 		<data>
-		P6dbs6sottZSV3G8qytp/rt7xaw=
+		I1LkQ3qkZDi2zkOkjxpaU99DFE4=
 		</data>
 		<key>Resources/libiomp5.dylib</key>
 		<data>
-		rsnm8m+LA8LuO+8Pj0QEhRlzdrA=
+		Q1IUJr4foz3pbVHYNmgcylWa1X0=
 		</data>
 		<key>Resources/libjpeg.62.4.0.dylib</key>
 		<data>
-		6YEBeSnVbBQslyNH0Uvq+8orpsM=
+		6A/LX/3/gmXe9E5s/a3QFudihdU=
 		</data>
 		<key>Resources/liblcms2.2.dylib</key>
 		<data>
-		tGF//YDFUwPpzGyihV89tkZRieU=
+		sXAhzZATiC9yMkZ+nSWB0xcXRXg=
 		</data>
 		<key>Resources/liblzma.5.dylib</key>
 		<data>
-		C82iscI6gsj2b40CTjU1JpZgqCI=
+		bk/fT4I76jUXUhfuhLYQ/RXDEdk=
 		</data>
 		<key>Resources/libmp3lame.0.dylib</key>
 		<data>
-		SGD156jIQreod5eGkuWC/xc7Cp0=
+		LYpyLPhAmhTkvpgWabI8miApSag=
 		</data>
 		<key>Resources/libmupdf.dylib</key>
 		<data>
-		c1je1FjKzFs+cXTkmttLhn069Jk=
+		F5a3LxZ3Wn/8DkD+epL6YMTcD7w=
 		</data>
 		<key>Resources/libmupdfcpp.so</key>
 		<data>
-		oUxygQ/l2wG8CP0nGWX1gQaS9vw=
+		o/9FOYUM7IGj99WSk04VvcsS2HQ=
 		</data>
 		<key>Resources/libncursesw.6.dylib</key>
 		<data>
-		aKDJrXksigM1tQS97dS+cWKNGFY=
+		FO7VCdhdS3+b+afvzHQkdN9hiGA=
 		</data>
 		<key>Resources/libogg.0.dylib</key>
 		<data>
-		fHnLTZW/I4iTFMGP+AQBHAM4oNM=
+		FOrdFLRTas7X+0iS5G5u1A3vrpM=
 		</data>
 		<key>Resources/libopencore-amrnb.0.dylib</key>
 		<data>
-		xnPvk09uYW5dTopbwk59X3j+VD8=
+		gP1MOPOORKhKImldh/kMFSRH9lg=
 		</data>
 		<key>Resources/libopencore-amrwb.0.dylib</key>
 		<data>
-		lHqS24C4ADC2nTrtUQqV+HxYpt8=
+		4rG/52/gUcM8U9LYbT15UxWkcEA=
 		</data>
 		<key>Resources/libopenh264.7.dylib</key>
 		<data>
-		G2C6aAz3fjiU/D8oKCQH/u3Ku38=
+		TJ50nCgWW2YQDeByTOFDW907CQY=
 		</data>
 		<key>Resources/libopenjp2.2.5.4.dylib</key>
 		<data>
-		7kF3euit6ZM44HM/+D+z6PaZrQI=
+		NI4qvTmSw66uu73TLBhKI1byjgM=
 		</data>
 		<key>Resources/libopus.0.dylib</key>
 		<data>
-		96yrM0st9p5Auzr/0wI8Y33F51s=
+		MUvZDOyt1hZKwSoxzZBb84eLfvk=
 		</data>
 		<key>Resources/libpng16.16.dylib</key>
 		<data>
-		KHh4if3rNPZ74tl/MGfoa5y/8Fs=
+		OHcKzUOkt/7qAYWqri7eR8sL8PM=
 		</data>
 		<key>Resources/libpython3.12.dylib</key>
 		<data>
-		yuLueuQ4OR6k/6ONoXy0TUrB2nM=
+		a9yp5wha4xX+ncmw69qYkT8i07s=
 		</data>
 		<key>Resources/libreadline.8.dylib</key>
 		<data>
-		9roEQwr1pem+RbEdC3d8A5ni0HI=
+		rLwrZ95fJAz1AgD4JrhKEPxHqhA=
 		</data>
 		<key>Resources/libsharpyuv.0.1.1.dylib</key>
 		<data>
-		5HBQDIC9GHpFPG7fg30m3oIDd8c=
+		ZvYA9O+G/K3TQM7aF+Q9S93WQyM=
 		</data>
 		<key>Resources/libsharpyuv.0.dylib</key>
 		<data>
-		xO82LWvZ/Yw7Ktsg3OMOVFwgnzE=
+		0sfHSuHW4W8qMa4ugMFIuRB5v8E=
 		</data>
 		<key>Resources/libspeex.1.dylib</key>
 		<data>
-		IcWU9rr/940Kgv5KBCzJgR2s7UM=
+		cKvSOtfh31he7S8wTWj0Hwq7enw=
 		</data>
 		<key>Resources/libsqlite3.0.dylib</key>
 		<data>
-		a+AbWMKg/acOQezy0hRsT2nQCc0=
+		Xk5K3aWEBpmkBYT4ET7N50s2uwc=
 		</data>
 		<key>Resources/libssl.3.dylib</key>
 		<data>
-		VRsOrqouKr9DTXKLGyWg95KANBc=
+		TqmI8O2cDYypBKx59XS502QE7LU=
 		</data>
 		<key>Resources/libswresample.6.1.100.dylib</key>
 		<data>
-		ZYvm3LB2HdpTOz+n5NWcyu1G2mM=
+		7sc2Mi6pxr+0d35sqIIRXPV/low=
 		</data>
 		<key>Resources/libswscale.9.1.100.dylib</key>
 		<data>
-		8OEcnRflXaG8IVvK0vJ4nCGDgHw=
+		GlKb+fLi6Dk3AsVoWdK9BHq2xvA=
 		</data>
 		<key>Resources/libtiff.6.dylib</key>
 		<data>
-		SAmMhHJbxdbYjcMl11SPZNJSyyA=
+		vNQWq//7eSNCBdzD4nwheb5ZQeQ=
 		</data>
 		<key>Resources/libtinfow.6.dylib</key>
 		<data>
-		Wo2KInz+zeR/N7eO6QD3vG/zXVM=
+		QMjRezJ0ANHuYPDNDzkhhpPYr7A=
 		</data>
 		<key>Resources/libvorbis.0.dylib</key>
 		<data>
-		A0zr7p6nQ/gGGWzqqM+xTHHk4iQ=
+		bRSCt45TNV7QPpvDsiMVZ+/0k10=
 		</data>
 		<key>Resources/libvorbisenc.2.dylib</key>
 		<data>
-		ID2brffROOitaBLn+zk76bHHSO8=
+		t2oGo/tKAempElh5eKaV2+dbfoQ=
 		</data>
 		<key>Resources/libvpx.11.dylib</key>
 		<data>
-		Qf7qtIS92+3yFCTiCQXKg869fKc=
+		Mp0Kz16y91c8VZZvs2kgsQGHrpU=
 		</data>
 		<key>Resources/libwebp.7.1.10.dylib</key>
 		<data>
-		o9LAMAXQpk+mP+splh1U7+rBHds=
+		IMVGa6p0PrHG0TXmO0IGzdQlAZo=
 		</data>
 		<key>Resources/libwebp.7.dylib</key>
 		<data>
-		t6D2Pn2qBSXm7tvPF2SNqXCzfsk=
+		uboGjtDudEYEXJienAOJLCL/9DI=
 		</data>
 		<key>Resources/libwebpdemux.2.dylib</key>
 		<data>
-		cN4N1Xkpg4+lXCGAeJsjQByDuJw=
+		l8iGn3q1qBEsg8bSYHDK/V0FJr8=
 		</data>
 		<key>Resources/libwebpmux.3.1.1.dylib</key>
 		<data>
-		3vYLutyTZZJZOKRvFvZjm2oYPR8=
+		wJF8Z2R4IVmni2BAa5aG+SnAQ04=
 		</data>
 		<key>Resources/libwebpmux.3.dylib</key>
 		<data>
-		yWrSX/d5b5SdnGfGyA0pqBH4A5k=
+		6IdQIybpKK1NV63svoZ8jCGSG4o=
 		</data>
 		<key>Resources/libx264.165.dylib</key>
 		<data>
-		0sGnC2/T5TasiwpiJC/JMewP7DU=
+		k9rrzmbcJgXvAeU4Wrb4pwIaInI=
 		</data>
 		<key>Resources/libx265.215.dylib</key>
 		<data>
-		4iBZ/fEaoczY7jc4/rAwCxdySVY=
+		j5dMzp2SnMOg1CqVd7iRuqPwlL8=
 		</data>
 		<key>Resources/libx265.217.dylib</key>
 		<data>
-		kgZoaFXR0mpqUt3mBbTOWnxnJUs=
+		u5M1g+iDq1vf9GMg6HScSglZsnc=
 		</data>
 		<key>Resources/libxcb.1.1.0.dylib</key>
 		<data>
-		GE8BC/HgQYYnoycHESB3G9unWbg=
+		YCq9lphELgCWzoLjQrB4MDVMutQ=
 		</data>
 		<key>Resources/libz.1.3.1.zlib-ng.dylib</key>
 		<data>
-		TzriYfbQqq0SbZpoMA9kIJeruhw=
+		/yLa9v6oZwRTkE5R491OHEKK+tI=
 		</data>
 		<key>Resources/libz.1.dylib</key>
 		<data>
-		vZyZj7jrcUT3gY0PlrfO0e5hTzU=
+		l9hgxZ26JEuB22VQmssjtfwwGlw=
 		</data>
 		<key>Resources/markupsafe-3.0.4.dist-info/INSTALLER</key>
 		<data>
@@ -1290,7 +1290,7 @@
 		</data>
 		<key>Resources/mitmproxy-12.3.1.dist-info/RECORD</key>
 		<data>
-		biV6bkgIQFCcoy0zxm9B57jJeLw=
+		Xi+bTREXknITiqRqEqpShYlSbv0=
 		</data>
 		<key>Resources/mitmproxy-12.3.1.dist-info/REQUESTED</key>
 		<data>
@@ -1462,7 +1462,7 @@
 		</data>
 		<key>Resources/mitmproxy_rs/mitmproxy_rs.abi3.so</key>
 		<data>
-		5W8HooC1VlIVabjONBqP/rgg90k=
+		iprSJ9egpuhiCOCTZ2VWgx3Odvs=
 		</data>
 		<key>Resources/mitmproxy_rs/process_info.pyi</key>
 		<data>
@@ -1514,7 +1514,7 @@
 		</data>
 		<key>Resources/numpy-2.5.5.dist-info/RECORD</key>
 		<data>
-		VGMABy6IHHpspgMCvv5Z8cqWROY=
+		krX8j+6jJLzA5RafQOaiCz/GGWQ=
 		</data>
 		<key>Resources/numpy-2.5.5.dist-info/WHEEL</key>
 		<data>
@@ -1602,7 +1602,7 @@
 		</data>
 		<key>Resources/onnxruntime-1.32.0.dist-info/RECORD</key>
 		<data>
-		cGMq5B0I83O2mrJskDVoWXupp3g=
+		PlAz3MfzEQzaIhy1gcGLX3HuDS4=
 		</data>
 		<key>Resources/onnxruntime-1.32.0.dist-info/REQUESTED</key>
 		<data>
@@ -1738,7 +1738,7 @@
 		</data>
 		<key>Resources/psd_tools-1.27.0.dist-info/RECORD</key>
 		<data>
-		SgVa0107ZBLO118MM4wlix+1Ung=
+		rft9/l8tSDlEE/6BmumSMkUMkbY=
 		</data>
 		<key>Resources/psd_tools-1.27.0.dist-info/REQUESTED</key>
 		<data>
@@ -1766,7 +1766,7 @@
 		</data>
 		<key>Resources/psd_tools/compression/_rle.cpython-312-darwin.so</key>
 		<data>
-		ydGjJ1BQNGQaLM4ebG7n7UR+kbU=
+		vFw8BSYt6/leOHU26ow1f895d5Q=
 		</data>
 		<key>Resources/psd_tools/py.typed</key>
 		<data>
@@ -1794,7 +1794,7 @@
 		</data>
 		<key>Resources/py7zr-1.1.4.dist-info/RECORD</key>
 		<data>
-		8Q4/ghYzDvNIL1/hkyGvZzxTZ80=
+		iEnTPkqhGC7e1/jKCzZ9qZwdreI=
 		</data>
 		<key>Resources/py7zr-1.1.4.dist-info/REQUESTED</key>
 		<data>
@@ -1838,7 +1838,7 @@
 		</data>
 		<key>Resources/pymupdf-2.2.dist-info/RECORD</key>
 		<data>
-		LCLYKpap8/nL7qov+1N7k8GvBuA=
+		lsdwv/uCsbXlbKNq/dcyt+Fbbhc=
 		</data>
 		<key>Resources/pymupdf-2.2.dist-info/REQUESTED</key>
 		<data>
@@ -1858,11 +1858,11 @@
 		</data>
 		<key>Resources/pymupdf/_extra.so</key>
 		<data>
-		xQCqFgOnJ/nnkPIEGTY9umMg+G8=
+		mvYHIVbZrODuwuoVg0ytm389qc4=
 		</data>
 		<key>Resources/pymupdf/_mupdf.so</key>
 		<data>
-		F0aZTr8A5lz+uiLnNGgJ3VQ1CoI=
+		jcybAoY5Rxo/y7ojfClY2WKEwRI=
 		</data>
 		<key>Resources/pymupdf/layout/onnx/global_config.yaml</key>
 		<data>
@@ -1946,11 +1946,11 @@
 		</data>
 		<key>Resources/pymupdf/libmupdf.dylib</key>
 		<data>
-		c1je1FjKzFs+cXTkmttLhn069Jk=
+		F5a3LxZ3Wn/8DkD+epL6YMTcD7w=
 		</data>
 		<key>Resources/pymupdf/libmupdfcpp.so</key>
 		<data>
-		oUxygQ/l2wG8CP0nGWX1gQaS9vw=
+		o/9FOYUM7IGj99WSk04VvcsS2HQ=
 		</data>
 		<key>Resources/pymupdf/mupdf-devel/include/mupdf/classes.h</key>
 		<data>
@@ -2444,27 +2444,27 @@
 		<data>
 		Ne7szZQ4Td5kC7Dnw9Z95eFRNUM=
 		</data>
-		<key>Resources/pypdf-7.2.0.dist-info/INSTALLER</key>
+		<key>Resources/pypdf-7.3.1.dist-info/INSTALLER</key>
 		<data>
 		16AxQdXWseiLa1nvCLZoHfISxZk=
 		</data>
-		<key>Resources/pypdf-7.2.0.dist-info/METADATA</key>
+		<key>Resources/pypdf-7.3.1.dist-info/METADATA</key>
 		<data>
-		C6QNDpRX24RrnxVOLlC01eDrbLU=
+		nKU6k3Vk3Ydn5RPqjati+sajB0E=
 		</data>
-		<key>Resources/pypdf-7.2.0.dist-info/RECORD</key>
+		<key>Resources/pypdf-7.3.1.dist-info/RECORD</key>
 		<data>
-		A2PUO54JgC8hY1Cr0OJinY+6QmU=
+		+TfbYhL7oDhnZphAaHnK3Xpg1Ww=
 		</data>
-		<key>Resources/pypdf-7.2.0.dist-info/REQUESTED</key>
+		<key>Resources/pypdf-7.3.1.dist-info/REQUESTED</key>
 		<data>
 		2jmj7l5rSw0yVb/vlWAYkK/YBwk=
 		</data>
-		<key>Resources/pypdf-7.2.0.dist-info/WHEEL</key>
+		<key>Resources/pypdf-7.3.1.dist-info/WHEEL</key>
 		<data>
 		zI7Yp1AUD3MdVZ6LhPnrfBuk88I=
 		</data>
-		<key>Resources/pypdf-7.2.0.dist-info/licenses/LICENSE</key>
+		<key>Resources/pypdf-7.3.1.dist-info/licenses/LICENSE</key>
 		<data>
 		BRMfiFbPEYdtYgnqNm/uhARfDmI=
 		</data>
@@ -2550,7 +2550,7 @@
 		</data>
 		<key>Resources/tokenizers/tokenizers.abi3.so</key>
 		<data>
-		B9+DH2NhvppgzZaJAYjnKWCCwKY=
+		SwlSFCLTZxHmTzvTxqF2bXUYADQ=
 		</data>
 		<key>Resources/tokenizers/tools/visualizer-styles.css</key>
 		<data>
@@ -2566,7 +2566,7 @@
 		</data>
 		<key>Resources/tqdm-4.70.1.dist-info/RECORD</key>
 		<data>
-		YmDBwiu49mnTOVPowiMVgjyR4Eg=
+		GsPVcyap7rFP48ZWuDT4fvwgrQk=
 		</data>
 		<key>Resources/tqdm-4.70.1.dist-info/WHEEL</key>
 		<data>
@@ -2586,7 +2586,7 @@
 		</data>
 		<key>Resources/wcwidth/_wcwidth_c.abi3.so</key>
 		<data>
-		9ChfFiiuE/a1Jx/McabDBSlLF4c=
+		+80nMkc3F5rjgroanYdUhP5VUsk=
 		</data>
 		<key>Resources/wcwidth/_wcwidth_c.pyi</key>
 		<data>
@@ -4672,16 +4672,16 @@
 			<key>symlink</key>
 			<string>../Resources/click-8.5.1.dist-info</string>
 		</dict>
-		<key>Frameworks/cramjam-2.14.0.dist-info</key>
+		<key>Frameworks/cramjam-2.15.0.dist-info</key>
 		<dict>
 			<key>symlink</key>
-			<string>../Resources/cramjam-2.14.0.dist-info</string>
+			<string>../Resources/cramjam-2.15.0.dist-info</string>
 		</dict>
 		<key>Frameworks/cramjam/cramjam.cpython-312-darwin.so</key>
 		<dict>
 			<key>cdhash</key>
 			<data>
-			zFIfESpmn1MsUdiv0A7nbxUoqzk=
+			Tev9ElLqJSKe73GOdL0uN9RqWK8=
 			</data>
 			<key>requirement</key>
 			<string>identifier "cramjam.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -4700,10 +4700,10 @@
 			<key>requirement</key>
 			<string>identifier "_rust.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
-		<key>Frameworks/ctranslate2-4.9.1.dist-info</key>
+		<key>Frameworks/ctranslate2-4.9.2.dist-info</key>
 		<dict>
 			<key>symlink</key>
-			<string>../Resources/ctranslate2-4.9.1.dist-info</string>
+			<string>../Resources/ctranslate2-4.9.2.dist-info</string>
 		</dict>
 		<key>Frameworks/ctranslate2/.dylibs</key>
 		<dict>
@@ -4714,7 +4714,16 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			C4/ZmMdZAZAJwaVqxrdNZP4URo4=
+			amWM1qj0tO5OOL9kJsbVPaBseiw=
+			</data>
+			<key>requirement</key>
+			<string>identifier libctranslate2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/ctranslate2/__dot__dylibs/libctranslate2.4.9.2.dylib</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			yXiy8NA1gyKn1DAZiMjl3nxp8dY=
 			</data>
 			<key>requirement</key>
 			<string>identifier libctranslate2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -4732,7 +4741,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			IrGnzhrYBvxxEbOfa2sSjfOCaY8=
+			InLRQ0GvHH+/JgxlbydxwyMFUL0=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ext.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -4767,29 +4776,29 @@
 			<key>symlink</key>
 			<string>../Resources/gateway_proxy_parts</string>
 		</dict>
-		<key>Frameworks/google_re2-1.1.20251105.dist-info</key>
+		<key>Frameworks/google_re2-1.1.20261208.dist-info</key>
 		<dict>
 			<key>symlink</key>
-			<string>../Resources/google_re2-1.1.20251105.dist-info</string>
+			<string>../Resources/google_re2-1.1.20261208.dist-info</string>
 		</dict>
 		<key>Frameworks/hf_xet/hf_xet.abi3.so</key>
 		<dict>
 			<key>cdhash</key>
 			<data>
-			n3fVyBHSpKvUVHI/hXDFBRpB0qo=
+			o1aAwS0O7aSuaYaMblAVVCSD/TU=
 			</data>
 			<key>requirement</key>
 			<string>identifier "hf_xet.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
 		</dict>
-		<key>Frameworks/httpcore2-2.17.0.dist-info</key>
+		<key>Frameworks/httpcore2-2.18.1.dist-info</key>
 		<dict>
 			<key>symlink</key>
-			<string>../Resources/httpcore2-2.17.0.dist-info</string>
+			<string>../Resources/httpcore2-2.18.1.dist-info</string>
 		</dict>
-		<key>Frameworks/httpx2-2.17.0.dist-info</key>
+		<key>Frameworks/httpx2-2.18.1.dist-info</key>
 		<dict>
 			<key>symlink</key>
-			<string>../Resources/httpx2-2.17.0.dist-info</string>
+			<string>../Resources/httpx2-2.18.1.dist-info</string>
 		</dict>
 		<key>Frameworks/inflate64/_inflate64.cpython-312-darwin.so</key>
 		<dict>
@@ -4926,10 +4935,15 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			C4/ZmMdZAZAJwaVqxrdNZP4URo4=
+			amWM1qj0tO5OOL9kJsbVPaBseiw=
 			</data>
 			<key>requirement</key>
 			<string>identifier libctranslate2 and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
+		</dict>
+		<key>Frameworks/libctranslate2.4.9.2.dylib</key>
+		<dict>
+			<key>symlink</key>
+			<string>ctranslate2/.dylibs/libctranslate2.4.9.2.dylib</string>
 		</dict>
 		<key>Frameworks/libdav1d.7.dylib</key>
 		<dict>
@@ -5866,16 +5880,16 @@
 			<key>symlink</key>
 			<string>../Resources/pypdf</string>
 		</dict>
-		<key>Frameworks/pypdf-7.2.0.dist-info</key>
+		<key>Frameworks/pypdf-7.3.1.dist-info</key>
 		<dict>
 			<key>symlink</key>
-			<string>../Resources/pypdf-7.2.0.dist-info</string>
+			<string>../Resources/pypdf-7.3.1.dist-info</string>
 		</dict>
 		<key>Frameworks/pyppmd/c/_ppmd.cpython-312-darwin.so</key>
 		<dict>
 			<key>cdhash</key>
 			<data>
-			r2nDfKpYvRjfVHRfuHLR89FGwkY=
+			a/FxQqgo5Aw3JrntN/cTDsZbmuU=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_ppmd.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -6393,7 +6407,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			bGKJsefkbyZMonQTpVFCqKnCyoQ=
+			tIDhpeJig7FXEC7JJPm19l/sqgo=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_re2.cpython-312-darwin" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -6450,7 +6464,7 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			vNDXDdpWR3Al1ltoDkDNp1IVfeU=
+			036eGIpfzE0bRcm1FCcbly72UQQ=
 			</data>
 			<key>requirement</key>
 			<string>identifier "_wcwidth_c.abi3" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "26AU72SYS5"</string>
@@ -6523,56 +6537,56 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			b48zkixrEFB8Znzgtm/4byaVCcXZSGNnWfXZH+gRZsA=
+			kWgm7sKUlj1lRML/lpqc/yYpFwJjKaLFwP6oWxNkKMs=
 			</data>
 		</dict>
 		<key>Resources/PIL/_imaging.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			POunjhedfsl83HjovhwuUhuO1Veq0Hs9GyWHZLdJyHw=
+			4hn/3AHHulx4Q7y8NESHN6RNSP6GNf8ewXzIW65Ik1k=
 			</data>
 		</dict>
 		<key>Resources/PIL/_imagingcms.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			2uAVH6Uj6bp0EyEseTVnclzlzdB+jRe3JaGA2EYW0ZU=
+			Y+URGVNVCUPHLqlijFAYv4F0L7r3YLZfGxulagCZY2Y=
 			</data>
 		</dict>
 		<key>Resources/PIL/_imagingft.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			TJ6/y/zEimDF0I5OmSBE8ZriBqmS1p6sUuYk/plGBqI=
+			9naFDqEn9UgG0/jmUmB/MIRZhmFEQ3EElqtJ5bWNY8E=
 			</data>
 		</dict>
 		<key>Resources/PIL/_imagingmath.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			68O4zAD0CxbAYNgCTeTPi/gTwpdOg0bMm9Zvfn8jFbo=
+			Kwfwzc+n3jt3rfEryGmn2AgnSAY6tIrgTWZd80ml4jA=
 			</data>
 		</dict>
 		<key>Resources/PIL/_imagingmorph.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			iU2mJ3DdzzPntkrYaxEtiHIul0+7dHmBE2F7QCmbAKw=
+			8RS39KVIddl+qzJajRxI3ZZBxbQAW4UcCsb6eIvurdw=
 			</data>
 		</dict>
 		<key>Resources/PIL/_imagingtk.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			tGCn25KJcpbrO5WC5SwtRzxEsiVe8zTIQuLpDxI+fbg=
+			OefjfGfDo7xOsDWqsq2/jmcl3DUGTl9Fz9XgZeS1Npo=
 			</data>
 		</dict>
 		<key>Resources/PIL/_webp.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			1lBMyx9dWDDSLMGwqoOubLi8ZroZLD3GC7U86l+i7Y0=
+			Z6DRyfgbsD2ubvHFZ46Wov6FAHMI/xzCazMmQqFuvAs=
 			</data>
 		</dict>
 		<key>Resources/PIL/py.typed</key>
@@ -6618,21 +6632,21 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			0fh8JdZF1Uozs9wsvsgIxw7ZhZakSNqx7Nr7aGViYTw=
+			lKhzATVMUrNanVTG2rARIp6Id1yblxQpIxVxH29Dp5I=
 			</data>
 		</dict>
 		<key>Resources/_cffi_backend.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			kZL8Ub7d2VRdY3SOlgGB7nlSEh/DBLxmKwb75lrbFoM=
+			DiCo38hUECjR6w1uzJPduvcqajGsMeRf3eyRhdOCTFk=
 			</data>
 		</dict>
 		<key>Resources/_pillow_heif.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			ibHTBpszCNHhd2OVTCHowneV0M4Nza2qh+xLUy2a23g=
+			igk2VRYogGNBH70HJZL6Rnm9Wb/NDslFLQkAaaLe9Cs=
 			</data>
 		</dict>
 		<key>Resources/aioquic</key>
@@ -6728,7 +6742,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			p+uh4DbLRWWeZU16LhvHYom6euvazuDvZfdK9r3cCMg=
+			u2ZsiHKIv9iwAoUD+r87oUel/sdm5Uib/RiUyk9NEP8=
 			</data>
 		</dict>
 		<key>Resources/av-16.1.0.dist-info/REQUESTED</key>
@@ -6777,7 +6791,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			q6d43ei2t7DPixY6FyBIJFHRVORjCSdLphYBXAhL9A0=
+			9sLAC9+UEVrYtkcTVRORb7/pwSnVhj2n5lvTBAPO1ww=
 			</data>
 		</dict>
 		<key>Resources/av-16.1.0.dist-info/top_level.txt</key>
@@ -6803,7 +6817,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			lqsYOFX/B8R0QloIlYl+CIY3ZmYniaDl7SUckslWwdo=
+			clgrYn3XikZQAU7L5iYeE4JASqP7i9Pt7jOHcQJdE6A=
 			</data>
 		</dict>
 		<key>Resources/av/_core.pyx</key>
@@ -6824,7 +6838,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			NxyVBc4CtfvnXdodvU3VoQ7KDvQ+ZDSY3+ZiuPNWiFA=
+			9Y+faD8DyOC4PgyLPC0ZbYZzhmiCsvME1777F2ZHq3k=
 			</data>
 		</dict>
 		<key>Resources/av/audio/codeccontext.pxd</key>
@@ -6838,7 +6852,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			bLDMq0Zc03nikIFZiBJaprnNXGqRCRXJzv3LuNj/erg=
+			2cRwxVAA5E5B2xIXKJVbGbIzamILixSGRY2JEaeKDac=
 			</data>
 		</dict>
 		<key>Resources/av/audio/fifo.pxd</key>
@@ -6859,7 +6873,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			6vZa1vIeFZjLtIECAoAL/jj7HB6tOleF5w3HZwZP9SU=
+			2K+WrnqHH4v+HX1/I2TdMH7EswAeOJ52bGCTeQ63Suo=
 			</data>
 		</dict>
 		<key>Resources/av/audio/format.pxd</key>
@@ -6873,7 +6887,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			pen1FnYnw/Nhimx6CUxx7AL/SqdC5a4lrdm6zKG8ego=
+			QI3bsMjCwnZyo9PBPUVwdf1JgRFTIFRCHUtNzJfHiXo=
 			</data>
 		</dict>
 		<key>Resources/av/audio/frame.pxd</key>
@@ -6887,7 +6901,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			WI3wgQCbP4jk114d5zHDTuWumL1yXlhd7Gl8+UAOvZI=
+			h/+c2gqmpfggGODqoLQl5ETD0XWBA/V2twG/HdXXRGw=
 			</data>
 		</dict>
 		<key>Resources/av/audio/layout.pxd</key>
@@ -6908,7 +6922,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			ipYZ6ujxAOsVIkojUr88s3iT/7ckqY3yYTtmLgTBVUE=
+			Jq0Jz1IxdkLtQb91H3N6VCsWEVtxfj+AHX9hpIUjEnQ=
 			</data>
 		</dict>
 		<key>Resources/av/audio/plane.pxd</key>
@@ -6922,7 +6936,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			snuwQIBXflylSv/2o3LUYv4D80sA3dmPWB5UxAsefUM=
+			Cz3wBe05i6T0Mdz8fHrJ2pKl1Y3lreI5H/ookSU5ulE=
 			</data>
 		</dict>
 		<key>Resources/av/audio/resampler.pxd</key>
@@ -6936,7 +6950,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			caLR+9BW6Fi/yf0Yy4yC2VFcd2prt/e1BFbbqxu4Tmw=
+			cM1Jhw0lyyAGcdiC8C0fdP49T+CD5aGIrjTC/OYRL1U=
 			</data>
 		</dict>
 		<key>Resources/av/audio/stream.pxd</key>
@@ -6950,7 +6964,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			RmKZGIr0RFsI3E/Sfh+LfOREMLSwf75Bflhz+5dE/tI=
+			gHm/340Ee2mBiSSv9Gmx8lGoGOttviyQUdSkA33yHkc=
 			</data>
 		</dict>
 		<key>Resources/av/bitstream.pxd</key>
@@ -6971,7 +6985,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			dToik5Q5htwipEqFjkEVKDPg35ewTfuIy2TcjSxBCUY=
+			MnLmZ1OWjJ6fXInn5h6/aODknpW4EvTn5UIlmKxF86U=
 			</data>
 		</dict>
 		<key>Resources/av/buffer.pxd</key>
@@ -6992,7 +7006,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			IoljWBfv9d3xf7S4oJOv6FFvdXia7Ijc/rPbwcSMyyM=
+			ZIsuyc7zjp1vqarSYETaQSair2d0OXxuKcZbOYC8+5o=
 			</data>
 		</dict>
 		<key>Resources/av/bytesource.pxd</key>
@@ -7020,7 +7034,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			IH4nvGIFR7U3r34c4rhJ/4CNhPEI9o2qQHcDzW0jp2U=
+			ZRS4yvjxJeKwztAEkxv6Qv1lUbAxBnd5HLIAkxijRv0=
 			</data>
 		</dict>
 		<key>Resources/av/codec/codec.pxd</key>
@@ -7041,7 +7055,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Kwax+0vswEWy2AECzDYjsnjS009vzYhvWkXFXMX/iPY=
+			rhdlGdE2vHpUeKI+jVNQTYsoQtOnIC4TGOwql4ObotA=
 			</data>
 		</dict>
 		<key>Resources/av/codec/context.pxd</key>
@@ -7062,7 +7076,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			urVZh3PM7ehZM2yUJCq3awkUv7dEaWF3UcTp1BQrn34=
+			b7tpYt9VNxcDEx1HGsPHmHZLsdG7DN+4CPCb5YNc/wg=
 			</data>
 		</dict>
 		<key>Resources/av/codec/hwaccel.pxd</key>
@@ -7090,7 +7104,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			iOSDG9U2UVsWR2CA4jRmVV2mCnsjPysg/pJv/Koz0ew=
+			pMXYItunz6m7Z+xYhySSkYNN3pMF/aD8FrUKkx8+NnQ=
 			</data>
 		</dict>
 		<key>Resources/av/container/core.pxd</key>
@@ -7111,7 +7125,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			soO3TykA4ZxKvZNfpSsLE8taass3J1f+lFEQLb3B2ho=
+			/KCwJAj+Ln75S2+8/wE8c5fXMJRpJJOPH4Doo5aqIc4=
 			</data>
 		</dict>
 		<key>Resources/av/container/input.pxd</key>
@@ -7132,7 +7146,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			pUnu2Kvz5HRCKnG6LQwEJ2HQR4Xalh0oNMqZP9Wvh1s=
+			htLTfB8mc+byv45aeXwFgOau80618MQ4ErtIRXKoHGk=
 			</data>
 		</dict>
 		<key>Resources/av/container/output.pxd</key>
@@ -7146,7 +7160,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			fQu9wiD7eyqj0DUCFgq/lJVbh6CvKyf0K5bqqptLJS4=
+			uTx92CcOcPW/Wx38tyX8inwUFlgladnBfRgVO0KPDqU=
 			</data>
 		</dict>
 		<key>Resources/av/container/pyio.pxd</key>
@@ -7167,7 +7181,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			xq1lAZUvG50NYMA54aZwlJ4/VrDfpHw4I+ouk+JVcmI=
+			oNpKIQYvKO62iFZ5dKs122UQzmRTBIYtWZoLBqwqJqw=
 			</data>
 		</dict>
 		<key>Resources/av/container/streams.pxd</key>
@@ -7188,7 +7202,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			LzNUhgrW5P1RFcr9PF/l45mYnEp0xxHdcj3jAgINZK0=
+			7rKT6qxAFbqpd9oAS/WFRdO+/yqGtJ5m8eoAxNmEVXY=
 			</data>
 		</dict>
 		<key>Resources/av/descriptor.pxd</key>
@@ -7209,7 +7223,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			CYajRan+F0p8TW7JjXJ8QBATBrzgboAnhsbK+K3Ad7U=
+			FL963aTiCSoaFCKfLeTtPz3amLCHn3yQ2zNv7PoWFi0=
 			</data>
 		</dict>
 		<key>Resources/av/dictionary.pxd</key>
@@ -7230,7 +7244,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Fen+4kIVcTEdJOeg2WIs6BQwc2evW26X9/OU3e8OpII=
+			3J4Eqa+AFAo+Yy4EORy0JyfAEmlhqiOCNJoetS62c9M=
 			</data>
 		</dict>
 		<key>Resources/av/error.pxd</key>
@@ -7258,7 +7272,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			4kZG4oMfjgEAJWvRg8BjFp/icgFUxEpo0NpwZ4l9PIk=
+			WuGzF2OA5RwomvcU2lf12sdL4hPC4YtVfSbcJVGOaXo=
 			</data>
 		</dict>
 		<key>Resources/av/filter/context.pxd</key>
@@ -7279,7 +7293,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			6UNbTUBBpxpnCb75NS7wNqSBQk2F8kjZYzJz/cXyno0=
+			6U4b6nWDI3akg6YO0+OZaFcaThIv8fAGFK0FBWsv92A=
 			</data>
 		</dict>
 		<key>Resources/av/filter/filter.pxd</key>
@@ -7300,7 +7314,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			6hXQ07k35dS04BHbpvEOPkq9Rf1YbBcPnckOqa8o5zg=
+			SZvaeFMBAjX8Ymqw5MxHvtwGzi/17su0nOxSFmW0jCI=
 			</data>
 		</dict>
 		<key>Resources/av/filter/graph.pxd</key>
@@ -7321,7 +7335,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			sk9sU3gSCVTTMUyuzvfb6p/+LSvuJEqm8KRjWS/Tyk4=
+			NGFCLEGOxsgNbnKQnwPuyl7E2SkvXX8yVmFKe10CCm8=
 			</data>
 		</dict>
 		<key>Resources/av/filter/link.pxd</key>
@@ -7342,7 +7356,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			TlxRkjmAJBN3BK2+Fj0ZK3v1Q1dy8Oi1bkZicRwAdLY=
+			n/xJ1w3kr/ydiy+pjnh1Z1Wkf94A4aTxV4XcGPWWR2Q=
 			</data>
 		</dict>
 		<key>Resources/av/filter/loudnorm.pxd</key>
@@ -7370,7 +7384,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			NwiCjkm3dHWd3TiIKcZUVZBqkvxgY9tGJql9vOsJwXw=
+			PgSWvDA52WhHXmnEJ6yx6gcqs6ISa3m52jhl2h6sFQE=
 			</data>
 		</dict>
 		<key>Resources/av/format.pxd</key>
@@ -7391,7 +7405,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Z3ctP77dLZzugha0WWkAQeHVPq/xRY/TOsO5J54j6Gg=
+			9ai2R6ESSZfcWJENvdC8A9JqGAhoR4B4QpDywED6hDA=
 			</data>
 		</dict>
 		<key>Resources/av/frame.pxd</key>
@@ -7405,7 +7419,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Fv/0AuyRhm1cWFNoH+/sKPpQdOelprT4uJGyssGIQjQ=
+			HQePKgIYriSVqYUQMRx+uBSi4incprxKjXRDwTbiyjk=
 			</data>
 		</dict>
 		<key>Resources/av/logging.pxd</key>
@@ -7426,7 +7440,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			rWf7yJ7pFHBF46lQzxtlLmOwcjM+H/EerXsXDQXuBUA=
+			1iiD+n49ICC0LrQR1MVvEs9Zx8m8jaEx/KsBp7G1tkA=
 			</data>
 		</dict>
 		<key>Resources/av/opaque.pxd</key>
@@ -7447,7 +7461,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			1IgCIWbtXW7LySNP5U6ShElIF1D2VCbzb+mJX/lBkNk=
+			ZEKIlRucXjWY2YzoQLvfq/p+HSUBbHhXUEf0w2kxmGk=
 			</data>
 		</dict>
 		<key>Resources/av/option.pxd</key>
@@ -7468,7 +7482,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			l1XkbUEyGpKeXG2RUtuOxPq57MO+MREm+DMsq2iPXJ0=
+			K4hPgFBLbtwK4dTBfvPwB+x8q1CMXaG/G/nX7qXYlho=
 			</data>
 		</dict>
 		<key>Resources/av/packet.pxd</key>
@@ -7482,7 +7496,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			0v3prz/fNXY6eE2HKPS6Ic62dkKQbytAl5HqkZJvCUI=
+			5aJgkqspqEv99mGq/fa/HnXOrHI7327Yd9ky4x55MXg=
 			</data>
 		</dict>
 		<key>Resources/av/plane.pxd</key>
@@ -7517,7 +7531,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			31FDUUClZKeScHXhr2Myp2utOeRlwolXxW6xFGeZf/g=
+			hvKTqE/XJGdRRZZBy6lWvfycHqLj0x6dIncHrLlNB+c=
 			</data>
 		</dict>
 		<key>Resources/av/sidedata/encparams.pxd</key>
@@ -7538,7 +7552,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			x0yLtdytuxAc1DMk0noeXrrNY3sTdw7VYcc+yS67poc=
+			uPVLABaR0ti/GyG1iVZJ4SA/+GqM1pNQK+Jc+o66Y3s=
 			</data>
 		</dict>
 		<key>Resources/av/sidedata/motionvectors.pxd</key>
@@ -7559,7 +7573,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			PUf78Z0Wz9Jv13ITFRzKbUI4pTnP7kEZG9wzrRhobrY=
+			utcRb9ZBZE2U6ffGBel1uDNc8nOr0A4E7m02qp1cMno=
 			</data>
 		</dict>
 		<key>Resources/av/sidedata/sidedata.pxd</key>
@@ -7580,7 +7594,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			VEerpazRXPmlHsomwGIyvVQw1lO+OhGLrKljUvJ9CwM=
+			CPJruRjB5WH59FhnEmYiuaowc/xNrQsf8qBWf0XsIAs=
 			</data>
 		</dict>
 		<key>Resources/av/stream.pxd</key>
@@ -7601,7 +7615,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			q/CI2DtUyFj8jEOD3OEETCJ6UgsOYRp8o/GBulWliGU=
+			eTEUScBqNpXcwJCzStgtbdclGq7WMi/kR3gDesNOOEI=
 			</data>
 		</dict>
 		<key>Resources/av/subtitles/codeccontext.pxd</key>
@@ -7615,7 +7629,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			MJVlD5nOf9d/N87R9zmf4qYZ/33FadaS1e5M2XWaOT0=
+			ZWww31Oh9beFwFXsoKqBlhkY4HchHvp4EpUW0c8ieWI=
 			</data>
 		</dict>
 		<key>Resources/av/subtitles/stream.pxd</key>
@@ -7629,7 +7643,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			IOCrQEhaFCHSkxu6qUrrwb9KBRbKPwsUAAwX9STO6BI=
+			e+YXKR8KzZgarrnXZ0vZcvAYBEJsZJfzoWglREDsnU0=
 			</data>
 		</dict>
 		<key>Resources/av/subtitles/subtitle.pxd</key>
@@ -7643,7 +7657,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			MHyFq+/TN6YcY2c+V0NWKLQPHayrIEXgAj6mCM0bnFk=
+			eaNTeFxdpt9AMviE+L86TryMGKKmfIeTtdyUXpuxRZI=
 			</data>
 		</dict>
 		<key>Resources/av/utils.pxd</key>
@@ -7664,7 +7678,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Bu1++RlLRT29u79Tn03ixLIJaBuNK3341EoGF0SuTFw=
+			/gv449cMbbPB0oeALnwe1SpOw2CmMo6h/g1wnhCKNsc=
 			</data>
 		</dict>
 		<key>Resources/av/video/codeccontext.pxd</key>
@@ -7685,7 +7699,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			kl7HKqS6odi+8s6ivXXqt6yuejUJ1mn6r2g3uv1eo+U=
+			4RlGQSROYYPdEGru9Q0hsZFVpRBjsg1Yk1iZ2odQduo=
 			</data>
 		</dict>
 		<key>Resources/av/video/format.pxd</key>
@@ -7706,7 +7720,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			nAuR9nVnl3gljhMWdtCpOJQGrNfI8rNfPPgsxm2o9dY=
+			/MIXI6Mp3bLajcqkwg2KUzWFipiTGIs1NSkRdYDOJng=
 			</data>
 		</dict>
 		<key>Resources/av/video/frame.pxd</key>
@@ -7720,7 +7734,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			f+/LhJcysuFEv9NWg/NlOhlHppAwbUl/e4u7Tm7UNU4=
+			oBB4LbbZeJ9slV+H0OkDEndKB/ZMewg/TVBSY5+IJ9s=
 			</data>
 		</dict>
 		<key>Resources/av/video/plane.pxd</key>
@@ -7741,7 +7755,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			kynWB3ot0djGjew91VQK8uvm89IhADCcJIX6o/O+tCE=
+			FCUXPAAqmNpuQTYEgaKUuvKnwTATXe70ZRoIy5XD/gU=
 			</data>
 		</dict>
 		<key>Resources/av/video/reformatter.pxd</key>
@@ -7762,7 +7776,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			cKq1aU1Tlelvi+kDkJfrF0OOfTiOyzNny72/gqhl6RY=
+			JKKc+rXjJh6h72utszBSOmp7KM8wBmv+5GeRKtNNV0E=
 			</data>
 		</dict>
 		<key>Resources/av/video/stream.pxd</key>
@@ -7781,7 +7795,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			fA3epETY/ftMth34By9YSA+nSPOi0sUmysMNAzUL75k=
+			gotMAZx9HXkf90ZJ7SKIfm1/EMk4l/Ja/zrMr7y5Hso=
 			</data>
 		</dict>
 		<key>Resources/bcj</key>
@@ -7850,60 +7864,60 @@
 			morRBqOU6FO/4h9C9OctWSgZoigF2ZG18ydQKSkrZY0=
 			</data>
 		</dict>
-		<key>Resources/cramjam-2.14.0.dist-info/INSTALLER</key>
+		<key>Resources/cramjam-2.15.0.dist-info/INSTALLER</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			zuuue4knoyJ+UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg=
 			</data>
 		</dict>
-		<key>Resources/cramjam-2.14.0.dist-info/METADATA</key>
+		<key>Resources/cramjam-2.15.0.dist-info/METADATA</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			77QX+WwDx7tnsmoorIYEUob9i/MFHAMKhkWbB8PkK/o=
+			AF2T+l2PcJahStQ+8htYRO2+ID782QJ2Dw3BHocq+EE=
 			</data>
 		</dict>
-		<key>Resources/cramjam-2.14.0.dist-info/RECORD</key>
+		<key>Resources/cramjam-2.15.0.dist-info/RECORD</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			kJVqCBLhkKYHktbaSuZ3Aihi9rQ/lMLiWNLTYZIEOuY=
+			65qyoxyASGhes+DIuwMNQVi6sdsH/RUNC1wQG+eVXJg=
 			</data>
 		</dict>
-		<key>Resources/cramjam-2.14.0.dist-info/REQUESTED</key>
+		<key>Resources/cramjam-2.15.0.dist-info/REQUESTED</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=
 			</data>
 		</dict>
-		<key>Resources/cramjam-2.14.0.dist-info/WHEEL</key>
+		<key>Resources/cramjam-2.15.0.dist-info/WHEEL</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			rRAiVA6fz7CTnt4NIuPV++E3Kf5/wXib5r307BdH1Cs=
+			cUU8jBlQsYQMQU92XEN2K1/W4IDB/jW1iXNOQ/hkgfI=
 			</data>
 		</dict>
-		<key>Resources/cramjam-2.14.0.dist-info/licenses/LICENSE</key>
+		<key>Resources/cramjam-2.15.0.dist-info/licenses/LICENSE</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			tPiCv8gNJ6NzJ4m9iDqMHTQuj/6n9iKnGz397YNCBf8=
 			</data>
 		</dict>
-		<key>Resources/cramjam-2.14.0.dist-info/sboms/cramjam-python.cyclonedx.json</key>
+		<key>Resources/cramjam-2.15.0.dist-info/sboms/cramjam-python.cyclonedx.json</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			nQ8ox5lrRBFsyn9vg76slTv8KdImcK9KFkyykZdWS+k=
+			zDPLjRe3ivotWjIzSH15le0mW5EmJoLFdfnQpHJw6b4=
 			</data>
 		</dict>
 		<key>Resources/cramjam/cramjam.cpython-312-darwin.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			TcX76MdOi5PsrUk4DFrew05h9xhMwjQx9cP/TB7DTjI=
+			BdAj2hy6EaFfjAx++S1uGj45djCAqQmpWY9RuiqFqq0=
 			</data>
 		</dict>
 		<key>Resources/cramjam/py.typed</key>
@@ -7923,42 +7937,42 @@
 			<key>symlink</key>
 			<string>../Frameworks/ctranslate2</string>
 		</dict>
-		<key>Resources/ctranslate2-4.9.1.dist-info/INSTALLER</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/INSTALLER</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			zuuue4knoyJ+UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg=
 			</data>
 		</dict>
-		<key>Resources/ctranslate2-4.9.1.dist-info/METADATA</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/METADATA</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			n0VorD/OiWs9nacm6q548bZZCfoeAyhOMjrg/mrIEmQ=
+			X+JgyrGUtbbbNhc2iruafFra6+WtxG4MP4kC3rUSbDM=
 			</data>
 		</dict>
-		<key>Resources/ctranslate2-4.9.1.dist-info/RECORD</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/RECORD</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			5fk1oJ8NTZ20UsBdTinXdreiL6kOzYduwKzwreSNn0s=
+			Dqz9iwWVdCTeVGcHeD9GD/PYOJUJttP+9gPpBD8oRPI=
 			</data>
 		</dict>
-		<key>Resources/ctranslate2-4.9.1.dist-info/WHEEL</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/WHEEL</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			8VzH5wtFEjf3fLx3mtdzsf8l0g3FtShd557qx76K8KQ=
 			</data>
 		</dict>
-		<key>Resources/ctranslate2-4.9.1.dist-info/entry_points.txt</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/entry_points.txt</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			ZHkojut/TmVRHl0bJIGm2b9wqr98GAJqxN9rlJtQshs=
 			</data>
 		</dict>
-		<key>Resources/ctranslate2-4.9.1.dist-info/top_level.txt</key>
+		<key>Resources/ctranslate2-4.9.2.dist-info/top_level.txt</key>
 		<dict>
 			<key>hash2</key>
 			<data>
@@ -7976,7 +7990,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			EyqRYRLz6afNiBKww5ypNVkcXoL46yAyjWdMEun9suE=
+			uqm5HiNWoOZ1FwoVHVbUnlBIwn0HKqfvDpYtRhEU5/g=
 			</data>
 		</dict>
 		<key>Resources/extension/endpoint.js</key>
@@ -8032,7 +8046,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			NyNN1BhIO5WY+/MfuIU637pkQtFPvK+Cpff2CGuyoVc=
+			ip4rZB1ogGs6bCR9IxQOoo2AGcXvzjrUE/8jjQx7kok=
 			</data>
 		</dict>
 		<key>Resources/extension/popup.html</key>
@@ -8123,7 +8137,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			RMfmAPPvURli8p0k/wPwGx40JaXY1ruNBER1ShK1k9w=
+			G2FHathmxbrskDLWi6n6sMcVl1V/oe1mct/eeGhZfK4=
 			</data>
 		</dict>
 		<key>Resources/flask-3.1.3.dist-info/WHEEL</key>
@@ -8151,7 +8165,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			TL5OHqSZ2VWl6HFTd7e3PvGxyx5FWm0lQGO7CKAcm6M=
+			vge30VqTEnmT6qu9U35KMGX22b1kotvzeky1E3g8r0o=
 			</data>
 		</dict>
 		<key>Resources/gateway_guard_config.json</key>
@@ -8172,52 +8186,52 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Q1IZtXNGVgM/04faiA//NSQN5a1/0OGjLB+0wwLC/+0=
+			1zP22BLKv4/gek1stG/U6EGkVGzSawScWGViTQyavB4=
 			</data>
 		</dict>
-		<key>Resources/google_re2-1.1.20251105.dist-info/INSTALLER</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/INSTALLER</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			zuuue4knoyJ+UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg=
 			</data>
 		</dict>
-		<key>Resources/google_re2-1.1.20251105.dist-info/METADATA</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/METADATA</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			nTAVsrSepnR6tciW+7kWDPimwPoBsS2RSvt1pEAsLFY=
+			y+tWMhm6B5rG8LBhV/Ug9Rh6sK03GTo0TMlussWbziQ=
 			</data>
 		</dict>
-		<key>Resources/google_re2-1.1.20251105.dist-info/RECORD</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/RECORD</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			/MsHE8Jp3bUjocHkjmFaYrBz6giYlNnwJ6a140RNjeQ=
+			mSfAIVs072mbZZMQ4uwc86zS8VkF3NMA0F2Ybk40T5Q=
 			</data>
 		</dict>
-		<key>Resources/google_re2-1.1.20251105.dist-info/REQUESTED</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/REQUESTED</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=
 			</data>
 		</dict>
-		<key>Resources/google_re2-1.1.20251105.dist-info/WHEEL</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/WHEEL</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			sovryQqGQih2RR9EGs2qOLonWG+WH5UV1iiK4K7rv70=
+			NgGstylKfSKjb6tsAR3PMuKpWQVkd0C5wMes22KJzGU=
 			</data>
 		</dict>
-		<key>Resources/google_re2-1.1.20251105.dist-info/licenses/LICENSE</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/licenses/LICENSE</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			YEDNp12QsXOCkqYx2Jk0xBHvf/1UPE1qG37fyO3ylEk=
 			</data>
 		</dict>
-		<key>Resources/google_re2-1.1.20251105.dist-info/top_level.txt</key>
+		<key>Resources/google_re2-1.1.20261208.dist-info/top_level.txt</key>
 		<dict>
 			<key>hash2</key>
 			<data>
@@ -8229,77 +8243,77 @@
 			<key>symlink</key>
 			<string>../Frameworks/hf_xet</string>
 		</dict>
-		<key>Resources/httpcore2-2.17.0.dist-info/INSTALLER</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/INSTALLER</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			zuuue4knoyJ+UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg=
 			</data>
 		</dict>
-		<key>Resources/httpcore2-2.17.0.dist-info/METADATA</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/METADATA</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			YFjjHa66W4k7wdCml+hwcZhQ6FrPcEgbtficWxtbI5s=
+			p8UOgw5a91bSZn2EDm7Urws5o9tjbQsl9bxZUPm+FsQ=
 			</data>
 		</dict>
-		<key>Resources/httpcore2-2.17.0.dist-info/RECORD</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/RECORD</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			VyMO7hSn3gulGdReQgWqdlFgN08nDibNr/7X7pus2ZY=
+			1KAFYR2w7+oK575DF+mDZXPGisDeg/4M3tAXf6EPjuw=
 			</data>
 		</dict>
-		<key>Resources/httpcore2-2.17.0.dist-info/WHEEL</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/WHEEL</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			2iZrJkDIkeDh0k9SikKMqFuRP+ua6mb4Ir1AsER4BEw=
 			</data>
 		</dict>
-		<key>Resources/httpcore2-2.17.0.dist-info/licenses/LICENSE.md</key>
+		<key>Resources/httpcore2-2.18.1.dist-info/licenses/LICENSE.md</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			xN8SXIB7BhNQHpQ6XJJJbdEdLBZgTOOWCXqN3jljBNk=
 			</data>
 		</dict>
-		<key>Resources/httpx2-2.17.0.dist-info/INSTALLER</key>
+		<key>Resources/httpx2-2.18.1.dist-info/INSTALLER</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			zuuue4knoyJ+UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg=
 			</data>
 		</dict>
-		<key>Resources/httpx2-2.17.0.dist-info/METADATA</key>
+		<key>Resources/httpx2-2.18.1.dist-info/METADATA</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			u7mCkZ8/LT2RoJdR8kksIPqazLyy6aIx18opKGFYBKs=
+			IW3xHzUuYDUh2jXd9dHEaWTYCMzLAjDBhxcmVtGtA8k=
 			</data>
 		</dict>
-		<key>Resources/httpx2-2.17.0.dist-info/RECORD</key>
+		<key>Resources/httpx2-2.18.1.dist-info/RECORD</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			0/4nXpBa1deG6m78V92/HjK4NTGLqgan1PWUNUPmsyY=
+			SBPHbwbhdbCZ4JdumQqGJ1ktkFGgF6H7sSyvzD/BYBk=
 			</data>
 		</dict>
-		<key>Resources/httpx2-2.17.0.dist-info/WHEEL</key>
+		<key>Resources/httpx2-2.18.1.dist-info/WHEEL</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			2iZrJkDIkeDh0k9SikKMqFuRP+ua6mb4Ir1AsER4BEw=
 			</data>
 		</dict>
-		<key>Resources/httpx2-2.17.0.dist-info/entry_points.txt</key>
+		<key>Resources/httpx2-2.18.1.dist-info/entry_points.txt</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			3uiZorRQlQAFNoHaDxuMsmkdjt3rUTmuBz81tLXFdQY=
 			</data>
 		</dict>
-		<key>Resources/httpx2-2.17.0.dist-info/licenses/LICENSE.md</key>
+		<key>Resources/httpx2-2.18.1.dist-info/licenses/LICENSE.md</key>
 		<dict>
 			<key>hash2</key>
 			<data>
@@ -8350,182 +8364,187 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			goSG3QkFhLl7MFM5NXm62aKBiE6COeoG0vRJ1mwIpe0=
+			IfXLu559CNEvwlwj005m6QuZXhRTkTjwqazjXIEJ2NM=
 			</data>
 		</dict>
 		<key>Resources/libXau.6.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			ucZT2XAX4+mh1sqFc5Q0pQ7Vp2FN0JqWZSg6ZiDzhDg=
+			jalXCZlNW9eRcAOZgatACV35gP4hotC8bGMo45fvRRA=
 			</data>
 		</dict>
 		<key>Resources/libaom.3.13.1.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			O8IB7/Q4PiahHx31/kcwlyoN1kAHXfrz3O1cSpJBOpE=
+			oEcxiOkSWDI1MRJc/rV/FBfstgYZPXCDqjM5GR/uPjU=
 			</data>
 		</dict>
 		<key>Resources/libavcodec.62.11.100.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			AY6QmjErOzUignivZXWN2aQuUeqYapIZ6AWUtCQfv6I=
+			djDc9KUtZhftHRT1uO7OQTCToXGmJy6Un0Qwr2lCEl4=
 			</data>
 		</dict>
 		<key>Resources/libavdevice.62.1.100.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			/h9MOhBzdE3v+oGFfOPHRNZZS1YCLjg3DuDdAn84Djo=
+			C9MIa9QHNVps2Np6sds1tbb0o9L638A2mJbg331PHco=
 			</data>
 		</dict>
 		<key>Resources/libavfilter.11.4.100.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			oaFTbnVLEQm+RP3sQWNYJs9xxXvWghCyhSL2OodpIOQ=
+			jH4IZRwJimeAYbJZLhmC400ZU6TvKHCiGb551feFvNk=
 			</data>
 		</dict>
 		<key>Resources/libavformat.62.3.100.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			GJ1Wk6cZfrR6jKPLbn9C76zAyN7twD1DYzxkNabwVUM=
+			+ITnvcnc2n3xUMGv1NE930xcmzkRq4TONdrZFgsnXKY=
 			</data>
 		</dict>
 		<key>Resources/libavif.16.4.2.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			oAHnU/HjCjcuz96RT2xFf7zU5Sv3g+f4+9Vt8OqGhEk=
+			8jYY5AtzTsycfEnlq+6t7+LvbPzwO92mxPd3VQLhfrc=
 			</data>
 		</dict>
 		<key>Resources/libavutil.60.8.100.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			+mCc9d7YkyjES2A4AtBnQ/wGrVJENcswvm+fnod1QUo=
+			Z5hnwee/avCX2eqUjtMS3ENGpqu5gMiW9nFcEEuD8TY=
 			</data>
 		</dict>
 		<key>Resources/libbrotlicommon.1.2.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			MBNFxAba+FcM0/+zYAxaU1A6DjxsVXUVKuz/eLQhFMg=
+			PcLUkqJ9xu0Rt//+S8ZAxIgr5WyWub7VVkP8dcQp+8E=
 			</data>
 		</dict>
 		<key>Resources/libbrotlidec.1.2.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			2mFBOxgF5zJ84aAyDqL+CatPCJfVI9qy6PWQ7TNtxCw=
+			7LQXSCPZ75aX/Mp+wuLr9D0AqvxV7RspCtItImbz8uE=
 			</data>
 		</dict>
 		<key>Resources/libbz2.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			MTh6wicgdX93oRZ7vYr0s2ckRRVNfflWDTdnNULAImM=
+			hCGi4OyShcals559Z99/qhB/pmm+6YEgQL3THXH3wUE=
 			</data>
 		</dict>
 		<key>Resources/libcrypto.3.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			UxCg6S57JnjAx3RBJwGiy87s/2UJW8MAswzSzRkqQ4o=
+			YjzHDRhcrNKCdX1StFjbPWEoKhH7gwY1PPHYWhjsFyc=
 			</data>
 		</dict>
 		<key>Resources/libctranslate2.4.9.1.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			HYSrn7ywV4v4vfobteT0bYs49yomJCzajifXN6jdU1E=
+			VnuyKWauo4TlkUILs7PugMw7qao79bkqMjM6DOeDPkg=
 			</data>
+		</dict>
+		<key>Resources/libctranslate2.4.9.2.dylib</key>
+		<dict>
+			<key>symlink</key>
+			<string>ctranslate2/.dylibs/libctranslate2.4.9.2.dylib</string>
 		</dict>
 		<key>Resources/libdav1d.7.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Kz+CxhR9TjI8iz4X6MzxHPTie89I8vZe9i0s9qS0ONU=
+			qdFLWOyPPbZ2DDmmneE74MA1754NHICGaCcBiD5NLNU=
 			</data>
 		</dict>
 		<key>Resources/libde265.0.2.3.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Yh936m5QyNLsTaR8deTGTQIU19QoIqt4BDpEvUdy2bM=
+			IddxV1BnFJt70PwO+qhkQBPPN4r5mumqik6MddPZdFo=
 			</data>
 		</dict>
 		<key>Resources/libexpat.1.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			VyI9ogTRppbYyciU4+7p2A02B7ArsCmozzbR5gIMqRg=
+			vpl0S/fbx662S/nqo7Q2ddz2gstnR2HSmUJnbmKw96Q=
 			</data>
 		</dict>
 		<key>Resources/libffi.8.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			0TN3A5I5ypxKkKksG/lMf63naizFYs3OqK7RpCc4Q2A=
+			qLCbUuPu51BkRxQ2SpJcGYy3wZgeO5keOaQsY4LG9gY=
 			</data>
 		</dict>
 		<key>Resources/libfreetype.6.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			uNtwKEnptwP48/qqhVAPr2eVTkCAmL8mv+H943Z0V6E=
+			ZiwBsGBSx0nUaVrnWGHM1DOYeU4yij/HZC+V5ki4Cvc=
 			</data>
 		</dict>
 		<key>Resources/libharfbuzz.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			1Zi9pjRaeDbX6x3GGy0t15CExO7n8onH65bHLNYtyJs=
+			m14dcb6hOUw02wwJ3+JX9lWuLHg0XIMjeteTcziAnGA=
 			</data>
 		</dict>
 		<key>Resources/libheif.1.23.7.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			liXXwC/CF4z4puJJn3NFv5ITcBU3Qoy+fEC/sSzGqbI=
+			OEh9dAvGbfUDfe6aBBL/LQ6zy7hjRp7xSTt4J0LAS8U=
 			</data>
 		</dict>
 		<key>Resources/libiomp5.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			myMkSwLkc6yIERQS82sY0vD2sEF9UzEgXHpjXUqsXCw=
+			FZumqj/zAgxY2jNi8hGIVl53o6fWzhLhtGt+nPh774c=
 			</data>
 		</dict>
 		<key>Resources/libjpeg.62.4.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			5mQEMRFC/9W8TfFfSOSoyfj5e/FcZ2Z1b18by43oC+8=
+			2wAemOT9weYQ49cDYfZA5Yp67DO4cRnz0REUa7aAF8E=
 			</data>
 		</dict>
 		<key>Resources/liblcms2.2.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			DnJujZElvBff7RF6krbxqtdeeC/SVpuq/v0xFcLhpj4=
+			9iSo5JAm5QXhFX1Nvc5ISA53kXcAUIpNQEj7tA/A6QM=
 			</data>
 		</dict>
 		<key>Resources/liblzma.5.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			5WVNi2egfmyOcNdCgIW0+u4HIKqCbR6sqxlNgZKe20w=
+			Cc2Mfc4AhrtMzneqWZmREUx8WLTrtiyygm1iioXqt1w=
 			</data>
 		</dict>
 		<key>Resources/libmp3lame.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			8qHUr1cMpRkfNVV7ZnRYZQ5TfBFPGtFFW85A9Tl2t+s=
+			5Uua1pr18oUm8Tf6ymkaqnWjs9veMzML5QxsMxM59mo=
 			</data>
 		</dict>
 		<key>Resources/libmpdec.4.dylib</key>
@@ -8537,112 +8556,112 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			f6xGU1lbCBUo9Eng3lVwaCy848LHehs7T+ItleLqPMY=
+			NhEXCHkPTChUaqIKRaWJ8KAUZcXSNBYHtV9E7Nl/zds=
 			</data>
 		</dict>
 		<key>Resources/libmupdfcpp.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			P1EGV2aWQ7cyHhRyvnEzIk8x0Vp+NQsfNwbkDSml9Mo=
+			J9OnpjWjKVVhB1UIxijdNiedvZx4ccPlMB8ORe4EwlY=
 			</data>
 		</dict>
 		<key>Resources/libncursesw.6.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			9O69NtGoA0IGhN/q5LHm8teI3uzdUPV2eYACBdHPXaI=
+			C6V1lE1cnFcxSJ4OTz+MEloqvfCk2x/LjaCaxHBzVQ8=
 			</data>
 		</dict>
 		<key>Resources/libogg.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Vlpn0LxoUYNHxc7g3V4mPvLIdWSKWSyn4GgzoqYY7M4=
+			dZh1W7W+cX9aviJczsOsjpxiz3V4wbNAIRTvpx8iBWs=
 			</data>
 		</dict>
 		<key>Resources/libopencore-amrnb.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			asbGNMBBnwqblBzrSaVRK6AvROpqDkKmGzP9q+Ldg4E=
+			w6ChvhSUK+MW9YyqpIeq6JXnL9xMU9/2zd3hmrfd6SI=
 			</data>
 		</dict>
 		<key>Resources/libopencore-amrwb.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			keHOkzxO1to9RSlsJRkiXnKP7HLOOC30eNK0S4Sl/3g=
+			a1exbkRb41UG3gwKWlzHJIzcLCU/gwyTsppq/Ppag1c=
 			</data>
 		</dict>
 		<key>Resources/libopenh264.7.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			GhJ7QJ1Cb6+kNs8T6nVCJMv5EhDMBH5mUDOskCcqhOs=
+			bozDPEhhzikqBqEhQgk4CHhGEcHd/MMpQAwKQ2LMm+Q=
 			</data>
 		</dict>
 		<key>Resources/libopenjp2.2.5.4.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			9l7OIYYpFklnSRsfORLqmL0W6+54XJRfY0PJSZQQsPM=
+			AzK8arcIXaELQJnEtf50+7v/ibdO8ABYH7FMLdZBQzQ=
 			</data>
 		</dict>
 		<key>Resources/libopus.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			kwP6elSnW0YJ5km16JbVu+BtPoNyGcJLhNny1EshEhk=
+			W04wVg/W441UJMsNXCqfdsBn9BCarvwFS2EPmcWgfL0=
 			</data>
 		</dict>
 		<key>Resources/libpng16.16.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			rhUtKEwEkVFWMYlIs6pCIL0HIzrEeNBXvuBgef42xXA=
+			NtP20hpKwWUn+IyneKoAj1rbuWFfCHODonbEkRnh4yo=
 			</data>
 		</dict>
 		<key>Resources/libpython3.12.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Z0tehC7P3zw//MngEfUFwi5SescyHMFc46s8lUno9Ow=
+			7OawoyN1k9B3QdBulNstIIl1xyxolZMEXb/w5wOODWA=
 			</data>
 		</dict>
 		<key>Resources/libreadline.8.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Q8twc63fF+GgT3SNhYq3EHc0waUMa5ftAIlwNovDeCM=
+			t4w2060Da8ratg+Np46tZrFo/CaZ3/72NwZBDkcNDBc=
 			</data>
 		</dict>
 		<key>Resources/libsharpyuv.0.1.1.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			+fBibpOmdyRDev0CZp5CiNhCTvKm1idwb5HPlqZfS7E=
+			ijoad2GAQcAeSdnduhdzofri87ncJkTtOXdy0miS4Qw=
 			</data>
 		</dict>
 		<key>Resources/libsharpyuv.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Blhn2NGWLkuq+79XlNzUtRFDwvqCs683yoswCA1QN6k=
+			zoOg2g6pgXHwkd6iLHe8UdHReLT5BMvkV5dQv0Nv3+k=
 			</data>
 		</dict>
 		<key>Resources/libspeex.1.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			FXAviHbEYm+sC+LGqs/rWbNygzQnx4JR5tc9FkBh6/8=
+			MtZXHPmBEyH0FGkdqy+P+4nCxR8jNTLixP6qAFgsdEA=
 			</data>
 		</dict>
 		<key>Resources/libsqlite3.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			xSrI7Ve/RMZQKf6+1rnX0gD687ZYLUKt12YY6HAZfAw=
+			i6+8xxoqpNxLbui2tkXhUCoQP3eaq/ic5MeDt17jlXM=
 			</data>
 		</dict>
 		<key>Resources/libsqlite3.dylib</key>
@@ -8654,133 +8673,133 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			yH1ithuZwuXyZ2W6FPm8hYUpGVrUz2AvvkIuw5zG5c4=
+			Cew9m2KmVGAtP1ZaPEHaxtmFzwsE0YFbxvE1poqPPlI=
 			</data>
 		</dict>
 		<key>Resources/libswresample.6.1.100.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			fQ/aUATFALn6UAyPdW57goiodaFjVgzaKWGSJMh4JVk=
+			+6T+Qav5tirmjtvpCLNSieUbG/Wyky2qRxPRXeEWSeo=
 			</data>
 		</dict>
 		<key>Resources/libswscale.9.1.100.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			C2mW1+KUFZKhWSXCYnlK+hCFIYRyvG+KWdK8Q5rstoo=
+			Dv0HBUKoYwuw0P7bxdhKew4MOpkYDp+uMafR6UZDq1Q=
 			</data>
 		</dict>
 		<key>Resources/libtiff.6.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			NUdLaTGAUBB/rmdcFtoWYf/tWnG1RmHcIe/56PMwkeU=
+			9GPHlqedWn207y4izWqI0m0KdsMG+fkE32qWIrolX0o=
 			</data>
 		</dict>
 		<key>Resources/libtinfow.6.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			OdKeTrzNOn7vgp2H9n8R29GkhEAVU5ZMtzVvoBnKjEg=
+			aH8R3JHSbVOW49a/VRpxrAAcB+LTTN1aK0ZWtXPaaPA=
 			</data>
 		</dict>
 		<key>Resources/libvorbis.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			ZFTyfTsgsqpI2RdoR+KlElHzdbnKqV/rqt0jfjTRs2M=
+			oUqok0tYPxTgp19fqxCo3axaFmM8QVSuFrNei9Ss47c=
 			</data>
 		</dict>
 		<key>Resources/libvorbisenc.2.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			FdwnmrHRv1bMLta6uFKUkWT/KB0Np+aSGpVJyR/GIFs=
+			aqSKa4cyEFDPmqrdZF07GY6OgGw8aDSIK0uHOQcpXTQ=
 			</data>
 		</dict>
 		<key>Resources/libvpx.11.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			3RDr52iGCxTKM6X7KloWrul4SKkmzt1Rxv0c7zBOyxQ=
+			WeZwDEMR1G2/1f8OI8gm4PHP/fhguUsGMw14tqT1wpQ=
 			</data>
 		</dict>
 		<key>Resources/libwebp.7.1.10.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			VmuN2fyRRvA4k3mLEnqBUQqiu7Z82vInKLv0H7TjBq4=
+			GCNJ1ApwoFakmjmW9FPQbixiOvXALApma1J1RaXSNxs=
 			</data>
 		</dict>
 		<key>Resources/libwebp.7.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			/SfKQYPpy+PNJCxMMgytsy4ID2ps0DVKye6I9Rs6a3A=
+			/59F9MntWVn4MvAGqLunPHMphuVfjP94GLz9S0nnyYo=
 			</data>
 		</dict>
 		<key>Resources/libwebpdemux.2.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Ns1z092FmQI+D5F9XYl2dPt4+lUo8LVsSJkIBL6fXB8=
+			m33DbmjKeiF5Z0CTkcrfbpc6qqmEFmg+dJx5/2ltRQs=
 			</data>
 		</dict>
 		<key>Resources/libwebpmux.3.1.1.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			izFZQ95KtmOo/ER0kAsjrL5bUqXUcCyQgUGNhR/cReU=
+			qZgR8T0lQuhmA9cqfEohIPteDA/dQqUzVU4Jab0VH5k=
 			</data>
 		</dict>
 		<key>Resources/libwebpmux.3.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			y1woIN05vOLEEMIDwH+9k5UtXIr7PRTL4Q0sNTYjCpA=
+			pi/O84H/n8G/eM3rQIz57Q/orjVz26EKxg+RlA3jNoU=
 			</data>
 		</dict>
 		<key>Resources/libx264.165.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			O472TVAzKnQ/MvuTz4hIjoi6lLj7BceZM8CYOVCwzQw=
+			gngs1Sz6kTlaWV1zOgevz+dEmgyAWJRWVeHjaJoyuFc=
 			</data>
 		</dict>
 		<key>Resources/libx265.215.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			o57la4mAh452FLk64j0/XnucXuWeqE16WhhKeJfCVME=
+			fERdphFQDkLfoXiL9wAnojjS7Vs9aDVjc3/mCemlru4=
 			</data>
 		</dict>
 		<key>Resources/libx265.217.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			rU0KwvXgXLLoIF/bVJM7nmEMb7RYZAsAT77FzmQM0tQ=
+			ZEwzLktVBN/l0Npzx7V7/EQR4kokwnPbuVUNCVqXRHI=
 			</data>
 		</dict>
 		<key>Resources/libxcb.1.1.0.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			1/VTiMVS4KwXHGpzdWjVh3gPb3l3Q/1p8KwLGbIfZWg=
+			Wk1SzPjd6shDuGamLfI/OM3ItO/WVgsP11jr6wsrkw8=
 			</data>
 		</dict>
 		<key>Resources/libz.1.3.1.zlib-ng.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			O4roTYEvmoN3KnNN2sBgx39NCcAvUnNhTaMCH006gK4=
+			u9BowkWkwpRWBb6bDJ65SZUHuWSxXthPIL1pRb7DS68=
 			</data>
 		</dict>
 		<key>Resources/libz.1.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			8x7FTsqs8yFtkdfn0dlfl8i+IThyqbuNPfIxtmrjMZQ=
+			YSoXjL3YpOm3KT62YAbLGAreH9TR3belvlzSwURSGGs=
 			</data>
 		</dict>
 		<key>Resources/markupsafe</key>
@@ -8855,7 +8874,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Hp/nYLE6XFdxkIz2Z4/SCvklXfkPVIoWqaekXD/tKWk=
+			qu829KdT4I7S2su4eIqHl2ZOB6vCY4SpuBhB/n+X7rk=
 			</data>
 		</dict>
 		<key>Resources/mitmproxy-12.3.1.dist-info/REQUESTED</key>
@@ -9156,7 +9175,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			PNMM+XtvaSdfGjZnLDDuqHxXzls1x9SmrFSzdobpAW8=
+			1Mwtyj/DaxFsnZzpcIIeUjt6Icw81wuZT8W1MBfk4+Y=
 			</data>
 		</dict>
 		<key>Resources/mitmproxy_rs/process_info.pyi</key>
@@ -9252,7 +9271,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			c34PyaS97n8cQjVp3hdcaGTqumzkw3guMD29uAPaqrI=
+			kpF7Duc/L6zGOamWz61jcmdVvoNnxrFuvWaoFWybBN0=
 			</data>
 		</dict>
 		<key>Resources/numpy-2.5.5.dist-info/WHEEL</key>
@@ -9411,7 +9430,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			JYJrYkCc3SU9+CfOXNSOOxsSBkDedmp69J/N9L1im/8=
+			SP+FOCmSfX4/A/rk6IkfkwpHjGkG9uX3iI2XvaEMnak=
 			</data>
 		</dict>
 		<key>Resources/onnxruntime-1.32.0.dist-info/REQUESTED</key>
@@ -9659,7 +9678,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			N8tBjLdELeBN6dQ0VMcy5+JScvQZUDqgzRKurc8UuEs=
+			qI1Jo+wvRZHucewI+0oJuaWIjXKehzKVkEROSHsHJko=
 			</data>
 		</dict>
 		<key>Resources/psd_tools-1.27.0.dist-info/REQUESTED</key>
@@ -9708,7 +9727,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			sGbNYRMz4Y5ofMxnDHyMU6+Z1ZlUQUWIOQPQZwKDZaA=
+			pueDzONODTOZNntMtwID7s1uLMjel+Mtr/ZTzG1LcsE=
 			</data>
 		</dict>
 		<key>Resources/psd_tools/py.typed</key>
@@ -9762,7 +9781,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			N3KIacLlXfzp4bAEbjcTqI/Q1n0HL5zyYbsvwBRSVGY=
+			tFkoYgVyVGcvaZdZt/1kAiOB2H9H/dG5gqn8F+WzQgQ=
 			</data>
 		</dict>
 		<key>Resources/py7zr-1.1.4.dist-info/REQUESTED</key>
@@ -9844,7 +9863,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			yS4gswGFp5pSw/JqjJRk/AjRJXELQtllLwnTYFfDQjI=
+			sbt232J4l/5FeuOEI+/orliuOW8kGiyLwGfrewXl/ZI=
 			</data>
 		</dict>
 		<key>Resources/pymupdf-2.2.dist-info/REQUESTED</key>
@@ -9879,7 +9898,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			0AMXVRT1jMGeeenvGpbMduxZ1VWbbenxP+rRnbjAy5o=
+			NWD12x2iEcDLZlivtpNh/F7KHSdjlli8xEhfI66LfQY=
 			</data>
 		</dict>
 		<key>Resources/pymupdf/_features.so</key>
@@ -9891,7 +9910,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			PVYoOrReGk98rZi0gkjGeENJmx4kq+hCgD0TyAOoPOk=
+			N5NuqhBuuUoIzPg7r9UjVFUnl3GgFOLcQlM7N2EL3nU=
 			</data>
 		</dict>
 		<key>Resources/pymupdf/_tgif.so</key>
@@ -10043,14 +10062,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			f6xGU1lbCBUo9Eng3lVwaCy848LHehs7T+ItleLqPMY=
+			NhEXCHkPTChUaqIKRaWJ8KAUZcXSNBYHtV9E7Nl/zds=
 			</data>
 		</dict>
 		<key>Resources/pymupdf/libmupdfcpp.so</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			P1EGV2aWQ7cyHhRyvnEzIk8x0Vp+NQsfNwbkDSml9Mo=
+			J9OnpjWjKVVhB1UIxijdNiedvZx4ccPlMB8ORe4EwlY=
 			</data>
 		</dict>
 		<key>Resources/pymupdf/mupdf-devel/include/mupdf/classes.h</key>
@@ -10914,42 +10933,42 @@
 			BD3CRhsRDMFf/bOjNClvMQWv9oYadAV0TOQmAbaOljs=
 			</data>
 		</dict>
-		<key>Resources/pypdf-7.2.0.dist-info/INSTALLER</key>
+		<key>Resources/pypdf-7.3.1.dist-info/INSTALLER</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			zuuue4knoyJ+UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg=
 			</data>
 		</dict>
-		<key>Resources/pypdf-7.2.0.dist-info/METADATA</key>
+		<key>Resources/pypdf-7.3.1.dist-info/METADATA</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			eYiyhBFypo/p/HzTog3mYHlT3cO45FmO7/GXMDGPmRc=
+			roPOdPjCKCIrdjCTam7d6BOMOUCxbz2eZdu2IF5TxWs=
 			</data>
 		</dict>
-		<key>Resources/pypdf-7.2.0.dist-info/RECORD</key>
+		<key>Resources/pypdf-7.3.1.dist-info/RECORD</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			OJN+IjDiv7GxxhUua2xKE9VLYTaZC/ypTm5N77TREZs=
+			hrd04sp5QmzrCUwzEOvouy8dAfLWfnydQTdTiY9wZA0=
 			</data>
 		</dict>
-		<key>Resources/pypdf-7.2.0.dist-info/REQUESTED</key>
+		<key>Resources/pypdf-7.3.1.dist-info/REQUESTED</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=
 			</data>
 		</dict>
-		<key>Resources/pypdf-7.2.0.dist-info/WHEEL</key>
+		<key>Resources/pypdf-7.3.1.dist-info/WHEEL</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			rLJE8OLPBZbz7tqxs1yD+wA+ADa1Ec5PuYU+Y/PNWDI=
 			</data>
 		</dict>
-		<key>Resources/pypdf-7.2.0.dist-info/licenses/LICENSE</key>
+		<key>Resources/pypdf-7.3.1.dist-info/licenses/LICENSE</key>
 		<dict>
 			<key>hash2</key>
 			<data>
@@ -11115,7 +11134,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			fhMQU3w8bKLKaySWf52j/e/M/D+PLgdb2qr8Af3KrvQ=
+			G49Wn7Awqj+GgmwMf+cT9IhIO6UCtpN1bcaq2kJM9AA=
 			</data>
 		</dict>
 		<key>Resources/tokenizers/tools/visualizer-styles.css</key>
@@ -11148,7 +11167,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			sR/Qv5rIYS8HbI1xQJguKDF+UaeAkVDV0XKlRVV9z58=
+			mogWIGW5uUlX5i4xB2uctCZiy0x8udsQe5rHZyjiaKA=
 			</data>
 		</dict>
 		<key>Resources/tqdm-4.70.1.dist-info/WHEEL</key>
@@ -11183,7 +11202,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			O7Ofq5qIShaklONa7WR/L0asnMuK/qqmgoiReX9ICRQ=
+			oTuTcyk6jtuDRgIrL0uQaV0j8lRXrsCNqU/kL1oZCRo=
 			</data>
 		</dict>
 		<key>Resources/wcwidth/_wcwidth_c.pyi</key>

@@ -76,6 +76,84 @@ def rel(path: str, repo_root: str) -> str:
         return path.replace("\\", "/")
 
 
+def runtime_guard_dirs() -> list[str]:
+    """Installed / live Guard data dirs — Configure must refresh these even when only .enc exists."""
+    dirs: list[str] = []
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    if local_app_data:
+        dirs.extend(
+            [
+                os.path.join(local_app_data, "Programs", "YP Raksha"),
+                os.path.join(local_app_data, "YP Raksha"),
+                os.path.join(local_app_data, "Programs", "Gateway", "Guard"),
+                os.path.join(local_app_data, "Gateway", "Guard"),
+            ]
+        )
+    home = os.path.expanduser("~")
+    if home and home != "~":
+        dirs.extend(
+            [
+                os.path.join(home, "Library", "Application Support", "Gateway", "Guard"),
+                os.path.join(home, "Library", "Application Support", "YP Raksha"),
+                os.path.join(home, ".local", "share", "Gateway", "Guard"),
+                os.path.join(home, ".config", "Gateway", "Guard"),
+            ]
+        )
+    return dirs
+
+
+def should_force_runtime_config(path: str) -> bool:
+    """True when this path is a live Guard data dir that must follow .env on every Configure."""
+    parent = os.path.dirname(path)
+    if not os.path.isdir(parent):
+        return False
+    if os.path.isfile(os.path.join(parent, "gateway_guard_config.enc")):
+        return True
+    if os.path.isfile(os.path.join(parent, "failsafe_contact.json")):
+        return True
+    if os.path.isfile(os.path.join(parent, "agent_id.txt")):
+        return True
+    norm = parent.replace("\\", "/").lower()
+    markers = (
+        "/application support/gateway/guard",
+        "/application support/yp raksha",
+        "/programs/yp raksha",
+        "/programs/gateway/guard",
+        "/.local/share/gateway/guard",
+        "/.config/gateway/guard",
+    )
+    return any(m in norm for m in markers)
+
+
+def update_failsafe_contact(path: str, server_domain: str, guard_secret: str = "") -> bool:
+    """Keep failsafe_contact.json backend_url aligned with SERVER_DOMAIN (no stale remote)."""
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8-sig", errors="ignore") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return False
+        changed = False
+        want = server_domain.rstrip("/")
+        if str(data.get("backend_url") or "").rstrip("/") != want:
+            data["backend_url"] = want
+            changed = True
+        if guard_secret and str(data.get("guard_secret") or "") != guard_secret:
+            data["guard_secret"] = guard_secret
+            changed = True
+        if not changed:
+            return False
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        print(f"[sync_config_from_env] Updated failsafe_contact backend_url -> {want}")
+        return True
+    except Exception as e:
+        print(f"[sync_config_from_env] Failed failsafe_contact update ({path}): {e}", file=sys.stderr)
+        return False
+
+
 def update_json_config(
     path: str,
     server_domain: str,
@@ -174,7 +252,15 @@ def update_json_config(
         )
         return True
     except Exception as e:
-        print(f"[sync_config_from_env] Failed updating {rel(path, repo_root)}: {e}", file=sys.stderr)
+        msg = str(e)
+        print(f"[sync_config_from_env] Failed updating {rel(path, repo_root)}: {msg}", file=sys.stderr)
+        if "Operation not permitted" in msg or "Permission denied" in msg:
+            print(
+                "[sync_config_from_env] HINT: sealed/signed app or protected path — "
+                "repo release configs are updated; reinstall Guard from release/mac or release/windows "
+                "so the installed app picks up the new .env values.",
+                file=sys.stderr,
+            )
         return False
 
 
@@ -343,6 +429,17 @@ def main() -> int:
     print(f"[sync_config_from_env] PAC_HTTP_HOST = {pac_host}")
     print(f"[sync_config_from_env] PAC_HTTP_PORT = {pac_http_port}")
 
+    backend_url = read_env_var(repo_root, "GATEWAY_BACKEND_URL", "").rstrip("/")
+    if backend_url and backend_url != server_domain:
+        print(
+            "[sync_config_from_env WARNING] SERVER_DOMAIN != GATEWAY_BACKEND_URL.\n"
+            f"  SERVER_DOMAIN={server_domain}\n"
+            f"  GATEWAY_BACKEND_URL={backend_url}\n"
+            "  Guard packages + Configure sync use SERVER_DOMAIN. "
+            "For client deploy set BOTH to the same public URL so UI and Guard never diverge.",
+            file=sys.stderr,
+        )
+
     guard_secret = read_env_var(repo_root, "GATEWAY_GUARD_SECRET", "")
     if len(guard_secret.encode("utf-8")) < 32:
         print(
@@ -362,6 +459,7 @@ def main() -> int:
         os.path.join(bg, "release", "gateway_guard_config.json"),
         os.path.join(bg, "release", "mac", "gateway_guard_config.json"),
         os.path.join(bg, "release", "mac-intel", "gateway_guard_config.json"),
+        os.path.join(bg, "release", "mac-universal", "gateway_guard_config.json"),
         os.path.join(bg, "release", "windows", "gateway_guard_config.json"),
         os.path.join(bg, "installer", "staging", "gateway_guard_config.json"),
         os.path.join(bg, "installer", "staging-mac", "gateway_guard_config.json"),
@@ -402,30 +500,23 @@ def main() -> int:
         os.path.join(
             bg, "release", "mac-intel", "YP_Raksha.app", "Contents", "Frameworks", "gateway_guard_config.json"
         ),
+        os.path.join(
+            bg, "release", "mac-universal", "YP_Raksha.app", "Contents", "Resources", "gateway_guard_config.json"
+        ),
+        os.path.join(
+            bg, "release", "mac-universal", "YP_Raksha.app", "Contents", "Frameworks", "gateway_guard_config.json"
+        ),
         os.path.join(bg, "release", "Gateway_Guard.app", "Contents", "Resources", "gateway_guard_config.json"),
         os.path.join(bg, "release", "YP_Raksha.app", "Contents", "Resources", "gateway_guard_config.json"),
         os.path.join(bg, "release", "YP_Raksha.app", "Contents", "Frameworks", "gateway_guard_config.json"),
         os.path.join(bg, "release", "macos", "YP_Raksha.app", "Contents", "Resources", "gateway_guard_config.json"),
         os.path.join(bg, "release", "macos", "YP_Raksha.app", "Contents", "Frameworks", "gateway_guard_config.json"),
     ]
-    local_app_data = os.environ.get("LOCALAPPDATA", "")
-    if local_app_data:
-        config_files.append(os.path.join(local_app_data, "Programs", "YP Raksha", "gateway_guard_config.json"))
-        config_files.append(os.path.join(local_app_data, "YP Raksha", "gateway_guard_config.json"))
-        config_files.append(os.path.join(local_app_data, "Programs", "Gateway", "Guard", "gateway_guard_config.json"))
-        config_files.append(os.path.join(local_app_data, "Gateway", "Guard", "gateway_guard_config.json"))
-    # macOS / Linux installed Guard data dirs (dev machine + employee install)
-    home = os.path.expanduser("~")
-    if home and home != "~":
-        config_files.extend(
-            [
-                os.path.join(home, "Library", "Application Support", "Gateway", "Guard", "gateway_guard_config.json"),
-                os.path.join(home, "Library", "Application Support", "YP Raksha", "gateway_guard_config.json"),
-                os.path.join(home, ".local", "share", "Gateway", "Guard", "gateway_guard_config.json"),
-                os.path.join(home, ".config", "Gateway", "Guard", "gateway_guard_config.json"),
-            ]
-        )
+    # Live installed Guard data dirs (Windows AppData + macOS Application Support + Linux)
+    for runtime_dir in runtime_guard_dirs():
+        config_files.append(os.path.join(runtime_dir, "gateway_guard_config.json"))
     # User-owned Applications copies only (never /Applications — needs sudo; rebuild installs instead)
+    home = os.path.expanduser("~")
     if home and home != "~":
         for app_name in ("YP_Raksha.app", "Gateway_Guard.app"):
             base = os.path.join(home, "Applications", app_name)
@@ -551,6 +642,16 @@ def main() -> int:
         os.path.join(
             bg,
             "release",
+            "mac-universal",
+            "YP_Raksha.app",
+            "Contents",
+            "Resources",
+            "extension",
+            "endpoint.js",
+        ),
+        os.path.join(
+            bg,
+            "release",
             "YP_Raksha.app",
             "Contents",
             "Resources",
@@ -579,12 +680,16 @@ def main() -> int:
         os.path.join(bg, "release", "gateway_guard_config.json"),
         os.path.join(bg, "release", "mac", "gateway_guard_config.json"),
         os.path.join(bg, "release", "mac-intel", "gateway_guard_config.json"),
+        os.path.join(bg, "release", "mac-universal", "gateway_guard_config.json"),
         os.path.join(bg, "release", "windows", "gateway_guard_config.json"),
     }
+    # Live runtime dirs: always recreate JSON + purge .enc so Configure never leaves a stale encrypted URL.
+    for runtime_dir in runtime_guard_dirs():
+        always_create_cfg.add(os.path.join(runtime_dir, "gateway_guard_config.json"))
 
     updated = 0
     for cfg in config_files:
-        create = cfg in always_create_cfg
+        create = cfg in always_create_cfg or should_force_runtime_config(cfg) or os.path.isfile(cfg)
         if update_json_config(
             cfg,
             server_domain,
@@ -593,9 +698,31 @@ def main() -> int:
             repo_root,
             guard_secret,
             pac_http_host=pac_host,
-            create_if_missing=create or os.path.isfile(cfg),
+            create_if_missing=create,
         ):
             updated += 1
+        # Even when JSON values were already correct, drop sibling .enc so Guard reloads .env values.
+        if create or os.path.isfile(cfg):
+            enc_file = os.path.join(os.path.dirname(cfg), "gateway_guard_config.enc")
+            if os.path.isfile(enc_file):
+                try:
+                    os.unlink(enc_file)
+                    print(
+                        f"[sync_config_from_env] Purged stale encrypted config "
+                        f"{rel(enc_file, repo_root) if enc_file.startswith(repo_root) else enc_file}"
+                    )
+                    updated += 1
+                except Exception as e:
+                    print(f"[sync_config_from_env] Could not purge {enc_file}: {e}", file=sys.stderr)
+
+    for runtime_dir in runtime_guard_dirs():
+        if update_failsafe_contact(
+            os.path.join(runtime_dir, "failsafe_contact.json"),
+            server_domain,
+            guard_secret,
+        ):
+            updated += 1
+
     for doc in doc_files:
         if update_doc_file(doc, server_domain, proxy_addr, pac_http_port, repo_root):
             updated += 1
