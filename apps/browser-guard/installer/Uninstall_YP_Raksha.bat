@@ -70,10 +70,39 @@ reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A91-6
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9A4D3B02-7C5F-5E3A-0B82-B2C3D4E5F6A7}" /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "YP_Raksha" /f >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "Gateway_Guard" /f >nul 2>&1
+reg delete "HKCU\Software\Gateway\Guard" /f >nul 2>&1
+reg delete "HKCU\Software\Gateway" /f >nul 2>&1
 for %%P in (chatgpt.exe claude.exe gemini.exe googlegemini.exe copilot.exe deepseek.exe perplexity.exe) do (
     netsh advfirewall firewall delete rule name="YP-Raksha desktop %%P TCP443" >nul 2>&1
     netsh advfirewall firewall delete rule name="YP-Raksha desktop %%P UDP443" >nul 2>&1
 )
+rem Belt-and-suspenders: delete EXE + install/data dirs even if detached cleanup bat failed.
+taskkill /F /T /IM YP_Raksha.exe >nul 2>&1
+taskkill /F /T /IM Gateway_Guard.exe >nul 2>&1
+ping -n 2 127.0.0.1 >nul
+for %%D in (
+    "%LOCALAPPDATA%\Programs\YP Raksha"
+    "%LOCALAPPDATA%\Programs\YP\Raksha"
+    "%LOCALAPPDATA%\YP\Raksha"
+    "%LOCALAPPDATA%\Programs\Gateway\Guard"
+    "%LOCALAPPDATA%\Gateway\Guard"
+    "%ProgramFiles%\YP Raksha"
+    "%ProgramFiles%\Gateway\Guard"
+    "%ProgramData%\Gateway\Guard"
+) do (
+    if exist "%%~D" (
+        del /f /q "%%~D\*.*" >nul 2>&1
+        rmdir /s /q "%%~D" >nul 2>&1
+        ping -n 2 127.0.0.1 >nul
+        rmdir /s /q "%%~D" >nul 2>&1
+    )
+)
+rmdir "%LOCALAPPDATA%\Gateway" >nul 2>&1
+rmdir "%LOCALAPPDATA%\YP" >nul 2>&1
+rmdir "%ProgramData%\Gateway" >nul 2>&1
+rmdir "%ProgramFiles%\Gateway" >nul 2>&1
+if exist "%USERPROFILE%\Desktop\YP Raksha.lnk" del /f /q "%USERPROFILE%\Desktop\YP Raksha.lnk" >nul 2>&1
+if exist "%USERPROFILE%\Desktop\Gateway Guard.lnk" del /f /q "%USERPROFILE%\Desktop\Gateway Guard.lnk" >nul 2>&1
 exit /b 0
 
 :WIPE_PROXY_FAST

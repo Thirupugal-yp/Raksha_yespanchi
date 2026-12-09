@@ -208,6 +208,7 @@ import { CorporateAIWorkspaceCard } from "./CorporateAIWorkspaceCard";
 import { OverviewDashboard, type OverviewWindow } from "./overviewDashboard";
 import {
 	TargetDesktopApps,
+	type DesktopAppFlagUpdates,
 	findTargetForDesktopApp,
 	type TargetDesktopAppDef,
 } from "./TargetDesktopApps";
@@ -3044,12 +3045,13 @@ export default function BrowserAiPage() {
 
 	const handleToggleTargetFlags = async (
 		tgt: BrowserTargetWebsite,
-		updates: { monitored?: boolean; block_site?: boolean; apps_monitor_enabled?: boolean },
+		updates: { monitored?: boolean; block_site?: boolean } & DesktopAppFlagUpdates,
 	) => {
 		const monitored = updates.monitored ?? !!tgt.monitored;
 		const blockSite = updates.block_site ?? !!tgt.block_site;
+		// Website status follows only the website toggles — app Monitor/Block never touch it.
 		const statusPatch =
-			updates.apps_monitor_enabled === undefined
+			updates.monitored !== undefined || updates.block_site !== undefined
 				? { status: blockSite ? "BLOCKED" : monitored ? "MONITORED" : "PAUSED" }
 				: {};
 		try {
@@ -3079,6 +3081,9 @@ export default function BrowserAiPage() {
 						monitored,
 						block_site: blockSite,
 						apps_monitor_enabled: updates.apps_monitor_enabled ?? !!tgt.apps_monitor_enabled,
+						block_app: updates.block_app ?? !!tgt.block_app,
+						ask_monitor_enabled: updates.ask_monitor_enabled ?? !!tgt.ask_monitor_enabled,
+						block_ask: updates.block_ask ?? !!tgt.block_ask,
 						host_role: tgt.host_role || "",
 						status: blockSite ? "BLOCKED" : monitored ? "MONITORED" : "PAUSED",
 						...scopeFields,
@@ -3453,7 +3458,7 @@ export default function BrowserAiPage() {
 	const handleToggleDesktopApp = useCallback(
 		async (
 			app: TargetDesktopAppDef,
-			updates: { apps_monitor_enabled?: boolean; block_site?: boolean },
+			updates: DesktopAppFlagUpdates,
 		) => {
 			if (scopeNeedsEntityPick(governanceScope)) {
 				toast({
@@ -3468,7 +3473,8 @@ export default function BrowserAiPage() {
 				await handleToggleTargetFlags(existing, updates);
 				return;
 			}
-			const blockSite = updates.block_site ?? false;
+			// App-only row: website stays unmonitored + unblocked; only the desktop app is affected.
+			const blockApp = updates.block_app ?? false;
 			const appsOn = updates.apps_monitor_enabled ?? false;
 			const scopeFields = scopePayloadFromSelection(governanceScope);
 			try {
@@ -3476,9 +3482,12 @@ export default function BrowserAiPage() {
 					domain: app.domain,
 					platform_name: app.platform,
 					monitored: false,
-					block_site: blockSite,
+					block_site: false,
 					apps_monitor_enabled: appsOn,
-					status: blockSite ? "BLOCKED" : "PAUSED",
+					block_app: blockApp,
+					ask_monitor_enabled: updates.ask_monitor_enabled ?? false,
+					block_ask: updates.block_ask ?? false,
+					status: "PAUSED",
 					...scopeFields,
 				}).unwrap();
 			} catch (e: any) {

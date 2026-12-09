@@ -183,6 +183,56 @@ _WIRE_JUNK_EXACT = frozenset({
     "chunk.js", "runtime.js", "polyfill.js", "hot-update.js",
 })
 
+# ChatGPT Desktop / Codex / Cursor / Claude IDE configs — never user uploads.
+# Hydrating these from ~/.cursor or ~/.claude caused Prompt Log spam
+# ("hii (cli-config.json)") and a File Policy block/retry loop on Send.
+_DESKTOP_IDE_CONFIG_NAMES = frozenset({
+    "cli-config.json",
+    "argv.json",
+    "keybindings.json",
+    "tasks.json",
+    "launch.json",
+    "extensions.json",
+})
+_DESKTOP_IDE_PATH_MARKERS = (
+    "/.cursor/",
+    "/.claude/",
+    "/.codex/",
+    "/.chatgpt/",
+    "/library/application support/codex/",
+    "/library/application support/claude/",
+    "/library/application support/cursor/",
+    "/library/application support/openai/",
+    "/library/application support/com.openai.",
+)
+
+
+def _is_desktop_ide_config_name(name: str) -> bool:
+    """True for IDE/agent config basenames that must never be treated as ChatGPT uploads."""
+    n = (name or "").strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return bool(n) and n in _DESKTOP_IDE_CONFIG_NAMES
+
+
+def _is_desktop_ide_config_path(path: str) -> bool:
+    """True when a local path is under Cursor/Claude/Codex/ChatGPT app config dirs."""
+    p = (path or "").replace("\\", "/").lower()
+    if not p:
+        return False
+    return any(m in p for m in _DESKTOP_IDE_PATH_MARKERS)
+
+
+def _is_desktop_ide_config_noise(name: str = "", path: str = "") -> bool:
+    """Reject IDE config files from upload cache / hydrate / Prompt Logs."""
+    if _is_desktop_ide_config_name(name):
+        return True
+    if path and _is_desktop_ide_config_path(path):
+        return True
+    # Bare settings.json only from IDE config dirs (Downloads/settings.json stays valid).
+    n = (name or "").strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if n == "settings.json" and path and _is_desktop_ide_config_path(path):
+        return True
+    return False
+
 
 def _is_generic_vendor_media_label(name: str) -> bool:
     """True only for completely empty or nameless placeholders."""
@@ -193,6 +243,8 @@ def _is_generic_vendor_media_label(name: str) -> bool:
 def _is_fake_upload_name(name: str) -> bool:
     n = (name or "").strip().lower()
     if not n or n in _FAKE_UPLOAD_NAMES:
+        return True
+    if _is_desktop_ide_config_name(n):
         return True
     if _GENERATED_UPLOAD_NAME_RE.fullmatch(n):
         return True
@@ -207,6 +259,8 @@ def _is_wire_junk_filename(name: str) -> bool:
     if not n:
         return True
     if n in _WIRE_JUNK_EXACT or n in _FAKE_UPLOAD_NAMES:
+        return True
+    if _is_desktop_ide_config_name(n):
         return True
     stem, ext = (n.rsplit(".", 1) + [""])[:2] if "." in n else (n, "")
     ext = f".{ext}" if ext else ""
@@ -3537,6 +3591,14 @@ def cache_upload_file(
     extracted_text: str = "",
 ) -> None:
     """Remember file at upload-time; enforcement/log waits for chat Send."""
+    # Never cache IDE/agent configs as ChatGPT Desktop "uploads".
+    if _is_desktop_ide_config_noise(file_name or ""):
+        return
+    _reason = (upload_reason or "").strip().lower()
+    _fname_l = (file_name or "").strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
+    # settings.json is a common real upload name — only drop hydrate/retain of IDE copies.
+    if _fname_l == "settings.json" and _reason in ("desktop_local_hydrate", "retained_safe_file"):
+        return
     try:
         handshake_text = (raw_bytes or b"").decode("utf-8", errors="ignore")
     except Exception:
@@ -4762,6 +4824,8 @@ def take_all_cached_uploads_for_send(
         # Prefer registry / pending name over cached "attachment" placeholder.
         # Do NOT peek the same latest pending onto every row (multi-file bug).
         cur = (entry.get("file_name") or "").strip()
+        if _is_desktop_ide_config_noise(cur):
+            return
         fid = (entry.get("file_id") or "").strip()
         if _needs_real_upload_filename(cur):
             remembered = lookup_upload_filename(fid) if fid else ""
@@ -5011,7 +5075,7 @@ def remember_desktop_upload_seed(domain: str, file_name: str, path: str) -> None
     path = (path or "").strip()
     if not host or not name or not path or not os.path.isfile(path):
         return
-    if not _is_real_user_upload_name(name):
+    if not _is_real_user_upload_name(name) or _is_desktop_ide_config_noise(name, path):
         return
     fp = _desktop_upload_seed_path()
     if not fp:
@@ -5111,40 +5175,44 @@ def _resolve_local_file_for_upload(name: str, domain: str = "") -> str:
     base = os.path.basename((name or "").strip().strip('"').strip("'"))
     if not base or not _is_real_user_upload_name(base):
         return ""
+    if _is_desktop_ide_config_noise(base):
+        return ""
     for row in _seed_rows_for_name(base, domain):
         path = str(row.get("path") or "").strip()
-        if path and os.path.isfile(path):
+        if path and os.path.isfile(path) and not _is_desktop_ide_config_noise(base, path):
             return path
-    if os.path.isabs(base) and os.path.isfile(base):
+    if os.path.isabs(base) and os.path.isfile(base) and not _is_desktop_ide_config_noise(base, base):
         return base
     home = os.path.expanduser("~")
+    # Never scan $HOME one-level into .cursor/.claude — that hydrated IDE configs
+    # as ChatGPT "uploads" and caused File Policy block loops.
     roots = [
         os.path.join(home, "Downloads"),
         os.path.join(home, "Desktop"),
         os.path.join(home, "Documents"),
-        home,
         "/tmp",
     ]
     matches: list[tuple[float, str]] = []
-    needle = base.lower()
     for root in roots:
         if not os.path.isdir(root):
             continue
         try:
             direct = os.path.join(root, base)
-            if os.path.isfile(direct):
+            if os.path.isfile(direct) and not _is_desktop_ide_config_noise(base, direct):
                 try:
                     matches.append((os.path.getmtime(direct), direct))
                 except Exception:
                     matches.append((0.0, direct))
                 continue
-            # One level deep (Downloads/foo/3.pdf)
+            # One level deep (Downloads/foo/3.pdf) — skip hidden/.app dirs.
             for entry in os.listdir(root):
+                if entry.startswith("."):
+                    continue
                 sub = os.path.join(root, entry)
                 if not os.path.isdir(sub):
                     continue
                 cand = os.path.join(sub, base)
-                if os.path.isfile(cand):
+                if os.path.isfile(cand) and not _is_desktop_ide_config_noise(base, cand):
                     try:
                         matches.append((os.path.getmtime(cand), cand))
                     except Exception:
@@ -5175,6 +5243,8 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
             name = name.split(" -- $", 1)[0].strip()
         if not _is_real_user_upload_name(name):
             continue
+        if _is_desktop_ide_config_noise(name):
+            continue
         # Already have bytes for this name in the family cache — skip.
         if _domain_has_pending_upload_cache(host):
             try:
@@ -5198,7 +5268,7 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
             except Exception:
                 pass
         path = _resolve_local_file_for_upload(name, host)
-        if not path:
+        if not path or _is_desktop_ide_config_noise(name, path):
             continue
         path_key = path.lower()
         if path_key in seen_paths:
@@ -5284,6 +5354,8 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
                     continue
                 name = (entry.get("file_name") or "").strip()
                 raw = entry.get("raw_bytes") or b""
+                if _is_desktop_ide_config_noise(name):
+                    continue
                 # ChatGPT often caches as "attachment" — still bind real bytes on Send.
                 if not isinstance(raw, (bytes, bytearray)) or len(raw) < 32:
                     if not name or _is_fake_upload_name(name):

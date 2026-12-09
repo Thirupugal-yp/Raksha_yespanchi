@@ -82,7 +82,10 @@ func builtinTargetAppSeeds() []builtinTargetAppSeed {
 		{"chatgpt-desktop", "ChatGPT Desktop", "chatgpt.com", []string{"chat.openai.com", "openai.com"}, "chatgpt", "OpenAI ChatGPT desktop application"},
 		{"claude-desktop", "Claude Desktop", "claude.ai", []string{"www.claude.ai", "anthropic.com"}, "claude", "Anthropic Claude desktop application"},
 		{"copilot-desktop", "Copilot Desktop", "copilot.microsoft.com", []string{"copilot.cloud.microsoft", "copilot.com"}, "copilot", "Microsoft Copilot desktop application"},
-		{"gemini-ask", "Gemini Ask", "gemini.google.com", []string{"bard.google.com"}, "gemini", "Google Gemini Ask desktop application"},
+		// app_key "gemini-ask" is historically the Gemini DESKTOP app (Gemini.app) — keep the key, fix the label.
+		{"gemini-ask", "Gemini App", "gemini.google.com", []string{"bard.google.com"}, "gemini", "Google Gemini desktop application"},
+		// Ask Gemini side panel inside Chrome — separate Monitor/Block (ask_monitor_enabled / block_ask).
+		{"gemini-ask-chrome", "Gemini Ask", "gemini.google.com", []string{"bard.google.com"}, "gemini", "Ask Gemini side panel in Chrome"},
 		{"perplexity-desktop", "Perplexity Desktop", "perplexity.ai", []string{"www.perplexity.ai"}, "perplexity", "Perplexity desktop application"},
 		{"antigravity", "Antigravity", "cloudcode-pa.googleapis.com", []string{"daily-cloudcode-pa.googleapis.com"}, "antigravity", "Google Antigravity IDE (safe monitor — no TLS break)"},
 		{"vscode", "VS Code", "vscode.dev", []string{"code.visualstudio.com"}, "vscode", "Visual Studio Code (safe monitor — no TLS break)"},
@@ -154,6 +157,12 @@ func (m *BrowserAIManager) seedBuiltinTargetApps(ctx context.Context) {
 			Where("app_key = ? AND scope_type = ?", seed.AppKey, ScopeCommon).
 			Where(dbdialect.EmptyOrNullColumn(db.Dialector.Name(), "scope_id")).
 			Count(&count).Error
+		if err == nil && count > 0 && seed.AppKey == "gemini-ask" {
+			// Old seed labelled the Gemini desktop app "Gemini Ask" — relabel it once.
+			_ = db.WithContext(ctx).Model(&BrowserTargetApp{}).
+				Where("app_key = ? AND builtin = ? AND name = ?", seed.AppKey, true, "Gemini Ask").
+				Updates(map[string]any{"name": seed.Name, "description": seed.Description}).Error
+		}
 		if err != nil || count > 0 {
 			continue
 		}

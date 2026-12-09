@@ -16,7 +16,7 @@ import { useGetCustomersQuery, useGetSessionUsersQuery, useGetTeamsQuery } from 
 import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
 import { cn } from "@/lib/utils";
 import { ChevronDown, PanelLeftClose, PanelLeftOpen, RotateCcw, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 const COLLAPSE_STORAGE_KEY = "browser-ai-scope-sidebar-collapsed";
 
@@ -234,16 +234,18 @@ function ScopeSection({
 	);
 }
 
-export function BrowserAiScopeSidebar({ selection, onSelectionChange }: Props) {
-	// Default collapsed so the main pane stays flush; expand only when needed.
-	const [collapsed, setCollapsed] = useState(true);
+function readCollapsedPreference(): boolean {
+	if (typeof window === "undefined") return true;
+	const stored = window.localStorage.getItem(COLLAPSE_STORAGE_KEY);
+	if (stored === "false") return false;
+	if (stored === "true") return true;
+	return true;
+}
 
-	useEffect(() => {
-		if (typeof window === "undefined") return;
-		const stored = window.localStorage.getItem(COLLAPSE_STORAGE_KEY);
-		if (stored === "false") setCollapsed(false);
-		if (stored === "true") setCollapsed(true);
-	}, []);
+export function BrowserAiScopeSidebar({ selection, onSelectionChange }: Props) {
+	// Read localStorage on first paint so expanded/collapsed width matches the
+	// user's preference and the Target Apps card grid does not reflow.
+	const [collapsed, setCollapsed] = useState(readCollapsedPreference);
 
 	const toggleCollapsed = useCallback(() => {
 		setCollapsed((prev) => {

@@ -594,6 +594,20 @@ _cached_domains: dict = DEFAULT_TARGET_DOMAINS.copy()
 _cached_blocked: dict = {}  # domain -> platform_name (full site lock)
 _cached_roles: dict[str, str] = {}  # domain -> host_role (ui|chat|file|"")
 _cached_apps_monitor: set[str] = set()  # domains with Apps Monitor ON (desktop gate)
+# Target Apps "Block": locks ONLY desktop-app traffic for these domains (never the website).
+_cached_blocked_apps: dict = {}  # domain -> platform_name
+# Gemini Ask (Ask Gemini side panel in Chrome): own Monitor / Block, separate from
+# the website (monitored / block_site) and the desktop app (apps_monitor / block_app).
+_cached_ask_monitor: set[str] = set()
+_cached_blocked_ask: dict = {}  # domain -> platform_name
+_cached_web_monitored: set[str] = set()  # website Monitor ON (browser tab predict gate)
+_ASK_CHAT_HOSTS = (
+    "geminiweb-pa.clients6.google.com",
+    "generativelanguage.googleapis.com",
+    "alkalimakersuite-pa.clients6.google.com",
+    "content-alkalicore-pa.googleapis.com",
+    "aitk.googleapis.com",
+)
 # Target groups share file-upload cache.
 _cached_families: dict[str, frozenset[str]] = {}
 _cached_rules: list = []   # regex rules: {"name", "pattern", "regex", "action", "warning_message"}
@@ -779,7 +793,12 @@ def _build_target_families(targets: list) -> dict[str, frozenset[str]]:
 def _apply_targets_from_data(data: dict) -> None:
     """Update in-memory target maps from a successful backend payload."""
     global _cached_domains, _cached_blocked, _cached_roles, _cached_apps_monitor, _cached_families, _domains_fetched_at
+    global _cached_blocked_apps, _cached_ask_monitor, _cached_blocked_ask, _cached_web_monitored
     targets = data.get("targets", []) if isinstance(data, dict) else []
+    new_blocked_apps: dict = {}
+    new_ask: set[str] = set()
+    new_blocked_ask: dict = {}
+    new_web_mon: set[str] = set()
     new_map = {}
     new_blocked = {}
     new_roles = {}
@@ -812,6 +831,26 @@ def _apply_targets_from_data(data: dict) -> None:
             new_blocked[domain] = platform
         if domain and apps_on:
             new_apps.add(domain)
+        if domain and bool(t.get("block_app")):
+            new_blocked_apps[domain] = platform
+        if domain and monitored:
+            new_web_mon.add(domain)
+        ask_on = bool(t.get("ask_monitor_enabled"))
+        block_ask = bool(t.get("block_ask"))
+        if domain and (ask_on or block_ask):
+            # Must reach Guard so the Ask panel can be checked / locked on its own.
+            new_map.setdefault(domain, platform)
+            new_roles.setdefault(domain, role)
+            for h in _ASK_CHAT_HOSTS:
+                new_map.setdefault(h, platform)
+                new_roles.setdefault(h, "chat")
+            if ask_on:
+                new_ask.add(domain)
+                new_ask.update(_ASK_CHAT_HOSTS)
+            if block_ask:
+                new_blocked_ask[domain] = platform
+                for h in _ASK_CHAT_HOSTS:
+                    new_blocked_ask.setdefault(h, platform)
     # Companion API hosts stay on Guard MitM for Copilot/Gemini Ask (no DIRECT).
     # Monitor map only — never inherit full-site Block (would lock login.microsoftonline etc.).
     _COPILOT_COMPANIONS = (
@@ -940,11 +979,15 @@ def _apply_targets_from_data(data: dict) -> None:
         _cached_blocked = new_blocked
         _cached_roles = new_roles
         _cached_apps_monitor = set(new_apps)
+        _cached_blocked_apps = new_blocked_apps
+        _cached_ask_monitor = set(new_ask)
+        _cached_blocked_ask = new_blocked_ask
+        _cached_web_monitored = set(new_web_mon)
         _cached_families = _build_target_families(targets)
         _domains_fetched_at = time.time()
     print(
         f"[Gateway Proxy] Refreshed {len(new_map)} target domains "
-        f"({len(new_blocked)} full-site locks, {len(new_apps)} apps-monitor, "
+        f"({len(new_blocked)} full-site locks, {len(new_blocked_apps)} app locks, {len(new_blocked_ask)} ask locks, {len(new_apps)} apps-monitor, "
         f"{len(_cached_families)} upload families) from backend."
     )
 
@@ -1024,6 +1067,8 @@ def _refresh_targets_from_backend_unlocked() -> None:
                     if cf == "targets_cache.json" and isinstance(c_data, dict):
                         b_set = set(c_data.get("blocked_hosts", []) or [])
                         a_set = set(c_data.get("apps_monitor_hosts", []) or [])
+                        ba_set = set(c_data.get("blocked_app_hosts", []) or [])
+                        a_set |= ba_set
                         host_list = list(c_data.get("hosts", []) or [])
                         seen_h: set[str] = set()
                         targets_fb: list[dict] = []
@@ -1036,6 +1081,7 @@ def _refresh_targets_from_backend_unlocked() -> None:
                                 "monitored": True,
                                 "block_site": h in b_set,
                                 "apps_monitor_enabled": h in a_set,
+                                "block_app": h in ba_set,
                             })
                         for h in a_set:
                             if not h or h in seen_h:
@@ -1046,6 +1092,7 @@ def _refresh_targets_from_backend_unlocked() -> None:
                                 "monitored": False,
                                 "block_site": h in b_set,
                                 "apps_monitor_enabled": True,
+                                "block_app": h in ba_set,
                             })
                         if targets_fb:
                             _apply_targets_from_data({"targets": targets_fb})
@@ -1265,14 +1312,40 @@ def canonical_target_domain(domain: str) -> str:
 
 
 def detect_site_block(host: str) -> tuple[bool, str, str]:
-    """Return (blocked, domain, platform) when admin enabled Block entire website."""
+    """Return (blocked, domain, platform) for the client bound on this thread.
+
+    Website Block (block_site) and Target Apps Block (block_app) are independent:
+      * browser traffic  -> only block_site applies
+      * desktop app      -> only block_app applies
+    Blocking the ChatGPT app never blocks chatgpt.com in Chrome, and vice versa.
+    """
     get_target_domains()  # ensure bg refresh + memory maps
     host_lower = _normalize_domain(host)
     if not host_lower:
         return False, "", ""
+    is_app = False
+    try:
+        _ccm = globals().get("classify_client_monitor")
+        if callable(_ccm):
+            _canon = canonical_target_domain(host_lower) or host_lower
+            is_app = _ccm(_canon) == "app"
+    except Exception:
+        is_app = False
+    # Gemini Ask panel (Chrome) has its own Block — website Block never locks it, and vice versa.
+    is_ask = False
+    if not is_app:
+        try:
+            _tls = globals().get("_client_ua_tls")
+            is_ask = str(getattr(_tls, "gemini_surface", "") or "") == "ask"
+        except Exception:
+            is_ask = False
     with _cache_lock:
-        blocked_map = dict(_cached_blocked)
-        families = dict(_cached_families)
+        if is_app:
+            blocked_map = dict(_cached_blocked_apps)
+        elif is_ask:
+            blocked_map = dict(_cached_blocked_ask)
+        else:
+            blocked_map = dict(_cached_blocked)
 
     # 1. Direct or subdomain match against any blocked domain:
     for domain, platform in sorted(blocked_map.items(), key=lambda x: len(x[0])):
@@ -1464,6 +1537,33 @@ def make_site_blocked_response(flow: http.HTTPFlow, domain: str, platform: str) 
             "X-Gateway-Blocked": "site",
         },
     )
+
+
+def _host_in(host: str, domains) -> bool:
+    h = _normalize_domain(host)
+    if not h:
+        return False
+    for d in domains:
+        dn = _normalize_domain(d)
+        if dn and (h == dn or h.endswith("." + dn)):
+            return True
+    return False
+
+
+def is_ask_monitor_enabled(host: str) -> bool:
+    """Gemini Ask (Chrome side panel) Monitor toggle — independent of website / app."""
+    get_target_domains()
+    with _cache_lock:
+        s = set(_cached_ask_monitor)
+    return _host_in(host, s)
+
+
+def is_web_monitored(host: str) -> bool:
+    """Website (browser tab) Monitor toggle only."""
+    get_target_domains()
+    with _cache_lock:
+        s = set(_cached_web_monitored)
+    return _host_in(host, s)
 
 
 def is_monitored_ai_site(host: str) -> tuple[bool, str, str]:

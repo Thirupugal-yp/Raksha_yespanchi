@@ -66,6 +66,8 @@ _sites_lock = threading.Lock()
 _sites_cache: tuple[float, list[str]] = (0.0, [])
 _blocked_sites_cache: tuple[float, list[str]] = (0.0, [])
 _apps_monitor_sites_cache: tuple[float, list[str]] = (0.0, [])
+# Target Apps "Block" (block_app): desktop app lock only — independent of website Block.
+_blocked_apps_cache: list[str] = []
 _domain_platform_map: dict[str, str] = {}
 # Last time the backend Target Websites list was applied. While the backend is live it is
 # the only source of truth: an extension's storage snapshot (possibly seconds old, or from
@@ -227,6 +229,7 @@ def _apply_targets_payload(data: dict, now: float) -> list[str]:
     hosts: list[str] = []
     b_hosts: list[str] = []
     apps_hosts: list[str] = []
+    ba_hosts: list[str] = []
     platform_map: dict[str, str] = {}
     rows = data.get("targets") if isinstance(data, dict) else None
     if not isinstance(rows, list):
@@ -250,6 +253,8 @@ def _apply_targets_payload(data: dict, now: float) -> list[str]:
             continue
         if is_apps and domain not in apps_hosts:
             apps_hosts.append(domain)
+        if bool(row.get("block_app")) and domain not in ba_hosts:
+            ba_hosts.append(domain)
         if not is_mon and not is_blk:
             plat = str(row.get("platform_name") or "").strip()
             if plat and is_apps:
@@ -273,11 +278,12 @@ def _apply_targets_payload(data: dict, now: float) -> list[str]:
         os.replace(tmp_payload, payload_file)
     except Exception:
         pass
-    global _backend_targets_ok_at
+    global _backend_targets_ok_at, _blocked_apps_cache
     with _sites_lock:
         _sites_cache = (now, hosts)
         _blocked_sites_cache = (now, b_hosts)
         _apps_monitor_sites_cache = (now, apps_hosts)
+        _blocked_apps_cache = list(ba_hosts)
         _domain_platform_map = platform_map
         _backend_targets_ok_at = time.time()
     try:
@@ -287,6 +293,7 @@ def _apply_targets_payload(data: dict, now: float) -> list[str]:
                     "hosts": hosts,
                     "blocked_hosts": b_hosts,
                     "apps_monitor_hosts": apps_hosts,
+                    "blocked_app_hosts": ba_hosts,
                     "platform_map": platform_map,
                 },
                 f,
@@ -498,6 +505,19 @@ def blocked_hosts() -> list[str]:
     monitored_hosts()
     with _sites_lock:
         return list(_blocked_sites_cache[1] if len(_blocked_sites_cache) > 1 and _blocked_sites_cache[1] else [])
+
+
+def blocked_app_hosts() -> list[str]:
+    """Domains whose desktop app is locked via Target Apps Block (never the website)."""
+    monitored_hosts()
+    with _sites_lock:
+        if _blocked_apps_cache:
+            return list(_blocked_apps_cache)
+    try:
+        with open(os.path.join(data_dir(), "targets_cache.json"), "r", encoding="utf-8") as f:
+            return list(json.load(f).get("blocked_app_hosts") or [])
+    except Exception:
+        return []
 
 
 def apps_monitor_hosts() -> list[str]:

@@ -1592,6 +1592,51 @@ _DESKTOP_CA_ENV_VARS = (
     "CURL_CA_BUNDLE",
 )
 _DESKTOP_PROXY_ENV_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+# CA-bundle style vars REPLACE the trust store (Python/curl/Rust/Codex), so they must point at
+# system roots + Guard CA — a lone Guard CA breaks every site that is not MitM'd.
+_DESKTOP_CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "CODEX_CA_CERTIFICATE")
+_DESKTOP_NO_PROXY = "localhost,127.0.0.1,::1,*.local,169.254.0.0/16"
+
+
+def build_desktop_ca_bundle(guard_cert: str) -> str:
+    """Write <data_dir>/desktop_ca_bundle.pem = system/public roots + Guard CA. Returns path or ''."""
+    try:
+        with open(guard_cert, "r", encoding="utf-8") as f:
+            guard_pem = f.read().strip()
+    except Exception:
+        return ""
+    roots = ""
+    if IS_MAC:
+        for kc in ("/System/Library/Keychains/SystemRootCertificates.keychain", "/Library/Keychains/System.keychain"):
+            try:
+                r = subprocess.run(["security", "find-certificate", "-a", "-p", kc],
+                                   capture_output=True, text=True, timeout=20, check=False)
+                roots += r.stdout or ""
+            except Exception:
+                pass
+    if "BEGIN CERTIFICATE" not in roots:
+        try:
+            import certifi  # bundled with requests in the frozen app
+
+            with open(certifi.where(), "r", encoding="utf-8") as f:
+                roots = f.read()
+        except Exception:
+            roots = ""
+    if "BEGIN CERTIFICATE" not in roots:
+        return ""
+    out = os.path.join(data_dir(), "desktop_ca_bundle.pem")
+    try:
+        tmp = out + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(roots.rstrip() + "\n" + guard_pem + "\n")
+        os.replace(tmp, out)
+        return os.path.normpath(os.path.abspath(out))
+    except Exception:
+        return ""
+
+
+def _ca_value_for(name: str, cert: str, bundle: str) -> str:
+    return bundle if (bundle and name in _DESKTOP_CA_BUNDLE_ENV_VARS) else cert
 _MAC_CA_ENV_LAUNCHAGENT = "com.yespanchi.raksha.caenv.plist"
 
 
@@ -1599,7 +1644,7 @@ def _mac_ca_env_plist_path() -> str:
     return os.path.join(os.path.expanduser("~"), "Library", "LaunchAgents", _MAC_CA_ENV_LAUNCHAGENT)
 
 
-def _persist_mac_ca_env_launchagent(norm_cert: str) -> None:
+def _persist_mac_ca_env_launchagent(norm_cert: str, bundle: str = "") -> None:
     """Login-time LaunchAgent that re-applies launchctl setenv for Node/Claude Code.
 
     Dock/Finder apps do not inherit Guard's own job EnvironmentVariables. Session-wide
@@ -1610,14 +1655,16 @@ def _persist_mac_ca_env_launchagent(norm_cert: str) -> None:
     os.makedirs(agents, exist_ok=True)
     plist_path = _mac_ca_env_plist_path()
     # Escape for embedding inside a bash -c single-quoted string in the plist.
-    cert_q = norm_cert.replace("'", "'\"'\"'")
+    def _q(v: str) -> str:
+        return v.replace("'", "'\"'\"'")
+
     setenv_parts = " ; ".join(
-        f"launchctl setenv {name} '{cert_q}'" for name in _DESKTOP_CA_ENV_VARS
+        f"launchctl setenv {name} '{_q(_ca_value_for(name, norm_cert, bundle))}'"
+        for name in _DESKTOP_CA_ENV_VARS + ("CODEX_CA_CERTIFICATE",)
     )
-    unset_parts = " ; ".join(
-        f"launchctl unsetenv {name}" for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
-    )
-    bash_cmd = f"{setenv_parts} ; {unset_parts}"
+    # No proxy unset here: launchctl session env never survives logout, and this agent is
+    # (re)loaded while Guard runs — unsetting would wipe the HTTPS_PROXY Guard just armed.
+    bash_cmd = setenv_parts
     plist = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1683,8 +1730,9 @@ def set_desktop_ai_environment(cert_path: str) -> None:
     if IS_WIN:
         try:
             key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, winreg.KEY_SET_VALUE)
-            for name in _DESKTOP_CA_ENV_VARS:
-                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, norm_cert)
+            _bundle = build_desktop_ca_bundle(norm_cert)
+            for name in _DESKTOP_CA_ENV_VARS + ("CODEX_CA_CERTIFICATE",):
+                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, _ca_value_for(name, norm_cert, _bundle))
             # Never leave a dead proxy pointer from older Guard builds.
             for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
                 try:
@@ -1693,8 +1741,8 @@ def set_desktop_ai_environment(cert_path: str) -> None:
                     pass
             winreg.CloseKey(key)
 
-            for name in _DESKTOP_CA_ENV_VARS:
-                os.environ[name] = norm_cert
+            for name in _DESKTOP_CA_ENV_VARS + ("CODEX_CA_CERTIFICATE",):
+                os.environ[name] = _ca_value_for(name, norm_cert, _bundle)
             for name in _DESKTOP_PROXY_ENV_VARS:
                 os.environ.pop(name, None)
 
@@ -1718,14 +1766,15 @@ def set_desktop_ai_environment(cert_path: str) -> None:
                     stable_cert = os.path.normpath(os.path.abspath(support))
             except Exception as ce:
                 print(f"[Gateway Guard WARNING] Could not mirror CA to Application Support: {ce}")
-            for name in _DESKTOP_CA_ENV_VARS:
-                os.environ[name] = stable_cert
-                subprocess.run(["launchctl", "setenv", name, stable_cert], check=False)
-            for name in _DESKTOP_PROXY_ENV_VARS:
-                os.environ.pop(name, None)
-                subprocess.run(["launchctl", "unsetenv", name], check=False)
+            _bundle = build_desktop_ca_bundle(stable_cert)
+            for name in _DESKTOP_CA_ENV_VARS + ("CODEX_CA_CERTIFICATE",):
+                val = _ca_value_for(name, stable_cert, _bundle)
+                os.environ[name] = val
+                subprocess.run(["launchctl", "setenv", name, val], check=False)
+            # Proxy env is owned by set_desktop_http_proxy_env (armed only while MitM listens
+            # and a Target App is ON) — do not wipe it here on every CA refresh.
             try:
-                _persist_mac_ca_env_launchagent(stable_cert)
+                _persist_mac_ca_env_launchagent(stable_cert, _bundle)
             except Exception as pe:
                 print(f"[Gateway Guard WARNING] CA env LaunchAgent persist failed: {pe}")
             print(
@@ -1738,15 +1787,27 @@ def set_desktop_ai_environment(cert_path: str) -> None:
 
 
 def _desktop_http_proxy_opt_in() -> bool:
-    """System HTTP(S)_PROXY is opt-in only.
+    """Arm system HTTP(S)_PROXY when any Target App (Apps Monitor / App Block) is ON.
 
-    Default OFF: Node/Cursor/Antigravity have no PAC DIRECT fallback, so a
-    stuck http://127.0.0.1:PORT takes down every app. Browsers use PAC
-    (PROXY; DIRECT). Set GATEWAY_DESKTOP_HTTP_PROXY=1 only when desktop IDE
-    MitM is explicitly required.
+    Many desktop AI apps ignore the PAC (ChatGPT's Codex backend, parts of Copilot,
+    Cursor) — HTTPS_PROXY is the only way their prompts reach Guard. Non-target hosts
+    from non-browser apps are TLS-passthrough in the proxy (no MitM, no cert change).
+    GATEWAY_DESKTOP_HTTP_PROXY=0 forces OFF, =1 forces ON; unset = automatic.
     """
-    raw = (os.environ.get("GATEWAY_DESKTOP_HTTP_PROXY") or "0").strip().lower()
-    return raw in ("1", "true", "yes", "on")
+    raw = (os.environ.get("GATEWAY_DESKTOP_HTTP_PROXY") or "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    try:
+        from agent_extension import apps_monitor_hosts, blocked_app_hosts
+
+        return bool(apps_monitor_hosts() or blocked_app_hosts())
+    except Exception:
+        return False
+
+
+_desktop_proxy_armed_state: str | None = None
 
 
 def _proxy_port_is_listening() -> bool:
@@ -1809,6 +1870,7 @@ def set_desktop_http_proxy_env(enable: bool) -> None:
     Node/Electron (Cursor, Antigravity, Copilot) honor HTTP_PROXY with NO PAC
     DIRECT fallback. Default is OFF so sites/apps never die on a dead MitM port.
     """
+    global _desktop_proxy_armed_state
     if enable:
         if not _desktop_http_proxy_opt_in():
             # Still wipe any leftover from older builds — never leave a dead pointer.
@@ -1827,25 +1889,32 @@ def set_desktop_http_proxy_env(enable: bool) -> None:
             print("[Gateway Guard WARNING] PROXY_ADDR missing — skip desktop HTTP_PROXY")
             return
         proxy_url = f"http://{p_addr}"
+        if _desktop_proxy_armed_state == proxy_url:
+            return  # already armed — periodic re-check must not spam setenv
         if IS_WIN:
             try:
                 key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, winreg.KEY_SET_VALUE)
                 winreg.SetValueEx(key, "HTTP_PROXY", 0, winreg.REG_SZ, proxy_url)
                 winreg.SetValueEx(key, "HTTPS_PROXY", 0, winreg.REG_SZ, proxy_url)
+                winreg.SetValueEx(key, "NO_PROXY", 0, winreg.REG_SZ, _DESKTOP_NO_PROXY)
                 winreg.CloseKey(key)
                 os.environ["HTTP_PROXY"] = proxy_url
                 os.environ["HTTPS_PROXY"] = proxy_url
                 _broadcast_environment_change()
+                _desktop_proxy_armed_state = proxy_url
                 print(f"[Gateway Guard] Desktop HTTP(S)_PROXY enabled -> {proxy_url}")
             except Exception as e:
                 print(f"[Gateway Guard WARNING] Failed to set desktop HTTP_PROXY: {e}")
         elif IS_MAC:
             try:
-                os.environ["HTTP_PROXY"] = proxy_url
-                os.environ["HTTPS_PROXY"] = proxy_url
-                for name in ("HTTP_PROXY", "HTTPS_PROXY"):
-                    subprocess.run(["launchctl", "setenv", name, proxy_url], check=False)
-                print(f"[Gateway Guard] macOS Desktop HTTP(S)_PROXY enabled -> {proxy_url}")
+                for name, val in (("HTTP_PROXY", proxy_url), ("HTTPS_PROXY", proxy_url),
+                                  ("http_proxy", proxy_url), ("https_proxy", proxy_url),
+                                  ("NO_PROXY", _DESKTOP_NO_PROXY), ("no_proxy", _DESKTOP_NO_PROXY)):
+                    os.environ[name] = val
+                    subprocess.run(["launchctl", "setenv", name, val], check=False)
+                _desktop_proxy_armed_state = proxy_url
+                print(f"[Gateway Guard] macOS Desktop HTTP(S)_PROXY enabled -> {proxy_url} "
+                      "(Target Apps ON). Quit & reopen desktop AI apps once.")
             except Exception as e:
                 print(f"[Gateway Guard WARNING] Failed to set macOS HTTP_PROXY: {e}")
         return
@@ -1853,10 +1922,13 @@ def set_desktop_http_proxy_env(enable: bool) -> None:
     # disable / fail-open clear
     for name in _DESKTOP_PROXY_ENV_VARS:
         os.environ.pop(name, None)
+    if _desktop_proxy_armed_state == "":
+        return  # already cleared
     if IS_WIN:
         try:
             key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, winreg.KEY_SET_VALUE)
-            for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            _desktop_proxy_armed_state = ""
+            for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
                 try:
                     winreg.DeleteValue(key, name)
                 except FileNotFoundError:
@@ -1868,8 +1940,9 @@ def set_desktop_http_proxy_env(enable: bool) -> None:
             print(f"[Gateway Guard WARNING] Failed to clear desktop HTTP_PROXY: {e}")
     elif IS_MAC:
         try:
-            for name in _DESKTOP_PROXY_ENV_VARS:
+            for name in _DESKTOP_PROXY_ENV_VARS + ("NO_PROXY", "no_proxy"):
                 subprocess.run(["launchctl", "unsetenv", name], check=False)
+            _desktop_proxy_armed_state = ""
             print("[Gateway Guard] macOS Desktop HTTP(S)_PROXY cleared (sites/apps go DIRECT).")
         except Exception as e:
             print(f"[Gateway Guard WARNING] Failed to clear macOS HTTP_PROXY: {e}")

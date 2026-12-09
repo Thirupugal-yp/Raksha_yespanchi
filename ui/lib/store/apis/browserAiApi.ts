@@ -451,6 +451,12 @@ export interface BrowserTargetWebsite {
 	block_site?: boolean;
 	/** When true, desktop AI apps for this domain are monitored by the EXE. Default false (off). */
 	apps_monitor_enabled?: boolean;
+	/** Target Apps "Block": locks ONLY the desktop app. Never blocks the website (see block_site). */
+	block_app?: boolean;
+	/** Gemini Ask (Ask Gemini side panel in Chrome): own Monitor, separate from website + desktop app. */
+	ask_monitor_enabled?: boolean;
+	/** Gemini Ask: own Block, separate from website Block and desktop app Block. */
+	block_ask?: boolean;
 	intercepted_count: number;
 	status: string;
 	reply_bot_enabled?: boolean;
@@ -1081,6 +1087,9 @@ export const browserAiApi = baseApi.injectEndpoints({
 							if (updates.monitored !== undefined) child.monitored = updates.monitored;
 							if (updates.block_site !== undefined) child.block_site = updates.block_site;
 							if (updates.apps_monitor_enabled !== undefined) child.apps_monitor_enabled = updates.apps_monitor_enabled;
+							if (updates.block_app !== undefined) child.block_app = updates.block_app;
+							if (updates.ask_monitor_enabled !== undefined) child.ask_monitor_enabled = updates.ask_monitor_enabled;
+							if (updates.block_ask !== undefined) child.block_ask = updates.block_ask;
 							if (child.block_site) child.status = "BLOCKED";
 							else if (!child.monitored) child.status = "PAUSED";
 							else child.status = "MONITORED";

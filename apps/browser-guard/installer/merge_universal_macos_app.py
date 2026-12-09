@@ -91,6 +91,20 @@ def _sign_app(app: Path) -> None:
     subprocess.call(["/bin/bash", "-lc", script])
 
 
+def _rmtree_force(path: Path) -> None:
+    """Remove a signed .app tree. CodeResources / uchg often blocks plain shutil.rmtree."""
+    if not path.exists():
+        return
+    subprocess.call(["chflags", "-R", "nouchg,noschg", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        shutil.rmtree(path)
+        return
+    except OSError:
+        pass
+    # Last resort: /bin/rm ignores some macOS sealed-resource quirks better than shutil.
+    subprocess.check_call(["rm", "-rf", str(path)])
+
+
 def main() -> int:
     if sys.platform != "darwin":
         print("ERROR: universal merge requires macOS", file=sys.stderr)
@@ -131,12 +145,19 @@ def main() -> int:
     print("=" * 60)
 
     if work.exists():
-        shutil.rmtree(work)
+        _rmtree_force(work)
     work.mkdir(parents=True)
-    shutil.copytree(arm_app, merged, symlinks=True)
+    # If OUT==ARM (normal case), snapshot arm first so we can replace out_app later
+    # without depending on a sealed tree that macOS won't let shutil delete.
+    arm_src = arm_app
+    if arm_app.resolve() == out_app.resolve():
+        arm_snap = work / "_arm_snap.app"
+        shutil.copytree(arm_app, arm_snap, symlinks=True)
+        arm_src = arm_snap
+    shutil.copytree(arm_src, merged, symlinks=True)
 
     print("[*] Indexing Mach-O files...")
-    arm_set = set(_list_machos(arm_app))
+    arm_set = set(_list_machos(arm_src))
     intel_set = set(_list_machos(intel_app))
     all_rels = sorted(arm_set | intel_set)
     print(f"  arm64 Mach-Os: {len(arm_set)}  intel: {len(intel_set)}  union: {len(all_rels)}")
@@ -145,7 +166,7 @@ def main() -> int:
     for i, rel in enumerate(all_rels, 1):
         if i % 40 == 0 or i == len(all_rels):
             print(f"  … {i} / {len(all_rels)}")
-        a = arm_app / rel
+        a = arm_src / rel
         b = intel_app / rel
         o = merged / rel
         if a.is_file() and b.is_file():
@@ -166,14 +187,12 @@ def main() -> int:
     _sign_app(merged)
 
     out_app.parent.mkdir(parents=True, exist_ok=True)
-    if out_app.exists():
-        shutil.rmtree(out_app)
+    _rmtree_force(out_app)
     shutil.copytree(merged, out_app, symlinks=True)
 
     mirror = root / "release" / "mac-universal" / "YP_Raksha.app"
     mirror.parent.mkdir(parents=True, exist_ok=True)
-    if mirror.exists():
-        shutil.rmtree(mirror)
+    _rmtree_force(mirror)
     shutil.copytree(merged, mirror, symlinks=True)
 
     main = out_app / "Contents" / "MacOS" / "YP_Raksha"

@@ -1276,6 +1276,13 @@ type BrowserTargetWebsite struct {
 	// AppsMonitorEnabled: default OFF. When true, desktop AI apps for this domain are monitored by the EXE.
 	// When false (default), ChatGPT/Claude/… desktop apps are left alone (browser toggles unchanged).
 	AppsMonitorEnabled bool   `gorm:"column:apps_monitor_enabled;default:false" json:"apps_monitor_enabled"`
+	// BlockApp: Target Apps "Block" — locks ONLY the desktop app for this domain.
+	// Independent of BlockSite: blocking the app never blocks the website in a browser.
+	BlockApp bool `gorm:"column:block_app;default:false" json:"block_app"`
+	// Gemini Ask (Ask Gemini side panel inside Chrome) — its own Monitor/Block, separate from
+	// the website (Monitored/BlockSite) and the desktop app (AppsMonitorEnabled/BlockApp).
+	AskMonitorEnabled bool `gorm:"column:ask_monitor_enabled;default:false" json:"ask_monitor_enabled"`
+	BlockAsk          bool `gorm:"column:block_ask;default:false" json:"block_ask"`
 	InterceptedCount   int64  `json:"intercepted_count"`
 	Status             string `json:"status"` // "MONITORED", "PAUSED", "BLOCKED"
 	ReplyBotEnabled    bool   `json:"reply_bot_enabled"`
@@ -1523,6 +1530,11 @@ func (m *BrowserAIManager) ensureBrowserTargetColumns(ctx context.Context) {
 	// Field name = Go struct field; works for postgres + oracle via GORM migrator.
 	if err := addColumnIfNotExists(dbi, nil, &BrowserTargetWebsite{}, "AppsMonitorEnabled"); err != nil {
 		log.Printf("[BrowserAI] ensure apps_monitor_enabled column: %v", err)
+	}
+	for _, f := range []string{"BlockApp", "AskMonitorEnabled", "BlockAsk"} {
+		if err := addColumnIfNotExists(dbi, nil, &BrowserTargetWebsite{}, f); err != nil {
+			log.Printf("[BrowserAI] ensure target column %s: %v", f, err)
+		}
 	}
 	m.ensureGovernanceScopeColumns(ctx)
 	m.ensureBrowserTargetAppSchema(ctx)
@@ -4458,6 +4470,8 @@ func (m *BrowserAIManager) CreateTarget(ctx context.Context, target *BrowserTarg
 	parentMonitored := true
 	parentBlockSite := false
 	parentAppsMonitor := false
+	parentBlockApp := false
+	parentAskMon, parentBlockAsk := false, false
 	target.ParentID = strings.TrimSpace(target.ParentID)
 	if target.ParentID != "" {
 		if target.ParentID == target.ID {
@@ -4471,24 +4485,30 @@ func (m *BrowserAIManager) CreateTarget(ctx context.Context, target *BrowserTarg
 				parentMonitored = parent.Monitored
 				parentBlockSite = parent.BlockSite
 				parentAppsMonitor = parent.AppsMonitorEnabled
+				parentBlockApp = parent.BlockApp
+				parentAskMon, parentBlockAsk = parent.AskMonitorEnabled, parent.BlockAsk
 			} else {
 				target.ParentID = parent.ID
 				parentMonitored = parent.Monitored
 				parentBlockSite = parent.BlockSite
 				parentAppsMonitor = parent.AppsMonitorEnabled
+				parentBlockApp = parent.BlockApp
+				parentAskMon, parentBlockAsk = parent.AskMonitorEnabled, parent.BlockAsk
 			}
 		}
 	}
 	if target.ParentID != "" {
 		target.Monitored = parentMonitored
 		target.AppsMonitorEnabled = parentAppsMonitor
+		target.BlockApp = parentBlockApp
+		target.AskMonitorEnabled, target.BlockAsk = parentAskMon, parentBlockAsk
 		if parentBlockSite {
 			target.BlockSite = true
 		}
 	} else {
 		// Preserve caller flags (Target Apps enable path sends monitored=false + apps_monitor_enabled=true).
 		// Default brand-new website rows to monitored when neither apps nor explicit pause was requested.
-		if !target.AppsMonitorEnabled && !target.BlockSite && target.Status != "PAUSED" {
+		if !target.AppsMonitorEnabled && !target.BlockSite && !target.BlockApp && !target.AskMonitorEnabled && !target.BlockAsk && target.Status != "PAUSED" {
 			target.Monitored = true
 		}
 	}
@@ -4537,7 +4557,11 @@ func (m *BrowserAIManager) UpdateTarget(ctx context.Context, id string, updates 
 	}
 	// Apps Monitor (and future target flags): ensure column exists on Postgres + Oracle
 	// before writing, so Enable never snaps back Off after refetch.
-	if _, ok := updates["apps_monitor_enabled"]; ok {
+	_, hasApps := updates["apps_monitor_enabled"]
+	_, hasBlockApp := updates["block_app"]
+	_, hasAsk := updates["ask_monitor_enabled"]
+	_, hasBlockAsk := updates["block_ask"]
+	if hasApps || hasBlockApp || hasAsk || hasBlockAsk {
 		m.ensureBrowserTargetColumns(ctx)
 	}
 	if raw, ok := updates["domain"]; ok {
@@ -4560,6 +4584,9 @@ func (m *BrowserAIManager) UpdateTarget(ctx context.Context, id string, updates 
 		"monitored":            true,
 		"block_site":           true,
 		"apps_monitor_enabled": true,
+		"block_app":            true,
+		"ask_monitor_enabled":  true,
+		"block_ask":            true,
 		"status":               true,
 		"reply_bot_enabled":    true,
 		"reply_bot_provider":   true,
@@ -4578,7 +4605,7 @@ func (m *BrowserAIManager) UpdateTarget(ctx context.Context, id string, updates 
 		}
 		// JSON → map[string]any can arrive as bool OR 0/1 float; normalize so Enable/Disable always sticks in DB.
 		switch k {
-		case "monitored", "block_site", "apps_monitor_enabled", "reply_bot_enabled":
+		case "monitored", "block_site", "apps_monitor_enabled", "block_app", "ask_monitor_enabled", "block_ask", "reply_bot_enabled":
 			if b, ok := coerceJSONBool(v); ok {
 				filtered[k] = b
 				continue
@@ -4665,6 +4692,11 @@ func (m *BrowserAIManager) UpdateTarget(ctx context.Context, id string, updates 
 	}
 	if am, ok := filtered["apps_monitor_enabled"].(bool); ok {
 		child["apps_monitor_enabled"] = am
+	}
+	for _, k := range []string{"block_app", "ask_monitor_enabled", "block_ask"} {
+		if v, ok := filtered[k].(bool); ok {
+			child[k] = v
+		}
 	}
 	if len(child) > 0 {
 		_ = db.WithContext(ctx).Model(&BrowserTargetWebsite{}).Where("parent_id = ?", id).Updates(child).Error

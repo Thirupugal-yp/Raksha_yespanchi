@@ -1442,6 +1442,50 @@ def _note_gemini_surface(flow) -> None:
         pass
 
 
+def _gemini_req_surface(flow) -> str:
+    """'ask' = Ask Gemini side panel in Chrome, 'web' = gemini.google.com tab, '' = not Gemini.
+
+    Used to keep Gemini Ask Monitor/Block separate from the website's Monitor/Block.
+    """
+    try:
+        host = (flow.request.pretty_host or "").lower()
+        if not ("gemini.google.com" in host or "bard.google.com" in host
+                or host.endswith("clients6.google.com") or host.endswith("googleapis.com")):
+            return ""
+        path = (flow.request.path or "").lower()
+        if "gemini.google.com" in host and path.split("?", 1)[0].startswith("/glic"):
+            return "ask"
+        if "source-path=%2fglic" in path or "source-path=/glic" in path:
+            return "ask"
+        ref = (flow.request.headers.get("Referer", "") or "").lower()
+        if "gemini.google.com/glic" in ref:
+            return "ask"
+        if "gemini.google.com" in ref or "gemini.google.com" in host:
+            if "gemini.google.com/glic" not in ref and (
+                "gemini.google.com" in host or "/app" in ref or ref.rstrip("/").endswith("gemini.google.com")
+            ):
+                # A tab page / its own calls. Ask-panel calls without a /glic Referer fall
+                # through to the recent-surface hint below.
+                if "gemini.google.com" in host:
+                    return "web"
+        g, a = _gm_surface["glic"], _gm_surface["app"]
+        now = _search_time.time()
+        if g > a and now - g < 600:
+            return "ask"
+        if a and now - a < 600:
+            return "web"
+        return "web" if ("gemini.google.com" in host or "gemini.google.com" in ref) else ""
+    except Exception:
+        return ""
+
+
+def _bind_gemini_surface(flow) -> None:
+    try:
+        _client_ua_tls.gemini_surface = _gemini_req_surface(flow)
+    except Exception:
+        pass
+
+
 def _is_gemini_webchannel_send(flow) -> bool:
     host = (flow.request.pretty_host or "").lower()
     path = (flow.request.path or "").split("?", 1)[0].lower()
@@ -1895,8 +1939,44 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
         pass
 
 
+def _gemini_send_gate(flow) -> str:
+    """Apply the right toggle set for this Gemini send. Returns 'block', 'skip' or 'check'.
+
+    Desktop Gemini app -> Target Apps (apps_monitor / block_app)
+    Ask Gemini panel   -> Target Apps "Gemini Ask" (ask_monitor / block_ask)
+    gemini.google.com  -> Target Websites (monitored / block_site)
+    """
+    surface = _gemini_req_surface(flow) or "web"
+    try:
+        _client_ua_tls.gemini_surface = surface
+    except Exception:
+        pass
+    try:
+        is_app = classify_client_monitor("gemini.google.com") == "app"
+    except Exception:
+        is_app = False
+    blocked, _d, _p = detect_site_block("gemini.google.com")
+    if blocked:
+        return "block"
+    if is_app:
+        on = is_apps_monitor_enabled("gemini.google.com")
+    elif surface == "ask":
+        on = is_ask_monitor_enabled("gemini.google.com")
+    else:
+        on = is_web_monitored("gemini.google.com")
+    return "check" if on else "skip"
+
+
 def _handle_gemini_webchannel(flow) -> None:
     import json as _json
+
+    _gate = _gemini_send_gate(flow)
+    if _gate == "block":
+        print(f"[Gateway Proxy] GEMINI send blocked by {getattr(_client_ua_tls, 'gemini_surface', '')} Block toggle")
+        _gm_block_response(flow, "Access to this Gemini surface is blocked by company policy.")
+        return
+    if _gate == "skip":
+        return  # Monitor OFF for this surface (website / Ask / app are independent)
 
     body = flow.request.get_text(strict=False) or ""
     if _gm_resend_of_blocked(body):
@@ -1926,7 +2006,7 @@ def _handle_gemini_webchannel(flow) -> None:
         decision = hit[1]  # WebChannel retries the same send
         _gemini_popup(decision, prompt)  # same prompt sent again → popup again
     else:
-        ask_panel = _gm_surface["glic"] > _gm_surface["app"] and now - _gm_surface["glic"] < 600
+        ask_panel = str(getattr(_client_ua_tls, "gemini_surface", "") or "") == "ask"
         # Monitor tag is decided by the CLIENT PROCESS (never forced here):
         #   - Gemini in Chrome (Ask Gemini side panel / gemini.google.com tab) → Chrome process → Browser
         #   - Gemini desktop app → Gemini process → App (same as ChatGPT / Claude / Copilot desktop)
@@ -2083,6 +2163,11 @@ class BrowserAIInterceptor:
             if is_site_status_request(flow) or is_block_event_request(flow) or _is_target_service_worker_script(flow):
                 flow.request.stream = False  # answered by request() below, never upstream
                 return
+            try:
+                bind_client_conn(flow)  # app vs browser decides which Block applies
+                _bind_gemini_surface(flow)  # Gemini Ask panel has its own Block
+            except Exception:
+                pass
             blocked, _, _ = detect_site_block(flow.request.pretty_host or "")
             if blocked:
                 flow.request.stream = False
@@ -3456,6 +3541,7 @@ class BrowserAIInterceptor:
         _send_eval_state.evaluated = False
         try:
             bind_client_conn(flow)
+            _bind_gemini_surface(flow)
         except Exception:
             pass
         try:
@@ -4549,6 +4635,7 @@ class BrowserAIInterceptor:
             return
         try:
             bind_client_conn(flow)
+            _bind_gemini_surface(flow)
         except Exception:
             pass
 
@@ -4921,8 +5008,61 @@ def _off_event_loop(fn):
     return _hook
 
 
+# Desktop apps reach Guard through system HTTPS_PROXY (armed when a Target App is ON).
+# Only AI / Target hosts are MitM'd for them; every other host is a plain TLS tunnel so
+# Slack, Teams, banking, pinned-cert apps keep working untouched.
+_AI_DESKTOP_HOSTS = (
+    "chatgpt.com", "openai.com", "oaiusercontent.com",
+    "claude.ai", "anthropic.com",
+    "gemini.google.com", "bard.google.com", "geminiweb-pa.clients6.google.com",
+    "generativelanguage.googleapis.com", "alkalimakersuite-pa.clients6.google.com",
+    "copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com",
+    "sydney.bing.com", "edgeservices.bing.com", "substrate.office.com",
+    "m365copilotapp.svc.cloud.microsoft",
+    "perplexity.ai", "cursor.com", "cursor.sh", "cursorapi.com",
+    "cloudcode-pa.googleapis.com",
+)
+
+
+def _host_needs_guard(host: str) -> bool:
+    h = (host or "").lower().strip(".")
+    if not h:
+        return True
+    if any(h == d or h.endswith("." + d) for d in _AI_DESKTOP_HOSTS):
+        return True
+    try:
+        if detect_target(h)[0]:
+            return True
+    except Exception:
+        pass
+    try:
+        if is_apps_monitor_enabled(h) or is_ask_monitor_enabled(h):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _tls_clienthello(data) -> None:
+    """Passthrough (no MitM) for non-AI hosts coming from non-browser apps."""
+    try:
+        sni = (getattr(data.client_hello, "sni", "") or "").lower()
+        if not sni or _host_needs_guard(sni):
+            return
+        peer = data.context.client.peername
+        if str(peer[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return  # remote clients: unchanged behaviour
+        proc = _process_name_for_local_port(int(peer[1]))
+        if not proc or _proc_is_browser(proc):
+            return  # browsers keep the existing PAC + MitM path (search logs etc.)
+        data.ignore_connection = True
+    except Exception:
+        return
+
+
 def _make_addon() -> BrowserAIInterceptor:
     addon = BrowserAIInterceptor()
+    addon.tls_clienthello = _off_event_loop(_tls_clienthello)
     addon.request = _off_event_loop(addon.request)
     # response() runs regex/JSON walks over up to 2 MB — keep it off the event loop too.
     addon.response = _off_event_loop(addon.response)

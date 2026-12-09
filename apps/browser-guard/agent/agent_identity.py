@@ -20,11 +20,11 @@ def agent_id_path() -> str:
 
 
 def _read_durable_agent_id() -> str:
-    """ID that survives uninstall of the data folder.
+    """ID that survives accidental data-folder loss (reinstall continuity).
 
-    Windows: HKCU\\Software\\Gateway\\Guard AgentId (cleanup does not delete this key).
-    macOS: ~/Library/Preferences/com.gateway.guard.plist AgentId (cleanup deletes
-    Application Support, not Preferences).
+    Windows: HKCU\\Software\\Gateway\\Guard AgentId.
+    macOS: ~/Library/Preferences/com.gateway.guard.plist AgentId.
+    Authorized uninstall clears these via clear_durable_agent_id().
     """
     if os.name == "nt":
         try:
@@ -75,6 +75,54 @@ def _write_durable_agent_id(agent_id: str) -> None:
                 timeout=5,
                 check=False,
             )
+        except Exception:
+            pass
+
+
+def clear_durable_agent_id() -> None:
+    """Wipe durable AgentId traces on authorized uninstall (zero leftover prefs/registry)."""
+    if os.name == "nt":
+        try:
+            import winreg
+
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Gateway\Guard")  # type: ignore
+        except FileNotFoundError:
+            pass
+        except Exception:
+            try:
+                import winreg
+
+                with winreg.OpenKey(  # type: ignore
+                    winreg.HKEY_CURRENT_USER, r"Software\Gateway\Guard", 0, winreg.KEY_SET_VALUE
+                ) as k:
+                    try:
+                        winreg.DeleteValue(k, "AgentId")  # type: ignore
+                    except FileNotFoundError:
+                        pass
+            except Exception:
+                pass
+        try:
+            import winreg
+
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Gateway")  # type: ignore
+        except Exception:
+            pass
+        return
+    if sys.platform == "darwin":
+        try:
+            subprocess.run(
+                ["defaults", "delete", "com.gateway.guard"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
+        try:
+            plist = os.path.expanduser("~/Library/Preferences/com.gateway.guard.plist")
+            if os.path.isfile(plist):
+                os.remove(plist)
         except Exception:
             pass
 

@@ -13,7 +13,6 @@
 set -uo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-USER_DATA="$HOME/Library/Application Support/Gateway/Guard"
 uid="$(id -u)"
 
 find_guard_bin() {
@@ -24,7 +23,9 @@ find_guard_bin() {
     "$DIR/YP_Raksha.app" \
     "/Applications/Gateway_Guard.app" \
     "$HOME/Applications/Gateway_Guard.app" \
-    "$DIR/Gateway_Guard.app"
+    "$DIR/Gateway_Guard.app" \
+    "/Applications/UnifAI_Guard.app" \
+    "$HOME/Applications/UnifAI_Guard.app"
   do
     for bin in "$base/Contents/MacOS/YP_Raksha" "$base/Contents/MacOS/Gateway_Guard"; do
       if [[ -x "$bin" ]]; then
@@ -36,7 +37,7 @@ find_guard_bin() {
   return 1
 }
 
-# Leftovers only: used when the app is already gone (never when Guard is still installed).
+# Full leftover wipe when the app is already gone (or as post-success belt-and-suspenders).
 cleanup_leftovers() {
   if command -v networksetup >/dev/null 2>&1; then
     while IFS= read -r svc; do
@@ -64,9 +65,55 @@ cleanup_leftovers() {
     "$app_support/Google/Chrome Canary/policies/managed" \
     "$app_support/Microsoft Edge/policies/managed" \
     "$app_support/BraveSoftware/Brave-Browser/policies/managed" \
-    "$app_support/Chromium/policies/managed"
+    "$app_support/Chromium/policies/managed" \
+    "$app_support/Vivaldi/policies/managed" \
+    "/Library/Application Support/Google/Chrome/policies/managed" \
+    "/Library/Application Support/Microsoft Edge/policies/managed" \
+    "/Library/Application Support/BraveSoftware/Brave-Browser/policies/managed"
   do
-    rm -f "$root/gateway_guard.json" 2>/dev/null || true
+    rm -f "$root/gateway_guard.json" "$root/yp-raksha.json" 2>/dev/null || true
+  done
+
+  defaults delete com.gateway.guard 2>/dev/null || true
+  rm -f "$HOME/Library/Preferences/com.gateway.guard.plist" 2>/dev/null || true
+
+  local apps=(
+    "/Applications/YP_Raksha.app"
+    "$HOME/Applications/YP_Raksha.app"
+    "/Applications/YP-Raksha Safari.app"
+    "$HOME/Applications/YP-Raksha Safari.app"
+    "/Applications/Gateway_Guard.app"
+    "$HOME/Applications/Gateway_Guard.app"
+    "/Applications/UnifAI_Guard.app"
+    "$HOME/Applications/UnifAI_Guard.app"
+  )
+  local a need_admin=()
+  for a in "${apps[@]}"; do
+    chflags -R nouchg "$a" 2>/dev/null || true
+    rm -rf "$a" 2>/dev/null || true
+    [[ -e "$a" ]] && need_admin+=("$a")
+  done
+  rm -rf "$HOME/Library/Application Support/Gateway" "$HOME/Gateway" "$HOME/.mitmproxy" 2>/dev/null || true
+  rm -rf "/Library/Application Support/Gateway" 2>/dev/null || true
+  [[ -e "/Library/Application Support/Gateway" ]] && need_admin+=("/Library/Application Support/Gateway")
+
+  if [[ ${#need_admin[@]} -gt 0 ]]; then
+    local helper="/tmp/yp_raksha_wrapper_admin_rm_$$.sh"
+    cat > "$helper" <<'ADMIN_EOF'
+#!/bin/bash
+chflags -R nouchg "$@" 2>/dev/null || true
+rm -rf "$@"
+ADMIN_EOF
+    chmod 700 "$helper"
+    local helper_q args_q=""
+    helper_q=$(printf %q "$helper")
+    for a in "${need_admin[@]}"; do args_q="$args_q $(printf %q "$a")"; done
+    osascript -e "do shell script \"$helper_q$args_q\" with administrator privileges" >/dev/null 2>&1 || true
+    rm -f "$helper" 2>/dev/null || true
+  fi
+
+  for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
+    security delete-certificate -c "$cn" 2>/dev/null || true
   done
 }
 
@@ -76,9 +123,9 @@ notify() {
 
 BIN="$(find_guard_bin || true)"
 if [[ -z "$BIN" ]]; then
-  echo "YP Raksha app not found - removing leftover proxy settings only."
+  echo "YP Raksha app not found - removing leftover traces."
   cleanup_leftovers
-  notify "YP Raksha is not installed.\nLeftover proxy settings were cleared." note
+  notify "YP Raksha is not installed.\nLeftover app/proxy/data traces were cleared." note
   exit 0
 fi
 
@@ -92,6 +139,9 @@ code=$?
 
 case "$code" in
   0)
+    # Belt-and-suspenders: agent schedules deferred delete; wipe anything still visible.
+    sleep 4
+    cleanup_leftovers
     echo "YP Raksha uninstalled. Quit and reopen Safari / Chrome / Edge / Firefox / Brave."
     ;;
   2)

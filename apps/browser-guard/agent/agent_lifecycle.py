@@ -467,11 +467,20 @@ def schedule_install_removal() -> None:
                 dirs.add(os.path.join(local, "Programs", "Gateway", "Guard"))
                 dirs.add(os.path.join(local, "Gateway", "Guard"))
 
+            if pf:
+                dirs.add(os.path.join(pf, "YP Raksha"))
+                dirs.add(os.path.join(pf, "Gateway", "Guard"))
+
             for d in dirs:
-                parts.append(f'del /f /q "{d}\\*.*" >nul 2>&1')
-                parts.append(f'rmdir /s /q "{d}" >nul 2>&1')
+                # Retry deletes — AV/file locks often hold YP_Raksha.exe briefly after taskkill.
+                for _ in range(3):
+                    parts.append(f'del /f /q "{d}\\*.*" >nul 2>&1')
+                    parts.append(f'rmdir /s /q "{d}" >nul 2>&1')
+                    parts.append("ping -n 2 127.0.0.1 >nul")
                 parent = os.path.dirname(d)
                 if parent and parent.lower().endswith("\\gateway"):
+                    parts.append(f'rmdir "{parent}" >nul 2>&1')
+                if parent and parent.lower().endswith("\\yp"):
                     parts.append(f'rmdir "{parent}" >nul 2>&1')
 
             if local:
@@ -488,6 +497,10 @@ def schedule_install_removal() -> None:
                 pd_guard = os.path.join(program_data, "Gateway", "Guard")
                 parts.append(f'rmdir /s /q "{pd_guard}" >nul 2>&1')
                 parts.append(f'rmdir "{os.path.join(program_data, "Gateway")}" >nul 2>&1')
+
+            # Durable AgentId registry — authorized uninstall must leave zero Guard traces.
+            parts.append('reg delete "HKCU\\Software\\Gateway\\Guard" /f >nul 2>&1')
+            parts.append('reg delete "HKCU\\Software\\Gateway" /f >nul 2>&1')
 
             # Drop empty / comment-only lines; keep real batch commands.
             bat_lines = [ln for ln in parts if ln and not ln.lstrip().startswith("#")]
@@ -521,6 +534,8 @@ def schedule_install_removal() -> None:
                 os.path.join(home, "Applications", "YP-Raksha Safari.app"),
                 "/Applications/Gateway_Guard.app",
                 os.path.join(home, "Applications", "Gateway_Guard.app"),
+                "/Applications/UnifAI_Guard.app",
+                os.path.join(home, "Applications", "UnifAI_Guard.app"),
             ]
             if getattr(sys, "frozen", False):
                 exe = os.path.abspath(sys.executable)
@@ -529,27 +544,118 @@ def schedule_install_removal() -> None:
                     app = exe[: exe.replace("\\", "/").index(marker)]
                     if app.endswith(".app") and app not in apps:
                         apps.append(app)
-            plist1 = os.path.join(home, "Library", "LaunchAgents", "com.yespanchi.raksha.plist")
-            plist2 = os.path.join(home, "Library", "LaunchAgents", "com.gateway.guard.plist")
-            guard_data = os.path.join(home, "Library", "Application Support", "Gateway")
-            mitm_dir = os.path.join(home, ".mitmproxy")
-            app_paths = " ".join(f'"{a}"' for a in apps)
-            # Also strip leftover mitmproxy CA from login keychain (best-effort, no UI).
-            script = (
-                f'(sleep 3; '
-                f'launchctl unload "{plist1}" 2>/dev/null; '
-                f'launchctl unload "{plist2}" 2>/dev/null; '
-                f'rm -f "{plist1}" "{plist2}"; '
-                f'chflags -R nouchg {app_paths} 2>/dev/null; '
-                f'rm -rf {app_paths} "{guard_data}" "{mitm_dir}"; '
-                f'for cn in mitmproxy "Gateway Guard" "YP Raksha"; do '
-                f'security delete-certificate -c "$cn" 2>/dev/null; done; '
-                f'pkill -f "YP_Raksha.app/Contents/MacOS/YP_Raksha" 2>/dev/null; '
-                f'pkill -f "YP-Raksha Safari" 2>/dev/null; '
-                f'pkill -f "Gateway_Guard" 2>/dev/null) >/dev/null 2>&1 &'
+            uid = os.getuid()
+            plists = [
+                os.path.join(home, "Library", "LaunchAgents", "com.yespanchi.raksha.plist"),
+                os.path.join(home, "Library", "LaunchAgents", "com.gateway.guard.plist"),
+                os.path.join(home, "Library", "LaunchAgents", "com.yespanchi.raksha.caenv.plist"),
+            ]
+            labels = (
+                "com.yespanchi.raksha",
+                "com.gateway.guard",
+                "com.yespanchi.raksha.caenv",
             )
-            subprocess.Popen(["/bin/bash", "-c", script], start_new_session=True)
-            print("[YP Raksha] Scheduled complete macOS uninstall cleanup (app + Safari + Keychain CA).")
+            guard_data = os.path.join(home, "Library", "Application Support", "Gateway")
+            machine_guard = "/Library/Application Support/Gateway"
+            legacy_gateway = os.path.join(home, "Gateway")
+            mitm_dir = os.path.join(home, ".mitmproxy")
+            prefs_plist = os.path.join(home, "Library", "Preferences", "com.gateway.guard.plist")
+            policy_dirs = [
+                os.path.join(home, "Library", "Application Support", "Google", "Chrome", "policies", "managed"),
+                os.path.join(home, "Library", "Application Support", "Google", "Chrome Canary", "policies", "managed"),
+                os.path.join(home, "Library", "Application Support", "Microsoft Edge", "policies", "managed"),
+                os.path.join(home, "Library", "Application Support", "BraveSoftware", "Brave-Browser", "policies", "managed"),
+                os.path.join(home, "Library", "Application Support", "Chromium", "policies", "managed"),
+                os.path.join(home, "Library", "Application Support", "Vivaldi", "policies", "managed"),
+                "/Library/Application Support/Google/Chrome/policies/managed",
+                "/Library/Application Support/Microsoft Edge/policies/managed",
+                "/Library/Application Support/BraveSoftware/Brave-Browser/policies/managed",
+            ]
+
+            lines: list[str] = [
+                "#!/bin/bash",
+                "sleep 2",
+            ]
+            for lab in labels:
+                lines.append(f'launchctl bootout "gui/{uid}/{lab}" 2>/dev/null || true')
+            for p in plists:
+                lines.append(f'launchctl unload "{p}" 2>/dev/null || true')
+                lines.append(f'rm -f "{p}" 2>/dev/null || true')
+            lines.extend(
+                [
+                    "defaults delete com.gateway.guard 2>/dev/null || true",
+                    f'rm -f "{prefs_plist}" 2>/dev/null || true',
+                    'if command -v networksetup >/dev/null 2>&1; then',
+                    '  while IFS= read -r svc; do',
+                    '    [ -z "$svc" ] && continue',
+                    '    case "$svc" in *\\**) continue ;; esac',
+                    '    networksetup -setautoproxystate "$svc" off >/dev/null 2>&1 || true',
+                    "  done < <(networksetup -listallnetworkservices 2>/dev/null | tail -n +2)",
+                    "fi",
+                ]
+            )
+            for d in policy_dirs:
+                lines.append(f'rm -f "{d}/yp-raksha.json" "{d}/gateway_guard.json" 2>/dev/null || true')
+            for a in apps:
+                lines.append(f'chflags -R nouchg "{a}" 2>/dev/null || true')
+                lines.append(f'rm -rf "{a}" 2>/dev/null || true')
+            for path in (guard_data, legacy_gateway, mitm_dir, machine_guard):
+                lines.append(f'rm -rf "{path}" 2>/dev/null || true')
+            # Root-owned leftovers (pkg install under /Applications) — one admin prompt max.
+            admin_helper = f"/tmp/yp_raksha_admin_rm_{os.getpid()}.sh"
+            lines.append('NEED_ADMIN=()')
+            for a in apps:
+                lines.append(f'if [ -e "{a}" ]; then NEED_ADMIN+=("{a}"); fi')
+            lines.append(f'if [ -e "{machine_guard}" ]; then NEED_ADMIN+=("{machine_guard}"); fi')
+            lines.extend(
+                [
+                    f'if [ ${{#NEED_ADMIN[@]}} -gt 0 ]; then',
+                    f'  cat > "{admin_helper}" <<\'ADMIN_EOF\'',
+                    "#!/bin/bash",
+                    'chflags -R nouchg "$@" 2>/dev/null || true',
+                    'rm -rf "$@"',
+                    "ADMIN_EOF",
+                    f'  chmod 700 "{admin_helper}"',
+                    f'  HELPER_Q=$(printf %q "{admin_helper}")',
+                    '  ARGS_Q=""',
+                    '  for p in "${NEED_ADMIN[@]}"; do ARGS_Q="$ARGS_Q $(printf %q "$p")"; done',
+                    '  osascript -e "do shell script \\"$HELPER_Q$ARGS_Q\\" with administrator privileges" >/dev/null 2>&1 || true',
+                    f'  rm -f "{admin_helper}" 2>/dev/null || true',
+                    "fi",
+                    'for cn in mitmproxy "Gateway Guard" "YP Raksha"; do',
+                    '  security delete-certificate -c "$cn" 2>/dev/null || true',
+                    "done",
+                    'pkill -f "YP_Raksha.app/Contents/MacOS/YP_Raksha" 2>/dev/null || true',
+                    'pkill -f "YP-Raksha Safari" 2>/dev/null || true',
+                    'pkill -f "Gateway_Guard" 2>/dev/null || true',
+                    'pkill -f "UnifAI_Guard" 2>/dev/null || true',
+                ]
+            )
+
+            sh_path = os.path.join("/tmp", f"yp_raksha_uninstall_cleanup_{os.getpid()}.sh")
+            try:
+                with open(sh_path, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(lines) + "\n")
+                    fh.write(f'rm -f "{sh_path}" 2>/dev/null || true\n')
+                os.chmod(sh_path, 0o700)
+                subprocess.Popen(
+                    ["/bin/bash", sh_path],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception as exc:
+                print(f"[YP Raksha WARNING] Could not write macOS uninstall script: {exc}")
+                # Fallback: best-effort inline wipe (no admin elevate).
+                app_q = " ".join(f'"{a}"' for a in apps)
+                plist_q = " ".join(f'"{p}"' for p in plists)
+                fallback = (
+                    f'(sleep 2; rm -rf {app_q} "{guard_data}" "{legacy_gateway}" "{mitm_dir}"; '
+                    f'rm -f {plist_q}; '
+                    f'defaults delete com.gateway.guard 2>/dev/null) >/dev/null 2>&1 &'
+                )
+                subprocess.Popen(["/bin/bash", "-c", fallback], start_new_session=True)
+            print("[YP Raksha] Scheduled complete macOS uninstall cleanup (app + Safari + data + Keychain CA).")
             return
     except Exception as e:
         print(f"[YP Raksha WARNING] Could not schedule install removal: {e}")
@@ -907,11 +1013,12 @@ def _finalize_authorized_uninstall(schedule_cleanup: bool = True) -> int:
         pass
 
     try:
-        from agent_identity import agent_id_path
+        from agent_identity import agent_id_path, clear_durable_agent_id
 
         p = agent_id_path()
         if os.path.isfile(p):
             os.remove(p)
+        clear_durable_agent_id()
     except Exception:
         pass
 

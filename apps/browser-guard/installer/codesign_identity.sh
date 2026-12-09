@@ -69,20 +69,32 @@ raksha_sign_app() {
   if [[ "$ok" == 1 ]]; then
     echo "Signed $(basename "$app") with stable identity $id"
   elif [[ ${#extra[@]} -gt 0 ]]; then
-    # Timestamp server often flakes; keep Developer ID + hardened runtime WITHOUT --timestamp
-    # so TCC identity stays stable and packaging can finish (notarize later when network OK).
-    echo "WARNING: Developer ID+timestamp failed 10x — retrying without --timestamp"
-    if codesign --force --deep --sign "$id" --options runtime \
-      --entitlements "$(dirname "${BASH_SOURCE[0]}")/raksha_entitlements.plist" \
-      "$app" >/dev/null 2>&1; then
-      echo "Signed $(basename "$app") with $id (no secure timestamp — notarize later)"
+    # Timestamp server often flakes; keep Developer ID + hardened runtime with an explicit
+    # --timestamp=none. Omitting the flag is NOT enough after a partial --timestamp pass:
+    # nested Mach-Os can retain "timestamp expected" and deep-sign then fails.
+    echo "WARNING: Developer ID+timestamp failed 10x — retrying with --timestamp=none"
+    local ent
+    ent="$(dirname "${BASH_SOURCE[0]}")/raksha_entitlements.plist"
+    # Fresh copy drops leftover sealed xattrs / half-written CodeDirectories.
+    local fresh
+    fresh="$(mktemp -d)/$(basename "$app")"
+    ditto --norsrc --noextattr "$app" "$fresh"
+    find "$fresh" \( -name '._*' -o -name '.DS_Store' -o -name '*.cstemp' -o -name '*.cstemp.*' \) -delete 2>/dev/null || true
+    if codesign --force --deep --sign "$id" --options runtime --timestamp=none \
+      --entitlements "$ent" "$fresh" >/dev/null 2>&1; then
+      rm -rf "$app"
+      ditto --norsrc --noextattr "$fresh" "$app"
+      rm -rf "$(dirname "$fresh")"
+      echo "Signed $(basename "$app") with $id (timestamp=none — notarize later)"
       ok=1
     elif [[ "${RAKSHA_ALLOW_ADHOC_SIGN:-}" == "1" ]]; then
+      rm -rf "$(dirname "$fresh")"
       echo "WARNING: Developer ID failed — RAKSHA_ALLOW_ADHOC_SIGN=1 → ad-hoc"
       codesign --force --deep --sign - "$app" >/dev/null
       echo "Signed $(basename "$app") ad-hoc"
       ok=1
     else
+      rm -rf "$(dirname "$fresh")"
       echo "ERROR: Developer ID signing of $(basename "$app") failed — not falling back to ad-hoc."
       echo "  Fix Apple timestamp / network, or set RAKSHA_ALLOW_ADHOC_SIGN=1 for a local-only package."
       codesign --force --deep --sign "$id" ${extra[@]+"${extra[@]}"} "$app"  # show the real error

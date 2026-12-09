@@ -91,11 +91,21 @@ export const TARGET_DESKTOP_APPS: TargetDesktopAppDef[] = [
 	{
 		id: "gemini-ask",
 		app_key: "gemini-ask",
+		name: "Gemini App",
+		domain: "gemini.google.com",
+		aliases: ["bard.google.com"],
+		platform: "gemini",
+		description: "Google Gemini desktop application",
+		builtin: true,
+	},
+	{
+		id: "gemini-ask-chrome",
+		app_key: "gemini-ask-chrome",
 		name: "Gemini Ask",
 		domain: "gemini.google.com",
 		aliases: ["bard.google.com"],
 		platform: "gemini",
-		description: "Google Gemini Ask desktop application",
+		description: "Ask Gemini side panel in Chrome",
 		builtin: true,
 	},
 	{
@@ -174,6 +184,18 @@ export function findTargetForDesktopApp(
 	return targets.find((t) => hosts.has(normalizeTargetDomain(t.domain)) && !t.parent_id);
 }
 
+/** Gemini Ask (Chrome side panel) uses its own flags; every other card is a desktop app. */
+export const GEMINI_ASK_APP_KEY = "gemini-ask-chrome";
+export function isAskPanelApp(app: { app_key?: string; id?: string }): boolean {
+	return (app.app_key || app.id) === GEMINI_ASK_APP_KEY;
+}
+export type DesktopAppFlagUpdates = {
+	apps_monitor_enabled?: boolean;
+	block_app?: boolean;
+	ask_monitor_enabled?: boolean;
+	block_ask?: boolean;
+};
+
 export type TargetDesktopAppsProps = {
 	scopedTargets: BrowserTargetWebsite[];
 	scopeLocked: boolean;
@@ -181,7 +203,7 @@ export type TargetDesktopAppsProps = {
 	governanceScope: BrowserAiScopeSelection;
 	onToggleApp: (
 		app: TargetDesktopAppDef,
-		updates: { apps_monitor_enabled?: boolean; block_site?: boolean },
+		updates: DesktopAppFlagUpdates,
 	) => Promise<void>;
 };
 
@@ -220,15 +242,20 @@ export function TargetDesktopApps({
 	const [editing, setEditing] = useState<TargetDesktopAppDef | null>(null);
 	const [form, setForm] = useState<AppFormState>(emptyForm());
 
+	const catalogPending = isLoading && data === undefined;
+
 	const catalogApps = useMemo(() => {
+		// Avoid painting the hardcoded fallback first, then swapping to DB rows
+		// (order/count change looks like a format flash on tab open).
+		if (catalogPending) return [];
 		const rows = data?.apps || [];
 		const visible = rowsVisibleInScope(rows, governanceScope, (a) => a.app_key || a.id);
 		if (visible.length > 0) {
 			return visible.map(appFromDbRow);
 		}
-		// Fallback until seed/migrate lands.
+		// Fallback only after the query has settled with no visible rows.
 		return TARGET_DESKTOP_APPS;
-	}, [data?.apps, governanceScope]);
+	}, [catalogPending, data?.apps, governanceScope]);
 
 	const cards = useMemo(() => {
 		return catalogApps.map((app) => {
@@ -236,8 +263,9 @@ export function TargetDesktopApps({
 			return {
 				app,
 				tgt,
-				enabled: !!tgt?.apps_monitor_enabled,
-				blocked: !!tgt?.block_site,
+				// Each surface has its own flags — website Block (block_site) is a separate setting.
+				enabled: isAskPanelApp(app) ? !!tgt?.ask_monitor_enabled : !!tgt?.apps_monitor_enabled,
+				blocked: isAskPanelApp(app) ? !!tgt?.block_ask : !!tgt?.block_app,
 			};
 		});
 	}, [catalogApps, scopedTargets]);
@@ -337,8 +365,8 @@ export function TargetDesktopApps({
 						<div className="min-w-0">
 							<CardTitle className="text-lg flex items-center gap-2">
 								<MonitorSmartphone className="h-5 w-5 text-muted-foreground" />
-								Target Apps ({catalogApps.length})
-								{isLoading ? (
+								Target Apps {catalogPending ? "" : `(${catalogApps.length})`}
+								{catalogPending ? (
 									<span className="text-xs font-normal text-muted-foreground">loading…</span>
 								) : null}
 							</CardTitle>
@@ -369,6 +397,28 @@ export function TargetDesktopApps({
 						<div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-3 text-xs text-amber-700 dark:text-amber-300">
 							Select a user, team, or other entity on the left sidebar first — then enable or block apps for that scope
 							only.
+						</div>
+					) : catalogPending ? (
+						<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+							{Array.from({ length: 8 }).map((_, i) => (
+								<div
+									key={`target-app-skeleton-${i}`}
+									className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3 animate-pulse"
+								>
+									<div className="flex items-start gap-2.5">
+										<div className="mt-0.5 h-9 w-9 shrink-0 rounded-md border border-border bg-muted" />
+										<div className="min-w-0 flex-1 space-y-2">
+											<div className="h-4 w-2/3 rounded bg-muted" />
+											<div className="h-3 w-full rounded bg-muted/80" />
+											<div className="h-3 w-1/2 rounded bg-muted/70" />
+										</div>
+									</div>
+									<div className="space-y-2 border-t border-border/60 pt-2">
+										<div className="h-8 rounded bg-muted/60" />
+										<div className="h-8 rounded bg-muted/60" />
+									</div>
+								</div>
+							))}
 						</div>
 					) : (
 						<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
@@ -429,14 +479,16 @@ export function TargetDesktopApps({
 												<div className="min-w-0">
 													<p className="text-xs font-medium">Enable</p>
 													<p className="text-[10px] text-muted-foreground truncate">
-														{enabled ? "Monitoring desktop app" : "Desktop monitoring off"}
+														{isAskPanelApp(app)
+															? enabled ? "Monitoring Chrome Ask panel" : "Ask panel monitoring off"
+															: enabled ? "Monitoring desktop app" : "Desktop monitoring off"}
 													</p>
 												</div>
 											</div>
 											<Switch
 												checked={enabled}
 												disabled={scopeLocked}
-												onAsyncCheckedChange={(val) => onToggleApp(app, { apps_monitor_enabled: val })}
+												onAsyncCheckedChange={(val) => onToggleApp(app, isAskPanelApp(app) ? { ask_monitor_enabled: val } : { apps_monitor_enabled: val })}
 											/>
 										</div>
 										<div className="flex items-center justify-between gap-2">
@@ -445,14 +497,14 @@ export function TargetDesktopApps({
 												<div className="min-w-0">
 													<p className="text-xs font-medium">Block</p>
 													<p className={`text-[10px] truncate ${blocked ? "text-red-400" : "text-muted-foreground"}`}>
-														{blocked ? "App locked" : "Allow app"}
+														{blocked ? (isAskPanelApp(app) ? "Ask panel locked" : "App locked") : isAskPanelApp(app) ? "Allow Ask panel" : "Allow app"}
 													</p>
 												</div>
 											</div>
 											<Switch
 												checked={blocked}
 												disabled={scopeLocked}
-												onAsyncCheckedChange={(val) => onToggleApp(app, { block_site: val })}
+												onAsyncCheckedChange={(val) => onToggleApp(app, isAskPanelApp(app) ? { block_ask: val } : { block_app: val })}
 											/>
 										</div>
 										<div className="flex items-center justify-end gap-1 pt-1">

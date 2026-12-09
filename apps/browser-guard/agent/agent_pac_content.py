@@ -742,7 +742,9 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         # agent_extension.monitored_hosts or chrome_storage_cache persists this cache shape while offline.
         cached_hosts = data.get("hosts") or data.get("cached_sites")
         cached_blocked = data.get("blocked_hosts") or data.get("cached_blocked_sites")
-        cached_apps = data.get("apps_monitor_hosts") or data.get("cached_apps_monitor_sites")
+        cached_apps = list(data.get("apps_monitor_hosts") or data.get("cached_apps_monitor_sites") or []) + list(
+            data.get("blocked_app_hosts") or []
+        )
         if isinstance(cached_hosts, list) or isinstance(cached_blocked, list) or isinstance(cached_apps, list):
             blocked = {
                 _normalize_domain(str(host))
@@ -785,10 +787,14 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         monitored = bool(t.get("monitored")) or str(t.get("status") or "").upper() in ("MONITORED", "BLOCKED")
         block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED"
         apps_on = bool(t.get("apps_monitor_enabled")) if "apps_monitor_enabled" in t else False
+        # Target Apps Block must reach Guard too (proxy then locks only the app client).
+        apps_on = apps_on or bool(t.get("block_app"))
         d = _normalize_domain(str(t.get("domain") or ""))
         if not d:
             continue
-        if monitored or block_site:
+        # Gemini Ask (Chrome side panel) runs in the browser → needs the browser PAC route.
+        ask_on = bool(t.get("ask_monitor_enabled")) or bool(t.get("block_ask"))
+        if monitored or block_site or ask_on:
             if d not in seen:
                 seen.add(d)
                 hosts.append(d)
@@ -818,7 +824,7 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         if not isinstance(t, dict):
             continue
         block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED"
-        if not block_site:
+        if not block_site and not bool(t.get("block_app")):
             continue
         d = _normalize_domain(str(t.get("domain") or ""))
         if d:

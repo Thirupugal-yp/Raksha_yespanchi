@@ -1137,6 +1137,13 @@ def enforce_desktop_proxy_path() -> None:
     their OAuth + product APIs must stay DIRECT; Apps Monitor still recognizes them.
     """
     global _firewall_denied, _coverage_gap_logged
+    # Target Apps ON → arm HTTPS_PROXY (apps that ignore PAC); all OFF → clear it. No-op when unchanged.
+    try:
+        from guard_platform import set_desktop_http_proxy_env
+
+        set_desktop_http_proxy_env(True)
+    except Exception:
+        pass
     if _firewall_denied:
         return
     if IS_MAC:
@@ -1162,10 +1169,11 @@ def enforce_desktop_proxy_path() -> None:
         _strip_ide_firewall_rules()
     except Exception:
         pass
-    # EXEs whose mapped host has Apps Monitor ON **or** Site Block ON.
+    # EXEs whose mapped host has Apps Monitor ON **or** Target Apps Block (block_app) ON.
     # Block alone must still kill direct 443 egress (full block via MitM 403).
     try:
-        from agent_extension import apps_monitor_hosts, blocked_hosts, host_monitored
+        from agent_extension import apps_monitor_hosts, host_monitored
+        from agent_extension import blocked_app_hosts as blocked_hosts  # app lock only, not website Block
         from desktop_ai_catalog import DESKTOP_AI_WIN_EXES
     except Exception:
         apps_monitor_hosts = lambda: []  # type: ignore

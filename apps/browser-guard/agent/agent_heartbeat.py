@@ -311,74 +311,24 @@ def apply_admin_uninstall(agent_id: str) -> None:
         return
 
     print("[Gateway Guard] Remote uninstall authorized — stopping Guard + removing install.")
-    # Signal first so PAC/health loops never re-arm dead 127.0.0.1 proxy.
-    agent_policy_sync.signal_uninstalling()
-    try:
-        from guard_platform import data_dir
-
-        with open(os.path.join(data_dir(), "authorized_uninstall.flag"), "w", encoding="utf-8") as mf:
-            mf.write("authorized")
-    except Exception:
-        pass
-    try:
-        from agent_proxy_failsafe import strip_dead_proxy_policies_best_effort
-
-        strip_dead_proxy_policies_best_effort()
-    except Exception:
-        pass
     _http_json(
         "POST",
         f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/uninstall-ack",
         {"agent_id": agent_id},
     )
-    from agent_lifecycle import unlock_install_dir_for_uninstall
-    unlock_install_dir_for_uninstall()
+    # Same full wipe as key uninstall (CA/Keychain + durable AgentId + deferred app/exe delete).
     try:
-        from agent_proxy_engine import stop_proxy_worker
+        from agent_lifecycle import _finalize_authorized_uninstall, exit_after_authorized_uninstall
 
-        stop_proxy_worker()
-    except Exception:
-        pass
-    clear_guard_runtime(clear_startup=True)
-    try:
-        from agent_proxy_failsafe import strip_dead_proxy_policies_best_effort
-
-        strip_dead_proxy_policies_best_effort()
-    except Exception:
-        pass
-    # Remove agent_id.txt so a future install starts with a fresh agent ID and avoids stale uninstalled lock
-    try:
-        from agent_identity import agent_id_path
-        p = agent_id_path()
-        if os.path.isfile(p):
-            os.remove(p)
-    except Exception:
-        pass
-    # Clean cached keys & tamper flag so reinstall starts in completely pristine state
-    try:
-        from guard_platform import data_dir
-        for f in (
-            "cached_uninstall_keys.json",
-            "tamper.flag",
-            "extension_last_seen.txt",
-            "extension_uninstalled.flag",
-            "failsafe_contact.json",
-        ):
-            fp = os.path.join(data_dir(), f)
-            if os.path.isfile(fp):
-                os.remove(fp)
-    except Exception:
-        pass
-    # No employee popup / no terminal — silent website uninstall only.
-    # Proxy already wiped above — then schedule delete + kill so sites stay online.
-    schedule_install_removal()
-    # Brief yield for /extension/wait — keep website uninstall under a second.
-    time.sleep(0.2)
-    try:
-        from agent_lifecycle import exit_after_authorized_uninstall
-
+        _finalize_authorized_uninstall(schedule_cleanup=True)
+        time.sleep(0.2)
         exit_after_authorized_uninstall()
-    except Exception:
+    except Exception as exc:
+        print(f"[Gateway Guard WARNING] remote uninstall finalize failed: {exc}", flush=True)
+        try:
+            schedule_install_removal()
+        except Exception:
+            pass
         os._exit(0)
 
 
