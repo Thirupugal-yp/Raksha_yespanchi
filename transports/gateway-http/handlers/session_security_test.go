@@ -202,6 +202,38 @@ func TestCheckSession_BootstrapAdminWithoutUsername(t *testing.T) {
 	}
 }
 
+func TestAPIMiddleware_AllowsLoginWhenAuthConfigNil(t *testing.T) {
+	// Regression: public login must not 401 when in-memory authConfig is nil/disabled.
+	// Production showed Unauthorized on /api/session/login before whitelist ran.
+	store := setupTestStore(t)
+	am, err := InitAuthMiddleware(store, nil, nil)
+	if err != nil {
+		t.Fatalf("InitAuthMiddleware failed: %v", err)
+	}
+	am.UpdateAuthConfig(nil) // simulate missing/disabled in-memory auth
+
+	called := false
+	chain := am.APIMiddleware()(func(ctx *fasthttp.RequestCtx) {
+		called = true
+		ctx.SetStatusCode(fasthttp.StatusOK)
+		_, _ = ctx.WriteString(`{"ok":true}`)
+	})
+	loginCtx := makeFastHTTPCtx("POST", "/api/session/login", map[string]string{"username": "x", "password": "y"}, "203.0.113.50")
+	chain(loginCtx)
+	if !called || loginCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("expected login whitelist to pass with nil authConfig, got status=%d called=%v body=%s",
+			loginCtx.Response.StatusCode(), called, string(loginCtx.Response.Body()))
+	}
+
+	healthCtx := makeFastHTTPCtx("GET", "/health", nil, "203.0.113.50")
+	called = false
+	chain(healthCtx)
+	if !called || healthCtx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("expected /health whitelist to pass with nil authConfig, got status=%d called=%v",
+			healthCtx.Response.StatusCode(), called)
+	}
+}
+
 func TestAPIMiddleware_AllowsReviewAndLogoutWithoutCookie(t *testing.T) {
 	_ = os.Setenv("PASSWORD_RESET_SECRET", "super-secret-key-that-is-at-least-32-chars-long!")
 	store := setupTestStore(t)

@@ -1992,6 +1992,14 @@ func (m *AuthMiddleware) middleware(shouldSkip func(*configstore.AuthConfig, str
 					return
 				}
 			}
+			// Public routes (login, register, health, branding, …) must pass even when
+			// auth config is missing or disabled. The previous order returned
+			// Unauthorized before the whitelist, which made Sign In impossible from
+			// any non-loopback client whenever in-memory authConfig was nil/false.
+			if url == "/api/branding" || url == "/api/system/branding" || (!guardKeyRoute && shouldSkip(authConfig, url)) || isPublicBrowserAIRoute(method, url) {
+				next(ctx)
+				return
+			}
 			if authConfig == nil || !authConfig.IsEnabled {
 				if !allowOpenAuthWhenDisabled(ctx) {
 					SendError(ctx, fasthttp.StatusUnauthorized, "Unauthorized")
@@ -2001,12 +2009,6 @@ func (m *AuthMiddleware) middleware(shouldSkip func(*configstore.AuthConfig, str
 				// Mark as local admin so downstream RBAC bypasses cleanly when
 				// auth is fully disabled on loopback / ALLOW_OPEN_AUTH bootstrap.
 				ctx.SetUserValue(schemas.IsLocalAdminContextKey, true)
-				next(ctx)
-				return
-			}
-			// Match the whitelist against the path only
-			// We skip authorization for the login route and public branding
-			if url == "/api/branding" || url == "/api/system/branding" || (!guardKeyRoute && shouldSkip(authConfig, url)) || isPublicBrowserAIRoute(method, url) {
 				next(ctx)
 				return
 			}

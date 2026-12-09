@@ -39,8 +39,15 @@ export default defineConfig(({ mode }) => {
 	const backendTarget =
 		mode === "development" && !env.USE_REMOTE_BACKEND ? localBackend || configuredBackend : configuredBackend;
 	const brandName = gatewayEnv(env, "BRAND_NAME") || env.GATEWAY_BRAND_NAME || "";
-	const uiPortRaw = env.UI_PORT || process.env.UI_PORT || "";
-	const uiPort = Number(uiPortRaw || (mode === "development" ? "3100" : "0")) || 3100;
+	const uiPortRaw = (env.UI_PORT || process.env.UI_PORT || "").trim();
+	if (!uiPortRaw) {
+		throw new Error("Missing UI_PORT in .env — required for Vite (no hardcoded UI port).");
+	}
+	const uiPort = Number(uiPortRaw);
+	if (!Number.isFinite(uiPort) || uiPort < 1 || uiPort > 65535) {
+		throw new Error(`Invalid UI_PORT in .env: ${uiPortRaw}`);
+	}
+	const adminEmail = (env.ADMIN_EMAIL || gatewayEnv(env, "ADMIN_EMAIL") || "").trim();
 	const companyName = gatewayEnv(env, "COMPANY_NAME") || env.GATEWAY_COMPANY_NAME || "";
 	const companyShortName = gatewayEnv(env, "COMPANY_SHORT_NAME") || env.GATEWAY_COMPANY_SHORT_NAME || "";
 	const companyLogo = gatewayEnv(env, "COMPANY_LOGO") || env.GATEWAY_COMPANY_LOGO || "";
@@ -130,6 +137,7 @@ export default defineConfig(({ mode }) => {
 		"process.env.DOCKER_NETWORK": JSON.stringify(dockerNetwork),
 		"process.env.GATEWAY_BACKEND_URL": JSON.stringify(backendTarget),
 		"process.env.UI_PORT": JSON.stringify(String(uiPort)),
+		"process.env.ADMIN_EMAIL": JSON.stringify(adminEmail),
 	},
 	server: {
 		host: "0.0.0.0",

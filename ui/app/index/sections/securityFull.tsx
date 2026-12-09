@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { CheckCircle2, FileText, Network, Server } from "lucide-react";
+import { SECURITY_CONTACT_EMAIL } from "@/lib/constants/config";
 import { COMPLIANCE_ITEMS } from "../landingData";
 import { PageHero } from "./pageHero";
 import { FinalCta } from "./finalCta";
@@ -75,13 +76,15 @@ export function SecurityFull() {
 						<p className="mt-1 text-sm text-slate-600">Architecture diagram, control mapping, and deployment checklist.</p>
 					</div>
 					<div className="flex flex-wrap gap-2.5">
-						<a
-							href="mailto:security@yespanchi.com?subject=Security%20pack%20request"
-							className="yp-btn yp-btn-secondary"
-						>
-							<FileText className="h-4 w-4 text-[#2f6bff]" />
-							Email security
-						</a>
+						{SECURITY_CONTACT_EMAIL ? (
+							<a
+								href={`mailto:${SECURITY_CONTACT_EMAIL}?subject=Security%20pack%20request`}
+								className="yp-btn yp-btn-secondary"
+							>
+								<FileText className="h-4 w-4 text-[#2f6bff]" />
+								Email security
+							</a>
+						) : null}
 						<Link to="/book-demo" className="yp-btn yp-btn-primary">
 							Book review call
 						</Link>

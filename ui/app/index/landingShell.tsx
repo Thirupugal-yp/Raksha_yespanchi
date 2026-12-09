@@ -11,6 +11,7 @@ import { Calendar, CheckCircle2, Loader2, Menu, X } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { getApiBaseUrl } from "@/lib/utils/port";
 import { useBranding } from "@/lib/hooks/useBranding";
+import { SECURITY_CONTACT_EMAIL } from "@/lib/constants/config";
 import { LANDING_STYLE, NAV_ITEMS, PAGE_META, type LandingNavId } from "./landingData";
 
 type LandingCtx = {
@@ -409,9 +410,11 @@ export function LandingShell({
 										<Link to="/security" className="hover:text-[#2f6bff]">
 											Security
 										</Link>
-										<a href="mailto:security@yespanchi.com" className="hover:text-[#2f6bff]">
-											Contact security
-										</a>
+										{SECURITY_CONTACT_EMAIL ? (
+											<a href={`mailto:${SECURITY_CONTACT_EMAIL}`} className="hover:text-[#2f6bff]">
+												Contact security
+											</a>
+										) : null}
 									</div>
 								</div>
 								<div>

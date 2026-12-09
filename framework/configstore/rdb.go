@@ -5988,10 +5988,17 @@ func (s *RDBConfigStore) GetAuthConfig(ctx context.Context) (*AuthConfig, error)
 			return nil, err
 		}
 	}
-	if err := s.DB().WithContext(ctx).First(&tables.TableGovernanceConfig{}, "key = ?", tables.ConfigIsAuthEnabledKey).Select("value").Scan(&isEnabled).Error; err != nil {
+	// Store value is text ("true"/"false"); scan as string then parse so a driver
+	// that cannot coerce text→bool cannot leave IsEnabled stuck at false.
+	var isEnabledRaw *string
+	if err := s.DB().WithContext(ctx).First(&tables.TableGovernanceConfig{}, "key = ?", tables.ConfigIsAuthEnabledKey).Select("value").Scan(&isEnabledRaw).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
+	}
+	if isEnabledRaw != nil {
+		v := strings.TrimSpace(strings.ToLower(*isEnabledRaw))
+		isEnabled = v == "true" || v == "1" || v == "yes"
 	}
 	if username == nil || password == nil {
 		return nil, nil

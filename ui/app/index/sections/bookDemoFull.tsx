@@ -2,6 +2,7 @@ import { Input } from "@/components/ui/input";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { getApiBaseUrl } from "@/lib/utils/port";
+import { SECURITY_CONTACT_EMAIL } from "@/lib/constants/config";
 import { useLanding } from "../landingShell";
 
 export function BookDemoFull() {
@@ -90,12 +91,14 @@ export function BookDemoFull() {
 								</li>
 							))}
 						</ul>
-						<p className="yp-rise-3 mt-5 text-[12px] text-white/40">
-							Prefer email?{" "}
-							<a className="font-semibold text-[#9cbcff] hover:text-white" href="mailto:security@yespanchi.com">
-								security@yespanchi.com
-							</a>
-						</p>
+						{SECURITY_CONTACT_EMAIL ? (
+							<p className="yp-rise-3 mt-5 text-[12px] text-white/40">
+								Prefer email?{" "}
+								<a className="font-semibold text-[#9cbcff] hover:text-white" href={`mailto:${SECURITY_CONTACT_EMAIL}`}>
+									{SECURITY_CONTACT_EMAIL}
+								</a>
+							</p>
+						) : null}
 					</div>
 				</div>
 

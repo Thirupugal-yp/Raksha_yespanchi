@@ -35,7 +35,42 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 BG_DIR = os.path.dirname(HERE)
 DEFAULT_CSV = os.path.join(BG_DIR, "docs", "target_websites_ai_catalog.csv")
-DEFAULT_BASE = os.environ.get("RAKSHA_BASE_URL", "https://raksha.yespanchi.com")
+
+
+def _load_repo_env() -> None:
+    """Pull SERVER_DOMAIN / GATEWAY_BACKEND_URL from repo root .env when unset."""
+    root = os.path.abspath(os.path.join(BG_DIR, "..", ".."))
+    env_path = os.path.join(root, ".env")
+    if not os.path.isfile(env_path):
+        return
+    try:
+        with open(env_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                k = k.strip()
+                if k not in ("SERVER_DOMAIN", "GATEWAY_BACKEND_URL", "RAKSHA_BASE_URL"):
+                    continue
+                if os.environ.get(k):
+                    continue
+                os.environ[k] = v.strip().strip('"').strip("'")
+    except OSError:
+        return
+
+
+def _default_base_from_env() -> str:
+    # Prefer explicit override, then root .env-style gateway URLs — never a baked domain.
+    for key in ("RAKSHA_BASE_URL", "SERVER_DOMAIN", "GATEWAY_BACKEND_URL"):
+        val = (os.environ.get(key) or "").strip().rstrip("/")
+        if val:
+            return val
+    return ""
+
+
+_load_repo_env()
+DEFAULT_BASE = _default_base_from_env()
 TOKEN_ENV = "RAKSHA_ADMIN_TOKEN"
 PAC_HOST_SAFE = re.compile(r"^[a-z0-9.-]+$")
 
@@ -109,12 +144,14 @@ def main() -> None:
     token = os.environ.get(TOKEN_ENV, "").strip()
     if not token:
         die(f"{TOKEN_ENV} is not set. Run: export {TOKEN_ENV}='<admin session token>'")
+    if not (args.base_url or "").strip():
+        die("Set SERVER_DOMAIN / GATEWAY_BACKEND_URL / RAKSHA_BASE_URL in the environment, or pass --base-url (no hardcoded domain).")
     if args.delete_existing and not args.apply:
         die("--delete-existing only works together with --apply")
 
     catalog = load_csv(args.csv)
     catalog_domains = {r["domain"] for r in catalog}
-    api = Api(args.base_url, token)
+    api = Api(args.base_url.rstrip("/"), token)
 
     existing = api.list_targets()
     existing_domains = {str(t.get("domain") or "").lower() for t in existing}

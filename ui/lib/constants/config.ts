@@ -395,3 +395,6 @@ export const PAC_HTTP_HOST = String(process.env.PAC_HTTP_HOST || "").trim();
 export const PAC_HTTP_PORT = String(process.env.PAC_HTTP_PORT || "").trim();
 export const GUARD_LOCAL_BASE = PAC_HTTP_PORT ? `${PAC_HTTP_HOST}:${PAC_HTTP_PORT}` : `${PAC_HTTP_HOST} (set PAC_HTTP_PORT in .env)`;
 export const GATEWAY_PROXY_ADDR = String(process.env.GATEWAY_PROXY_ADDR || "").trim();
+
+/** Public security / contact mailbox — from .env ADMIN_EMAIL (no hardcoded company mail). */
+export const SECURITY_CONTACT_EMAIL = String(process.env.ADMIN_EMAIL || "").trim();
