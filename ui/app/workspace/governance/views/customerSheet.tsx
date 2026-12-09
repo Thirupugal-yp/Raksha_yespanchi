@@ -18,10 +18,12 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { resetDurationOptions, supportsCalendarAlignment } from "@/lib/constants/governance";
-import { getErrorMessage, useCreateCustomerMutation, useUpdateCustomerMutation } from "@/lib/store";
+import { getErrorMessage, useCreateCustomerMutation, useGetTeamsQuery, useUpdateCustomerMutation } from "@/lib/store";
 import { CreateBudgetRequest, CreateCustomerRequest, Customer, UpdateCustomerRequest } from "@/lib/types/governance";
+import { formatCurrency } from "@/lib/utils/governance";
 import { Validator } from "@/lib/utils/validation";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
+import { useGetBusinessUnitsQuery } from "@enterprise/lib/store/apis/businessUnitsApi";
 import isEqual from "lodash.isequal";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -74,10 +76,42 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 	const hasCreateAccess = useRbac(RbacResource.Customers, RbacOperation.Create);
 	const hasUpdateAccess = useRbac(RbacResource.Customers, RbacOperation.Update);
 	const hasPermission = isEditing ? hasUpdateAccess : hasCreateAccess;
+	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
+	const hasTeamsAccess = useRbac(RbacResource.Teams, RbacOperation.View);
 
 	const [createCustomer, { isLoading: isCreating }] = useCreateCustomerMutation();
 	const [updateCustomer, { isLoading: isUpdating }] = useUpdateCustomerMutation();
 	const loading = isCreating || isUpdating;
+
+	const { data: businessUnitsData } = useGetBusinessUnitsQuery(undefined, {
+		skip: !open || !isEditing || !customer?.id || !hasBusinessUnitsAccess,
+	});
+	const { data: teamsData } = useGetTeamsQuery(
+		{ customer_id: customer?.id, limit: 500, offset: 0 },
+		{ skip: !open || !isEditing || !customer?.id || !hasTeamsAccess },
+	);
+
+	// Per reset period: floors the customer budget cannot go below (sum of children ≤ parent; under is OK).
+	const allottedByPeriod = useMemo(() => {
+		const byPeriod = new Map<string, { bu: number; teams: number }>();
+		if (!customer?.id) return byPeriod;
+
+		for (const unit of businessUnitsData?.business_units || []) {
+			if (unit.customer_id !== customer.id || !unit.budget?.max_limit || !unit.budget.reset_duration) continue;
+			const cur = byPeriod.get(unit.budget.reset_duration) || { bu: 0, teams: 0 };
+			cur.bu += unit.budget.max_limit;
+			byPeriod.set(unit.budget.reset_duration, cur);
+		}
+		for (const team of teamsData?.teams || []) {
+			for (const b of team.budgets || []) {
+				if (!(b.max_limit > 0) || !b.reset_duration) continue;
+				const cur = byPeriod.get(b.reset_duration) || { bu: 0, teams: 0 };
+				cur.teams += b.max_limit;
+				byPeriod.set(b.reset_duration, cur);
+			}
+		}
+		return byPeriod;
+	}, [customer?.id, businessUnitsData, teamsData]);
 
 	// Reset only when the sheet opens or a different customer is selected; refetches must not wipe in-progress edits.
 	const customerId = customer?.id;
@@ -153,6 +187,33 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 			});
 	}, [formData.budgets]);
 
+	const childBudgetValidators = useMemo(() => {
+		if (!isEditing) return [];
+		return formData.budgets.flatMap((row, idx) => {
+			if (row.max_limit === undefined || row.max_limit === null) return [];
+			const allotted = allottedByPeriod.get(row.reset_duration);
+			if (!allotted) return [];
+			const rules = [];
+			if (allotted.bu > 0) {
+				rules.push(
+					Validator.custom(
+						row.max_limit + 1e-9 >= allotted.bu,
+						`Budget #${idx + 1} cannot be below business units under this customer (${formatCurrency(allotted.bu)} already allotted). Children may total less than the customer budget, but not more.`,
+					),
+				);
+			}
+			if (allotted.teams > 0) {
+				rules.push(
+					Validator.custom(
+						row.max_limit + 1e-9 >= allotted.teams,
+						`Budget #${idx + 1} cannot be below teams under this customer (${formatCurrency(allotted.teams)} already allotted). Children may total less than the customer budget, but not more.`,
+					),
+				);
+			}
+			return rules;
+		});
+	}, [isEditing, formData.budgets, allottedByPeriod]);
+
 	const validator = useMemo(
 		() =>
 			new Validator([
@@ -162,6 +223,7 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 				...(formData.budgets.some((b) => b.max_limit !== undefined && b.max_limit !== null && b.max_limit < 0.01)
 					? [Validator.custom(false, "Budget max limit must be greater than $0.01")]
 					: []),
+				...childBudgetValidators,
 				...(formData.tokenMaxLimit !== undefined && formData.tokenMaxLimit !== null
 					? [
 							Validator.minValue(tokenMaxLimitNum ?? 0, 1, "Token max limit must be at least 1"),
@@ -177,7 +239,7 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 						]
 					: []),
 			]),
-		[formData, hasDuplicateDuration, tokenMaxLimitNum, requestMaxLimitNum],
+		[formData, hasDuplicateDuration, tokenMaxLimitNum, requestMaxLimitNum, childBudgetValidators],
 	);
 
 	const updateField = <K extends keyof CustomerFormData>(field: K, value: CustomerFormData[K]) => {
@@ -322,6 +384,24 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 								onChange={(lines) => updateField("budgets", lines)}
 								options={resetDurationOptions}
 							/>
+							{isEditing &&
+								formData.budgets.map((row, idx) => {
+									const allotted = allottedByPeriod.get(row.reset_duration);
+									if (!allotted || (allotted.bu <= 0 && allotted.teams <= 0)) return null;
+									const parts = [];
+									if (allotted.bu > 0) parts.push(`business units ${formatCurrency(allotted.bu)}`);
+									if (allotted.teams > 0) parts.push(`teams ${formatCurrency(allotted.teams)}`);
+									return (
+										<p
+											key={`allotment-hint-${row.reset_duration}-${idx}`}
+											className="text-muted-foreground -mt-4 text-xs"
+											data-testid={`customer-budget-allotment-hint-${idx}`}
+										>
+											Already allotted under this customer ({row.reset_duration}): {parts.join(", ")}. Customer budget must cover that total;
+											children may sum to less, but not more.
+										</p>
+									);
+								})}
 
 							<NumberAndSelect
 								id="tokenMaxLimit"

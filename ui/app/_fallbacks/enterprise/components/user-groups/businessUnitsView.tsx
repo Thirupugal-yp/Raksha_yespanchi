@@ -34,7 +34,7 @@ import {
 import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { BusinessUnit } from "@enterprise/lib/types/workspace";
 import { Building2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DataTablePagination } from "@/components/table/dataTablePagination";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -337,14 +337,19 @@ export function BusinessUnitsView() {
 		if (!allocation) return true;
 		if (limit > allocation.available + 1e-9) {
 			toast.error(
-				`Business unit budget exceeds the customer's remaining budget (${formatCurrency(allocation.available)} of ${formatCurrency(allocation.limit)} available)`,
+				`All business unit budgets under this customer must stay within the customer budget of ${formatCurrency(allocation.limit)} (available for this unit: ${formatCurrency(allocation.available)}). Totals may be less than the customer budget, but not more.`,
 			);
 			return false;
 		}
 		return true;
 	};
 
-	const create = async () => {
+	const create = async (e?: FormEvent) => {
+		e?.preventDefault();
+		if (!name.trim()) {
+			toast.error("Business unit name is required");
+			return;
+		}
 		if (!assertBUBudgetFitsCustomer(createCustomerId, budgetLimit, budgetReset)) return;
 		try {
 			const created = await createUnit({
@@ -400,8 +405,12 @@ export function BusinessUnitsView() {
 		}
 	};
 
-	const handleUpdate = async () => {
-		if (!unitToEdit || !editName.trim()) return;
+	const handleUpdate = async (e?: FormEvent) => {
+		e?.preventDefault();
+		if (!unitToEdit || !editName.trim()) {
+			if (!editName.trim()) toast.error("Business unit name is required");
+			return;
+		}
 		if (!assertBUBudgetFitsCustomer(editCustomerId, editBudgetLimit, editBudgetReset, unitToEdit.id)) return;
 		const previousIds = unitToEdit.team_ids || [];
 		const previous = new Set(previousIds);
@@ -760,146 +769,145 @@ export function BusinessUnitsView() {
 
 			<Dialog open={open} onOpenChange={setOpen}>
 				<DialogContent className="max-h-[90vh] overflow-visible">
-					<DialogHeader>
-						<DialogTitle>Create business unit</DialogTitle>
-					</DialogHeader>
-					<div className="space-y-3 py-2">
-						<div className="space-y-1">
-							<Label>Name</Label>
-							<Input value={name} onChange={(e) => setName(e.target.value)} />
+					<form onSubmit={(e) => void create(e)}>
+						<DialogHeader>
+							<DialogTitle>Create business unit</DialogTitle>
+						</DialogHeader>
+						<div className="space-y-3 py-2">
+							<div className="space-y-1">
+								<Label>Name</Label>
+								<Input value={name} onChange={(e) => setName(e.target.value)} />
+							</div>
+							<CustomerSelect value={createCustomerId} onChange={setCreateCustomerId} customers={customers} />
+							<NumberAndSelect
+								id="bu-budget"
+								label="Maximum Spend (USD)"
+								value={budgetLimit}
+								selectValue={budgetReset}
+								onChangeNumber={setBudgetLimit}
+								onChangeSelect={setBudgetReset}
+								options={budgetDurationOptions}
+								placeholder="No limit"
+							/>
+							{createCustomerId &&
+								budgetLimit != null &&
+								budgetLimit > 0 &&
+								(() => {
+									const allocation = customerAvailableForBU(createCustomerId, budgetReset || "1M");
+									return allocation ? (
+										<p className="text-muted-foreground text-xs" data-testid="bu-create-customer-budget-hint">
+											Customer budget {formatCurrency(allocation.limit)} — available for this business unit:{" "}
+											{formatCurrency(allocation.available)}. All BUs under this customer may total less than that budget, but not more.
+										</p>
+									) : null;
+								})()}
+							<NumberAndSelect
+								id="bu-tokens"
+								label="Maximum Tokens"
+								value={tokenLimit}
+								selectValue={tokenReset}
+								onChangeNumber={setTokenLimit}
+								onChangeSelect={setTokenReset}
+								options={resetDurationOptions}
+								placeholder="No limit"
+							/>
+							<NumberAndSelect
+								id="bu-requests"
+								label="Maximum Requests"
+								value={requestLimit}
+								selectValue={requestReset}
+								onChangeNumber={setRequestLimit}
+								onChangeSelect={setRequestReset}
+								options={resetDurationOptions}
+								placeholder="No limit"
+							/>
+							<TeamPicker teams={teams} selected={createTeamIds} onChange={setCreateTeamIds} labelFor={teamLabel} />
+							<p className="text-muted-foreground text-xs">Leave a limit blank for no limit. Checked teams share this unit budget.</p>
 						</div>
-						<CustomerSelect value={createCustomerId} onChange={setCreateCustomerId} customers={customers} />
-						<NumberAndSelect
-							id="bu-budget"
-							label="Maximum Spend (USD)"
-							value={budgetLimit}
-							selectValue={budgetReset}
-							onChangeNumber={setBudgetLimit}
-							onChangeSelect={setBudgetReset}
-							options={budgetDurationOptions}
-							placeholder="No limit"
-						/>
-						{createCustomerId &&
-							budgetLimit != null &&
-							budgetLimit > 0 &&
-							(() => {
-								const allocation = customerAvailableForBU(createCustomerId, budgetReset || "1M");
-								return allocation ? (
-									<p className="text-muted-foreground text-xs">
-										Customer budget {formatCurrency(allocation.limit)} — available for this business unit:{" "}
-										{formatCurrency(allocation.available)}
-									</p>
-								) : null;
-							})()}
-						<NumberAndSelect
-							id="bu-tokens"
-							label="Maximum Tokens"
-							value={tokenLimit}
-							selectValue={tokenReset}
-							onChangeNumber={setTokenLimit}
-							onChangeSelect={setTokenReset}
-							options={resetDurationOptions}
-							placeholder="No limit"
-						/>
-						<NumberAndSelect
-							id="bu-requests"
-							label="Maximum Requests"
-							value={requestLimit}
-							selectValue={requestReset}
-							onChangeNumber={setRequestLimit}
-							onChangeSelect={setRequestReset}
-							options={resetDurationOptions}
-							placeholder="No limit"
-						/>
-						<TeamPicker teams={teams} selected={createTeamIds} onChange={setCreateTeamIds} labelFor={teamLabel} />
-						<p className="text-muted-foreground text-xs">Leave a limit blank for no limit. Checked teams share this unit budget.</p>
-					</div>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setOpen(false)}>
-							Cancel
-						</Button>
-						<Button onClick={() => void create()} disabled={!name.trim() || !hasCreateAccess}>
-							Create
-						</Button>
-					</DialogFooter>
+						<DialogFooter>
+							<Button type="button" variant="outline" onClick={() => setOpen(false)}>
+								Cancel
+							</Button>
+							<Button type="submit" disabled={!name.trim() || !hasCreateAccess}>
+								Create
+							</Button>
+						</DialogFooter>
+					</form>
 				</DialogContent>
 			</Dialog>
 
 			<Dialog open={!!unitToEdit} onOpenChange={(isOpen) => !isOpen && setUnitToEdit(null)}>
 				<DialogContent className="max-h-[90vh] overflow-visible">
-					<DialogHeader>
-						<DialogTitle>Edit business unit</DialogTitle>
-					</DialogHeader>
-					<div className="space-y-3 py-2">
-						<div className="space-y-1">
-							<Label>Name</Label>
-							<Input
-								value={editName}
-								onChange={(e) => setEditName(e.target.value)}
-								placeholder="Business unit name"
-								autoFocus
-								onKeyDown={(e) => {
-									if (e.key === "Enter" && editName.trim()) {
-										void handleUpdate();
-									}
-								}}
+					<form onSubmit={(e) => void handleUpdate(e)}>
+						<DialogHeader>
+							<DialogTitle>Edit business unit</DialogTitle>
+						</DialogHeader>
+						<div className="space-y-3 py-2">
+							<div className="space-y-1">
+								<Label>Name</Label>
+								<Input
+									value={editName}
+									onChange={(e) => setEditName(e.target.value)}
+									placeholder="Business unit name"
+									autoFocus
+								/>
+							</div>
+							<CustomerSelect value={editCustomerId} onChange={setEditCustomerId} customers={customers} />
+							<NumberAndSelect
+								id="bu-edit-budget"
+								label="Maximum Spend (USD)"
+								value={editBudgetLimit}
+								selectValue={editBudgetReset}
+								onChangeNumber={setEditBudgetLimit}
+								onChangeSelect={setEditBudgetReset}
+								options={budgetDurationOptions}
+								placeholder="No limit"
 							/>
+							{editCustomerId &&
+								editBudgetLimit != null &&
+								editBudgetLimit > 0 &&
+								unitToEdit &&
+								(() => {
+									const allocation = customerAvailableForBU(editCustomerId, editBudgetReset || "1M", unitToEdit.id);
+									return allocation ? (
+										<p className="text-muted-foreground text-xs" data-testid="bu-edit-customer-budget-hint">
+											Customer budget {formatCurrency(allocation.limit)} — available for this business unit:{" "}
+											{formatCurrency(allocation.available)}. All BUs under this customer may total less than that budget, but not more.
+										</p>
+									) : null;
+								})()}
+							<NumberAndSelect
+								id="bu-edit-tokens"
+								label="Maximum Tokens"
+								value={editTokenLimit}
+								selectValue={editTokenReset}
+								onChangeNumber={setEditTokenLimit}
+								onChangeSelect={setEditTokenReset}
+								options={resetDurationOptions}
+								placeholder="No limit"
+							/>
+							<NumberAndSelect
+								id="bu-edit-requests"
+								label="Maximum Requests"
+								value={editRequestLimit}
+								selectValue={editRequestReset}
+								onChangeNumber={setEditRequestLimit}
+								onChangeSelect={setEditRequestReset}
+								options={resetDurationOptions}
+								placeholder="No limit"
+							/>
+							<TeamPicker teams={teams} selected={editTeamIds} onChange={setEditTeamIds} labelFor={teamLabel} />
+							<p className="text-muted-foreground text-xs">Clear a limit to remove it. Checked teams stay on this unit.</p>
 						</div>
-						<CustomerSelect value={editCustomerId} onChange={setEditCustomerId} customers={customers} />
-						<NumberAndSelect
-							id="bu-edit-budget"
-							label="Maximum Spend (USD)"
-							value={editBudgetLimit}
-							selectValue={editBudgetReset}
-							onChangeNumber={setEditBudgetLimit}
-							onChangeSelect={setEditBudgetReset}
-							options={budgetDurationOptions}
-							placeholder="No limit"
-						/>
-						{editCustomerId &&
-							editBudgetLimit != null &&
-							editBudgetLimit > 0 &&
-							unitToEdit &&
-							(() => {
-								const allocation = customerAvailableForBU(editCustomerId, editBudgetReset || "1M", unitToEdit.id);
-								return allocation ? (
-									<p className="text-muted-foreground text-xs">
-										Customer budget {formatCurrency(allocation.limit)} — available for this business unit:{" "}
-										{formatCurrency(allocation.available)}
-									</p>
-								) : null;
-							})()}
-						<NumberAndSelect
-							id="bu-edit-tokens"
-							label="Maximum Tokens"
-							value={editTokenLimit}
-							selectValue={editTokenReset}
-							onChangeNumber={setEditTokenLimit}
-							onChangeSelect={setEditTokenReset}
-							options={resetDurationOptions}
-							placeholder="No limit"
-						/>
-						<NumberAndSelect
-							id="bu-edit-requests"
-							label="Maximum Requests"
-							value={editRequestLimit}
-							selectValue={editRequestReset}
-							onChangeNumber={setEditRequestLimit}
-							onChangeSelect={setEditRequestReset}
-							options={resetDurationOptions}
-							placeholder="No limit"
-						/>
-						<TeamPicker teams={teams} selected={editTeamIds} onChange={setEditTeamIds} labelFor={teamLabel} />
-						<p className="text-muted-foreground text-xs">Clear a limit to remove it. Checked teams stay on this unit.</p>
-					</div>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setUnitToEdit(null)}>
-							Cancel
-						</Button>
-						<Button onClick={() => void handleUpdate()} disabled={!editName.trim() || !hasUpdateAccess || isUpdating}>
-							{isUpdating ? "Saving..." : "Save changes"}
-						</Button>
-					</DialogFooter>
+						<DialogFooter>
+							<Button type="button" variant="outline" onClick={() => setUnitToEdit(null)}>
+								Cancel
+							</Button>
+							<Button type="submit" disabled={!editName.trim() || !hasUpdateAccess || isUpdating}>
+								{isUpdating ? "Saving..." : "Save changes"}
+							</Button>
+						</DialogFooter>
+					</form>
 				</DialogContent>
 			</Dialog>
 
