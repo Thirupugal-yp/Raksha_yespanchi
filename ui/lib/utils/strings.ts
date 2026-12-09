@@ -43,3 +43,83 @@ export function formatBytes(bytes: number): string {
 	const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
 	return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
 }
+
+/** First path segment after `/v1/` that means a pasted full API endpoint, not a mount like `/v1/openai`. */
+const OPENAI_COMPAT_API_RESOURCES = new Set([
+	"models",
+	"chat",
+	"completions",
+	"embeddings",
+	"responses",
+	"messages",
+	"audio",
+	"images",
+	"files",
+	"batches",
+	"moderations",
+	"rerank",
+	"ocr",
+	"videos",
+	"containers",
+	"fine-tuning",
+	"fine_tuning",
+	"assistants",
+	"threads",
+	"vector_stores",
+	"vector-stores",
+	"realtime",
+]);
+
+/**
+ * Host root for providers that append `/v1/...` paths themselves.
+ * Accepts host-only, trailing `/v1`, or full endpoint pastes (`/v1/chat/completions`,
+ * `/v1/messages`, …) so every method connects without `/v1/v1/...` errors.
+ * Keeps `/v1beta`, `/v2`, `/v4`, and mounts like `/v1/openai`.
+ */
+export function normalizeOpenAICompatibleBaseURL(baseURL: string): string {
+	const trimmed = baseURL.trim().replace(/\/+$/, "");
+	if (!trimmed) return trimmed;
+
+	try {
+		const u = new URL(trimmed);
+		let path = u.pathname.replace(/\/+$/, "") || "";
+		const lower = path.toLowerCase();
+		if (lower === "/v1beta" || lower.endsWith("/v1beta")) {
+			u.pathname = path;
+			u.search = "";
+			u.hash = "";
+			return u.toString().replace(/\/+$/, "");
+		}
+		const v1Idx = lower.lastIndexOf("/v1/");
+		if (v1Idx >= 0) {
+			const first = lower.slice(v1Idx + "/v1/".length).split("/")[0] || "";
+			if (OPENAI_COMPAT_API_RESOURCES.has(first)) {
+				path = path.slice(0, v1Idx);
+			}
+		}
+		const after = path.replace(/\/+$/, "");
+		if (after.toLowerCase() === "/v1" || after.toLowerCase().endsWith("/v1")) {
+			path = after.slice(0, -"/v1".length).replace(/\/+$/, "");
+		} else {
+			path = after;
+		}
+		u.pathname = path || "";
+		u.search = "";
+		u.hash = "";
+		return u.toString().replace(/\/+$/, "");
+	} catch {
+		let url = trimmed;
+		const lower = url.toLowerCase();
+		const v1Idx = lower.lastIndexOf("/v1/");
+		if (v1Idx >= 0) {
+			const first = lower.slice(v1Idx + "/v1/".length).split("/")[0] || "";
+			if (OPENAI_COMPAT_API_RESOURCES.has(first)) {
+				url = url.slice(0, v1Idx).replace(/\/+$/, "");
+			}
+		}
+		if (/\/v1$/i.test(url)) {
+			url = url.slice(0, -"/v1".length).replace(/\/+$/, "");
+		}
+		return url;
+	}
+}

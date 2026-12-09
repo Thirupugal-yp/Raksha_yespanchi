@@ -4,7 +4,6 @@ package ollama
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/gateway/gateway/core/providers/openai"
@@ -50,7 +49,7 @@ func NewOllamaProvider(config *schemas.ProviderConfig, logger schemas.Logger) (*
 	client = providerUtils.ConfigureDialer(client, config.NetworkConfig.AllowPrivateNetwork)
 	client = providerUtils.ConfigureTLS(client, config.NetworkConfig, logger)
 	streamingClient := providerUtils.BuildStreamingClient(client)
-	config.NetworkConfig.BaseURL = strings.TrimRight(config.NetworkConfig.BaseURL, "/")
+	config.NetworkConfig.BaseURL = providerUtils.NormalizeOpenAICompatibleBaseURL(config.NetworkConfig.BaseURL)
 
 	// BaseURL is optional when keys have ollama_key_config with per-key URLs
 	return &OllamaProvider{
@@ -72,10 +71,10 @@ func (provider *OllamaProvider) GetProviderKey() schemas.ModelProvider {
 // Each Ollama key must have its own URL configured and falls back to provider-level base_url if not configured.
 func (provider *OllamaProvider) getBaseURL(key schemas.Key) string {
 	if key.OllamaKeyConfig != nil && key.OllamaKeyConfig.URL.GetValue() != "" {
-		return strings.TrimRight(key.OllamaKeyConfig.URL.GetValue(), "/")
+		return providerUtils.NormalizeOpenAICompatibleBaseURL(key.OllamaKeyConfig.URL.GetValue())
 	}
 	if provider.networkConfig.BaseURL != "" {
-		return strings.TrimRight(provider.networkConfig.BaseURL, "/")
+		return providerUtils.NormalizeOpenAICompatibleBaseURL(provider.networkConfig.BaseURL)
 	}
 	return ""
 }

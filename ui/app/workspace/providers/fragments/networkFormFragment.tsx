@@ -22,6 +22,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { toast } from "sonner";
+import { normalizeOpenAICompatibleBaseURL } from "@/lib/utils/strings";
 import { buildProviderUpdatePayload } from "../views/utils";
 
 interface NetworkFormFragmentProps {
@@ -111,11 +112,20 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 			}
 			return;
 		}
+		const rawBaseURL = (data.network_config?.base_url || "").trim();
+		const customBase = provider.custom_provider_config?.base_provider_type;
+		const skipV1Strip = customBase === "gemini" || customBase === "bedrock" || provider.name === "gemini";
+		const normalizedBaseURL = !rawBaseURL
+			? undefined
+			: skipV1Strip
+				? rawBaseURL.replace(/\/+$/, "")
+				: normalizeOpenAICompatibleBaseURL(rawBaseURL);
+
 		// Create updated provider configuration
 		const updatedProvider = buildProviderUpdatePayload(provider, {
 			network_config: {
 				...provider.network_config,
-				base_url: data.network_config?.base_url || undefined,
+				base_url: normalizedBaseURL,
 				extra_headers: data.network_config?.extra_headers || undefined,
 				default_request_timeout_in_seconds:
 					data.network_config?.default_request_timeout_in_seconds ?? DefaultNetworkConfig.default_request_timeout_in_seconds,
@@ -200,8 +210,9 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 										{isCustomProvider ? (
 											<FormDescription className="space-y-1">
 												<span className="block">
-													Host only — do not include <code className="text-xs">/v1</code>. {PRODUCT_NAME} appends API paths from the
-													selected base format.
+													Paste host root — with or without trailing <code className="text-xs">/v1</code> is fine.{" "}
+													{PRODUCT_NAME} normalizes it and appends the right paths for every method (models, chat, embeddings,
+													…).
 												</span>
 												<span className="block">
 													Examples: OpenAI <code className="text-xs">{CustomProviderBaseUrlExamples.openai}</code>

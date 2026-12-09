@@ -46,7 +46,7 @@ func NewVLLMProvider(config *schemas.ProviderConfig, logger schemas.Logger) (*VL
 	client = providerUtils.ConfigureDialer(client, config.NetworkConfig.AllowPrivateNetwork)
 	client = providerUtils.ConfigureTLS(client, config.NetworkConfig, logger)
 	streamingClient := providerUtils.BuildStreamingClient(client)
-	config.NetworkConfig.BaseURL = strings.TrimRight(config.NetworkConfig.BaseURL, "/")
+	config.NetworkConfig.BaseURL = providerUtils.NormalizeOpenAICompatibleBaseURL(config.NetworkConfig.BaseURL)
 
 	// BaseURL is optional when keys have vllm_key_config with per-key URLs
 	return &VLLMProvider{
@@ -68,7 +68,7 @@ func (provider *VLLMProvider) GetProviderKey() schemas.ModelProvider {
 // Each vLLM key must have its own URL configured — there is no provider-level fallback.
 func (provider *VLLMProvider) getBaseURL(key schemas.Key) string {
 	if key.VLLMKeyConfig != nil && key.VLLMKeyConfig.URL.GetValue() != "" {
-		return strings.TrimRight(key.VLLMKeyConfig.URL.GetValue(), "/")
+		return providerUtils.NormalizeOpenAICompatibleBaseURL(key.VLLMKeyConfig.URL.GetValue())
 	}
 	return ""
 }

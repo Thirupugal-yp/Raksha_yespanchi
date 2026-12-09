@@ -2751,19 +2751,64 @@ func HandleStreamControlSkip(gatewayErr *schemas.GatewayError) bool {
 	return false
 }
 
-// NormalizeOpenAICompatibleBaseURL trims trailing slashes and a trailing "/v1"
-// segment. OpenAI-compatible providers append paths like "/v1/models" and
-// "/v1/chat/completions"; docs for SiliconFlow / OpenRouter / etc. often show
-// base_url as "https://api.example.com/v1", which would otherwise become
-// ".../v1/v1/models" and return 404.
+// openAICompatAPIResources are first path segments after "/v1/" that mean the user
+// pasted a full endpoint (or docs sample), not a provider mount like "/v1/openai".
+var openAICompatAPIResources = map[string]struct{}{
+	"models": {}, "chat": {}, "completions": {}, "embeddings": {}, "responses": {},
+	"messages": {}, "audio": {}, "images": {}, "files": {}, "batches": {},
+	"moderations": {}, "rerank": {}, "ocr": {}, "videos": {}, "containers": {},
+	"fine-tuning": {}, "fine_tuning": {}, "assistants": {}, "threads": {},
+	"vector_stores": {}, "vector-stores": {}, "realtime": {},
+}
+
+// NormalizeOpenAICompatibleBaseURL trims trailing slashes, a trailing "/v1", and
+// accidental full endpoint paths like "/v1/chat/completions" or "/v1/messages".
+// Providers append those paths themselves; keeping them would 404 as "/v1/v1/...".
+// Paths such as "/v1/openai", "/v1/solar", and "/v1beta" are left intact.
 func NormalizeOpenAICompatibleBaseURL(baseURL string) string {
 	baseURL = strings.TrimSpace(baseURL)
 	baseURL = strings.TrimRight(baseURL, "/")
-	if len(baseURL) >= 3 {
-		lower := strings.ToLower(baseURL)
-		if strings.HasSuffix(lower, "/v1") {
-			baseURL = strings.TrimRight(baseURL[:len(baseURL)-3], "/")
+	if baseURL == "" {
+		return baseURL
+	}
+
+	if u, err := url.Parse(baseURL); err == nil && u.Scheme != "" && u.Host != "" {
+		path := strings.TrimRight(u.Path, "/")
+		lowerPath := strings.ToLower(path)
+		if lowerPath == "/v1beta" || strings.HasSuffix(lowerPath, "/v1beta") {
+			u.Path = path
+			u.RawQuery = ""
+			u.Fragment = ""
+			return strings.TrimRight(u.String(), "/")
 		}
+		if idx := strings.LastIndex(lowerPath, "/v1/"); idx >= 0 {
+			rest := lowerPath[idx+len("/v1/"):]
+			first, _, _ := strings.Cut(rest, "/")
+			if _, ok := openAICompatAPIResources[first]; ok {
+				path = path[:idx]
+				lowerPath = strings.ToLower(path)
+			}
+		}
+		if lowerPath == "/v1" || strings.HasSuffix(lowerPath, "/v1") {
+			path = strings.TrimRight(path[:len(path)-len("/v1")], "/")
+		}
+		u.Path = path
+		u.RawQuery = ""
+		u.Fragment = ""
+		return strings.TrimRight(u.String(), "/")
+	}
+
+	lower := strings.ToLower(baseURL)
+	if idx := strings.LastIndex(lower, "/v1/"); idx >= 0 {
+		rest := lower[idx+len("/v1/"):]
+		first, _, _ := strings.Cut(rest, "/")
+		if _, ok := openAICompatAPIResources[first]; ok {
+			baseURL = strings.TrimRight(baseURL[:idx], "/")
+			lower = strings.ToLower(baseURL)
+		}
+	}
+	if strings.HasSuffix(lower, "/v1") {
+		baseURL = strings.TrimRight(baseURL[:len(baseURL)-3], "/")
 	}
 	return baseURL
 }

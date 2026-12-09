@@ -15,6 +15,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/fasthttp/router"
 	gateway "github.com/gateway/gateway/core"
+	providerUtils "github.com/gateway/gateway/core/providers/utils"
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/configstore/tables"
@@ -305,6 +306,7 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 				SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid base URL: %v", err))
 				return
 			}
+			payload.NetworkConfig.BaseURL = normalizeProviderBaseURL(payload.NetworkConfig.BaseURL, payload.CustomProviderConfig)
 		}
 	}
 	// Check if provider already exists
@@ -496,6 +498,7 @@ func (h *ProviderHandler) updateProvider(ctx *fasthttp.RequestCtx) {
 			SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid base URL: %v", err))
 			return
 		}
+		nc.BaseURL = normalizeProviderBaseURL(nc.BaseURL, payload.CustomProviderConfig)
 	}
 
 	config.ConcurrencyAndBufferSize = &payload.ConcurrencyAndBufferSize
@@ -1318,6 +1321,22 @@ func getProviderFromCtx(ctx *fasthttp.RequestCtx) (schemas.ModelProvider, error)
 	}
 
 	return schemas.ModelProvider(decoded), nil
+}
+
+// normalizeProviderBaseURL strips a trailing /v1 for providers that append /v1/... paths,
+// so pasted SDK URLs still connect every method (models, chat, embeddings, …).
+// Gemini keeps /v1beta in the base; Bedrock uses AWS-style hosts — leave those alone.
+func normalizeProviderBaseURL(baseURL string, custom *schemas.CustomProviderConfig) string {
+	baseType := ""
+	if custom != nil {
+		baseType = string(custom.BaseProviderType)
+	}
+	switch baseType {
+	case "gemini", "bedrock":
+		return strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	default:
+		return providerUtils.NormalizeOpenAICompatibleBaseURL(baseURL)
+	}
 }
 
 func validateRetryBackoff(networkConfig *schemas.NetworkConfig) error {

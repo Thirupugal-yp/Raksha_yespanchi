@@ -13,6 +13,7 @@ import {
 import { getErrorMessage, useCreateProviderMutation } from "@/lib/store";
 import { BaseProvider, ModelProviderName } from "@/lib/types/config";
 import { allowedRequestsSchema } from "@/lib/types/schemas";
+import { normalizeOpenAICompatibleBaseURL } from "@/lib/utils/strings";
 import { cleanPathOverrides } from "@/lib/utils/validation";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -105,6 +106,12 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 	}, [show]);
 
 	const onSubmit = (data: FormData) => {
+		// Gemini keeps /v1beta in the host path; other formats strip a trailing /v1 so
+		// list/chat/embed (and every allowed method) never hit /v1/v1/...
+		const baseURL =
+			data.baseFormat === "gemini" || data.baseFormat === "bedrock"
+				? data.base_url.trim().replace(/\/+$/, "")
+				: normalizeOpenAICompatibleBaseURL(data.base_url);
 		const payload = {
 			provider: data.name as ModelProviderName,
 			custom_provider_config: {
@@ -114,7 +121,7 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 				is_key_less: data.is_key_less ?? false,
 			},
 			network_config: {
-				base_url: data.base_url,
+				base_url: baseURL,
 				allow_private_network: data.allow_private_network ?? false,
 				default_request_timeout_in_seconds: DefaultNetworkConfig.default_request_timeout_in_seconds,
 				max_retries: 0,
@@ -209,8 +216,9 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 										</FormControl>
 										<FormDescription className="space-y-1">
 											<span className="block">
-												Host only — do not include <code className="text-xs">/v1</code>. {PRODUCT_NAME} appends API paths from the
-												selected base format.
+												Paste host root — with or without trailing <code className="text-xs">/v1</code> is fine.{" "}
+												{PRODUCT_NAME} normalizes it and appends the right paths for every method (models, chat, embeddings,
+												…).
 											</span>
 											<span className="block">
 												Examples: OpenAI <code className="text-xs">{CustomProviderBaseUrlExamples.openai}</code>

@@ -217,7 +217,7 @@ export const isKeyRequiredByProvider: Record<ProviderName, boolean> = {
 	dashscopecn: true,
 };
 
-/** Host-only Base URL examples for custom providers by base format (do not include trailing /v1). */
+/** Host-root Base URL examples for custom providers by base format (trailing /v1 optional — normalized on save). */
 export const CustomProviderBaseUrlExamples: Record<string, string> = {
 	openai: "https://api.siliconflow.com",
 	anthropic: "https://api.anthropic.com",
