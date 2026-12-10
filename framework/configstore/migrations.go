@@ -562,6 +562,17 @@ func migrationEnsureFoldersTableSchemaV2(ctx context.Context, db *gorm.DB, logge
 				return tx.Migrator().CreateTable(&tables.TableFolder{})
 			}
 			logger.Info("[configstore] %s: auto-migrating folders table", migrationName)
+			// Self-referential FK (parent_id → folders.id) fails AutoMigrate when
+			// legacy rows point at deleted parents. Clear orphans first.
+			if tx.Migrator().HasColumn(&tables.TableFolder{}, "ParentID") {
+				if err := tx.Exec(`
+					UPDATE folders SET parent_id = NULL
+					WHERE parent_id IS NOT NULL
+					  AND NOT EXISTS (SELECT 1 FROM folders p WHERE p.id = folders.parent_id)
+				`).Error; err != nil {
+					return fmt.Errorf("clear orphaned folders.parent_id: %w", err)
+				}
+			}
 			if err := tx.AutoMigrate(&tables.TableFolder{}); err != nil {
 				return fmt.Errorf("auto-migrate folders: %w", err)
 			}
