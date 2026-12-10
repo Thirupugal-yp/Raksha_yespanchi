@@ -86,24 +86,8 @@ if IS_WIN:
 else:
     PROCESSENTRY32W = object  # type: ignore
 
-WINFUNCTYPE = None  # type: ignore
-
-
-byref = None  # type: ignore
-
-
-c_void_p = None  # type: ignore
-
-
-sizeof = None  # type: ignore
-
-
-wintypes = None  # type: ignore
-
-
-windll = None  # type: ignore
-
-
+# NOTE: never re-assign the ctypes names above to None here — that silently
+# disabled every Windows desktop-app check (foreground window, titles, popups).
 _DESKTOP_APPS = dict(DESKTOP_AI_WIN_EXES)
 
 
@@ -1094,10 +1078,15 @@ def _installed_mac_desktop_apps() -> dict[str, str]:
         ("Antigravity", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
         ("Antigravity", os.path.join(home, "Applications/Antigravity.app/Contents/MacOS/Antigravity")),
         ("Antigravity IDE", "/Applications/Antigravity IDE.app/Contents/MacOS/Antigravity IDE"),
+        # Antigravity IDE ships its binary as "Electron" (CFBundleExecutable).
+        ("Antigravity IDE", "/Applications/Antigravity IDE.app/Contents/MacOS/Electron"),
+        ("Antigravity IDE", os.path.join(home, "Applications/Antigravity IDE.app/Contents/MacOS/Electron")),
         ("Code", "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"),
         ("Code", "/Applications/Visual Studio Code.app/Contents/MacOS/Code"),
         ("Code", os.path.join(home, "Applications/Visual Studio Code.app/Contents/MacOS/Electron")),
         ("Code - Insiders", "/Applications/Visual Studio Code - Insiders.app/Contents/MacOS/Electron"),
+        ("Code - Insiders", "/Applications/Visual Studio Code - Insiders.app/Contents/MacOS/Code - Insiders"),
+        ("Code", os.path.join(home, "Applications/Visual Studio Code.app/Contents/MacOS/Code")),
     ]
     found: dict[str, str] = {}
     for name, path in seeds:

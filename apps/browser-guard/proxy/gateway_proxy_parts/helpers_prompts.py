@@ -3753,6 +3753,10 @@ def _is_browser_telemetry(host: str, path_only: str, content_type: str) -> bool:
     ct = (content_type or "").lower()
     if any(ct.startswith(t) for t in _TELEMETRY_CONTENT_TYPES):
         return True
+    # Chrome Sync (clients4.google.com/chrome-sync/command) + Safe Browsing reports were
+    # logged as Target "files" whenever google.com is a Target — never a user upload.
+    if path_only.startswith("/chrome-sync/") or path_only.startswith("/safebrowsing/"):
+        return True
     return path_only.startswith("/uma/") or path_only.startswith("/ukm")
 
 

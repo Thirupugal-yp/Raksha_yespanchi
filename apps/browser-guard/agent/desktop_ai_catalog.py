@@ -112,6 +112,8 @@ DESKTOP_AI_MAC_BUNDLE_IDS: dict[str, tuple[str, str]] = {
     "com.microsoft.copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "com.microsoft.MicrosoftCopilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "com.microsoft.Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
+    # Microsoft 365 Copilot desktop (/Applications/Copilot.app) — verified on device.
+    "com.microsoft.m365copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "ai.perplexity.mac": ("perplexity.ai", "https://www.perplexity.ai/"),
     "ai.perplexity.Perplexity": ("perplexity.ai", "https://www.perplexity.ai/"),
     # Cursor (Electron / ToDesktop)
@@ -122,6 +124,8 @@ DESKTOP_AI_MAC_BUNDLE_IDS: dict[str, tuple[str, str]] = {
     "com.google.antigravity": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
     "com.google.Antigravity": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
     "com.google.antigravity.ide": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
+    # /Applications/Antigravity IDE.app (Electron) — verified on device.
+    "com.google.antigravity-ide": ("cloudcode-pa.googleapis.com", "https://antigravity.google/"),
     # VS Code
     "com.microsoft.VSCode": ("vscode.dev", "https://code.visualstudio.com/"),
     "com.microsoft.VSCodeInsiders": ("vscode.dev", "https://code.visualstudio.com/"),

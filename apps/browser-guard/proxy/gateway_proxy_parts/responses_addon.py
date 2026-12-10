@@ -1212,7 +1212,8 @@ def _log_skipped_chat_send(flow: http.HTTPFlow) -> None:
     # Error reports / telemetry are never chat Sends (Gemini /jserror, /cspreport, …).
     _pl = path.lower()
     if any(m in _pl for m in ("jserror", "cspreport", "/telemetry", "/analytics", "/rum", "/metrics",
-                              "mark_viewed", "/event_logging", "/client/settings/report")):
+                              "mark_viewed", "/event_logging", "/client/settings/report",
+                              "/safebrowsing/")):
         return
     looks_chat = _path_has_chat_marker(path.lower()) or any(
         k in head for k in ('"messages"', '"prompt"', '"parts"', '"query', '"message"', '"input"')
@@ -2588,6 +2589,8 @@ class BrowserAIInterceptor:
         raw_text: str,
     ) -> None:
         """ChatGPT/Claude often double-fire the same Send — never silent-allow the retry."""
+        # Remembered verdict IS an evaluation — keep the "Chat send NOT evaluated" diag quiet.
+        _send_eval_state.evaluated = True
         host = flow.request.pretty_host
         decision = get_remembered_guard_decision(domain, prompt)
         if decision is None:

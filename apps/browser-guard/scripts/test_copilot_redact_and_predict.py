@@ -31,6 +31,11 @@ from config_caches_rules import (
 )
 from responses_inject import inject_warned_prompt
 import agent_extension as ax
+import config_caches_rules as _ccr_iso
+
+# Hermetic: the proxy's background refresh must never pull the REAL backend's rules
+# over the rules this suite injects (made section 4 flaky: Blocked instead of Redacted).
+_ccr_iso.GATEWAY_BACKEND_URL = "http://127.0.0.1:9"
 
 REDACT_TOKEN = "confidential-salary-50000"
 
