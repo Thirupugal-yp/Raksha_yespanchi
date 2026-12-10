@@ -3595,10 +3595,293 @@ class BrowserAIInterceptor:
         try:
             self._request_impl(flow)
         finally:
+            # Safety net: anything on a Target domain that no existing path evaluated
+            # (unknown API shape, mail send, custom JSON) is scanned as a whole body.
+            try:
+                self._full_body_scan_fallback(flow)
+            except Exception as _fbs_exc:
+                print(f"[Gateway Proxy WARNING] full-body scan skipped | {_fbs_exc}", flush=True)
             try:
                 _log_skipped_chat_send(flow)
             except Exception:
                 pass
+
+    # ── Full-body scan fallback ───────────────────────────────────────────────
+    _FBS_MAX_BYTES = 256 * 1024
+    _FBS_SKIP_PATH_MARKERS = (
+        "jserror", "cspreport", "telemetry", "analytics", "/rum", "metrics",
+        "event_logging", "safebrowsing", "mark_viewed", "/beacon", "/collect",
+        "/track", "heartbeat", "keepalive", "/ping", "autosave", "/draft",
+        "typeahead", "/suggest",
+    )
+
+    @staticmethod
+    def _fbs_enabled() -> bool:
+        return os.environ.get("GATEWAY_FULL_BODY_SCAN", "1").strip().lower() not in ("0", "false", "no", "off")
+
+    @staticmethod
+    def _fbs_decide(text: str, domain: str) -> tuple:
+        """Admin Guard Rules only; a text BLOCK follows the product policy (full-mask send)."""
+        dec = decide_prompt_locally(text)
+        try:
+            return _block_as_full_mask(dec, text, domain)
+        except Exception:
+            return dec
+
+    @staticmethod
+    def _fbs_leaf_ok(s: str) -> bool:
+        s = (s or "").strip()
+        if not s:
+            return False
+        try:
+            if _is_ignorable_json_leaf(s) or _is_internal_wire_text(s):
+                return False
+        except Exception:
+            pass
+        return True
+
+    @classmethod
+    def _fbs_collect(cls, node, out: list, depth: int = 0) -> None:
+        if depth > 12 or node is None or isinstance(node, bool):
+            return
+        if isinstance(node, (str, int, float)):
+            s = str(node)
+            if cls._fbs_leaf_ok(s):
+                out.append(s)
+            return
+        items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+        for item in items:
+            cls._fbs_collect(item, out, depth + 1)
+
+    @classmethod
+    def _fbs_map_strings(cls, node, fn, depth: int = 0):
+        if depth > 12:
+            return node
+        if isinstance(node, str):
+            return fn(node)
+        if isinstance(node, list):
+            return [cls._fbs_map_strings(x, fn, depth + 1) for x in node]
+        if isinstance(node, dict):
+            return {k: cls._fbs_map_strings(v, fn, depth + 1) for k, v in node.items()}
+        return node
+
+    def _fbs_gate(self, flow: http.HTTPFlow):
+        """Return (domain, platform, raw_bytes, content_type, text) or None when the request must not be scanned."""
+        if not self._fbs_enabled():
+            return None
+        if getattr(_send_eval_state, "evaluated", False) or flow.response is not None:
+            return None
+        req = flow.request
+        if (req.method or "").upper() not in ("POST", "PUT", "PATCH") or getattr(req, "stream", False):
+            return None
+        host = req.pretty_host or ""
+        is_target, domain, platform = detect_target(host)
+        if not is_target or not domain:
+            return None
+        # Desktop-app traffic follows the Apps Monitor switch, like the normal predict path.
+        try:
+            from extract_office_backend import classify_client_monitor
+
+            if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
+                return None
+        except Exception:
+            pass
+
+        path_full = req.path or ""
+        path = path_full.split("?", 1)[0]
+        path_l = path.lower()
+        ctype = (req.headers.get("content-type", "") or "").lower()
+        if is_browser_background_request(host, path_full, ctype) or is_noise_host(host):
+            return None
+        if _is_static_asset_request(path) or is_typeahead_channel(host, path):
+            return None
+        if any(m in path_l for m in self._FBS_SKIP_PATH_MARKERS):
+            return None
+        if "batchexecute" in path_l and (host or "").lower().endswith("gemini.google.com"):
+            return None
+        if _path_looks_like_upload(path_l):
+            return None
+        try:
+            if get_target_host_role(domain) in ("file", "ui"):
+                return None
+        except Exception:
+            pass
+        # Text-like bodies only; uploads / binary stay with the file policy path.
+        if not (
+            "json" in ctype or "x-www-form-urlencoded" in ctype or ctype.startswith("text/") or ctype == ""
+        ):
+            return None
+        if "multipart/" in ctype or "protobuf" in ctype or "grpc" in ctype or "octet-stream" in ctype:
+            return None
+
+        try:
+            raw = req.get_content(strict=False)
+        except Exception:
+            raw = None
+        if not raw or len(raw) > self._FBS_MAX_BYTES:
+            return None
+        if b"\x00" in raw[:1024]:
+            return None
+        try:
+            text = raw.decode("utf-8")
+        except Exception:
+            return None
+        if not text.strip():
+            return None
+        if is_control_handshake_request(path, text[:800]) or is_event_sync_noise_content(text):
+            return None
+        # Content-shape noise rules are written for JSON telemetry; applied to a form body
+        # they mistake "a=b&c=d" (no spaces/digits) for a challenge blob.
+        noise_body = text if (
+            text.lstrip()[:1] in ("{", "[")
+            or text.lstrip().startswith("count=")
+            or "&ofs=" in text
+            or "req0___data__" in text
+        ) else ""
+        if is_noise(path_full, noise_body) or _is_typing_or_draft_path(path, noise_body):
+            return None
+        return domain, platform, raw, ctype, text
+
+    def _full_body_scan_fallback(self, flow: http.HTTPFlow) -> None:
+        """Scan the whole request body against the admin Guard Rules when no other path did.
+
+        Does not depend on knowing which field is the prompt. Fail-open on any internal
+        error; REDACT/mask rewrites are fail-closed (a body we cannot sanitise is blocked).
+        """
+        gated = self._fbs_gate(flow)
+        if gated is None:
+            return
+        domain, platform, raw, ctype, text = gated
+        host = flow.request.pretty_host or ""
+        stripped = text.lstrip()
+
+        # Build scan text (+ how to rewrite) per body format.
+        kind = "raw"
+        parsed = None
+        pairs = None
+        scan_text = text
+        if stripped[:1] in ("{", "["):
+            try:
+                parsed = json.loads(text)
+                kind = "json"
+            except Exception:
+                parsed = None
+        if kind == "raw" and ("x-www-form-urlencoded" in ctype or (
+            "=" in text and "\n" not in text.strip() and " " not in text.strip() and "&" in text
+        )):
+            try:
+                pairs = urllib.parse.parse_qsl(text, keep_blank_values=True)
+                if pairs:
+                    kind = "form"
+            except Exception:
+                pairs = None
+        if kind == "json":
+            leaves: list = []
+            self._fbs_collect(parsed, leaves)
+            scan_text = "\n".join(leaves)
+        elif kind == "form":
+            scan_text = "\n".join(v for _k, v in pairs if self._fbs_leaf_ok(v))
+        if not scan_text.strip():
+            return
+
+        dec = self._fbs_decide(scan_text, domain)
+        allowed, rule, action = dec[0], dec[1], str(dec[2] or "")
+        action_l = action.lower()
+        if allowed and action_l not in ("redacted", "warned"):
+            return  # clean (or Allowed) -> forward untouched
+
+        _send_eval_state.evaluated = True
+        client_ip = get_client_ip(flow)
+        url = flow.request.url
+        method = flow.request.method
+        raw_dec = decide_prompt_locally(scan_text)
+        print(f"[Gateway Proxy] FULL-BODY SCAN {action.upper() or 'HIT'} | {domain} {flow.request.path[:80]} | rule={rule}", flush=True)
+
+        # One log row per body (browsers retry the same Send).
+        log_key = "fbs|" + str(hash(scan_text))
+        first = not is_duplicate_event(domain, log_key, ttl=DEDUPE_TTL, mark=False)
+        if first:
+            mark_duplicate_event(domain, log_key)
+            if not raw_dec[0] or str(raw_dec[2] or "").lower() == "blocked":
+                _log_proxy_block_once(platform, domain, scan_text[:4000], client_ip, url, method)
+            else:
+                log_prompt_async(platform, domain, scan_text[:4000], client_ip, url, method)
+
+        if not allowed:  # hard block (rule could not be masked)
+            make_blocked_response(flow, rule, host, reply_text=dec[4])
+            return
+
+        if action_l == "warned":
+            _notify_warn_redact(host, "Warned", rule, dec[4])
+            return  # warn is fail-open, body forwarded unchanged
+
+        # Redacted (incl. BLOCK->mask): rewrite only the string pieces that match.
+        changed = 0
+        hard_block = False
+
+        def _leaf(s: str) -> str:
+            nonlocal changed, hard_block
+            if not self._fbs_leaf_ok(s):
+                return s
+            d = self._fbs_decide(s, domain)
+            if not d[0]:
+                hard_block = True
+                return s
+            if str(d[2] or "").lower() == "redacted" and d[3] and d[3] != s:
+                changed += 1
+                return d[3]
+            return s
+
+        new_text = None
+        try:
+            if kind == "json":
+                new_obj = self._fbs_map_strings(parsed, _leaf)
+                new_text = json.dumps(new_obj, ensure_ascii=False, separators=(",", ":"))
+            elif kind == "form":
+                new_pairs = [(k, _leaf(v)) for k, v in pairs]
+                new_text = urllib.parse.urlencode(new_pairs)
+            else:
+                d = self._fbs_decide(text, domain)
+                if d[0] and str(d[2] or "").lower() == "redacted" and d[3] and d[3] != text:
+                    changed = 1
+                    new_text = d[3]
+        except Exception as exc:
+            print(f"[Gateway Proxy WARNING] full-body rewrite failed | {domain}: {exc}", flush=True)
+            new_text = None
+
+        ok = bool(new_text) and changed > 0 and not hard_block
+        if ok:
+            # The rewritten body must not still violate a BLOCK rule.
+            try:
+                chk = []
+                if kind == "json":
+                    self._fbs_collect(json.loads(new_text), chk)
+                    chk_text = "\n".join(chk)
+                elif kind == "form":
+                    chk_text = "\n".join(v for _k, v in urllib.parse.parse_qsl(new_text, keep_blank_values=True) if self._fbs_leaf_ok(v))
+                else:
+                    chk_text = new_text
+                chk_dec = decide_prompt_locally(chk_text)
+                if not chk_dec[0] or str(chk_dec[2] or "").lower() == "blocked":
+                    ok = False
+            except Exception:
+                ok = False
+        if ok:
+            try:
+                flow.request.content = new_text.encode("utf-8")
+                _notify_warn_redact(host, "Redacted", rule, dec[4])
+                print(f"[Gateway Proxy] FULL-BODY REDACT rewrite OK | {domain} -> Rule: {rule} | pieces={changed}", flush=True)
+                return
+            except Exception as exc:
+                print(f"[Gateway Proxy WARNING] full-body content set failed | {domain}: {exc}", flush=True)
+        # Fail closed: never forward the original sensitive body.
+        print(f"[Gateway Proxy] FULL-BODY REDACT miss - BLOCKING | {domain} | rule={rule}", flush=True)
+        make_blocked_response(
+            flow,
+            rule or "Redaction failed",
+            host,
+            reply_text="Sensitive content could not be redacted safely. Request blocked by YP-Raksha.",
+        )
 
     def _request_impl(self, flow: http.HTTPFlow) -> None:
         host = flow.request.pretty_host
