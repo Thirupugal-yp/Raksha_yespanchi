@@ -140,3 +140,7 @@ tools/license/*.lic
 
 # Offline STT model (fetched by scripts/fetch_stt_model.py at build time)
 apps/browser-guard/models/
+
+# Too large for GitHub (>100MB)
+/gateway-http
+/gateway-http.bak
