@@ -18,4 +18,4 @@ After Install_YP_Raksha.command
 
 Safari users: see Safari_Extension_README.txt (enable under Safari → Settings → Extensions).
 
-Health: http://127.0.0.1:18196/
+Health: http://127.0.0.1:18195/

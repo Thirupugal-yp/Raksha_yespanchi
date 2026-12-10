@@ -26,4 +26,4 @@ Load unpacked (recommended for testing / Mac)
 
 Safari users: see Safari_Extension_README.txt (Safari → Settings → Extensions).
 
-Health: http://127.0.0.1:18196/
+Health: http://127.0.0.1:18195/

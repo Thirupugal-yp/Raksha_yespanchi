@@ -10,4 +10,4 @@ YP-Raksha — Safari Extension (macOS)
 7. Fully quit Safari (Cmd+Q) and reopen. Visit a monitored AI site.
 
 Handshake: extension talks to Guard at http://127.0.0.1:18196
-Health:    http://127.0.0.1:18196/  → connected
+Health:    http://127.0.0.1:18195/  → connected

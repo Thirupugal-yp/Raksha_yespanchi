@@ -309,5 +309,5 @@ done
 rm -f "$USER_DATA/update_in_progress.flag" 2>/dev/null || true
 
 # No mid/end dialogs — one package run updates everything silently (Windows EXE parity)
-echo "Done. Updated silently. Health: http://127.0.0.1:18196/"
+echo "Done. Updated silently. Health: http://127.0.0.1:18195/"
 echo "Extension folder: $USER_DATA/extension"

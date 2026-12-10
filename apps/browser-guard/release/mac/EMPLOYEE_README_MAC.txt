@@ -26,7 +26,7 @@ ZIP path:
 9. Open a monitored AI website / desktop app and send a test prompt
    Extension should show ACTIVE when YP_Raksha.app is running
 
-Health check: http://127.0.0.1:18196/
+Health check: http://127.0.0.1:18195/
   → proxy_port must be OK (not FAIL).
   → If FAIL: Turn Off then Turn On, or reopen /Applications/YP_Raksha.app, wait 10s, refresh.
 Logs: ~/Library/Application Support/Gateway/Guard/gateway_guard.log
@@ -36,7 +36,7 @@ Full install guide: INSTALL_MACOS.txt (included in this ZIP)
 What it does
 ------------
 - Connects to the company Gateway backend for rules & target websites
-- Runs a local proxy on this Mac only (127.0.0.1:18104)
+- Runs a local proxy on this Mac only (127.0.0.1:18103)
 - Prompt / Enter / Send DLP is MitM-only (fast); Input Monitoring is NOT required
 - Sets system Auto Proxy URL (PAC) — same idea as Windows
 - Starts again at login (LaunchAgent KeepAlive) — like Windows Task Scheduler

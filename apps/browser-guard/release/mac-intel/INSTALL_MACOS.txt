@@ -54,7 +54,7 @@ ZIP path
    Extension popup: SEARCHING → ACTIVE when YP_Raksha.app is running.
    ChatGPT/Claude desktop: warn/block toasts + Enter/Send control like Windows EXE.
 
-Health check: http://127.0.0.1:18196/
+Health check: http://127.0.0.1:18195/
   → proxy_port must be OK (not FAIL).
 Logs: ~/Library/Application Support/Gateway/Guard/gateway_guard.log
 
