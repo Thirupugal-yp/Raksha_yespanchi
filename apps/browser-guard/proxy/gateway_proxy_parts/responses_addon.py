@@ -1243,7 +1243,19 @@ _orig_evaluate_prompt_coalesced = evaluate_prompt_coalesced  # noqa: F821 — de
 
 def evaluate_prompt_coalesced(*args, **kwargs):  # noqa: F811 — marks "this request was evaluated"
     _send_eval_state.evaluated = True
-    return _orig_evaluate_prompt_coalesced(*args, **kwargs)
+    dec = _orig_evaluate_prompt_coalesced(*args, **kwargs)
+    # WARN keeps the typed text unchanged, and every call site only toasts when the text was
+    # rewritten (redacted_prompt != prompt) — so a plain Warn used to forward silently on every
+    # JSON / form / WebSocket Target. Toast it here, once, for all of them (popup is de-duplicated
+    # per Send and suppressed when the extension's in-page warning owns the UI).
+    try:
+        allowed, rule, action, _fwd, reply = dec[0], dec[1], dec[2], dec[3], dec[4]
+        if allowed and str(action or "").lower() in ("warned", "warn", "alert"):
+            dom = kwargs.get("domain") or (args[1] if len(args) > 1 else "") or ""
+            _notify_warn_redact(dom, "Warned", rule or "", reply or "")
+    except Exception as _e:
+        print(f"[Gateway Proxy WARNING] warn notification skipped: {_e}")
+    return dec
 
 
 def _log_skipped_chat_send(flow: http.HTTPFlow) -> None:

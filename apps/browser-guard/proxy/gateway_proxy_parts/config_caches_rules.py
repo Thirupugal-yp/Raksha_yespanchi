@@ -3424,7 +3424,9 @@ def decide_prompt_locally(prompt: str) -> tuple[bool, str, str, str, str]:
 
     if best_warn is not None:
         r = best_warn
-        return True, r["name"], "Warned", _warning_forward(prompt, r.get("warning_message", "")), ""
+        # reply = the admin's warning text, so the Warn toast shows it (text sent to the site is unchanged).
+        return (True, r["name"], "Warned", _warning_forward(prompt, r.get("warning_message", "")),
+                (r.get("warning_message") or "").strip())
 
     # No built-in / hardcoded DLP patterns — only admin-added rules above.
     return True, "", "Allowed", prompt, ""

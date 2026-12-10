@@ -42,7 +42,7 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 def use_rules(rules: list[dict]) -> None:
-    ccr.get_guard_rules = lambda: rules  # type: ignore[assignment]
+    ccr.get_guard_rules = lambda force_network=False: rules  # type: ignore[assignment]
 
 
 def rule(name: str, pattern: str, action: str) -> dict:

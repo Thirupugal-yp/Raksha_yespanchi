@@ -259,8 +259,39 @@ def good_block_reply(f) -> str:
 print(f"Catalog targets: {len(CATALOG)}")
 print("detect_target sanity:", [ns["detect_target"](d) for d in CATALOG[:2]])
 
+# WARN rules must (a) forward the prompt and (b) raise exactly one well-formed notification,
+# never an exception. The OS popup itself is replaced by a recorder (focus gate / GUI not testable).
+NOTIFS: list[tuple] = []
+ns["notify_if_no_inpage_ui"] = lambda host, title, message: (NOTIFS.append((host, title, message)) or True)
+STATE["rules"].append({"id": "r4", "name": "Project Secret", "pattern": "TOPSECRET[0-9]+", "action": "WARN",
+                       "active": True, "warning_message": "Confidential project id detected"})
+refresh()
+_warn_n = 0
+
+
+def warn_check(host: str, mk) -> None:
+    global _warn_n
+    _warn_n += 1
+    NOTIFS.clear()
+    path, body, ctype = mk(f"status update for ticket TOPSECRET{_warn_n}{_warn_n} please")
+    f = send(host, path, body, ctype)
+    time.sleep(0.05)
+    forwarded = f.response is None
+    good = [n for n in NOTIFS if n[1] and n[2] and "warn" in (n[1] + n[2]).lower()]
+    check(f"{host:28s} WARN forwards + notifies", forwarded and len(good) >= 1,
+          f"forwarded={forwarded} notifs={NOTIFS[:2]}")
+
+
+# Deliberate: Copilot Midgard / *.cloud.microsoft control-plane is streamed UNINSPECTED by the proxy
+# (_should_stream_without_inspection) because buffering it caused HTTP 502 in Copilot. That host is
+# covered by the browser extension, not the wire proxy.
+STREAMED_BY_DESIGN = {"copilot.cloud.microsoft"}
+
 problems: list[str] = []
 for dom in CATALOG:
+    if dom in STREAMED_BY_DESIGN:
+        print(f"  [SKIP] {dom} streamed uninspected by design (extension covers it)")
+        continue
     makers = [REAL[dom]] if dom in REAL else ([_deepseek] if dom == "chat.deepseek.com" else GENERIC)
     for host in (dom, "www." + dom if dom.count(".") == 1 else dom):
         for mk in makers:
@@ -276,6 +307,7 @@ for dom in CATALOG:
                     if bad:
                         ok, got = False, f"bad-reply:{bad}"
                 check(f"{host:28s} {mk.__name__:16s} {want}", ok, f"got={got} body={(f.request.content or b'')[:120]!r}")
+    warn_check(dom, makers[0])
     # non-target sibling must be untouched
 body = _generic_prompt("tell me about project falcon")[1]
 f = send("untargeted-site.example.org", "/api", body)
