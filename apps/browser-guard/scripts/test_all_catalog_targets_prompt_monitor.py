@@ -39,7 +39,7 @@ os.environ["LOCALAPPDATA"] = TMP_HOME
 
 import csv  # noqa: E402
 
-CATALOG = [r[0].strip().lower() for r in list(csv.reader(open(BG / "docs" / "target_websites_ai_catalog.csv", newline="", encoding="utf-8")))[1:] if r]
+CATALOG = ["chat.deepseek.com"] + [r[0].strip().lower() for r in list(csv.reader(open(BG / "docs" / "target_websites_ai_catalog.csv", newline="", encoding="utf-8")))[1:] if r]
 STATE = {
     "targets": [{"domain": d, "monitored": True, "platform_name": d} for d in CATALOG],
     "rules": [
@@ -219,7 +219,7 @@ def _generic_prompt(t):
 
 
 def _generic_query(t):
-    return "/api/search", json.dumps({"query": t, "conversation_id": "c"}).encode(), "application/json"
+    return "/api/ask", json.dumps({"query": t, "conversation_id": "c"}).encode(), "application/json"
 
 
 def _generic_parts(t):
@@ -260,7 +260,7 @@ print(f"Catalog targets: {len(CATALOG)}")
 print("detect_target sanity:", [ns["detect_target"](d) for d in CATALOG[:2]])
 
 problems: list[str] = []
-for dom in CATALOG + ["chat.deepseek.com"]:
+for dom in CATALOG:
     makers = [REAL[dom]] if dom in REAL else ([_deepseek] if dom == "chat.deepseek.com" else GENERIC)
     for host in (dom, "www." + dom if dom.count(".") == 1 else dom):
         for mk in makers:

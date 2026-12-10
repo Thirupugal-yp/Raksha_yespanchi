@@ -1321,6 +1321,13 @@ def canonical_target_domain(domain: str) -> str:
         pn = _normalize_domain(parent)
         if pn and d != pn and d.endswith("." + pn):
             return pn
+    # A Target that is itself a sub-domain (gemini.google.com, aistudio.google.com,
+    # chat.openai.com, copilot.microsoft.com, chat.mistral.ai …) is its OWN root. Collapsing it
+    # to the registrable domain (google.com) made every later "is this host monitored?" check
+    # fail, so prompts on those Targets were silently skipped by the proxy.
+    for parent in all_targets:
+        if _normalize_domain(parent) == d:
+            return d
     # Fallback: if domain has >2 labels, return the main domain part
     parts = d.split(".")
     if len(parts) > 2 and parts[-2] not in ("co", "com", "org", "gov", "edu", "net", "ac"):
