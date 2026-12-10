@@ -9,7 +9,7 @@ Supported Macs (ONE package)
 - All Mac models that run macOS 12+ (brand / year does not matter)
 - NOT supported: macOS 11 and older
 
-Company server: https://raksha.yespanchi.com
+Company server: http://127.0.0.1:6000
 (If IT gave you a different URL, use the config packaged in this ZIP. Synced from root .env.)
 
 Preferred: if IT gave you a YP_Raksha_Setup.pkg — double-click and follow prompts.
