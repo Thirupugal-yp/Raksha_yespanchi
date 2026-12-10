@@ -120,7 +120,6 @@ _DESKTOP_HOST_ALIAS_GROUPS: tuple[frozenset[str], ...] = (
         "edgeservices.bing.com",
         "bing.com",
     }),
-    frozenset({"perplexity.ai", "www.perplexity.ai"}),
     # IDE identity hosts (Apps Monitor ON; product TLS stays PAC DIRECT).
     frozenset({"cursor.com", "cursor.sh", "cursorapi.com", "anysphere.co", "anysphere.com"}),
     frozenset({"cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"}),
@@ -341,7 +340,6 @@ def desktop_app_for_process(basename: str, hwnd: int = 0) -> tuple[str, str] | N
             ("claude.exe", "claude"),
             ("gemini.exe", "gemini"),
             ("googlegemini.exe", "google gemini"),
-            ("perplexity.exe", "perplexity"),
             ("cursor.exe", "cursor"),
             ("antigravity.exe", "antigravity"),
             ("code.exe", "visual studio code"),
@@ -1071,8 +1069,6 @@ def _installed_mac_desktop_apps() -> dict[str, str]:
         ("Copilot", "/Applications/Microsoft Copilot.app/Contents/MacOS/Microsoft Copilot"),
         ("Copilot", os.path.join(home, "Applications/Copilot.app/Contents/MacOS/Copilot")),
         ("Copilot", os.path.join(home, "Applications/Microsoft Copilot.app/Contents/MacOS/Microsoft Copilot")),
-        ("Perplexity", "/Applications/Perplexity.app/Contents/MacOS/Perplexity"),
-        ("Perplexity", os.path.join(home, "Applications/Perplexity.app/Contents/MacOS/Perplexity")),
         ("Cursor", "/Applications/Cursor.app/Contents/MacOS/Cursor"),
         ("Cursor", os.path.join(home, "Applications/Cursor.app/Contents/MacOS/Cursor")),
         ("Antigravity", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
@@ -1442,7 +1438,6 @@ _NOTICE_HOST_FAMILIES: tuple[tuple[str, ...], ...] = (
     ("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "sydney.bing.com",
      "substrate.office.com", "edgeservices.bing.com", "bing.com", "m365copilotapp.svc.cloud.microsoft",
      "svc.cloud.microsoft", "cloud.microsoft"),
-    ("perplexity.ai", "www.perplexity.ai"),
     ("cursor.com", "cursor.sh", "cursorapi.com", "anysphere.co", "anysphere.com"),
     ("cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"),
     ("vscode.dev", "code.visualstudio.com"),
@@ -1534,8 +1529,6 @@ def _mac_desktop_app_host(name: str, bid: str) -> str:
         return "copilot.microsoft.com"
     if "gemini" in low_b or "gemini" in low_n:
         return "gemini.google.com"
-    if "perplexity" in low_b or "perplexity" in low_n:
-        return "perplexity.ai"
     if "anysphere" in low_b or "cursor" in low_b or low_n == "cursor" or low_n.startswith("cursor "):
         return "cursor.com"
     if "antigravity" in low_b or "antigravity" in low_n:

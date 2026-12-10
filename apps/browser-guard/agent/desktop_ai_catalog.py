@@ -4,7 +4,7 @@ Shared by agent_desktop_apps, failsafe cleanup, and uninstall so firewall /
 proxy rules never leave orphans when the catalog grows.
 
 Chat desktops (full MitM + Win 443 when Apps Monitor ON):
-  ChatGPT, Claude, Gemini Ask, Copilot, Perplexity
+  ChatGPT, Claude, Gemini Ask, Copilot
 
 IDE / Code Assist shells (Apps Monitor identity YES, direct-443 firewall NO,
 PAC product hosts stay DIRECT to avoid Electron/Node leaf-signature errors):
@@ -36,8 +36,6 @@ DESKTOP_AI_WIN_EXES: dict[str, tuple[str, str]] = {
     "copilotapphost.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "microsoftcopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "windowscopilot.exe": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
-    # Perplexity desktop
-    "perplexity.exe": ("perplexity.ai", "https://www.perplexity.ai/"),
     # IDE / Code Assist — Apps Monitor identity only (see DESKTOP_AI_IDE_EXES)
     "cursor.exe": ("cursor.com", "https://cursor.com/"),
     "cursor helper.exe": ("cursor.com", "https://cursor.com/"),
@@ -73,7 +71,6 @@ DESKTOP_AI_MAC_APPS: dict[str, tuple[str, str]] = {
     "CopilotApp": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "Microsoft Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     "Windows Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
-    "Perplexity": ("perplexity.ai", "https://www.perplexity.ai/"),
     # IDE shells
     "Cursor": ("cursor.com", "https://cursor.com/"),
     "Cursor Helper": ("cursor.com", "https://cursor.com/"),
@@ -114,8 +111,6 @@ DESKTOP_AI_MAC_BUNDLE_IDS: dict[str, tuple[str, str]] = {
     "com.microsoft.Copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
     # Microsoft 365 Copilot desktop (/Applications/Copilot.app) — verified on device.
     "com.microsoft.m365copilot": ("copilot.microsoft.com", "https://copilot.microsoft.com/"),
-    "ai.perplexity.mac": ("perplexity.ai", "https://www.perplexity.ai/"),
-    "ai.perplexity.Perplexity": ("perplexity.ai", "https://www.perplexity.ai/"),
     # Cursor (Electron / ToDesktop)
     "com.todesktop.230313mzl4w4u92": ("cursor.com", "https://cursor.com/"),
     "com.anysphere.cursor": ("cursor.com", "https://cursor.com/"),
@@ -148,7 +143,6 @@ DESKTOP_AI_WIN_PATH_SEEDS: tuple[tuple[str, str], ...] = (
     ("LOCALAPPDATA", r"Google\Gemini\GeminiAppLauncher.exe"),
     ("LOCALAPPDATA", r"Programs\Copilot\Copilot.exe"),
     ("LOCALAPPDATA", r"Programs\Microsoft Copilot\Copilot.exe"),
-    ("LOCALAPPDATA", r"Programs\Perplexity\Perplexity.exe"),
     ("LOCALAPPDATA", r"Programs\cursor\Cursor.exe"),
     ("LOCALAPPDATA", r"Programs\Cursor\Cursor.exe"),
     ("LOCALAPPDATA", r"Programs\Antigravity\Antigravity.exe"),
@@ -166,7 +160,6 @@ DESKTOP_AI_WIN_WALK_ROOTS: tuple[tuple[str, str], ...] = (
     ("LOCALAPPDATA", r"Google\Gemini"),
     ("LOCALAPPDATA", r"Programs\Copilot"),
     ("LOCALAPPDATA", r"Programs\Microsoft Copilot"),
-    ("LOCALAPPDATA", r"Programs\Perplexity"),
     ("LOCALAPPDATA", r"Programs\cursor"),
     ("LOCALAPPDATA", r"Programs\Cursor"),
     ("LOCALAPPDATA", r"Programs\Antigravity"),
@@ -179,7 +172,7 @@ DESKTOP_AI_WIN_WALK_ROOTS: tuple[tuple[str, str], ...] = (
 # IDE / Code Assist shells: Apps Monitor (identity / Send gate) YES, direct-443 firewall NO.
 # Blocking their 443 breaks OAuth + product APIs with dial tcp …:443
 # i/o timeout / UNABLE_TO_VERIFY_LEAF_SIGNATURE.
-# Chat desktops (ChatGPT/Claude/Gemini/Copilot/Perplexity) still get the Windows 443 force-through-proxy.
+# Chat desktops (ChatGPT/Claude/Gemini/Copilot) still get the Windows 443 force-through-proxy.
 DESKTOP_AI_IDE_EXES: frozenset[str] = frozenset(
     {
         "claude-code.exe",

@@ -95,6 +95,28 @@ check(
 ok_new, dom_new, _ = ccr.is_monitored_ai_site("chat.brand-new-ai-e2e.io")
 check("brand-new domain monitored", ok_new, f"{ok_new=} {dom_new=}")
 
+print("\n2b) Block-app ChatGPT/Claude: API siblings are app-locked, never in the browser map")
+ccr._apply_targets_from_data(
+    {
+        "targets": [
+            {"domain": "chatgpt.com", "platform_name": "ChatGPT", "monitored": False, "apps_monitor_enabled": True,
+             "block_app": True, "block_site": False},
+            {"domain": "claude.ai", "platform_name": "Claude", "monitored": False, "apps_monitor_enabled": True,
+             "block_app": True, "block_site": False},
+        ]
+    }
+)
+ccr._domains_fetched_at = time.time() + 1e9
+doms = {d.lower() for d in ccr.get_target_domains()}
+check("api.openai.com not in browser map", "api.openai.com" not in doms, str(sorted(doms)))
+check("api.anthropic.com not in browser map", "api.anthropic.com" not in doms, str(sorted(doms)))
+with ccr._cache_lock:
+    _ba = {d.lower() for d in ccr._cached_blocked_apps}
+check("api.openai.com app-locked", "api.openai.com" in _ba, str(sorted(_ba)))
+check("api.anthropic.com app-locked", "api.anthropic.com" in _ba, str(sorted(_ba)))
+dom_a, plat_a = ccr.get_apps_target("api.openai.com")
+check("get_apps_target maps API sibling to the ChatGPT app", dom_a == "api.openai.com" and plat_a == "ChatGPT", f"{dom_a} {plat_a}")
+
 print("\n3) Gemini/Copilot website companions still inject")
 ccr._apply_targets_from_data(
     {
@@ -146,6 +168,7 @@ ok_web, _, _ = ccr.is_monitored_ai_site("chatgpt.com")
 check("apps-only: chatgpt.com browser not web-monitored", not ok_web, str(ok_web))
 
 print("\n5) Target Apps catalog still hardcoded (smoke)")
+check("Perplexity not in Target Apps catalog", "perplexity" not in str(dac.DESKTOP_AI_WIN_EXES).lower() + str(dac.DESKTOP_AI_MAC_APPS).lower())
 for exe, host in (
     ("chatgpt.exe", "chatgpt.com"),
     ("claude.exe", "claude.ai"),

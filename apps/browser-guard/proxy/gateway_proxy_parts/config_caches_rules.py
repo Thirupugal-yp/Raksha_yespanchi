@@ -594,6 +594,7 @@ _cached_domains: dict = DEFAULT_TARGET_DOMAINS.copy()
 _cached_blocked: dict = {}  # domain -> platform_name (full site lock)
 _cached_roles: dict[str, str] = {}  # domain -> host_role (ui|chat|file|"")
 _cached_apps_monitor: set[str] = set()  # domains with Apps Monitor ON (desktop gate)
+_cached_apps_platform: dict = {}  # apps-monitor host -> platform name (desktop predict labels)
 # Target Apps "Block": locks ONLY desktop-app traffic for these domains (never the website).
 _cached_blocked_apps: dict = {}  # domain -> platform_name
 # Gemini Ask (Ask Gemini side panel in Chrome): own Monitor / Block, separate from
@@ -793,6 +794,7 @@ def _build_target_families(targets: list) -> dict[str, frozenset[str]]:
 def _apply_targets_from_data(data: dict) -> None:
     """Update in-memory target maps from a successful backend payload."""
     global _cached_domains, _cached_blocked, _cached_roles, _cached_apps_monitor, _cached_families, _domains_fetched_at
+    global _cached_apps_platform
     global _cached_blocked_apps, _cached_ask_monitor, _cached_blocked_ask, _cached_web_monitored
     targets = data.get("targets", []) if isinstance(data, dict) else []
     new_blocked_apps: dict = {}
@@ -803,6 +805,7 @@ def _apply_targets_from_data(data: dict) -> None:
     new_blocked = {}
     new_roles = {}
     new_apps: set[str] = set()
+    new_apps_plat: dict[str, str] = {}
     for t in targets:
         domain = _normalize_domain(t.get("domain", ""))
         # Never treat DLP/rule action strings ("block"/"monitor") as Target toggles —
@@ -831,6 +834,7 @@ def _apply_targets_from_data(data: dict) -> None:
             new_blocked[domain] = platform
         if domain and apps_on:
             new_apps.add(domain)
+            new_apps_plat[domain] = platform
         if domain and bool(t.get("block_app")):
             new_blocked_apps[domain] = platform
         if domain and monitored:
@@ -896,12 +900,14 @@ def _apply_targets_from_data(data: dict) -> None:
         "copilot.cloud.microsoft",
         "cr.m365copilotapp.svc.cloud.microsoft", "m365copilotapp.svc.cloud.microsoft",
     )
-    if _target_hit(
+    _cop_app = _target_hit(
         ("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"),
         apps_only=True,
-    ):
+    )
+    if _cop_app:
         for h in _COPILOT_CHAT_APPS:
             new_apps.add(h)
+            new_apps_plat.setdefault(h, new_apps_plat.get(_cop_app, _cop_app))
     # Gemini Ask chat APIs + oauth2 — do not pull Antigravity cloudcode hosts here.
     gemini_plat = _target_hit(("gemini.google.com", "bard.google.com"))
     if gemini_plat:
@@ -919,9 +925,11 @@ def _apply_targets_from_data(data: dict) -> None:
         "aitk.googleapis.com",
         "oauth2.googleapis.com",
     )
-    if _target_hit(("gemini.google.com", "bard.google.com"), apps_only=True):
+    _gem_app = _target_hit(("gemini.google.com", "bard.google.com"), apps_only=True)
+    if _gem_app:
         for h in _GEMINI_CHAT_APPS:
             new_apps.add(h)
+            new_apps_plat.setdefault(h, new_apps_plat.get(_gem_app, _gem_app))
     # Full App/Site Block: chat API companions inherit Block so egress cannot
     # soft-DIRECT past the UI host. Never inherit onto login/CDN/oauth hosts.
     def _blocked_hit(needles: tuple[str, ...]) -> str:
@@ -946,16 +954,13 @@ def _apply_targets_from_data(data: dict) -> None:
             dl == n or dl.endswith("." + n) or n.endswith("." + dl)
             for n in ("chatgpt.com", "chat.openai.com", "openai.com")
         ):
+            # Apps-only: these API siblings must NEVER enter the browser (website) map.
             for h in _CHATGPT_APP_CHAT:
-                new_map.setdefault(h, plat or d)
-                new_roles.setdefault(h, "chat")
                 new_blocked_apps.setdefault(h, plat or d)
             break
-    for d, plat in new_blocked_apps.items():
+    for d, plat in list(new_blocked_apps.items()):
         dl = (d or "").lower()
         if dl == "claude.ai" or dl.endswith(".claude.ai") or "claude.ai".endswith("." + dl):
-            new_map.setdefault("api.anthropic.com", plat or d)
-            new_roles.setdefault("api.anthropic.com", "chat")
             new_blocked_apps.setdefault("api.anthropic.com", plat or d)
             break
 
@@ -966,11 +971,15 @@ def _apply_targets_from_data(data: dict) -> None:
         "oaiusercontent.com",
         "files.oaiusercontent.com",
     )
-    if _target_hit(("chatgpt.com", "chat.openai.com", "openai.com"), apps_only=True):
+    _gpt_app = _target_hit(("chatgpt.com", "chat.openai.com", "openai.com"), apps_only=True)
+    if _gpt_app:
         for h in _CHATGPT_APP_APIS:
             new_apps.add(h)
-    if _target_hit(("claude.ai",), apps_only=True):
+            new_apps_plat.setdefault(h, new_apps_plat.get(_gpt_app, _gpt_app))
+    _cla_app = _target_hit(("claude.ai",), apps_only=True)
+    if _cla_app:
         new_apps.add("api.anthropic.com")
+        new_apps_plat.setdefault("api.anthropic.com", new_apps_plat.get(_cla_app, _cla_app))
 
     if _blocked_hit(("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com")):
         for h in _COPILOT_CHAT_APPS:
@@ -996,6 +1005,7 @@ def _apply_targets_from_data(data: dict) -> None:
         _cached_blocked = new_blocked
         _cached_roles = new_roles
         _cached_apps_monitor = set(new_apps)
+        _cached_apps_platform = dict(new_apps_plat)
         _cached_blocked_apps = new_blocked_apps
         _cached_ask_monitor = set(new_ask)
         _cached_blocked_ask = new_blocked_ask
@@ -1048,6 +1058,34 @@ def is_apps_monitor_enabled(host: str) -> bool:
         except Exception:
             pass
     return False
+
+
+def get_apps_target(host: str) -> tuple[str, str]:
+    """(domain, platform) of the Target App (Apps Monitor ON) that owns this host, else ("", "").
+
+    Desktop-app traffic is predicted against Apps Monitor Targets only; the browser (website)
+    map is never consulted here, so Browser Monitor and Apps Monitor stay independent.
+    """
+    if not is_apps_monitor_enabled(host):
+        return "", ""
+    h = _normalize_domain(host)
+    with _cache_lock:
+        apps = set(_cached_apps_monitor)
+        plats = dict(_cached_apps_platform)
+    best = ""
+    for a in apps:
+        an = _normalize_domain(a)
+        if an and (h == an or h.endswith("." + an)) and len(an) > len(best):
+            best = an
+    dom = best or h
+    plat = plats.get(best) or plats.get(dom) or ""
+    if not plat:
+        for a, p in plats.items():
+            an = _normalize_domain(a)
+            if an and (dom == an or dom.endswith("." + an)):
+                plat = p
+                break
+    return dom, plat or dom
 
 
 def _refresh_targets_from_backend() -> None:
@@ -3907,18 +3945,45 @@ def _looks_like_filename_only(text: str) -> bool:
     return bool(re.fullmatch(r"[\w\-.]+\.[a-z0-9]{2,8}", t, re.IGNORECASE))
 
 
+# Websites are admin-driven: only Gemini + Copilot are hardcoded. Every other AI site is
+# recognised because the admin added it as a Target (website or app), never by name.
 _AI_CHAT_HOST_HINTS = (
-    "chatgpt.com", "chat.openai.com", "openai.com", "claude.ai", "anthropic.com",
     "gemini.google.com", "bard.google.com", "copilot.microsoft.com", "copilot.cloud.microsoft",
     "m365.cloud.microsoft", "cloud.microsoft", "bing.com",
-    "perplexity.ai", "chat.mistral.ai", "mistral.ai", "grok.com", "x.ai", "poe.com",
-    "meta.ai", "you.com", "huggingface.co", "kimi.com", "qwen.ai", "chat.qwen.ai",
 )
+
+
+def _host_is_admin_target(host: str) -> bool:
+    """True when host is (a subdomain of) any admin Target Website or Target App."""
+    for fn_name in ("is_monitored_ai_site", "is_apps_monitor_enabled"):
+        try:
+            res = globals()[fn_name](host)
+            if (res[0] if isinstance(res, tuple) else res):
+                return True
+        except Exception:
+            continue
+    try:
+        h = (host or "").lower().strip(".")
+        if h.startswith("www."):
+            h = h[4:]
+        for d in list(get_target_domains() or {}):
+            dd = (d or "").lower().strip(".")
+            if "://" in dd:
+                dd = dd.split("://", 1)[1]
+            dd = dd.split("/", 1)[0]
+            if dd.startswith("www."):
+                dd = dd[4:]
+            if dd and (h == dd or h.endswith("." + dd)):
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _is_ai_chrome_url(text: str) -> bool:
     """True when the string is only an AI-site page URL (chatgpt.com/c/<id>, gemini.google.com/app/<id>,
-    copilot.cloud.microsoft/chat?f=...), with or without scheme - never typed chat."""
+    copilot.cloud.microsoft/chat?f=...), with or without scheme - never typed chat.
+    "AI site" = Gemini/Copilot hosts or any admin Target (no per-site hardcode)."""
     t = (text or "").strip()
     if not t or len(t) > 600 or re.search(r"\s", t):
         return False
@@ -3930,7 +3995,9 @@ def _is_ai_chrome_url(text: str) -> bool:
     host = (u.hostname or "").lower()
     if not host or "." not in host:
         return False
-    return any(host == h or host.endswith("." + h) for h in _AI_CHAT_HOST_HINTS)
+    if any(host == h or host.endswith("." + h) for h in _AI_CHAT_HOST_HINTS):
+        return True
+    return _host_is_admin_target(host)
 
 
 def _is_clear_protocol_junk(text: str) -> bool:

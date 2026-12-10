@@ -3243,7 +3243,7 @@ _BROWSER_PROCESSES = frozenset({
 # Desktop AI tokens → Monitor=App (Win + Mac). Helpers: "Claude Helper", "ChatGPT Helper".
 _DESKTOP_AI_NAME_TOKENS = (
     "chatgpt", "codex", "claude", "anthropic", "gemini", "googleask", "google ask",
-    "google gemini", "copilot", "perplexity",
+    "google gemini", "copilot",
     "cursor", "antigravity", "vscode", "visual studio code",
     "chatbox", "jan", "grok", "poe", "character.ai", "characterai", "pi.ai",
     "you.com", "phind", "lmsys", "ollama", "lm studio", "lmstudio", "gpt4all",
@@ -3251,7 +3251,7 @@ _DESKTOP_AI_NAME_TOKENS = (
 _DESKTOP_AI_PROCESSES = frozenset({
     "chatgpt.exe", "codex.exe", "claude.exe", "claude-code.exe", "claudecode.exe",
     "gemini.exe", "googlegemini.exe", "google gemini.exe", "geminiapplauncher.exe",
-    "google.exe", "copilot.exe", "microsoftcopilot.exe", "perplexity.exe",
+    "google.exe", "copilot.exe", "microsoftcopilot.exe",
     "cursor.exe", "antigravity.exe", "antigravity ide.exe", "antigravityide.exe",
     "code.exe", "code - insiders.exe", "code - oss.exe",
     "chatbox.exe", "jan.exe",
@@ -3260,7 +3260,6 @@ _DESKTOP_AI_PROCESSES = frozenset({
     "gemini", "google gemini", "gemini desktop", "google ask", "ask google", "gemini helper",
     "gemini ask", "google gemini helper", "google ask helper", "geminimacos",
     "copilot", "microsoft copilot", "copilot helper", "microsoft copilot helper",
-    "perplexity", "perplexity helper",
     "cursor", "cursor helper", "antigravity", "antigravity ide",
     "code", "code - insiders", "code - oss", "visual studio code",
     "visual studio code - insiders", "chatbox", "jan",
@@ -3538,7 +3537,6 @@ def _ua_is_browser(ua: str) -> bool:
             "codex/",
             "claude/",
             "anthropic/",
-            "perplexity/",
             "gemini/",
             "googlegemini/",
             "googleask",
@@ -3609,7 +3607,6 @@ def classify_client_monitor(domain: str = "") -> str:
                     "chatgpt.com",
                     "chat.openai.com",
                     "claude.ai",
-                    "perplexity.ai",
                 )
                 if d and any(d == h or d.endswith("." + h) for h in _wv_ai):
                     return "app"

@@ -222,6 +222,11 @@ for _t in ("613002", "how are u", "hi", "my pin 613002 ok", '{"a": 1, "b": "6130
     test(f"real text kept: {_t[:24]}", not ccr._is_google_wire_blob(_t))
 
 print("\n== 11. AI-site page URLs are never prompts (ChatGPT / Gemini / Copilot / Claude ...)")
+# Only Gemini/Copilot are built in; every other site is recognised because the admin added it as a Target.
+ccr._apply_targets_from_data({"targets": [
+    {"domain": _d, "platform_name": _d, "monitored": True}
+    for _d in ("chatgpt.com", "claude.ai", "chat.mistral.ai", "perplexity.ai")]})
+ccr._domains_fetched_at = time.time() + 1e9
 for _u in ("chatgpt.com/c/6a1b2c3d-1111-2222-3333-444455556666", "https://chatgpt.com/c/abc",
            "gemini.google.com/app/f6cf5a69a04e1253?hl=en-IN", "copilot.cloud.microsoft/chat?f=1234",
            "https://claude.ai/chat/0a1b2c3d", "chat.mistral.ai/chat/abc", "https://www.perplexity.ai/search/xyz"):

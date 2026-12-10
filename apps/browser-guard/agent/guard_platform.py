@@ -151,7 +151,6 @@ GUARD_APP_NAMES = {
     "substrate.office.com": "Microsoft Copilot",
     "cr.m365copilotapp.svc.cloud.microsoft": "Microsoft Copilot",
     "m365copilotapp.svc.cloud.microsoft": "Microsoft Copilot",
-    "perplexity.ai": "Perplexity", "www.perplexity.ai": "Perplexity",
 }
 
 
@@ -2917,12 +2916,6 @@ _DESKTOP_STICKY_FAMILIES: tuple[frozenset[str], ...] = (
             "graph.microsoft.com",
         }
     ),
-    frozenset(
-        {
-            "perplexity.ai",
-            "www.perplexity.ai",
-        }
-    ),
     # IDE identity families — keep separate from Gemini so cloudcode ≠ Ask chat.
     frozenset(
         {
@@ -3039,7 +3032,6 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
             "google ask",
             "copilot/",
             "microsoft copilot",
-            "perplexity/",
             "cursor/",
             "antigravity/",
             "vscode/",
@@ -3056,7 +3048,6 @@ def detect_desktop_app_user_agent(ua: str) -> bool:
         "copilot",
         "codex",
         "google ask",
-        "perplexity",
         "cursor",
         "antigravity",
     )

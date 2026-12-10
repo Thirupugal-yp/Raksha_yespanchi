@@ -581,18 +581,45 @@ def extract_event_send_prompt(content: str) -> str:
     return ""
 
 
+# Websites are admin-driven: only Gemini + Copilot are hardcoded. Every other AI site is
+# recognised because the admin added it as a Target (website or app), never by name.
 _AI_CHAT_HOST_HINTS = (
-    "chatgpt.com", "chat.openai.com", "openai.com", "claude.ai", "anthropic.com",
     "gemini.google.com", "bard.google.com", "copilot.microsoft.com", "copilot.cloud.microsoft",
     "m365.cloud.microsoft", "cloud.microsoft", "bing.com",
-    "perplexity.ai", "chat.mistral.ai", "mistral.ai", "grok.com", "x.ai", "poe.com",
-    "meta.ai", "you.com", "huggingface.co", "kimi.com", "qwen.ai", "chat.qwen.ai",
 )
+
+
+def _host_is_admin_target(host: str) -> bool:
+    """True when host is (a subdomain of) any admin Target Website or Target App."""
+    for fn_name in ("is_monitored_ai_site", "is_apps_monitor_enabled"):
+        try:
+            res = globals()[fn_name](host)
+            if (res[0] if isinstance(res, tuple) else res):
+                return True
+        except Exception:
+            continue
+    try:
+        h = (host or "").lower().strip(".")
+        if h.startswith("www."):
+            h = h[4:]
+        for d in list(get_target_domains() or {}):
+            dd = (d or "").lower().strip(".")
+            if "://" in dd:
+                dd = dd.split("://", 1)[1]
+            dd = dd.split("/", 1)[0]
+            if dd.startswith("www."):
+                dd = dd[4:]
+            if dd and (h == dd or h.endswith("." + dd)):
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _is_ai_chrome_url(text: str) -> bool:
     """True when the string is only an AI-site page URL (chatgpt.com/c/<id>, gemini.google.com/app/<id>,
-    copilot.cloud.microsoft/chat?f=...), with or without scheme - never typed chat."""
+    copilot.cloud.microsoft/chat?f=...), with or without scheme - never typed chat.
+    "AI site" = Gemini/Copilot hosts or any admin Target (no per-site hardcode)."""
     t = (text or "").strip()
     if not t or len(t) > 600 or re.search(r"\s", t):
         return False
@@ -604,7 +631,9 @@ def _is_ai_chrome_url(text: str) -> bool:
     host = (u.hostname or "").lower()
     if not host or "." not in host:
         return False
-    return any(host == h or host.endswith("." + h) for h in _AI_CHAT_HOST_HINTS)
+    if any(host == h or host.endswith("." + h) for h in _AI_CHAT_HOST_HINTS):
+        return True
+    return _host_is_admin_target(host)
 
 
 _FILE_EXTENSION_RE = re.compile(

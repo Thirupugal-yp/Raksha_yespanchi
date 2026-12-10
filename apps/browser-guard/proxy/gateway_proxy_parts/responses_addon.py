@@ -1181,34 +1181,24 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
         if "gemini.google.com" in host or "bard.google.com" in host:
             if not _path_looks_like_upload(path) and not _path_has_chat_marker(path) and not is_batchexecute_chat_submit(full_path, ""):
                 return True
-        # ChatGPT / Claude static & settings POSTs — stream unless chat/upload marked.
-        if any(
-            h in host
-            for h in (
-                "chatgpt.com",
-                "chat.openai.com",
-                "claude.ai",
-                "anthropic.com",
-                "copilot.microsoft.com",
-                "perplexity.ai",
-            )
-        ):
-            if not _path_looks_like_upload(path) and not _path_has_chat_marker(path):
-                if any(
-                    tok in full_path
-                    for tok in (
-                        "/backend-api/me",
-                        "/backend-api/accounts",
-                        "/backend-api/settings",
-                        "/backend-api/conversations?",
-                        "/api/organizations",
-                        "/api/auth",
-                        "/cdn-cgi/",
-                        "/static/",
-                        "/assets/",
-                    )
-                ):
-                    return True
+        # Settings / auth / static POSTs on ANY Target host — stream unless chat/upload
+        # marked. Path-based only: no per-site host list (Websites are admin-driven).
+        if not _path_looks_like_upload(path) and not _path_has_chat_marker(path):
+            if any(
+                tok in full_path
+                for tok in (
+                    "/backend-api/me",
+                    "/backend-api/accounts",
+                    "/backend-api/settings",
+                    "/backend-api/conversations?",
+                    "/api/organizations",
+                    "/api/auth",
+                    "/cdn-cgi/",
+                    "/static/",
+                    "/assets/",
+                )
+            ):
+                return True
         # Unknown POST on a monitored host may be a custom chat API. Keep the body.
         return False
     if is_noise_host(host):
@@ -1238,6 +1228,27 @@ def _log_full_prompt(kind: str, where: str, prompt: str, extra: str = "") -> Non
 import threading as _gw_threading
 
 _send_eval_state = _gw_threading.local()
+
+# Some sites open TWO parallel WebSockets for ONE Send. Detected by behaviour (same prompt
+# seen on a DIFFERENT socket within seconds), not by site name — so it works for any Target.
+_ws_prompt_flow: dict = {}
+_ws_prompt_flow_lock = _gw_threading.Lock()
+_WS_PARALLEL_WINDOW_S = 2.5
+
+
+def _ws_is_parallel_socket(domain: str, prompt: str, flow) -> bool:
+    """True when this prompt was just handled on another WebSocket connection of the same site."""
+    key = ((domain or "").lower(), (prompt or "").strip()[:500])
+    now = _search_time.monotonic()
+    fid = str(getattr(flow, "id", "") or id(flow))
+    with _ws_prompt_flow_lock:
+        for k in [k for k, (_f, t) in _ws_prompt_flow.items() if now - t > 5.0]:
+            _ws_prompt_flow.pop(k, None)
+        rec = _ws_prompt_flow.get(key)
+        if rec is None or now - rec[1] > _WS_PARALLEL_WINDOW_S:
+            _ws_prompt_flow[key] = (fid, now)
+            return False
+        return rec[0] != fid
 _orig_evaluate_prompt_coalesced = evaluate_prompt_coalesced  # noqa: F821 — defined in an earlier part
 
 
@@ -2109,6 +2120,22 @@ self.addEventListener('activate', function (event) {
   })());
 });
 """
+
+
+def _desktop_app_target(host: str):
+    """(domain, platform) when this request is DESKTOP-APP traffic for a Target App with
+    Apps Monitor ON; None otherwise (browser tabs never match)."""
+    try:
+        from extract_office_backend import classify_client_monitor
+
+        if classify_client_monitor(host or "") != "app":
+            return None
+        dom, plat = get_apps_target(host or "")
+        if dom:
+            return dom, plat
+    except Exception:
+        pass
+    return None
 
 
 def _is_target_service_worker_script(flow) -> bool:
@@ -3676,16 +3703,19 @@ class BrowserAIInterceptor:
             return None
         host = req.pretty_host or ""
         is_target, domain, platform = detect_target(host)
-        if not is_target or not domain:
-            return None
         # Desktop-app traffic follows the Apps Monitor switch, like the normal predict path.
         try:
             from extract_office_backend import classify_client_monitor
 
-            if classify_client_monitor(domain) == "app" and not is_apps_monitor_enabled(domain):
-                return None
+            if classify_client_monitor(host) == "app":
+                app_t = _desktop_app_target(host)
+                if not app_t:
+                    return None
+                is_target, domain, platform = True, app_t[0], app_t[1]
         except Exception:
             pass
+        if not is_target or not domain:
+            return None
 
         path_full = req.path or ""
         path = path_full.split("?", 1)[0]
@@ -4100,6 +4130,14 @@ class BrowserAIInterceptor:
             return
 
         is_target, domain, platform = detect_target(host)
+        # Desktop Target App (Apps Monitor ON): predict on the same pipeline as a Target
+        # Website, but ONLY for app traffic - a browser tab on the same host stays untouched.
+        is_desktop_app_target = False
+        if not is_target:
+            _app_t = _desktop_app_target(host)
+            if _app_t:
+                is_target, domain, platform = True, _app_t[0], _app_t[1]
+                is_desktop_app_target = True
         path = flow.request.path
         client_ip = get_client_ip(flow)
         method = (flow.request.method or "").upper()
@@ -4122,7 +4160,8 @@ class BrowserAIInterceptor:
                     not sec_dest_ext and "text/html" in accept_ext and method in ("GET", "HEAD")
                 )
                 if (
-                    is_doc_nav_ext
+                    not is_desktop_app_target  # extension gate is for browser tabs only
+                    and is_doc_nav_ext
                     and method in ("GET", "HEAD")
                     and "should_block_for_missing_extension" in globals()
                     and should_block_for_missing_extension()
@@ -5095,10 +5134,9 @@ class BrowserAIInterceptor:
                 ws_prompt = stable
 
             ws_p_clean = re.sub(r'[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]', '', ws_prompt or '').replace('\u00A0', ' ').strip()
-            # Perplexity opens TWO parallel graphql/ws sockets for one Send — longer TTL
+            # Sites that open TWO parallel graphql/ws sockets for one Send — longer TTL
             # so the 2nd socket reuses the decision (no 2nd Prompt Log / no 2nd bubble).
-            _dom_l = (domain or host or "").lower()
-            _is_pplx = "perplexity.ai" in _dom_l
+            _is_pplx = _ws_is_parallel_socket(domain, ws_prompt, flow)
             _ws_dedupe_ttl = 2.5 if _is_pplx else DEDUPE_TTL
             if is_duplicate_event(domain, ws_prompt, ttl=_ws_dedupe_ttl, mark=False):
                 decision = get_remembered_guard_decision(domain, ws_prompt) or evaluate_prompt_coalesced(
@@ -5232,8 +5270,7 @@ class BrowserAIInterceptor:
                 return
             prompt = stable
 
-        _dom_l2 = (domain or host or "").lower()
-        _is_pplx2 = "perplexity.ai" in _dom_l2
+        _is_pplx2 = _ws_is_parallel_socket(domain, prompt, flow)
         _ws_dedupe_ttl2 = 2.5 if _is_pplx2 else DEDUPE_TTL
         if is_duplicate_event(domain, prompt, ttl=_ws_dedupe_ttl2, mark=False):
             decision = get_remembered_guard_decision(domain, prompt)
@@ -5328,7 +5365,7 @@ _AI_DESKTOP_HOSTS = (
     "copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com",
     "sydney.bing.com", "edgeservices.bing.com", "substrate.office.com",
     "m365copilotapp.svc.cloud.microsoft",
-    "perplexity.ai", "cursor.com", "cursor.sh", "cursorapi.com",
+    "cursor.com", "cursor.sh", "cursorapi.com",
     "cloudcode-pa.googleapis.com",
 )
 
