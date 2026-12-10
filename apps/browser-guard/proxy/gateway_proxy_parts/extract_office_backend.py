@@ -2966,7 +2966,9 @@ def extract_batchexecute_prompt(content: str) -> str:
             # Priority 2: Fallback to other RPCs only if NOT in non-chat RPC blacklist and passes strict user prompt check
             non_chat_ids = {
                 "l5adhe", "o30o0e", "mkgd2d", "xbfoee", "r9d32d", "g8utld", "apya6c",
-                "k06x8e", "esy5d", "umjey", "vxubxb", "xyhald", "gmailhttp", "log2", "playlog"
+                "k06x8e", "esy5d", "umjey", "vxubxb", "xyhald", "gmailhttp", "log2", "playlog",
+                # Google Chat / Flow chrome — never mine space ids or PAGE_VIEW as prompts
+                "uqwtvc", "xi9tvb", "uptedb", "jhpbke", "wuwhi",
             }
             for item in items_to_check:
                 rpc_name = str(item[0]).strip().lower()

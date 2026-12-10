@@ -3630,10 +3630,15 @@ def is_batchexecute_chat_submit(path: str, body: str = "") -> bool:
 
     if "batchexecute" in path_l and body:
         body_dec = urllib.parse.unquote(body) if "%" in body else body
-        # Non-chat background RPCs: draft autosave, sidebar list, conversation loader, user settings, telemetry
+        # Non-chat background RPCs: draft autosave, sidebar list, conversation loader, user settings,
+        # telemetry, Google Chat (Dynamite) sync, Flow sandbox chrome.
         non_chat_rpcs = (
             "aPya6c", "k06x8e", "ESY5D", "umJEY", "VxUbXb", "xyhAld", "GmailHttp",
-            "L5adhe", "o30O0e", "mKgD2d", "xbfOee", "r9d32d", "G8uTld", "log2", "playlog"
+            "L5adhe", "o30O0e", "mKgD2d", "xbfOee", "r9d32d", "G8uTld", "log2", "playlog",
+            # Dynamite / Chat space open+sync (was false-predicting dm/<spaceId>)
+            "uQwtvc",
+            # Flow / AiSandbox Angular chrome (PAGE_VIEW, projects/*, prefs)
+            "xI9TVb", "UpteDb", "jHPbke", "WuwhI",
         )
         for rpc in non_chat_rpcs:
             if rpc in body or rpc in body_dec or rpc.lower() in path_l:
@@ -3652,6 +3657,21 @@ def is_batchexecute_chat_submit(path: str, body: str = "") -> bool:
         if ("f.req=" in body or "f.req=" in body_dec) and ("StreamGenerate" in body or "StreamGenerate" in body_dec):
             return True
 
+        # Workspace / Labs UIs share batchexecute but are not Gemini StreamGenerate.
+        # Never use extract-fallback here — it promoted space IDs / PAGE_VIEW into Prompt Logs.
+        if any(
+            m in path_l
+            for m in (
+                "dynamite",
+                "aisandbox",
+                "hangouts",
+                "chat.google",
+                "mail.google",
+                "flow.google",
+            )
+        ):
+            return False
+
         # Fallback: if it has f.req and extract_batchexecute_prompt finds a non-empty user prompt:
         try:
             fn = globals().get("extract_batchexecute_prompt")
@@ -3662,6 +3682,7 @@ def is_batchexecute_chat_submit(path: str, body: str = "") -> bool:
                     and len(p.strip()) >= 1
                     and p.strip().lower() not in ("null", "true", "false", "undefined", "none", "ping", "pong")
                     and not globals().get("_is_google_wire_blob", lambda x: False)(p)
+                    and not globals().get("_is_api_route_or_event_crumb", lambda x: False)(p)
                     and not p.strip().lower().startswith(("gemini-1.", "gemini-2.", "gemini-pro", "gemini-flash"))
                     and "/contrib" not in p.strip().lower()
                     and "contrib_service" not in p.strip().lower()
@@ -3673,11 +3694,53 @@ def is_batchexecute_chat_submit(path: str, body: str = "") -> bool:
     return False
 
 
+def _is_api_route_or_event_crumb(text: str) -> bool:
+    """True for UI/API route crumbs mistaken for typed prompts on any Target domain.
+
+    Examples that must NEVER enter Prompt Logs:
+      dm/227nyaAAAAE   (Google Chat space id)
+      userPreferences/ projects/*   (Flow routes)
+      PAGE_VIEW MEDIA_GENERATION    (analytics event enums)
+      Dec 09 - 23:04               (Flow project title chrome)
+    Real typed chat ("how are u", "613002", "hi") must stay False.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    # Date/time project titles from Labs UI chrome (may contain spaces).
+    if re.fullmatch(
+        r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}"
+        r"(?:\s*[-–]\s*\d{1,2}:\d{2}(?:\s*[AP]M)?)?",
+        t,
+        re.I,
+    ):
+        return True
+    # SCREAMING_SNAKE event enums (PAGE_VIEW, MEDIA_GENERATION, …)
+    if re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", t) and len(t) >= 6:
+        return True
+    # Remaining heuristics are single-token route crumbs (no whitespace).
+    if " " in t or "\n" in t:
+        return False
+    low = t.lower()
+    if re.match(
+        r"^(dm|spaces?|rooms?|userpreferences|projects?|users?|groups?|topics?|threads?)/",
+        low,
+    ):
+        return True
+    if low.endswith("/") and re.fullmatch(r"[a-z][a-z0-9_]*\/", low):
+        return True
+    if "*" in t and re.fullmatch(r"[a-z][a-z0-9_*/]*", low):
+        return True
+    return False
+
+
 def _is_google_wire_blob(text: str) -> bool:
     """True for Gemini/Bard/Google encoded tokens and batchexecute RPCs — not normal user-typed text."""
     t = (text or "").strip()
     if not t:
         return False
+    if _is_api_route_or_event_crumb(t):
+        return True
     low_t = t.lower()
     if "/contrib_service" in low_t or "contrib_service" in low_t or "/contrib/" in low_t:
         return True

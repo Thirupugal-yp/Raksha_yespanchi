@@ -20,6 +20,7 @@ try:
         _CONTROL_PLANE_PROMPT_TOKENS,
         _is_digit_heavy_user_text,
         _is_google_wire_blob,
+        _is_api_route_or_event_crumb,
         _is_opaque_wire_blob,
         _is_clear_protocol_junk,
         _looks_like_binary_or_wire_garbage,
@@ -60,6 +61,7 @@ except Exception:
     )
     _is_digit_heavy_user_text = lambda x: bool(x and sum(c.isdigit() for c in str(x)) >= max(3, len(str(x)) // 2))
     _is_google_wire_blob = lambda x: False
+    _is_api_route_or_event_crumb = lambda x: False
     _is_opaque_wire_blob = lambda x: False
     _is_clear_protocol_junk = lambda x: False
     _looks_like_binary_or_wire_garbage = lambda x: False
@@ -792,6 +794,12 @@ def looks_like_user_prompt(text: str) -> bool:
     # Scheme-less address-bar text ("chatgpt.com/c/<id>", "host.tld/path?x") — a page URL, not a prompt.
     if _BARE_URL_RE.match(t):
         return False
+    # API route / analytics event crumbs (dm/<spaceId>, PAGE_VIEW, projects/*) — never typed chat.
+    try:
+        if _is_api_route_or_event_crumb(t):
+            return False
+    except Exception:
+        pass
     # Copilot / Office GraphQL documents (PLGEnvironmentQuery, etc.) — never a typed chat prompt.
     if re.match(r"^(query|mutation|subscription)\s+\w+", t, re.I):
         return False
@@ -1456,6 +1464,12 @@ def _should_intercept_extracted_prompt(
     text = prompt.strip()
     if len(text) < 1:
         return False
+    # Route/event crumbs (dm/<id>, PAGE_VIEW, projects/*) — never Prompt-predict on any Target.
+    try:
+        if _is_api_route_or_event_crumb(text):
+            return False
+    except Exception:
+        pass
     # Never treat the whole HTTP request JSON/XML as the user prompt.
     raw_s = (raw_text or "").strip()
     if raw_s and text and text.lstrip()[:1] in "{[<":
