@@ -154,7 +154,14 @@ def _http_json(
     return 0, None
 
 
-def _http_get_text(url: str, accept: str, timeout: int = _DEFAULT_TIMEOUT) -> str | None:
+def _http_get_text(
+    url: str,
+    accept: str,
+    timeout: int = _DEFAULT_TIMEOUT,
+    *,
+    quiet: bool = False,
+) -> str | None:
+    """GET text. Set quiet=True for optional endpoints (e.g. target-apps on older backends)."""
     last_err: BaseException | None = None
     for attempt in range(1, _MAX_ATTEMPTS + 1):
         try:
@@ -163,16 +170,24 @@ def _http_get_text(url: str, accept: str, timeout: int = _DEFAULT_TIMEOUT) -> st
                 body = resp.read().decode("utf-8", errors="replace")
                 low = body.lstrip().lower()
                 if low.startswith("<!doctype") or low.startswith("<html"):
-                    print(f"[Gateway Guard WARNING] Got HTML instead of API from {url} (backend missing Browser AI routes).")
+                    if not quiet:
+                        print(
+                            f"[Gateway Guard WARNING] Got HTML instead of API from {url} "
+                            "(backend missing Browser AI routes)."
+                        )
                     return None
                 return body
         except Exception as e:
             last_err = e
+            # Older production builds may not expose optional routes yet (404).
+            if quiet and isinstance(e, urllib.error.HTTPError) and e.code in (404, 401, 403):
+                return None
             if attempt < _MAX_ATTEMPTS and _is_transient_http_error(e):
                 time.sleep(0.15 * attempt)
                 continue
-            print(f"[Gateway Guard WARNING] HTTP get failed {url}: {e}")
+            if not quiet:
+                print(f"[Gateway Guard WARNING] HTTP get failed {url}: {e}")
             return None
-    if last_err is not None:
+    if last_err is not None and not quiet:
         print(f"[Gateway Guard WARNING] HTTP get failed {url}: {last_err}")
     return None

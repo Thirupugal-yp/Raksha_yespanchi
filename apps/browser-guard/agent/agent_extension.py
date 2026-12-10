@@ -338,18 +338,21 @@ def _fetch_targets_from_backend() -> bool:
     try:
         from desktop_ai_catalog import apply_gateway_target_apps_catalog
 
+        # Optional overlay — older prod gateways return 404; keep builtin catalog silently.
         apps_body = ""
         for base in candidates:
             apps_body = _http_get_text(
                 append_agent_governance_query(f"{base}/api/browser-ai/target-apps?for=agent"),
                 "application/json",
                 timeout=10,
+                quiet=True,
             ) or ""
             if "apps" not in apps_body:
                 apps_body = _http_get_text(
                     f"{base}/api/browser-ai/target-apps?for=agent",
                     "application/json",
                     timeout=10,
+                    quiet=True,
                 ) or ""
             if "apps" in apps_body:
                 break
