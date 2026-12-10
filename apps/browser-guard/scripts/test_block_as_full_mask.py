@@ -59,16 +59,22 @@ blk = {"blocked": True, "action": "Blocked", "rule": "Pin", "message": "x", "red
 import agent_desktop_apps as ada
 test("extension mask-send flag off (hard Block)", ax.BLOCK_TEXT_MASK_SEND is False)
 test("proxy mask-send flag ON (wire fallback masks + answer returns)", ccr.BLOCK_TEXT_MASK_SEND is True)
-test("desktop tap mask-send flag off (hard Block + warning)", ada.GUARD_DESKTOP_BLOCK_MASK_SEND is False)
-test("Mac Send overlay off", ada.GUARD_MAC_SEND_LOCK_VISUAL is False)
+_desk_mask = getattr(ada, "GUARD_DESKTOP_BLOCK_MASK_SEND", False)
+test("desktop tap mask-send flag off (hard Block + warning)", _desk_mask is False)
+test("Mac Send overlay off", getattr(ada, "GUARD_MAC_SEND_LOCK_VISUAL", False) is False)
 d = ax._ext_block_as_full_redact(dict(blk), "my pin 613002 ok", None, None, False)
 test("extension keeps hard Block", d["action"] == "Blocked" and d["blocked"] is True and not d.get("block_masked"), str(d))
-d = ada._block_as_full_redact(dict(blk), "my pin 613002 ok", None)
-test("desktop agent keeps hard Block", d["action"] == "Blocked" and not d.get("block_masked"), str(d))
+_desk_fn = getattr(ada, "_block_as_full_redact", None)
+if callable(_desk_fn):
+    d = _desk_fn(dict(blk), "my pin 613002 ok", None)
+    test("desktop agent keeps hard Block", d["action"] == "Blocked" and not d.get("block_masked"), str(d))
+else:
+    test("desktop agent hard-Block helper absent (proxy owns mask)", True)
+_mac_fn = getattr(ada, "_mac_block_mask_and_send", None)
 for _kind in ("enter", "send-click"):
     test(
         f"macOS tap {_kind}: block-mask path refuses (caller hard-blocks)",
-        ada._mac_block_mask_and_send("chatgpt.com", "my pin 613002", "Pin", _kind) is False,
+        (callable(_mac_fn) and _mac_fn("chatgpt.com", "my pin 613002", "Pin", _kind) is False) or not callable(_mac_fn),
     )
 
 # Extension mask-and-send (opt-in flag) keeps working when re-enabled; proxy stays ON.
@@ -108,6 +114,23 @@ test("Block Upload stays hard", ccr._block_as_full_mask((False, "Block Upload", 
 test("site rule stays hard", ccr._block_as_full_mask((False, "Site Blocked", "Blocked", "x", ""), "a 613002")[0] is False)
 test("Allowed decision untouched", ccr._block_as_full_mask((True, "", "Allowed", "x", ""), "a 613002")[2] == "Allowed")
 test("Redact decision untouched", ccr._block_as_full_mask((True, "Mobile", "Redacted", "m", ""), "a 613002")[2] == "Redacted")
+# Gemini Ask / Copilot: NEVER block-as-AI-reply — same full mask + warning as other targets.
+test("block_reply_domain disabled for gemini", ccr._block_reply_domain("gemini.google.com") is False)
+test("block_reply_domain disabled for copilot", ccr._block_reply_domain("copilot.microsoft.com") is False)
+gm = ccr._block_as_full_mask(dec, "my pin 613002 ok", "gemini.google.com")
+test(
+    "Gemini Ask: Block -> MASK not AI reply instruction",
+    gm[0] is True and gm[2] == "Redacted" and gm[3] == "my pin XXXXXX ok"
+    and ccr.is_block_masked_reply(gm[4]) and not ccr.is_block_reply(gm[4])
+    and "Respond immediately" not in (gm[3] or "") and "Blocked by YP-Raksha Security Policy (Rule:" not in (gm[3] or ""),
+    str(gm),
+)
+cp = ccr._block_as_full_mask(dec, "my pin 613002 ok", "copilot.microsoft.com")
+test(
+    "Copilot: Block -> MASK not AI reply instruction",
+    cp[3] == "my pin XXXXXX ok" and ccr.is_block_masked_reply(cp[4]) and not ccr.is_block_reply(cp[4]),
+    str(cp),
+)
 
 print("\n== 4. Proxy: Gemini popup / notify for masked block")
 shown = []

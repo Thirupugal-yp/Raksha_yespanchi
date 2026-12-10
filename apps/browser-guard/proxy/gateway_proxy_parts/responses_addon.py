@@ -1782,81 +1782,22 @@ def _gm_block_response(flow, msg: str) -> None:
 
 
 def _ws_file_block_as_reply(msg, content: str, domain: str, block_msg: str) -> bool:
-    """Copilot / Gemini Ask: a blocked/redacted FILE Send is forwarded with every attachment
-    removed and the text replaced by the block-reply instruction — the AI answers with the
-    Guard message. Dropping the frame left Copilot "thinking" forever (no server reply).
-    Fail-closed: False (caller drops the frame) unless the rewrite provably removed every
-    attachment name and replaced the user text.
+    """File Block on Copilot/Gemini WS: never instruct the model to echo a blocked msg.
+
+    Product policy is hard-drop + Guard warning (caller drops the frame). Returning False
+    keeps secrets and filenames off the wire; OS/extension warning is shown separately.
     """
     try:
-        from config_caches_rules import _block_reply_domain, block_reply_instruction
-    except Exception:
-        return False
-    if not _block_reply_domain(domain) or not content:
-        return False
-    import json as _j
-    import re
-
-    try:
-        names = [n for n in extract_all_attachment_filenames_from_send(content) if n]
-    except Exception:
-        names = []
-    reason = " ".join((block_msg or "").replace("⛔", " ").split())
-    for _n in names:  # never echo a file name back to the AI
-        reason = re.sub(re.escape(_n), "file", reason, flags=re.I)
-    reason = reason[:160] or "File Policy"
-    instr = block_reply_instruction(f"File - {reason}")
-    _FILE_KEY = re.compile(r"attach|file|document|upload|image|blob|asset", re.I)
-    _TEXT_KEYS = {"text", "content", "message", "query", "prompt", "userinput", "usertext"}
-    replaced = {"n": 0}
-
-    def _walk(o):
-        if isinstance(o, dict):
-            out = {}
-            for k, v in o.items():
-                kl = str(k).lower()
-                if _FILE_KEY.search(kl) and isinstance(v, (list, dict)):
-                    out[k] = [] if isinstance(v, list) else {}
-                    continue
-                if (
-                    kl in _TEXT_KEYS and isinstance(v, str) and v.strip()
-                    and (kl != "content" or len(v) < 20000)
-                ):
-                    out[k] = instr
-                    replaced["n"] += 1
-                    continue
-                out[k] = _walk(v)
-            return out
-        if isinstance(o, list):
-            return [_walk(x) for x in o]
-        return o
-
-    frames = content.split("\x1e")
-    new_frames = []
-    for fr in frames:
-        if not fr.strip():
-            new_frames.append(fr)
-            continue
-        try:
-            obj = _j.loads(fr)
-        except Exception:
-            new_frames.append(fr)
-            continue
-        new_frames.append(_j.dumps(_walk(obj), ensure_ascii=False, separators=(",", ":")))
-    new_content = "\x1e".join(new_frames)
-    if not replaced["n"] or new_content == content:
-        return False
-    low = new_content.lower()
-    if any(n.lower() in low for n in names):
-        print(f"[Gateway Proxy] FILE BLOCK->REPLY WS name still present — dropping | {domain}")
-        return False
-    _set_websocket_message_payload(msg, new_content)
-    print(f"[Gateway Proxy] FILE BLOCK->REPLY WS | {domain} | files removed={len(names)} | texts={replaced['n']}")
-    try:
-        _notify_warn_redact(domain, "Redacted", "File Policy", BLOCK_REPLY_FALLBACK)
+        _notify_warn_redact(
+            domain or "",
+            "Blocked",
+            "File Policy",
+            (block_msg or "").strip() or BLOCK_REPLY_FALLBACK,
+        )
     except Exception:
         pass
-    return True
+    print(f"[Gateway Proxy] FILE BLOCK hard-drop (no AI reply instruction) | {domain}")
+    return False
 
 
 BLOCK_REPLY_FALLBACK = "Blocked by YP-Raksha Security Policy. Your message was not sent."
@@ -1911,8 +1852,8 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
     """Gemini's own UI only spins on a 403 — tell the user why with a desktop popup.
 
     Called on EVERY send (new decision, cached retry and re-send of a blocked prompt).
-    Block, Redact and Warn all notify. The notifier collapses only the 2-3 echoes
-    of one Send, so each separate Send still shows its popup.
+    Block / Block→full-mask / Warn always notify (Ask panel and web). Plain Redact on
+    the web tab stays silent; Ask panel still notifies for Redact.
     """
     try:
         from guard_platform import guard_popup_parts
@@ -1924,10 +1865,11 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
         if not allowed or act.startswith("block"):
             title, msg = guard_popup_parts("block", host, rule, reply or "")
         elif act.startswith("redact") and is_block_masked_reply(reply):
+            # Block→mask: always warn (Ask + web + desktop) — never silent.
             title, msg = guard_popup_parts("block_masked", host, rule)
         elif act.startswith("redact"):
             if not ask_panel:
-                return  # Gemini web (browser): Redact is silent, popup only for Block.
+                return  # Gemini web (browser): plain Redact is silent.
             title, msg = guard_popup_parts("redact", host, rule)
         elif act.startswith("warn") or act == "alert":
             title, msg = guard_popup_parts("warn", host, rule, reply or "")
@@ -2038,10 +1980,10 @@ def _handle_gemini_webchannel(flow) -> None:
             return
         finally:
             _client_ua_tls.force_monitor = prev
-        # Guard policy: a text Block is sent fully masked (same in-flight rewrite as Redact).
+        # Guard policy: text Block → full mask + warning (Ask panel AND web — never AI "blocked msg").
         try:
             _a, _r, _ac, _rp, _rep, _er = decision
-            _conv = _block_as_full_mask((_a, _r, _ac, _rp, _rep), prompt, "gemini.google.com" if ask_panel else "")
+            _conv = _block_as_full_mask((_a, _r, _ac, _rp, _rep), prompt, "gemini.google.com")
             if _conv[2] == "Redacted" and is_block_masked_reply(_conv[4]):
                 decision = (True, _conv[1], "Redacted", _conv[3], _conv[4], _er)
         except Exception as e:

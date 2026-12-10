@@ -4309,11 +4309,33 @@ func buildDomainPAC(hosts []string, proxyAddr string) string {
 	return b.String()
 }
 
-// pacRelatedAPIHosts: when the UI Target is present, also PAC-route API siblings
-// that Claude Code / desktop use (not subdomains of the Target). Without this,
-// MitM never sees api.anthropic.com → no prompt predict after CA trust works.
+// pacRelatedAPIHosts: Target Website sibling hardcodes — Gemini/Copilot only.
+// ChatGPT/Claude API siblings are NOT auto-added here; admin must add those
+// domains, or desktop Apps Monitor expands them on the agent PAC path.
 var pacRelatedAPIHosts = map[string][]string{
-	"claude.ai": {"api.anthropic.com", "anthropic.com"},
+	"gemini.google.com": {
+		"generativelanguage.googleapis.com",
+		"alkalimakersuite-pa.clients6.google.com",
+		"content-alkalicore-pa.googleapis.com",
+		"aitk.googleapis.com",
+	},
+	"bard.google.com": {
+		"generativelanguage.googleapis.com",
+		"alkalimakersuite-pa.clients6.google.com",
+	},
+	"copilot.microsoft.com": {
+		"sydney.bing.com",
+		"edgeservices.bing.com",
+		"substrate.office.com",
+		"copilot.cloud.microsoft",
+		"cr.m365copilotapp.svc.cloud.microsoft",
+		"m365copilotapp.svc.cloud.microsoft",
+	},
+	"copilot.cloud.microsoft": {
+		"sydney.bing.com",
+		"edgeservices.bing.com",
+		"substrate.office.com",
+	},
 }
 
 func expandPACRelatedHosts(hosts []string) []string {
@@ -6185,9 +6207,18 @@ func FormatWarningForwardPrompt(original, warningMessage string) string {
 	return strings.TrimRight(original, " \t\r\n") + "\n\n[GATEWAY WARNING] " + w
 }
 
-// SecurityReplyForRule returns only the admin-authored warning. Empty if none was set.
+// SecurityReplyForRule returns the admin warning, or a clear Guard fallback so clients
+// always have something to show on Block (never an empty / faux AI "blocked msg").
 func SecurityReplyForRule(ruleTriggered, warningMessage string) string {
-	return strings.TrimSpace(warningMessage)
+	w := strings.TrimSpace(warningMessage)
+	if w != "" {
+		return w
+	}
+	rule := strings.TrimSpace(ruleTriggered)
+	if rule != "" {
+		return "Blocked by YP-Raksha Security Policy (" + rule + "). Your message was not sent."
+	}
+	return "Blocked by YP-Raksha Security Policy. Your message was not sent."
 }
 
 func hashUninstallKey(plaintext string) string {

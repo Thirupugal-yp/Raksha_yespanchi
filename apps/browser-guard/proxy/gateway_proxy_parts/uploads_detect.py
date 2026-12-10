@@ -5056,7 +5056,12 @@ def clear_domain_upload_caches(domain: str) -> None:
 _DESKTOP_UPLOAD_SEED_FILE = "desktop_upload_seeds.json"
 _DESKTOP_UPLOAD_SEED_TTL = 2 * 60 * 60.0
 _DESKTOP_UPLOAD_SEED_LOCK = threading.Lock()
-_DESKTOP_UPLOAD_SEED_MAX = int(_UPLOAD_FILE_QUEUE_MAX or 5000)
+# Defined in config_caches_rules when parts load as one module; standalone import needs a floor.
+try:
+    _DESKTOP_UPLOAD_SEED_MAX = int(_UPLOAD_FILE_QUEUE_MAX or 5000)  # noqa: F821
+except NameError:
+    _UPLOAD_FILE_QUEUE_MAX = 5000
+    _DESKTOP_UPLOAD_SEED_MAX = 5000
 
 
 def _desktop_upload_seed_path() -> str:

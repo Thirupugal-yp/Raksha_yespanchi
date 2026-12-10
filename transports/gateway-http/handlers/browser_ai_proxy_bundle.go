@@ -65,6 +65,14 @@ func ensureProxyBundleEncrypted(proxyDir string) error {
 	if err != nil {
 		absScript = script
 	}
+	// findGuardPython may return a repo-relative path (apps/browser-guard/.venv-guard/...).
+	// cmd.Dir changes below, so a relative interpreter would fail with fork/exec ENOENT and
+	// the encrypted proxy bundle would never refresh for the fleet. Always exec absolute.
+	if !filepath.IsAbs(pythonBin) && strings.ContainsAny(pythonBin, `/\`) {
+		if absPy, absErr := filepath.Abs(pythonBin); absErr == nil {
+			pythonBin = absPy
+		}
+	}
 	cmd := exec.Command(pythonBin, absScript)
 	cmd.Dir = filepath.Dir(filepath.Dir(absScript))
 	out, err := cmd.CombinedOutput()

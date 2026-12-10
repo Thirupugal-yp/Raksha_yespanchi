@@ -932,28 +932,45 @@ def _apply_targets_from_data(data: dict) -> None:
                     return plat or d
         return ""
 
-    _CHATGPT_CHAT_BLOCK = (
-        "chatgpt.com",
-        "chat.openai.com",
-        "openai.com",
+    # Target Websites: no ChatGPT/Claude companion hardcode. Site Block applies to the
+    # admin domain (+ subdomains) only; extra hosts require explicit Target rows.
+    # Desktop Apps Block: inherit chat API locks so EXE egress cannot soft-DIRECT.
+    _CHATGPT_APP_CHAT = (
         "api.openai.com",
         "oaiusercontent.com",
         "files.oaiusercontent.com",
     )
-    chatgpt_block_plat = _blocked_hit(("chatgpt.com", "chat.openai.com", "openai.com"))
-    if chatgpt_block_plat:
-        for h in _CHATGPT_CHAT_BLOCK:
-            new_map.setdefault(h, chatgpt_block_plat)
-            new_roles.setdefault(h, "chat")
-            new_blocked.setdefault(h, chatgpt_block_plat)
+    for d, plat in new_blocked_apps.items():
+        dl = (d or "").lower()
+        if any(
+            dl == n or dl.endswith("." + n) or n.endswith("." + dl)
+            for n in ("chatgpt.com", "chat.openai.com", "openai.com")
+        ):
+            for h in _CHATGPT_APP_CHAT:
+                new_map.setdefault(h, plat or d)
+                new_roles.setdefault(h, "chat")
+                new_blocked_apps.setdefault(h, plat or d)
+            break
+    for d, plat in new_blocked_apps.items():
+        dl = (d or "").lower()
+        if dl == "claude.ai" or dl.endswith(".claude.ai") or "claude.ai".endswith("." + dl):
+            new_map.setdefault("api.anthropic.com", plat or d)
+            new_roles.setdefault("api.anthropic.com", "chat")
+            new_blocked_apps.setdefault("api.anthropic.com", plat or d)
+            break
 
-    _CLAUDE_CHAT_BLOCK = ("claude.ai", "api.anthropic.com")
-    claude_block_plat = _blocked_hit(("claude.ai",))
-    if claude_block_plat:
-        for h in _CLAUDE_CHAT_BLOCK:
-            new_map.setdefault(h, claude_block_plat)
-            new_roles.setdefault(h, "chat")
-            new_blocked.setdefault(h, claude_block_plat)
+    # Apps Monitor ON: ChatGPT / Claude desktop API siblings inherit apps tagging
+    # (website Browser Monitor alone does not auto-add these hosts).
+    _CHATGPT_APP_APIS = (
+        "api.openai.com",
+        "oaiusercontent.com",
+        "files.oaiusercontent.com",
+    )
+    if _target_hit(("chatgpt.com", "chat.openai.com", "openai.com"), apps_only=True):
+        for h in _CHATGPT_APP_APIS:
+            new_apps.add(h)
+    if _target_hit(("claude.ai",), apps_only=True):
+        new_apps.add("api.anthropic.com")
 
     if _blocked_hit(("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com")):
         for h in _COPILOT_CHAT_APPS:
@@ -2416,38 +2433,31 @@ def full_mask_prompt(prompt: str) -> tuple[str, bool]:
     return out, still
 
 
-# Copilot / Gemini Ask: a text Block is forwarded as an instruction so the AI itself
-# replies with the Guard block message (in-chat, app's own reply format — no fake frames).
-_BLOCK_REPLY_FAMILIES = (
-    "copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "sydney.bing.com",
-    "substrate.office.com", "edgeservices.bing.com", "bing.com", "m365copilotapp.svc.cloud.microsoft",
-    "gemini.google.com", "bard.google.com",
-)
+# Legacy helpers kept for callers/tests. Product policy: NEVER instruct the model to
+# echo a "Blocked by…" line (Gemini Ask / Copilot faux replies). Text BLOCK always
+# full-masks sensitive values and shows a Guard warning instead.
+_BLOCK_REPLY_FAMILIES = ()
 
 
 def _block_reply_domain(domain: str) -> bool:
-    d = (domain or "").strip().lower().rstrip(".")
-    if d.startswith("www."):
-        d = d[4:]
-    return any(d == h or d.endswith("." + h) for h in _BLOCK_REPLY_FAMILIES)
+    """Always False — block-as-AI-reply is disabled for every Target Website / App."""
+    return False
 
 
 def block_reply_instruction(rule: str) -> str:
-    """Prompt sent INSTEAD of the blocked one. Contains no user data."""
+    """Deprecated: do not send this to any model. Kept as a no-op string for imports."""
     r = (rule or "Security Policy").strip()
-    line = f"⛔ Blocked by YP-Raksha Security Policy (Rule: {r}). Your message was not sent."
-    return (
-        "Respond immediately without thinking or searching. "
-        f"Reply with exactly this text and nothing else:\n{line}"
-    )
+    return f"[YP-Raksha] Message blocked by rule {r}. Do not send user content."
 
 
 def _block_as_full_mask(decision: tuple, prompt: str, domain: str = "") -> tuple:
     """Guard policy: a TEXT Block is sent fully masked instead of dropped.
 
-    Blocked -> ("Redacted", masked, reply=BLOCK_MASK_NOTICE) so the normal wire rewrite runs.
+    Same for every Target Website / Target App / Gemini Ask / Copilot:
+    Blocked -> ("Redacted", masked, reply=BLOCK_MASK_NOTICE) so the wire rewrite runs.
     That rewrite is fail-closed (miss -> request blocked), so the original never leaves.
     Site / corporate / file / upload blocks and anything we cannot fully mask stay hard Blocks.
+    Never uses block_reply_instruction (no faux in-chat "blocked msg" AI replies).
     """
     if not BLOCK_TEXT_MASK_SEND:
         return decision
@@ -2464,17 +2474,14 @@ def _block_as_full_mask(decision: tuple, prompt: str, domain: str = "") -> tuple
     cat = (_cached_rule_catalog or {}).get(str(rule or "").strip()) or {}
     if not prompt or not rule or cat.get("action") != "BLOCK" or cat.get("rule_type", "regex") != "regex" or not cat.get("pattern"):
         return decision
-    if _block_reply_domain(domain):
-        instr = block_reply_instruction(str(rule))
-        print(f"[Gateway Proxy] BLOCK->REPLY forward | {domain} | rule={rule}")
-        return True, rule, "Redacted", instr, BLOCK_REPLY_NOTICE
     try:
         masked, still = full_mask_prompt(prompt)
     except Exception:
         return decision
     if still or not masked or masked == prompt:
         return decision
-    print(f"[Gateway Proxy] BLOCK->MASK forward | rule={rule} | chars={len(masked)}")
+    host = (domain or "").strip() or "-"
+    print(f"[Gateway Proxy] BLOCK->MASK forward | {host} | rule={rule} | chars={len(masked)}")
     return True, rule, "Redacted", masked, BLOCK_MASK_NOTICE
 
 

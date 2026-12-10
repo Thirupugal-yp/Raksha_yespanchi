@@ -262,6 +262,32 @@ console.log(JSON.stringify(out));
             check(f"PAC {h} → Guard proxy", "127.0.0.1:18103" in str(res.get(h, "")), str(res.get(h)))
         check("PAC news.example.org stays DIRECT", "18103" not in str(res.get("news.example.org", "")),
               str(res.get("news.example.org")))
+
+    # Website hardcodes: Gemini/Copilot only — ChatGPT/Claude companions not auto-added.
+    web_exp = apc._expand_ai_companion_hosts(
+        ["chatgpt.com", "claude.ai", NEW_DOM], desktop_apps=False
+    )
+    check(
+        "website expand skips ChatGPT API companions",
+        "api.openai.com" not in web_exp and "oaiusercontent.com" not in web_exp,
+        str(web_exp),
+    )
+    check(
+        "website expand skips Claude API companions",
+        "api.anthropic.com" not in web_exp,
+        str(web_exp),
+    )
+    apps_exp = apc._expand_ai_companion_hosts(["chatgpt.com", "claude.ai"], desktop_apps=True)
+    check("apps expand adds ChatGPT API companions", "api.openai.com" in apps_exp, str(apps_exp))
+    check("apps expand adds Claude API companions", "api.anthropic.com" in apps_exp, str(apps_exp))
+    gem_exp = apc._expand_ai_companion_hosts(["gemini.google.com"], desktop_apps=False)
+    check(
+        "website expand still adds Gemini companions",
+        "generativelanguage.googleapis.com" in gem_exp,
+        str(gem_exp),
+    )
+    cop_exp = apc._expand_ai_companion_hosts(["copilot.microsoft.com"], desktop_apps=False)
+    check("website expand still adds Copilot companions", "sydney.bing.com" in cop_exp, str(cop_exp))
 except Exception as e:
     import traceback
 

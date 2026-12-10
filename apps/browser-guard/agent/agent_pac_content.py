@@ -503,8 +503,12 @@ def _local_bypass_pac_lines() -> list[str]:
     ]
 
 
-def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
+def _expand_ai_companion_hosts(hosts: list[str], *, desktop_apps: bool = False) -> list[str]:
     """When a Target AI chat host is monitored, also PROXY its product API siblings.
+
+    Target Websites hardcode: Gemini + Copilot only. ChatGPT / Claude API siblings
+    are added only when desktop_apps=True (Apps Monitor path), never for browser
+    Target Website expansion — admin must add those domains explicitly if needed.
 
     Copilot.exe / Gemini.exe have Windows direct-443 firewall → PAC DIRECT to
     API hosts fails (timeout / MitM 502). Companions stay on Guard path; prompt
@@ -554,26 +558,6 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
         ):
             _add(h)
 
-    # File BYTES go to a separate upload CDN, not the chat host. Without these the
-    # desktop apps (no extension) upload straight past Guard: the proxy only saw the
-    # file name ("FILE/VOICE SEND (cache miss)") and a PIN-code .txt was allowed.
-    # helpers_prompts already extracts + rule-checks uploads on these hosts.
-    if _has("chatgpt.com", "chat.openai.com", "openai.com"):
-        for h in (
-            "oaiusercontent.com",
-            "files.oaiusercontent.com",
-            # Codex / OpenAI API desktop + CLI — must MitM when ChatGPT Target is on.
-            "api.openai.com",
-        ):
-            _add(h)
-    # Claude Code (Claude app "Code" / CLI) → Anthropic Messages API. Soft route:
-    # proxy only inspects the newest user turn (see responses_addon), DIRECT if Guard is down.
-    if _has("claude.ai"):
-        _add("api.anthropic.com")
-    # Claude uploads go to claude.ai/api/…/upload (already a Target). Do NOT add
-    # claudeusercontent.com: it also carries bridge.claudeusercontent.com, the Claude
-    # app's device WebSocket — MitM there broke it (ABNORMAL_CLOSURE).
-
     # Gemini Ask chat + OAuth — Guard PROXY (EXE 443 firewall needs MitM path).
     # Do NOT add Antigravity cloudcode hosts here (AG is excluded from Guard desktop).
     if _has("gemini.google.com", "bard.google.com"):
@@ -592,6 +576,22 @@ def _expand_ai_companion_hosts(hosts: list[str]) -> list[str]:
             "accounts.google.com",
         ):
             _add(h)
+
+    # Desktop Apps Monitor only — not Target Website browser expansion.
+    # File BYTES go to a separate upload CDN; without these the desktop apps
+    # (no extension) upload past Guard. Claude Code → api.anthropic.com.
+    if desktop_apps:
+        if _has("chatgpt.com", "chat.openai.com", "openai.com"):
+            for h in (
+                "oaiusercontent.com",
+                "files.oaiusercontent.com",
+                "api.openai.com",
+            ):
+                _add(h)
+        if _has("claude.ai"):
+            _add("api.anthropic.com")
+        # Claude uploads go to claude.ai/api/…/upload (already a Target). Do NOT add
+        # claudeusercontent.com: bridge.claudeusercontent.com MitM broke the app WS.
 
     out.sort()
     return out
@@ -818,20 +818,25 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         if not covered:
             minimized.append(d)
     primary_hosts = list(minimized)
-    # Which primary Targets are full-site Blocked (App Block = no soft DIRECT leak).
-    blocked_primaries: set[str] = set()
+    # Site Block vs App Block — website hard companions = Gemini/Copilot only.
+    # ChatGPT/Claude hard companions only when Target Apps Block is ON (desktop).
+    site_blocked_primaries: set[str] = set()
+    apps_blocked_primaries: set[str] = set()
     for t in targets:
         if not isinstance(t, dict):
             continue
-        block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED"
-        if not block_site and not bool(t.get("block_app")):
-            continue
         d = _normalize_domain(str(t.get("domain") or ""))
-        if d:
-            blocked_primaries.add(d)
+        if not d:
+            continue
+        block_site = bool(t.get("block_site")) or str(t.get("status") or "").upper() == "BLOCKED"
+        block_app = bool(t.get("block_app"))
+        if block_site:
+            site_blocked_primaries.add(d)
+        if block_app:
+            apps_blocked_primaries.add(d)
 
-    def _family_blocked(*needles: str) -> bool:
-        for b in blocked_primaries:
+    def _family_in(primaries: set[str], *needles: str) -> bool:
+        for b in primaries:
             for n in needles:
                 if b == n or b.endswith("." + n) or n.endswith("." + b):
                     return True
@@ -839,19 +844,9 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
 
     # Chat companions of a Blocked Target must fail-closed (MitM 403), not soft DIRECT.
     hard_companions: list[str] = []
-    if _family_blocked("chatgpt.com", "chat.openai.com", "openai.com"):
-        hard_companions.extend(
-            (
-                "api.openai.com",
-                "oaiusercontent.com",
-                "files.oaiusercontent.com",
-                "chatgpt.com",
-                "chat.openai.com",
-            )
-        )
-    if _family_blocked("claude.ai"):
-        hard_companions.append("api.anthropic.com")
-    if _family_blocked("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"):
+    # Website Target Block: Gemini + Copilot companions only (no ChatGPT/Claude hardcode).
+    gem_copilot_blocked = site_blocked_primaries | apps_blocked_primaries
+    if _family_in(gem_copilot_blocked, "copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com"):
         hard_companions.extend(
             (
                 "sydney.bing.com",
@@ -862,7 +857,7 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
                 "m365copilotapp.svc.cloud.microsoft",
             )
         )
-    if _family_blocked("gemini.google.com", "bard.google.com"):
+    if _family_in(gem_copilot_blocked, "gemini.google.com", "bard.google.com"):
         hard_companions.extend(
             (
                 "generativelanguage.googleapis.com",
@@ -871,9 +866,21 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
                 "aitk.googleapis.com",
             )
         )
+    # Desktop Apps Block only — ChatGPT / Claude API egress must not soft-DIRECT.
+    if _family_in(apps_blocked_primaries, "chatgpt.com", "chat.openai.com", "openai.com"):
+        hard_companions.extend(
+            (
+                "api.openai.com",
+                "oaiusercontent.com",
+                "files.oaiusercontent.com",
+            )
+        )
+    if _family_in(apps_blocked_primaries, "claude.ai"):
+        hard_companions.append("api.anthropic.com")
     # Copilot / Gemini Ask API siblings — soft PROXY on Mac (never fail-closed OAuth)
     # unless the parent Target is Blocked (then chat APIs join the strict map).
-    expanded = _expand_ai_companion_hosts(list(primary_hosts))
+    # Website path: Gemini + Copilot only (desktop_apps=False).
+    expanded = _expand_ai_companion_hosts(list(primary_hosts), desktop_apps=False)
     primary_set = {h.lower().strip(".") for h in primary_hosts}
     hard_set = {h.lower().strip(".") for h in hard_companions}
     for h in hard_companions:
@@ -889,6 +896,7 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
     # Apps Monitor ON + Browser Monitor OFF: soft-PROXY chat API siblings only.
     # Never add the UI host (gemini.google.com / chatgpt.com) — that made browser
     # tabs keep MitM after Target Monitored was turned OFF.
+    # desktop_apps=True includes ChatGPT/Claude upload + Messages API hosts.
     ui_block = {
         "gemini.google.com",
         "bard.google.com",
@@ -901,7 +909,7 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
         "www.claude.ai",
     }
     if apps_only_hosts:
-        apps_expanded = _expand_ai_companion_hosts(list(apps_only_hosts))
+        apps_expanded = _expand_ai_companion_hosts(list(apps_only_hosts), desktop_apps=True)
         for h in apps_expanded:
             hl = h.lower().strip(".")
             if not hl or hl in primary_set or hl in hard_set or hl in ui_block:

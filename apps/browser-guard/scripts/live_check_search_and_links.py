@@ -21,6 +21,7 @@ if (PARTS_DIR / "gateway_proxy_parts").is_dir():
     PARTS_DIR = PARTS_DIR / "gateway_proxy_parts"
 sys.path.insert(0, str(PARTS_DIR))
 sys.path.insert(0, str(ROOT / "proxy"))
+sys.path.insert(0, str(ROOT / "agent"))  # guard_regex, guard_platform, agent_config
 
 # Require deploy config from environment (.env) — no hardcoded host/secret.
 if not (os.environ.get("GATEWAY_BACKEND_URL") or os.environ.get("SERVER_DOMAIN") or "").strip():
