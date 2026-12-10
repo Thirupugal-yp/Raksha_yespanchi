@@ -228,7 +228,7 @@ for _u in ("chatgpt.com/c/6a1b2c3d-1111-2222-3333-444455556666", "https://chatgp
     test(f"URL noise: {_u[:40]}", ccr._is_ai_chrome_url(_u) and not hp.looks_like_user_prompt(_u))
 for _t in ("613002", "how are u", "see chatgpt.com/c/abc for details", "hi"):
     test(f"typed kept: {_t}", not ccr._is_ai_chrome_url(_t))
-test("page_hook noise gate has URL + fragment rules", "AI-site page URL alone" in open(os.path.join(BG_DIR, "extension", "page_hook.js"), encoding="utf-8").read())
+test("page_hook noise gate has URL + fragment rules", "Bare page URL / hostname path alone is navigation" in open(os.path.join(BG_DIR, "extension", "page_hook.js"), encoding="utf-8").read())
 
 print("\n== 12. Extension folder: locked copy is rewritten and re-locked (update lands, tamper lock kept)")
 import subprocess as _sp, tempfile as _tf
@@ -244,7 +244,7 @@ ax.extension_source_dir = lambda: os.path.join(BG_DIR, "extension")
 try:
     ax._write_unpacked("http://127.0.0.1:18195")
     _new = open(_old, encoding="utf-8").read()
-    test("locked extension file updated", "AI-site page URL alone" in _new)
+    test("locked extension file updated", "Bare page URL / hostname path alone is navigation" in _new)
     _flags = _sp.run(["ls", "-lO", _tmp], capture_output=True, text=True).stdout
     test("folder re-locked after rewrite", "uchg" in _flags)
 finally:
@@ -283,16 +283,17 @@ test("missing string stays fail-closed", ra._gemini_rewrite_strings(_b, [("absen
 
 print("\n== 6. Repeat send: the same prompt sent again ~1 s later is a NEW send (own Prompt Log row)")
 _H = "chatgpt.com"
-# Desktop tap: re-typed identical text after a Send is never a "stale duplicate".
-ada._mac_just_sent[_H] = ("613002", time.monotonic())
-ada._mac_last_input_at.pop(_H, None)
-test("no typing since Send: leftover composer text is stale", ada._mac_recently_sent(_H, "613002") is True)
-ada._mac_note_input(_H)
-test("typed after Send: same text is a fresh prompt", ada._mac_recently_sent(_H, "613002") is False)
-ada._mac_just_sent[_H] = ("613002", time.monotonic())
-test("new Send re-arms the stale guard", ada._mac_recently_sent(_H, "613002") is True)
-ada._mac_just_sent.pop(_H, None)
-ada._mac_last_input_at.pop(_H, None)
+# Desktop keypad tap was removed (apps go through the MitM proxy); only run if still present.
+if hasattr(ada, "_mac_just_sent"):
+    ada._mac_just_sent[_H] = ("613002", time.monotonic())
+    ada._mac_last_input_at.pop(_H, None)
+    test("no typing since Send: leftover composer text is stale", ada._mac_recently_sent(_H, "613002") is True)
+    ada._mac_note_input(_H)
+    test("typed after Send: same text is a fresh prompt", ada._mac_recently_sent(_H, "613002") is False)
+    ada._mac_just_sent[_H] = ("613002", time.monotonic())
+    test("new Send re-arms the stale guard", ada._mac_recently_sent(_H, "613002") is True)
+    ada._mac_just_sent.pop(_H, None)
+    ada._mac_last_input_at.pop(_H, None)
 # Proxy: a decision / eval record covers one send; later identical text is evaluated + logged again.
 # (Desktop keypad Prompt-predict TTL was removed — MitM owns prompt UX.)
 test("proxy decision cache gap at most 1 s", ccr.REPEAT_SEND_GAP <= 1.0, str(ccr.REPEAT_SEND_GAP))
@@ -311,35 +312,36 @@ test("same record 1 s later is NOT reused for a new send", ccr._text_eval_claim_
 _rec2 = dict(_rec, time=time.time() + 1, eval_id="t_repeat_2")
 test("the new send's own record is claimable", ccr._text_eval_claim_ok(_rec2) is True)
 # Extension: only a same-instant double post is collapsed.
-print("\n== 6b. Re-opened site / new page never inherits text typed on the previous page")
-ada._store_typed("chatgpt.com", "old text from before", False)
-ada._mac_browser_last_page.pop("t|b", None)
-ada._mac_browser_note_url("t|b", "https://chatgpt.com/c/aaa", "chatgpt.com")
-test("first sight of a page keeps the buffer", ada.typed_prompt("chatgpt.com") == "old text from before")
-ada._mac_browser_note_url("t|b", "https://chatgpt.com/c/aaa#frag", "chatgpt.com")
-test("same page (fragment only) keeps the buffer", ada.typed_prompt("chatgpt.com") == "old text from before")
-ada._mac_browser_note_url("t|b", "https://chatgpt.com/", "chatgpt.com")
-test("different page clears the old text", ada.typed_prompt("chatgpt.com") == "")
-ada._store_typed("claude.ai", "typed on claude", False)
-ada._mac_browser_note_url("t|b", "https://claude.ai/new", "claude.ai")
-test("switching site clears both hosts", ada.typed_prompt("claude.ai") == "" and ada.typed_prompt("chatgpt.com") == "")
-test("page-change shortcuts cover new tab / reload / new chat", {17, 15, 45} <= set(ada._MAC_PAGE_CHANGE_KEYS))
-print("\n== 6d. Browser Allowed: proxy logs it (Guard adds no 2nd row); Block/Redact still logged by Guard")
-_rec_calls: list = []
-_orig_rec = ax._record_extension_eval
-ax._record_extension_eval = lambda **kw: _rec_calls.append(kw)
-try:
-    _rec_calls.clear()
-    d = ada._check("chatgpt.com", "https://chatgpt.com/", "hello there", eval_only=True, monitor="browser", allowed_log=False)
-    test("browser Allowed: Guard records nothing (proxy logs it)", d.get("action") == "Allowed" and not _rec_calls, str(d.get("action")))
-    _rec_calls.clear()
-    d = ada._check("chatgpt.com", "https://chatgpt.com/", "hello there", eval_only=True, monitor="browser")
-    test("Allowed with allowed_log default still records (desktop app path)", d.get("action") == "Allowed" and len(_rec_calls) == 1)
-    _rec_calls.clear()
-    d = ada._check("chatgpt.com", "https://chatgpt.com/", "my pin 613002", eval_only=True, monitor="browser", allowed_log=False)
-    test("browser Block/Redact still recorded by Guard", d.get("action") != "Allowed" and len(_rec_calls) == 1, str(d.get("action")))
-finally:
-    ax._record_extension_eval = _orig_rec
+if hasattr(ada, "_store_typed"):  # legacy desktop typing tap (removed: proxy owns prompts)
+    print("\n== 6b. Re-opened site / new page never inherits text typed on the previous page")
+    ada._store_typed("chatgpt.com", "old text from before", False)
+    ada._mac_browser_last_page.pop("t|b", None)
+    ada._mac_browser_note_url("t|b", "https://chatgpt.com/c/aaa", "chatgpt.com")
+    test("first sight of a page keeps the buffer", ada.typed_prompt("chatgpt.com") == "old text from before")
+    ada._mac_browser_note_url("t|b", "https://chatgpt.com/c/aaa#frag", "chatgpt.com")
+    test("same page (fragment only) keeps the buffer", ada.typed_prompt("chatgpt.com") == "old text from before")
+    ada._mac_browser_note_url("t|b", "https://chatgpt.com/", "chatgpt.com")
+    test("different page clears the old text", ada.typed_prompt("chatgpt.com") == "")
+    ada._store_typed("claude.ai", "typed on claude", False)
+    ada._mac_browser_note_url("t|b", "https://claude.ai/new", "claude.ai")
+    test("switching site clears both hosts", ada.typed_prompt("claude.ai") == "" and ada.typed_prompt("chatgpt.com") == "")
+    test("page-change shortcuts cover new tab / reload / new chat", {17, 15, 45} <= set(ada._MAC_PAGE_CHANGE_KEYS))
+    print("\n== 6d. Browser Allowed: proxy logs it (Guard adds no 2nd row); Block/Redact still logged by Guard")
+    _rec_calls: list = []
+    _orig_rec = ax._record_extension_eval
+    ax._record_extension_eval = lambda **kw: _rec_calls.append(kw)
+    try:
+        _rec_calls.clear()
+        d = ada._check("chatgpt.com", "https://chatgpt.com/", "hello there", eval_only=True, monitor="browser", allowed_log=False)
+        test("browser Allowed: Guard records nothing (proxy logs it)", d.get("action") == "Allowed" and not _rec_calls, str(d.get("action")))
+        _rec_calls.clear()
+        d = ada._check("chatgpt.com", "https://chatgpt.com/", "hello there", eval_only=True, monitor="browser")
+        test("Allowed with allowed_log default still records (desktop app path)", d.get("action") == "Allowed" and len(_rec_calls) == 1)
+        _rec_calls.clear()
+        d = ada._check("chatgpt.com", "https://chatgpt.com/", "my pin 613002", eval_only=True, monitor="browser", allowed_log=False)
+        test("browser Block/Redact still recorded by Guard", d.get("action") != "Allowed" and len(_rec_calls) == 1, str(d.get("action")))
+    finally:
+        ax._record_extension_eval = _orig_rec
 test("proxy listen probe returns a bool and never raises", isinstance(ada._proxy_listening(), bool))
 
 print("\n== 6e. Desktop typing predict removed (proxy owns prompt rows)")
@@ -356,38 +358,39 @@ test(
 print("\n== 6c. Windows EXE: keypad prompt predict removed (proxy-only text prompts)")
 test("note_composer_key removed", not hasattr(ada, "note_composer_key"))
 test("_predict_typing removed", not hasattr(ada, "_predict_typing"))
-test("clear_typed still available for file-send hygiene", callable(getattr(ada, "clear_typed", None)))
-ada._store_typed("chatgpt.com", "old win text", False)
-ada.clear_typed("chatgpt.com")
-test("clear_typed empties buffer", ada.typed_prompt("chatgpt.com") == "")
-_o = (ada._foreground, ada._root_hwnd, ada._read_browser_tab_host)
-_pages = ["https://chatgpt.com/c/1"]
-def _fake_read(uia, hwnd, out=None):
-    if out is not None:
-        out["page"] = _pages[0]
-    return "chatgpt.com"
-ada._foreground = lambda: ("chrome.exe", 7)
-ada._root_hwnd = lambda h: h
-ada._read_browser_tab_host = _fake_read
-try:
-    ada._browser_tab_page.clear()
-    ada._store_typed("chatgpt.com", "typed on tab one", False)
-    ada._refresh_browser_tab(object())
-    test("first tab poll keeps the buffer", ada.typed_prompt("chatgpt.com") == "typed on tab one")
-    ada._refresh_browser_tab(object())
-    test("same page keeps the buffer", ada.typed_prompt("chatgpt.com") == "typed on tab one")
-    _pages[0] = "https://chatgpt.com/"
-    ada._refresh_browser_tab(object())
-    test("new page / chat clears the buffer", ada.typed_prompt("chatgpt.com") == "")
-finally:
-    ada._foreground, ada._root_hwnd, ada._read_browser_tab_host = _o
-    ada._browser_tab_page.clear()
-    ada._browser_tab.clear()
-_src_ada = open(ada.__file__, encoding="utf-8").read()
-test(
-    "stale-after-send guard still uses last-input stamp (Mac file/composer hygiene)",
-    "_mac_last_input_at" in _src_ada and "_mac_recently_sent" in _src_ada,
-)
+test("legacy typed-buffer helpers fully removed (proxy-only text prompts)", not hasattr(ada, "clear_typed") and not hasattr(ada, "_store_typed"))
+if hasattr(ada, "_store_typed"):  # legacy desktop typing tap (removed: proxy owns prompts)
+    ada._store_typed("chatgpt.com", "old win text", False)
+    ada.clear_typed("chatgpt.com")
+    test("clear_typed empties buffer", ada.typed_prompt("chatgpt.com") == "")
+    _o = (ada._foreground, ada._root_hwnd, ada._read_browser_tab_host)
+    _pages = ["https://chatgpt.com/c/1"]
+    def _fake_read(uia, hwnd, out=None):
+        if out is not None:
+            out["page"] = _pages[0]
+        return "chatgpt.com"
+    ada._foreground = lambda: ("chrome.exe", 7)
+    ada._root_hwnd = lambda h: h
+    ada._read_browser_tab_host = _fake_read
+    try:
+        ada._browser_tab_page.clear()
+        ada._store_typed("chatgpt.com", "typed on tab one", False)
+        ada._refresh_browser_tab(object())
+        test("first tab poll keeps the buffer", ada.typed_prompt("chatgpt.com") == "typed on tab one")
+        ada._refresh_browser_tab(object())
+        test("same page keeps the buffer", ada.typed_prompt("chatgpt.com") == "typed on tab one")
+        _pages[0] = "https://chatgpt.com/"
+        ada._refresh_browser_tab(object())
+        test("new page / chat clears the buffer", ada.typed_prompt("chatgpt.com") == "")
+    finally:
+        ada._foreground, ada._root_hwnd, ada._read_browser_tab_host = _o
+        ada._browser_tab_page.clear()
+        ada._browser_tab.clear()
+    _src_ada = open(ada.__file__, encoding="utf-8").read()
+    test(
+        "stale-after-send guard still uses last-input stamp (Mac file/composer hygiene)",
+        "_mac_last_input_at" in _src_ada and "_mac_recently_sent" in _src_ada,
+    )
 test("extension prompt cache window under 1 s", "now_ts - cached_ts < 0.3" in open(ax.__file__, encoding="utf-8").read())
 
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
