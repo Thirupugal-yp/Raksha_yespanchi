@@ -123,6 +123,21 @@ def _targets_fail_closed() -> bool:
     return True
 
 
+# Extra Search-Log engines (label, host suffixes). Keep in sync with
+# proxy/gateway_proxy_parts/responses_addon.py::_EXTRA_SEARCH_ENGINES.
+EXTRA_SEARCH_ENGINES = (
+    ("Kagi", ("kagi.com",)),
+    ("Qwant", ("qwant.com",)),
+    ("Naver", ("search.naver.com",)),
+    ("Seznam", ("search.seznam.cz",)),
+    ("Sogou", ("sogou.com",)),
+    ("Mojeek", ("mojeek.com",)),
+    ("AOL", ("search.aol.com",)),
+    ("Swisscows", ("swisscows.com",)),
+    ("Yahoo Japan", ("search.yahoo.co.jp",)),
+)
+
+
 def _is_pac_search_engine_host(domain: str) -> bool:
     """True for Search-Log engines (google/bing/…).
 
@@ -172,6 +187,9 @@ def _is_pac_search_engine_host(domain: str) -> bool:
         return True
     if h.endswith(".bing.com") or h.endswith(".duckduckgo.com") or h.endswith(".brave.com"):
         return True
+    for _lbl, _hs in EXTRA_SEARCH_ENGINES:
+        if any(h == x or h.endswith("." + x) for x in _hs):
+            return True
     return False
 
 
@@ -627,7 +645,13 @@ def _search_engine_pac_lines(proxy_addr: str, *, mitm_healthy: bool | None = Non
         '        || host === "yandex.com" || shExpMatch(host, "*.yandex.com") || host === "yandex.ru" || shExpMatch(host, "*.yandex.ru") || host === "ya.ru" || shExpMatch(host, "*.ya.ru")',
         '        || host === "ask.com" || shExpMatch(host, "*.ask.com")',
         '        || host === "startpage.com" || shExpMatch(host, "*.startpage.com")',
-        '        || host === "msn.com" || shExpMatch(host, "*.msn.com")) {',
+        '        || host === "msn.com" || shExpMatch(host, "*.msn.com")',
+        *[
+            f'        || host === "{h}" || shExpMatch(host, "*.{h}")'
+            for _lbl, _hs in EXTRA_SEARCH_ENGINES
+            for h in _hs
+        ],
+        "    ) {",
         "        return guardSearchRoute;",
         "    }",
         "",

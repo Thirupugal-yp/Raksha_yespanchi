@@ -419,6 +419,16 @@ def main() -> None:
             up = port_open("127.0.0.1", port)
             if up and not was_up:
                 pac_restore_strict_proxy()
+            elif not up and was_up:
+                # MitM died while search engines are PROXY-only: fail open within ~1s so a
+                # crash never leaves Google/Bing unreachable until the slower health loop runs.
+                try:
+                    from agent_pac_content import search_mitm_healthy
+
+                    if search_mitm_healthy():
+                        pac_fail_open_direct("local proxy stopped")
+                except Exception as _fo_ex:
+                    print(f"[Gateway Guard WARNING] fast fail-open skipped: {_fo_ex}")
             was_up = up
             stop_event.wait(1)
 

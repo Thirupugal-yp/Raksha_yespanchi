@@ -901,12 +901,72 @@ def _persist_failed_search_log(payload: dict) -> None:
         print(f"[Gateway Proxy WARNING] persist search-log failed: {e}")
 
 
+# Additional search engines (label, host suffixes). Keep in sync with
+# agent/agent_pac_content.py::EXTRA_SEARCH_ENGINES (PAC must route the same hosts via the proxy).
+# Portal hosts (naver.com, aol.com) are limited to their search sub-hosts so mail/news is untouched.
+_EXTRA_SEARCH_ENGINES = (
+    ("Kagi", ("kagi.com",)),
+    ("Qwant", ("qwant.com",)),
+    ("Naver", ("search.naver.com",)),
+    ("Seznam", ("search.seznam.cz",)),
+    ("Sogou", ("sogou.com",)),
+    ("Mojeek", ("mojeek.com",)),
+    ("AOL", ("search.aol.com",)),
+    ("Swisscows", ("swisscows.com",)),
+    ("Yahoo Japan", ("search.yahoo.co.jp",)),
+)
+
+_SECRET_QUERY_KEYS = frozenset({
+    "code", "state", "token", "access_token", "id_token", "refresh_token", "auth", "authorization",
+    "key", "api_key", "apikey", "secret", "client_secret", "session", "sessionid", "sid", "sig",
+    "signature", "password", "pass", "otp", "ticket", "assertion", "samlresponse", "saml_response",
+})
+
+
+def _is_oauth_callback_url(url: str) -> bool:
+    """OAuth / SSO redirect (code + state / id_token) — a login hop, not a search-result click."""
+    import urllib.parse
+
+    try:
+        qs = {k.lower() for k, _ in urllib.parse.parse_qsl(urllib.parse.urlparse(url or "").query, keep_blank_values=True)}
+    except Exception:
+        return False
+    return ("code" in qs and "state" in qs) or "id_token" in qs or "access_token" in qs
+
+
+def _sanitize_logged_url(url: str) -> str:
+    """Redact secret-bearing query params before a clicked URL is stored in Search Logs."""
+    import urllib.parse
+
+    u = str(url or "")
+    if not u or "?" not in u:
+        return u
+    try:
+        p = urllib.parse.urlparse(u)
+        pairs = urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+        if not any(k.lower() in _SECRET_QUERY_KEYS for k, _ in pairs):
+            return u
+        clean = [(k, "REDACTED" if k.lower() in _SECRET_QUERY_KEYS else v) for k, v in pairs]
+        return urllib.parse.urlunparse(p._replace(query=urllib.parse.urlencode(clean), fragment=""))
+    except Exception:
+        return u.split("?", 1)[0]
+
+
 def _post_search_log_with_retry(payload: dict, *, eng: str = "", br: str = "", q: str = "", cu: str = "", incog: bool = False) -> None:
     """POST /api/browser-ai/search-logs with short backoff; persist on final failure."""
     import json
     import ssl
     import time as _t
     import urllib.request
+
+    # Privacy: an OAuth/SSO redirect is not a result click, and tokens never go into Search Logs.
+    if isinstance(payload, dict):
+        if payload.get("clicked_url") and _is_oauth_callback_url(str(payload.get("clicked_url"))):
+            return
+        for _k in ("clicked_url", "url"):
+            if payload.get(_k):
+                payload[_k] = _sanitize_logged_url(str(payload[_k]))
+        cu = _sanitize_logged_url(cu) if cu else cu
 
     last_err = None
     for attempt in range(4):
@@ -2796,6 +2856,9 @@ class BrowserAIInterceptor:
             return True
         if h in ("yahoo.com", "www.yahoo.com") or h == "search.yahoo.com" or h.endswith(".search.yahoo.com") or h.endswith(".yahoo.com"):
             return True
+        for _lbl, _hosts in _EXTRA_SEARCH_ENGINES:
+            if any(h == x or h.endswith("." + x) for x in _hosts):
+                return True
         return False
 
     @staticmethod
@@ -2988,7 +3051,13 @@ class BrowserAIInterceptor:
                 elif "startpage.com" in h_lower:
                     engine = "Startpage"
                 else:
-                    engine = h_lower.replace("www.", "").split(".")[0].title()
+                    engine = ""
+                    for _lbl, _hosts in _EXTRA_SEARCH_ENGINES:
+                        if any(h_lower == x or h_lower.endswith("." + x) for x in _hosts):
+                            engine = _lbl
+                            break
+                    if not engine:
+                        engine = h_lower.replace("www.", "").split(".")[0].title()
 
                 session_key = f"{client_ip}:{browser}:{engine}"
                 recent_sess = _recent_search_sessions.get(session_key) or _recent_search_sessions.get(f"{client_ip}:{engine}") or _recent_search_sessions.get(client_ip)

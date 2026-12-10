@@ -247,6 +247,13 @@ def run_proxy_server(addon_script: str, port: int | None = None) -> None:
         cmd = [sys.executable, "--mitm-worker", addon_script, str(port), listen_host]
     else:
         agent_main = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gateway_agent.py")
+        if not os.path.isfile(agent_main):
+            # Code served from an in-memory server bundle: __file__ is a fake "<gateway_guard_code>/…"
+            # path. Re-run the entry script we were started from (guard_bootstrap.py handles
+            # --mitm-worker too) — otherwise the worker dies with "can't open file" (code=2).
+            _entry = os.path.abspath(sys.argv[0] or "")
+            if os.path.isfile(_entry):
+                agent_main = _entry
         cmd = [sys.executable, agent_main, "--mitm-worker", addon_script, str(port), listen_host]
     print(f"[Gateway Guard] Launching MitM Security Interceptor on {listen_host}:{port}...")
     global _current_worker

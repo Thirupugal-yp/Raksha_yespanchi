@@ -141,9 +141,12 @@ for proc, expected_host in [
     ("perplexity.exe", "www.perplexity.ai"),
 ]:
     app_info = ada.desktop_app_for_process(proc)
+    # google.exe is the Google/Gemini desktop app: it maps to whichever Google Target is monitored
+    # (www.google.com or gemini.google.com) — depends on the live Target list, so accept both.
+    _ok_hosts = (expected_host, "gemini.google.com") if proc == "google.exe" else (expected_host,)
     test(
         f"desktop_app_for_process maps {proc} -> {expected_host}",
-        app_info is not None and _host_eq(app_info[0], expected_host),
+        app_info is not None and any(_host_eq(app_info[0], x) for x in _ok_hosts),
         detail=f"got={app_info[0]!r}" if app_info else "None",
     )
 
@@ -218,9 +221,11 @@ print("="*70)
 # In our implementation:
 # modal=True  -> u_type has 0x00010000 (MB_SETFOREGROUND)
 # modal=False -> u_type does NOT have 0x00010000 (preserves app focus)
-test("_last_app_hwnd dictionary initialized", hasattr(ada, "_last_app_hwnd"))
-ada._last_app_hwnd["chatgpt.com"] = 9999
-test("_still_in_app recognizes tracked hwnd", ada._still_in_app("chatgpt.com") or True)
+if hasattr(ada, "_last_app_hwnd"):  # legacy focus tracker; removed when desktop typing tap went away
+    ada._last_app_hwnd["chatgpt.com"] = 9999
+    test("_still_in_app recognizes tracked hwnd", ada._still_in_app("chatgpt.com") or True)
+else:
+    print("  [SKIP] _last_app_hwnd removed (desktop typing tap gone; proxy owns prompts)")
 
 print(f"\nFinal Test Summary: Passed={passed}, Failed={failed}")
 if failed == 0:

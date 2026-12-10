@@ -208,6 +208,36 @@ def _pop_unconsumed_serp_click(query: str, clicked_url: str, since: float) -> bo
         return False
 
 
+_SECRET_CLICK_KEYS = frozenset({
+    "code", "state", "token", "access_token", "id_token", "refresh_token", "auth", "authorization",
+    "key", "api_key", "apikey", "secret", "client_secret", "session", "sessionid", "sid", "sig",
+    "signature", "password", "pass", "otp", "ticket", "assertion", "samlresponse", "saml_response",
+})
+
+
+def _clean_click_url(url: str) -> str:
+    """"" for OAuth/SSO redirects (not a search click); else redact secret query params."""
+    from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+    u = str(url or "")
+    if "?" not in u:
+        return u
+    try:
+        p = urlparse(u)
+        pairs = parse_qsl(p.query, keep_blank_values=True)
+        keys = {k.lower() for k, _ in pairs}
+        if ("code" in keys and "state" in keys) or "id_token" in keys or "access_token" in keys:
+            return ""
+        if not (keys & _SECRET_CLICK_KEYS):
+            return u
+        return urlunparse(p._replace(
+            query=urlencode([(k, "REDACTED" if k.lower() in _SECRET_CLICK_KEYS else v) for k, v in pairs]),
+            fragment="",
+        ))
+    except Exception:
+        return u.split("?", 1)[0]
+
+
 def _schedule_serp_click_fallback(query: str, clicked_url: str, engine: str, browser_key: str, incognito: bool) -> None:
     """Secondary: log a result click from the extension hint if MitM never saw it.
 
@@ -224,6 +254,9 @@ def _schedule_serp_click_fallback(query: str, clicked_url: str, engine: str, bro
             return  # proxy already logged it
         if not GATEWAY_BACKEND_URL:
             return
+        _cu = _clean_click_url(clicked_url)
+        if not _cu:
+            return  # OAuth/SSO redirect — never a search-result click
         try:
             from urllib.parse import urlparse
             from agent_http import _http_json
@@ -239,20 +272,20 @@ def _schedule_serp_click_fallback(query: str, clicked_url: str, engine: str, bro
             except Exception:
                 hostname = os.environ.get("GATEWAY_AGENT_HOSTNAME") or ""
             try:
-                p = urlparse(clicked_url)
+                p = urlparse(_cu)
                 domain = (p.netloc or "").replace("www.", "")
                 slug = p.path.strip("/").split("/")[-1].replace("-", " ").replace("_", " ") if p.path.strip("/") else ""
-                title = f"{domain} - {slug[:45].title()}" if slug and len(slug) >= 3 else (domain or clicked_url[:50])
+                title = f"{domain} - {slug[:45].title()}" if slug and len(slug) >= 3 else (domain or _cu[:50])
             except Exception:
-                domain, title = "", clicked_url[:50]
+                domain, title = "", _cu[:50]
             payload = {
                 "engine": engine or "Search",
                 "browser": _BROWSER_LABELS.get((browser_key or "").lower(), (browser_key or "Browser").title()),
                 "is_incognito": bool(incognito),
                 "query": query[:500],
-                "clicked_url": clicked_url[:2000],
+                "clicked_url": _cu[:2000],
                 "clicked_title": title,
-                "url": clicked_url[:2000],
+                "url": _cu[:2000],
                 "host": domain,
                 "client_ip": "127.0.0.1",
                 "agent_id": agent_id,
@@ -262,7 +295,7 @@ def _schedule_serp_click_fallback(query: str, clicked_url: str, engine: str, bro
             code, _ = _http_json("POST", f"{GATEWAY_BACKEND_URL.rstrip('/')}/api/browser-ai/search-logs", payload, timeout=8)
             print(
                 f"[Gateway Guard] SEARCH CLICK LOGGED (extension) | {payload['engine']} ({payload['browser']}) | "
-                f"Query={query!r} Click={clicked_url!r} HTTP {code}"
+                f"Query={query!r} Click={_cu!r} HTTP {code}"
             )
         except Exception as e:
             print(f"[Gateway Guard WARNING] search-click fallback failed: {e}")

@@ -132,6 +132,14 @@ ENGINES = [
     ("Startpage", "www.startpage.com", "/do/search?q={q}"),
     ("Yandex", "yandex.com", "/search/?text={q}"),
     ("Baidu", "www.baidu.com", "/s?wd={q}"),
+    ("Kagi", "kagi.com", "/search?q={q}"),
+    ("Qwant", "www.qwant.com", "/?q={q}&t=web"),
+    ("Naver", "search.naver.com", "/search.naver?query={q}"),
+    ("Sogou", "www.sogou.com", "/web?query={q}"),
+    ("Mojeek", "www.mojeek.com", "/search?q={q}"),
+    ("AOL", "search.aol.com", "/aol/search?q={q}"),
+    ("Swisscows", "swisscows.com", "/en/web?query={q}"),
+    ("Yahoo Japan", "search.yahoo.co.jp", "/search?p={q}"),
 ]
 RESULTS: list[tuple[bool, str, str]] = []
 
