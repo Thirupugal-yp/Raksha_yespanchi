@@ -1624,6 +1624,12 @@ def _should_intercept_extracted_prompt(
     return True
 
 
+# Keystroke-level suggestion routes only. A bare "/complete" is NOT listed: /v1/complete is a real LLM Send.
+_SUGGEST_PATH_RE = re.compile(
+    r"(?:^|/)(?:complete/search|suggest|suggestions|suggestqueries|autosuggest|typeahead|lookahead)(?:/|$|[._-])"
+)
+
+
 def is_noise(path: str, content: str = "") -> bool:
     """Filter telemetry, analytics, static assets and background noise."""
     path_full = (path or "").lower()
@@ -1646,6 +1652,9 @@ def is_noise(path: str, content: str = "") -> bool:
     if path_lower.endswith("/prepare") or "/prepare" in path_lower or "partial_query" in (content or ""):
         return True
     if "autocomplet" in path_lower or "implicit_hint" in path_lower:
+        return True
+    # Search-box suggestion endpoints fire on every keystroke (/complete/search?q=sal) — typing, not a Send.
+    if _SUGGEST_PATH_RE.search(path_lower):
         return True
 
     if content:
@@ -2287,6 +2296,47 @@ def _extract_from_json(data) -> str | None:
     return None
 
 
+_COMPOSE_META_KEYS = frozenset({"subject", "to", "cc", "bcc", "recipient", "recipients"})
+_COMPOSE_BODY_KEYS = ("body", "html", "html_body", "htmlbody", "text_body", "textbody", "message_body", "messagebody")
+_HTML_TAG_RE = re.compile(r"<[^>]{1,200}>")
+
+
+def _compose_text_from_dict(data: dict) -> str | None:
+    """Mail/compose-style Send: {"to","subject","body"} → "subject\\nbody" (plain text, tags stripped).
+
+    "body" is a wire container in general (never a bare prompt), so this only fires when the same
+    object also carries compose metadata (to/cc/bcc/subject) and the body is human text, not JSON.
+    """
+    try:
+        lower = {str(k).lower(): v for k, v in data.items()}
+        if not (_COMPOSE_META_KEYS & lower.keys()):
+            return None
+        body = None
+        for k in _COMPOSE_BODY_KEYS:
+            v = lower.get(k)
+            if isinstance(v, str) and v.strip():
+                body = v
+                break
+        if body is None:
+            return None
+        b = body.strip()
+        if b[:1] in "{[" or _is_opaque_wire_blob(b) or _is_clear_protocol_junk(b):
+            return None
+        if "<" in b:
+            import html as _html
+
+            b = _html.unescape(_HTML_TAG_RE.sub(" ", b))
+            b = " ".join(b.split())
+        if not b:
+            return None
+        subj = lower.get("subject")
+        subj = subj.strip() if isinstance(subj, str) else ""
+        text = f"{subj}\n{b}" if subj and subj != b else b
+        return _clean_prompt_text(text) or text
+    except Exception:
+        return None
+
+
 def _deep_extract_from_json(data, depth: int = 0, max_depth: int = 10) -> str | None:
     """Recursive domain-agnostic JSON walk — finds user text in any nested shape."""
     if depth > max_depth:
@@ -2344,6 +2394,10 @@ def _deep_extract_from_json(data, depth: int = 0, max_depth: int = 10) -> str | 
                 got = _deep_extract_from_json(val, depth + 1, max_depth)
                 if got:
                     return got
+        # Compose / mail-style Send ({to, subject, body}): the plain-text "body" is what the user typed.
+        got = _compose_text_from_dict(data)
+        if got:
+            return got
         for nest_key in (
             "params", "data", "payload", "body", "request", "arguments", "args",
             "parameters", "variables", "options", "tool_calls", "input_data",
@@ -2363,6 +2417,7 @@ def _deep_extract_from_json(data, depth: int = 0, max_depth: int = 10) -> str | 
                 if got:
                     return got
         # Also check direct string items in arrays (Gradio, HuggingFace, prompt lists)
+        cands: list[str] = []
         for item in data:
             if isinstance(item, str):
                 sval = item.strip()
@@ -2374,8 +2429,18 @@ def _deep_extract_from_json(data, depth: int = 0, max_depth: int = 10) -> str | 
                 ):
                     got = _clean_prompt_text(sval)
                     if got:
-                        return got
-        return None
+                        cands.append(got)
+        if not cands:
+            return None
+        if len(cands) == 1:
+            return cands[0]
+        # Label / enum arrays (["INBOX","SENT"], ["^all"]) are app state, never typed text.
+        if all(c.isupper() or c.startswith("^") for c in cands):
+            return None
+        # Several typed fields in one array (subject + body, title + text): keep ALL of them so DLP sees
+        # the whole Send, but drop bare id/enum tokens that are not user text.
+        meaningful = [c for c in cands if not _is_ignorable_json_leaf(c)]
+        return "\n".join(meaningful or cands[:1])
 
 
 def _prompt_from_json_string(sval: str) -> str | None:
