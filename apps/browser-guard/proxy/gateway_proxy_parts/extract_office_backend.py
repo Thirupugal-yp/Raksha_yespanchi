@@ -1405,11 +1405,16 @@ def _office_extract_steps(data: bytes, primary: str) -> list[tuple[str, callable
     return steps
 
 
+# Archive safety budgets (declared uncompressed sizes). Generous for real files, finite for bombs.
+_ARCHIVE_MEMBER_MAX_BYTES = 1 << 30   # 1 GiB per member
+_ARCHIVE_TOTAL_MAX_BYTES = 4 << 30    # 4 GiB per archive
+
+
 def _extract_zip_archive_members_text(
     data: bytes,
     *,
     depth: int = 0,
-    max_depth: int = 1 << 31,
+    max_depth: int = 24,
     max_files: int = 1 << 31,
     max_chars: int = 1 << 40,
     _ancestors: frozenset = frozenset(),
@@ -1418,8 +1423,11 @@ def _extract_zip_archive_members_text(
 
     Used so Guard Rules + predict see resumes.zip contents, not only the outer archive name.
     """
-    if not data or depth > max_depth:
+    if not data:
         return ""
+    if depth > max_depth:
+        # Never silently return "" (looks like "nothing inside"): nesting this deep is a bomb pattern -> fail-closed.
+        return "[UNSCANNED:archive] nested archives too deep to scan safely"
     # gzip / bz2 / xz / 7z / rar / tar streams can contain literal "PK\x03\x04" bytes
     # (stored deflate blocks of an inner .zip) — they are not zips; let the tar/7z steps run.
     if data.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"\x28\xb5\x2f\xfd")) or data[257:262] == b"ustar":
@@ -1435,6 +1443,7 @@ def _extract_zip_archive_members_text(
     queued_bytes = 0
     total = 0
     n_files = 0
+    _declared_total = 0
     try:
         with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
             for info in zf.infolist():
@@ -1448,10 +1457,15 @@ def _extract_zip_archive_members_text(
                 # Keep .env / .pem / hidden secrets — only skip Mac junk.
                 if "__macosx" in low or low.endswith("/.ds_store") or low.endswith(".ds_store"):
                     continue
-                if info.file_size > (1 << 40):
-                    piece = f"[UNSCANNED:{base}] member too large"
+                # Zip-bomb guard: a member (or the archive as a whole) that would inflate past these budgets is
+                # NOT unpacked into RAM. It is reported as UNSCANNED, which the agent/proxy treat as
+                # Verification Failed (never silently Allowed, never an out-of-memory crash).
+                _declared_total += int(info.file_size or 0)
+                if info.file_size > _ARCHIVE_MEMBER_MAX_BYTES or _declared_total > _ARCHIVE_TOTAL_MAX_BYTES:
+                    piece = f"[UNSCANNED:{base}] member too large to scan safely ({int(info.file_size or 0) >> 20} MB declared)"
                     chunks.append(piece)
                     total += len(piece)
+                    n_files += 1
                     continue
                 try:
                     inner = zf.read(info)
@@ -1737,11 +1751,21 @@ def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars:
                     continue
                 fpath = os.path.join(root, fname)
                 try:
+                    # A symlink member (x -> ~/.ssh/id_rsa) would make us read LOCAL files and leak them into
+                    # rules/logs. Only real files that stay inside the extraction dir are read.
+                    if os.path.islink(fpath):
+                        continue
+                    _real = os.path.realpath(fpath)
+                    if os.path.commonpath([_real, os.path.realpath(out_dir)]) != os.path.realpath(out_dir):
+                        continue
                     fsize = os.path.getsize(fpath)
-                    if fsize <= 0 or fsize > (1 << 40):
+                    if fsize <= 0:
+                        continue
+                    if fsize > _ARCHIVE_MEMBER_MAX_BYTES or queued + fsize > _ARCHIVE_TOTAL_MAX_BYTES:
+                        items.append((fname, b"[UNSCANNED:%s] member too large to scan safely" % fname.encode("utf-8", "ignore")))
                         continue
                     with open(fpath, "rb") as ifp:
-                        items.append((fname, ifp.read((1 << 40))))
+                        items.append((fname, ifp.read(fsize)))
                     queued += fsize
                 except Exception:
                     continue

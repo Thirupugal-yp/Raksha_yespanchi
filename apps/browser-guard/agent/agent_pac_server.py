@@ -638,16 +638,36 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
         except Exception:
             length = 0
         raw = self.rfile.read(length) if length > 0 else b""  # no size cap: any upload batch is read in full  # whole upload batch (was 35 MB: bigger batches were cut, JSON broke, files went unchecked)
+        # Fail-closed on a truncated / unparseable body: a half-read upload batch used to become {} and be
+        # Allowed with no file scanned. A genuinely empty body stays a harmless no-op.
+        _body_bad = False
+        if length > 0 and len(raw) < length:
+            _body_bad = True
         try:
             data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
         except Exception:
             data = {}
+            if raw.strip():
+                _body_bad = True
         if not isinstance(data, dict):
             data = {}
+            if raw.strip():
+                _body_bad = True
+        if _body_bad:
+            print(f"[Gateway Guard WARNING] /extension/check body unreadable (len={len(raw)}/{length}) - fail-closed", flush=True)
+            self._json(200, {
+                "blocked": True,
+                "action": "Verification Failed",
+                "rule": "File Verification Failed",
+                "message": "Security check could not read the request. Not allowed - try again.",
+                "passthrough": False,
+            })
+            return
         from agent_extension import check_prompt, _is_telemetry_payload
         req_prompt = str(data.get("prompt") or data.get("text") or "")
-        req_url = str(data.get("url") or "")
-        if _is_telemetry_payload(req_prompt, req_url):
+        # The extension's url is the chat PAGE address, not a telemetry request: matching
+        # /ces/, /uc/, /lat/ ... against it dropped real prompts (and files) unchecked and unlogged.
+        if _is_telemetry_payload(req_prompt, ""):
             self._json(200, {"blocked": False, "passthrough": True, "action": "Allowed", "message": "", "rule": ""})
             return
         req_prompt = str(data.get("original_prompt") or data.get("prompt") or data.get("text") or "")
@@ -663,22 +683,36 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
                 )
             except Exception as exc:
                 print(f"[Gateway Guard] excluded_files record failed: {exc}")
-        result = check_prompt(
-            str(data.get("host") or ""),
-            str(data.get("url") or ""),
-            req_prompt,
-            files=data.get("files") if isinstance(data.get("files"), list) else None,
-            upload_images=data.get("upload_images") if isinstance(data.get("upload_images"), list) else None,
-            is_blocked=bool(data.get("is_blocked")),
-            rule=str(data.get("rule") or data.get("blocked_reason") or ""),
-            eval_id=str(data.get("eval_id") or data.get("id") or ""),
-            action=str(data.get("action") or ""),
-            original_prompt=str(data.get("original_prompt") or ""),
-            eval_only=bool(data.get("eval_only")),
-            monitor=str(data.get("monitor") or data.get("source") or "browser"),
-            send_log=bool(data.get("send_log")),
-            user_email=str(data.get("user_email") or data.get("ai_email") or ""),
-        )
+        try:
+            result = check_prompt(
+                str(data.get("host") or ""),
+                str(data.get("url") or ""),
+                req_prompt,
+                files=data.get("files") if isinstance(data.get("files"), list) else None,
+                upload_images=data.get("upload_images") if isinstance(data.get("upload_images"), list) else None,
+                is_blocked=bool(data.get("is_blocked")),
+                rule=str(data.get("rule") or data.get("blocked_reason") or ""),
+                eval_id=str(data.get("eval_id") or data.get("id") or ""),
+                action=str(data.get("action") or ""),
+                original_prompt=str(data.get("original_prompt") or ""),
+                eval_only=bool(data.get("eval_only")),
+                monitor=str(data.get("monitor") or data.get("source") or "browser"),
+                send_log=bool(data.get("send_log")),
+                user_email=str(data.get("user_email") or data.get("ai_email") or ""),
+            )
+        except Exception as _chk_exc:
+            # An exception used to drop the connection (no verdict). Answer fail-closed instead.
+            print(f"[Gateway Guard WARNING] check_prompt crashed: {_chk_exc!r} - fail-closed", flush=True)
+            _has_files = bool(isinstance(data.get("files"), list) and data.get("files")) or bool(
+                isinstance(data.get("upload_images"), list) and data.get("upload_images")
+            )
+            result = {
+                "blocked": True,
+                "action": "Verification Failed",
+                "rule": "File Verification Failed" if _has_files else "Verification Failed",
+                "message": "Security check failed internally. Not allowed - try again.",
+                "passthrough": False,
+            }
         if (
             (isinstance(result, dict) and result.get("block_masked")) or data.get("block_masked")
         ) and (not data.get("eval_only") or data.get("send_log")):

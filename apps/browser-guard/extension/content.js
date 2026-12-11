@@ -1472,20 +1472,16 @@
   }
 
 
-  function isTelemetryOrNoise(text, url) {
-    var u = String(url || (typeof location !== "undefined" ? location.href : "") || "").toLowerCase();
-    // Path telemetry only — avoid loose "/ces/" matching chat hosts.
-    if (u.includes("/uc/") || u.includes("/lat/") || u.includes("/telemetry") || u.includes("/analytics") || u.includes("/beacon") || u.includes("/ces/v1/") || u.includes("/ces/v2/")) {
-      return true;
-    }
+  // Text-only on purpose. page_hook already drops network telemetry (by REQUEST url) before it
+  // asks; every message reaching here carries the PAGE url (msg.url = location.href), so a URL
+  // test here silently dropped real prompts (no check, no Prompt Log) on any page whose address
+  // contains /uc/, /lat/, /analytics ..., and the "ok"/"me"/"true" crumb test dropped real
+  // one-word prompts. Never fail-open a typed prompt on those.
+  function isTelemetryOrNoise(text) {
     if (!text) return false;
     var t = String(text).trim();
     if (!t) return false;
     var low = t.toLowerCase();
-    // Exact bootstrap crumbs only — never drop real prompts containing these words.
-    if (/^(set|ping|pong|heartbeat|true|false|null|none|ok|me|ready|ack|sync|undefined)$/i.test(low)) {
-      return true;
-    }
     if (low.startsWith("{") && t.length >= 40 && (
       low.includes('"app_name"') ||
       low.includes('"has_web_push') ||
@@ -1693,7 +1689,7 @@
       return;
     }
 
-    if (isTelemetryOrNoise(msg.prompt, msg.url || location.href)) {
+    if (isTelemetryOrNoise(msg.prompt)) {
       window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: { blocked: false, passthrough: true } }, "*");
       return;
     }
@@ -1789,11 +1785,20 @@
         if (base) {
           var hasFiles = (checkPayload.files && checkPayload.files.length > 0) || (checkPayload.upload_images && checkPayload.upload_images.length > 0);
           // Agent returns local DLP instantly; keep headroom for file OCR / cold cache.
-          // Files: 60s ceiling (Safari/page_hook parity) then fail-closed — never hang forever.
-          var checkTimeout = hasFiles ? 0 : 35000; // files: no time limit (progress shown), never cut mid-extract
+          // Files: 10 min ceiling (page_hook waits 12 min) then fail-closed — never hang forever.
+          var GUARD_FILE_CHECK_TIMEOUT_MS = 10 * 60 * 1000;
+          var checkTimeout = hasFiles ? GUARD_FILE_CHECK_TIMEOUT_MS : 35000;
+          var checkBody;
+          try {
+            checkBody = JSON.stringify(checkPayload);
+          } catch (stringifyErr) {
+            // e.g. V8 string limit on a huge file: answer now (fail-closed) instead of leaving the page waiting.
+            window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "decision", id: msg.id, decision: failClosedCheckDecision(hasFiles) }, "*");
+            return;
+          }
           guardFetch("/extension/check", {
             method: "POST",
-            body: JSON.stringify(checkPayload),
+            body: checkBody,
             timeoutMs: checkTimeout
           })
             .then(function (r) {

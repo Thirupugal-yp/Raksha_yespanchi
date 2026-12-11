@@ -16,6 +16,35 @@ if "GATEWAY_BACKEND_URL" not in globals():
             .rstrip("/")
         )
 
+def _upload_start_real_name(raw_text: str, raw_bytes: bytes = b"") -> str:
+    """Real file name from a tiny Google-style resumable-upload START body ("File name=<name>").
+
+    Returns "" for anything that is not that exact shape (so real files / prompts are never swallowed).
+    """
+    import re as _re_us
+    import urllib.parse as _up_us
+
+    try:
+        if len(raw_bytes or b"") > 4096:
+            return ""
+        body = (raw_text or "").strip()
+        if not body or not _re_us.match(r"(?i)^file[ _+-]?name\s*[=:]", body):
+            return ""
+        name = ""
+        for k, vals in _up_us.parse_qs(body, keep_blank_values=True).items():
+            if _re_us.sub(r"[ _+-]", "", k).lower() == "filename" and vals:
+                name = vals[0]
+                break
+        if not name:
+            name = _up_us.unquote_plus(_re_us.split(r"[=:]", body, maxsplit=1)[1])
+        name = (name or "").strip()
+        if not name:
+            return ""
+        return name.splitlines()[0].strip()
+    except Exception:
+        return ""
+
+
 def _set_websocket_message_payload(msg, new_text: str) -> None:
     if not isinstance(new_text, str):
         return
@@ -4375,6 +4404,16 @@ class BrowserAIInterceptor:
                     # Unrelated site/app upload (no Target bind) — never DLP-block or cache.
                     if not bind:
                         return
+                    # Resumable-upload START ("File name=<real name>", no file bytes): learn the name, never cache
+                    # it as a 52-byte "attachment" file with a fake Allowed verdict.
+                    try:
+                        _gname_nt = _upload_start_real_name(raw_text_nt, raw_bytes_nt)
+                        if _gname_nt:
+                            remember_pending_upload_name_for_domain(bind, _gname_nt)
+                            print(f"[Gateway Proxy] FILE NAME from upload-start | {bind} | {_gname_nt} (await bytes)")
+                            return
+                    except Exception:
+                        pass
                     should_block_nt, b_reason_nt, b_warn_nt, ext_txt_nt = self._check_file_upload_dlp(
                         flow, bind, bind, get_client_ip(flow),
                         raw_bytes_nt, raw_text_nt, content_type_nt, fname_nt,
@@ -4574,6 +4613,24 @@ class BrowserAIInterceptor:
                 pass
             print(f"[Gateway Proxy] File-API metadata (not a file / not a prompt) | {domain} | {path[:80]}")
             return
+        # Google resumable-upload START (Gemini): a tiny form-urlencoded body "File name=<real name>" with
+        # NO file bytes. It used to be cached as a 52-byte "attachment" file with a bogus Allowed verdict
+        # while the real chunk then lost its name/extension. Learn the real name and do not cache it.
+        if is_upload and not _is_blob_put and len(raw_bytes or b"") <= 4096:
+            try:
+                _gname = _upload_start_real_name(raw_text, raw_bytes)
+                if _gname:
+                    remember_pending_upload_name_for_domain(domain or "", _gname)
+                    try:
+                        _gbind = _resolve_upload_bind_domain(flow, host)
+                        if _gbind and _normalize_domain(_gbind) != _normalize_domain(domain):
+                            remember_pending_upload_name_for_domain(_gbind, _gname)
+                    except Exception:
+                        pass
+                    print(f"[Gateway Proxy] FILE NAME from upload-start | {domain} | {_gname} (await bytes)")
+                    return
+            except Exception as _gerr:
+                print(f"[Gateway Proxy] upload-start name parse failed (continuing as file): {_gerr}")
         if is_upload:
             fname = extract_filename_from_upload(flow, raw_text) or _filename_from_multipart_or_headers(raw_bytes, flow.request.headers, raw_text) or "attachment"
             should_block, b_reason, b_warn, ext_txt = self._check_file_upload_dlp(

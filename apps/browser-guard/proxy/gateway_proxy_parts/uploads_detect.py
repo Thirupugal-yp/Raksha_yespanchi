@@ -5662,6 +5662,13 @@ def _scan_upload_for_rules(
             ):
                 scan_eval_error = "file extract returned empty - not checked"
                 scanned = f"[EXTRACT FAILED] {file_label or 'attachment'}"
+        # Extractors return "could not read" markers as ordinary non-empty text. Those must be treated as an
+        # unchecked file (Verification Failed), never as a clean scan -> Allowed.
+        if scanned and not scan_eval_error:
+            for _mk in ("[UNSCANNED", "[ENCRYPTED FILE]", "[ENCRYPTED_FILE", "[PASSWORD_PROTECTED_FILE", "[EXTRACT FAILED]"):
+                if _mk in scanned:
+                    scan_eval_error = f"file could not be fully read ({_mk.strip('[')}) - not checked"
+                    break
         try:
             # Vision payloads only when Layer-2 Ollama / AI bot will actually consume them.
             _want_vision = False

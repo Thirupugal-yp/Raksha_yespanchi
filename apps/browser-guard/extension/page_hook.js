@@ -407,7 +407,9 @@
   var _sendGuardSwapping = false;
   var EXCLUDE_TTL_MS = 60000;       // blocked/removed file name memory (was 120s)
   // File predict wait ceiling — never strand Send forever; then fail-closed (Safari parity).
-  var _FILE_PREDICT_WAIT_MS = 2147483000; // no practical limit: large/many-page files finish, never cut mid-extract
+  // 12 min: generous for big scanned PDFs / OCR / STT, but finite. Must stay > content.js
+  // GUARD_FILE_CHECK_TIMEOUT_MS (10 min) so the EXE-side timeout fires first and returns a clean decision.
+  var _FILE_PREDICT_WAIT_MS = 12 * 60 * 1000;
   // A name that was never staged (no File object reached the guard: library/storage file) is not "still
   // extracting" — it never started. Short bound, then fail-closed (visible Blocked), never a silent hang.
   var _UNSTAGED_WAIT_MS = 5000;
@@ -564,6 +566,9 @@
           if (!sfName) continue;
           var sfK = _fileKey(sfName);
           var sfStem = sfK.replace(/\.[a-z0-9]{1,8}$/i, "");
+          // Fuzzy (prefix/stem) match must never hand one file another file's verdict/bytes:
+          // when both sizes are known they must agree (same bytes => same size, even if the site renamed it).
+          if (wantSize > 0 && Number(stagedFiles[p].size || 0) > 0 && Number(stagedFiles[p].size || 0) !== wantSize) continue;
           if (sfK === k || sfStem === stem || sfK.indexOf(stem) === 0 || k.indexOf(sfStem) === 0 || (stem.length >= 6 && sfStem.indexOf(stem.slice(0, 8)) === 0)) {
             stemHit = stagedFiles[p];
             stemHits++;
@@ -2312,7 +2317,7 @@
         clearUiSendBlockGate();
         return;
       }
-      if (isTelemetryOrNoisePayload(text)) {
+      if (isTelemetryOrNoiseText(text)) {
         setComposerSendLocked(false, "");
         clearUiSendBlockGate();
         return;
@@ -2755,8 +2760,38 @@
   }
 
   // ChatGPT/Claude/Gemini "+" / attach / photo picker — never treat as Send.
+  // True when `el` is a big layout container that also holds the prompt editor (composer form / input
+  // area), NOT a small attachment chip or attach button. Such ancestors often carry "upload", "file",
+  // "attachment" or "plus" in a class / data-testid and used to make the real Send button look like an
+  // attach/remove control -> the UI Send click skipped every file check (Enter still warned).
+  function _holdsComposerEditor(el) {
+    try {
+      if (!el || !el.querySelector) return false;
+      return !!el.querySelector(
+        "textarea, [contenteditable='true'], [contenteditable=''], [role='textbox'], input[type='text'], input[type='search'], .ql-editor, .ProseMirror"
+      );
+    } catch (_) { return false; }
+  }
+
+  // The button's OWN accessible name says Send/Submit (and not attach/upload): that is Send, whatever
+  // classes / ancestors it has.
+  function _ownLabelIsSend(btn) {
+    try {
+      var own = (
+        (btn.getAttribute("aria-label") || "") + " " +
+        (btn.getAttribute("title") || "") + " " +
+        (btn.getAttribute("data-testid") || "") + " " +
+        (btn.getAttribute("data-test-id") || "")
+      ).toLowerCase();
+      if (!/\bsend\b|send-button|send_button|sendbutton|\bsubmit\b|composer-send/.test(own)) return false;
+      if (/attach|upload|add (photo|file)|paperclip|plus|remove|delete|dismiss|cancel|close|clear|\bmic\b|stop/.test(own.replace(/send[ _-]?(message|prompt|button)?/g, ""))) return false;
+      return true;
+    } catch (_) { return false; }
+  }
+
   function isAttachOrPlusControl(btn) {
     if (!btn) return false;
+    if (_ownLabelIsSend(btn)) return false;
     try {
       var label = (
         (btn.getAttribute("aria-label") || "") + " " +
@@ -2803,12 +2838,14 @@
       // Bare "+" / "＋" composer control (ChatGPT).
       var t = String(btn.innerText || btn.textContent || "").replace(/\s+/g, "").trim();
       if (t === "+" || t === "＋" || t === "➕") return true;
-      if (btn.closest && btn.closest(
-        "[data-testid*='attach' i], [data-testid*='upload' i], [data-testid*='plus' i], " +
-        "[aria-label*='Add photos' i], [aria-label*='Add files' i], [aria-label*='Attach' i], " +
-        "input[type='file']"
-      )) {
-        return true;
+      if (btn.closest) {
+        var _attAnc = btn.closest(
+          "[data-testid*='attach' i], [data-testid*='upload' i], [data-testid*='plus' i], " +
+          "[aria-label*='Add photos' i], [aria-label*='Add files' i], [aria-label*='Attach' i], " +
+          "input[type='file']"
+        );
+        // An ancestor that also holds the prompt editor is the composer, not an attach control.
+        if (_attAnc && !_holdsComposerEditor(_attAnc)) return true;
       }
     } catch (_) {}
     return false;
@@ -2819,6 +2856,9 @@
     try {
       if (btn.closest && btn.closest("[id^='yp-raksha']")) return false;
       if (isAttachOrPlusControl(btn)) return false;
+      // Own accessible name is Send/Submit -> Send, regardless of ancestor test-ids ("clear", "upload"...)
+      // that used to push the real Send button out of detection.
+      if (_ownLabelIsSend(btn)) return true;
       var label = (
         (btn.getAttribute("aria-label") || "") + " " +
         (btn.getAttribute("data-testid") || "") + " " +
@@ -2941,7 +2981,7 @@
       ? filesForHardGuardSend()
       : (reconcileStagedFilesWithDOM(), mergeStagedAndDomFiles());
     var text = stripInvisible(composerFrom(btn) || composerFrom(getDeepActiveElement()) || composerFrom(document.activeElement) || composerFrom(null));
-    if (isTelemetryOrNoisePayload(text)) return;
+    if (isTelemetryOrNoiseText(text)) return;
     if (!text && effectiveFiles.length === 0 && stagedImages.length === 0) return;
 
     var nowPtr = Date.now();
@@ -3374,7 +3414,11 @@
 
         var eName = String(entry.name || "").toLowerCase().trim();
 
-        if (clean === eName || clean.endsWith(eName) || eName.endsWith(clean)) {
+        // Exact or path-suffix match; a loose endsWith let "t.pdf" match "report.pdf" (wrong file's bytes).
+        // Longer suffix matches are allowed only for names long enough to be unambiguous.
+        var _shortN = clean.length <= eName.length ? clean : eName;
+        var _longN = clean.length <= eName.length ? eName : clean;
+        if (clean === eName || _longN.endsWith("/" + _shortN) || (_shortN.length >= 12 && _longN.endsWith(_shortN))) {
 
           return entry;
 
@@ -8128,6 +8172,7 @@
     try {
       if (files && files.length) {
         var _imgCnt = (images || []).length;
+        var _imgNoBytesUsed = 0;
         var _noBytes = [];
         for (var _fb = 0; _fb < files.length; _fb++) {
           var _f0 = files[_fb];
@@ -8146,7 +8191,12 @@
             continue;
           }
           // Images may travel in upload_images instead of the file entry.
-          if (_imgCnt > 0 && /\.(png|jpe?g|webp|gif|bmp|tiff?|svg|heic|heif|avif)$/i.test(_n0)) continue;
+          // ...but only as many byte-less image files as there are image payloads (1:1). A second image file
+          // with no bytes of its own must NOT ride on another file's image copy.
+          if (_imgCnt > 0 && _imgNoBytesUsed < _imgCnt && /\.(png|jpe?g|webp|gif|bmp|tiff?|svg|heic|heif|avif)$/i.test(_n0)) {
+            _imgNoBytesUsed++;
+            continue;
+          }
           _noBytes.push(_n0);
         }
         if (_noBytes.length) {
@@ -13387,18 +13437,35 @@
 
         var dk = String(df.name).toLowerCase().trim();
 
-        var dkStem = dk.replace(/[\u2026\.]/g, "").slice(0, 8);
+        // A chip is "already present" only when it is the same file: exact name, same name ignoring the
+        // extension (site converted png->webp) or the same alias key. A loose 8-char prefix match was
+        // treating "document2.pdf" as present because "document1.pdf" was staged (never checked).
+        // The prefix fallback is kept ONLY for chips the site visibly truncated ("Screenshot 2026…").
+        var dkEllipsis = /\u2026|\.\.\./.test(dk);
+        var dkPrefix = dkEllipsis ? dk.split(/\u2026|\.\.\./)[0].replace(/\s+$/, "") : "";
+        var dkNoExt = _fileKey(dk).replace(/\.[a-z0-9]{1,8}$/i, "");
+        var dkAlias = _aliasKey(dk);
 
         var alreadyPresent = false;
 
         for (var ek in seen) {
 
-          if (ek === dk || (dkStem.length >= 4 && ek.indexOf(dkStem) >= 0)) {
-
+          var ekName = ek.replace(/\|\d+$/, "");
+          if (ekName === _fileKey(dk) || ek === dk) {
             alreadyPresent = true;
-
             break;
-
+          }
+          if (dkNoExt.length >= 4 && ekName.replace(/\.[a-z0-9]{1,8}$/i, "") === dkNoExt) {
+            alreadyPresent = true;
+            break;
+          }
+          if (dkAlias && _aliasKey(ekName) === dkAlias) {
+            alreadyPresent = true;
+            break;
+          }
+          if (dkEllipsis && dkPrefix.length >= 4 && ekName.indexOf(_fileKey(dkPrefix)) === 0) {
+            alreadyPresent = true;
+            break;
           }
 
         }
@@ -13447,7 +13514,9 @@
 
       var isImg = (rf.type && rf.type.indexOf("image/") === 0) || /\.(png|jpg|jpeg|webp|bmp|gif|svg)$/i.test(rf.name || "");
 
-      if (isImg && !rf.base64 && stagedImages && stagedImages.length > 0) {
+      // Only borrow a staged image when it is UNAMBIGUOUS (exactly one) - stagedImages[0] used to be handed
+      // to every byte-less image chip, so Guard verified the wrong file's bytes.
+      if (isImg && !rf.base64 && stagedImages && stagedImages.length === 1) {
 
         var rawB64 = stagedImages[0].split(",")[1] || stagedImages[0];
 
@@ -13476,12 +13545,20 @@
   // Helper: Detect background push notifications, telemetry, analytics, and noise payloads.
   // STRICT: never drop real typed prompts that merely contain words like "error" / "user" / "messages".
 
-  function isTelemetryOrNoisePayload(text, url) {
+  // textOnly=true: the text came from a real UI Send (Enter / Send button / form submit).
+  // The PAGE url and bootstrap crumbs ("ok", "me", "true"...) say nothing about a typed prompt:
+  // using them silently dropped real prompts (no check, no Prompt Log) on pages whose address
+  // contains /uc/, /lat/, /analytics ... or when the user simply typed "ok".
+  function isTelemetryOrNoiseText(text) {
+    return isTelemetryOrNoisePayload(text, "", true);
+  }
 
-    var u = String(url || (typeof location !== "undefined" ? location.href : "") || "").toLowerCase();
+  function isTelemetryOrNoisePayload(text, url, textOnly) {
+
+    var u = textOnly ? "" : String(url || (typeof location !== "undefined" ? location.href : "") || "").toLowerCase();
 
     // Path-only telemetry — do not use loose "/ces/" (false-positives on some chat hosts).
-    if (u.includes("/uc/") || u.includes("/lat/") || u.includes("/telemetry") || u.includes("/analytics") || u.includes("/beacon") || u.includes("/ces/v1/") || u.includes("/ces/v2/")) {
+    if (!textOnly && (u.includes("/uc/") || u.includes("/lat/") || u.includes("/telemetry") || u.includes("/analytics") || u.includes("/beacon") || u.includes("/ces/v1/") || u.includes("/ces/v2/"))) {
 
       return true;
 
@@ -13496,7 +13573,7 @@
     var low = t.toLowerCase();
 
     // Exact bootstrap crumbs only (never substring match on user sentences).
-    if (/^(set|ping|pong|heartbeat|true|false|null|none|ok|me|ready|ack|sync|undefined)$/i.test(low)) {
+    if (!textOnly && /^(set|ping|pong|heartbeat|true|false|null|none|ok|me|ready|ack|sync|undefined)$/i.test(low)) {
 
       return true;
 
@@ -13636,7 +13713,7 @@
 
     var text = stripInvisible(composerFrom(actualTarget) || composerFrom(e.target) || composerFrom(getDeepActiveElement()));
 
-    if (isTelemetryOrNoisePayload(text)) return;
+    if (isTelemetryOrNoiseText(text)) return;
 
     var effectiveFiles = isHardGuardChatHost()
       ? filesForHardGuardSend()
@@ -14053,6 +14130,13 @@
     var attachChip = btn.closest
       ? btn.closest("[data-testid*='attachment' i], [data-testid*='file' i], [class*='attachment' i], [class*='file-preview' i], [class*='file-tile' i], [class*='file-item' i], [class*='file-pill' i], [class*='upload' i]")
       : null;
+    // A real file chip never contains the prompt editor. A big composer / input-area ancestor whose
+    // class or data-testid merely mentions "upload"/"file"/"attachment" is NOT a chip: treating it as one
+    // made the UI Send click look like "remove attachment" and return BEFORE any file check
+    // (Enter warned, the Send button silently sent the file).
+    if (attachChip && _holdsComposerEditor(attachChip)) attachChip = null;
+    // The button itself says Send/Submit -> it is Send, never a chip remove/dismiss.
+    if (attachChip && _ownLabelIsSend(btn)) attachChip = null;
 
     var isRemoveOrDismiss =
 
@@ -14225,7 +14309,7 @@
 
     }
 
-    if (isTelemetryOrNoisePayload(text)) return;
+    if (isTelemetryOrNoiseText(text)) return;
 
     if (!text && _lastBlockedPromptText && (Date.now() - _lastBlockedPromptTime < _BLOCK_TEXT_RECOVER_MS)) {
 
@@ -14598,7 +14682,7 @@
 
     var formAction = (form.action || form.getAttribute("action") || "").toLowerCase();
 
-    if (isTelemetryOrNoisePayload("", formAction)) return;
+    if (formAction && isTelemetryOrNoisePayload("", formAction)) return;
 
 
 
@@ -14620,7 +14704,7 @@
 
     var text = stripInvisible(composerFrom(form) || composerFrom(document.activeElement));
 
-    if (isTelemetryOrNoisePayload(text, formAction)) return;
+    if (isTelemetryOrNoiseText(text)) return;
 
     var effectiveFiles = isHardGuardChatHost()
       ? filesForHardGuardSend()

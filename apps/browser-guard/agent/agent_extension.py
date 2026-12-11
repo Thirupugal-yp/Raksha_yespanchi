@@ -1966,7 +1966,14 @@ def _post_intercept_file(
 ) -> bool:
     """Post single file upload to /api/browser-ai/intercept-file so backend stores attachment and activates View."""
     eval_id = metadata.get("eval_id") if isinstance(metadata, dict) else ""
-    dedupe_key = f"file_eval|{eval_id}|{file_name}" if eval_id else f"file_post|{platform}|{file_name}|{len(file_payload)}|{hash(prompt)}"
+    # Content fingerprint in the key: two DIFFERENT files that share a name ("attachment") must never be
+    # collapsed into one post (the second one used to be silently dropped).
+    try:
+        import zlib as _zlib_dd
+        _fp = f"{len(file_payload or b'')}:{_zlib_dd.crc32((file_payload or b'')[:262144]) & 0xFFFFFFFF:08x}"
+    except Exception:
+        _fp = str(len(file_payload or b""))
+    dedupe_key = f"file_eval|{eval_id}|{file_name}|{_fp}" if eval_id else f"file_post|{platform}|{file_name}|{_fp}|{hash(prompt)}"
     if _is_duplicate_file_post(dedupe_key, ttl=1.5):
         print(f"[agent_extension] Skipping burst duplicate file post for {file_name}")
         return True
@@ -2017,21 +2024,26 @@ def _post_intercept_file(
             if base in seen_cands:
                 continue
             seen_cands.add(base)
-            try:
-                req = urllib.request.Request(
-                    f"{base}/api/browser-ai/intercept-file",
-                    data=body,
-                    headers=_guard_headers({"Content-Type": f"multipart/form-data; boundary={boundary}"}),
-                    method="POST",
-                )
-                # Cap wait so a hung backend cannot leak threads forever.
-                # Large uploads get a long but finite window.
-                timeout = 180 if file_payload else 4
-                with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
-                    if 200 <= getattr(resp, "status", 200) < 300:
-                        return True
-            except Exception as e:
-                print(f"[agent_extension] _post_intercept_file ({base}) failed: {e}")
+            # One retry: the audit row / attachment must not be lost to a single backend hiccup.
+            for _attempt in (1, 2):
+                try:
+                    req = urllib.request.Request(
+                        f"{base}/api/browser-ai/intercept-file",
+                        data=body,
+                        headers=_guard_headers({"Content-Type": f"multipart/form-data; boundary={boundary}"}),
+                        method="POST",
+                    )
+                    # Cap wait so a hung backend cannot leak threads forever.
+                    # Large uploads get a long but finite window.
+                    timeout = 180 if file_payload else 4
+                    with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
+                        if 200 <= getattr(resp, "status", 200) < 300:
+                            return True
+                    break
+                except Exception as e:
+                    print(f"[agent_extension] _post_intercept_file ({base}) attempt {_attempt}/2 failed: {e}")
+                    if _attempt == 1:
+                        time.sleep(2.0)
         return False
     except Exception as e:
         print(f"[agent_extension] _post_intercept_file failed: {e}")
@@ -2629,9 +2641,13 @@ def _extract_pdf_pymupdf_native(raw_b: bytes, fname: str = "") -> tuple[str, boo
                 pass
 
 
-@_pymupdf_serialized
 def _extract_pdf_pymupdf_ocr(raw_b: bytes, max_pages: int = _PDF_OCR_PAGES_MAX) -> str:
-    """Render first N pages (downscaled) and OCR — scanned / image-only PDFs only."""
+    """Render pages (downscaled) and OCR — scanned / image-only PDFs only.
+
+    The process-wide MuPDF/spawn lock is held ONLY while MuPDF renders one page. OCR (Apple Vision /
+    WinRT / tesseract, which may spawn subprocesses) runs OUTSIDE it: holding the lock for the whole
+    document froze every subprocess spawn in the agent (heartbeat, ffmpeg, tesseract) for minutes.
+    """
     try:
         import pymupdf as fitz
     except Exception:
@@ -2641,32 +2657,43 @@ def _extract_pdf_pymupdf_ocr(raw_b: bytes, max_pages: int = _PDF_OCR_PAGES_MAX) 
             return ""
     doc = None
     parts: list[str] = []
+    failed_pages: list[int] = []
     try:
-        doc = _open_real_pdf(fitz, raw_b)
+        with _PYMUPDF_LOCK:
+            doc = _open_real_pdf(fitz, raw_b)
+            n = min(int(doc.page_count or 0), max_pages) if doc is not None else 0
         if doc is None:
             return ""
-        n = min(int(doc.page_count or 0), max_pages)
         for i in range(n):
+            png = b""
             try:
-                page = doc.load_page(i)
-                rect = page.rect
-                long_edge = max(float(rect.width or 1), float(rect.height or 1))
-                scale = min(1.5, _PDF_OCR_RENDER_MAX_DIM / long_edge) if long_edge > 0 else 1.0
-                pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-                png = pix.tobytes("png")
+                with _PYMUPDF_LOCK:
+                    page = doc.load_page(i)
+                    rect = page.rect
+                    long_edge = max(float(rect.width or 1), float(rect.height or 1))
+                    scale = min(1.5, _PDF_OCR_RENDER_MAX_DIM / long_edge) if long_edge > 0 else 1.0
+                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                    png = pix.tobytes("png")
             except Exception:
+                failed_pages.append(i + 1)
                 continue
             ocr_t = extract_text_from_image(png)
             if ocr_t and len(ocr_t.strip()) > 2:
                 parts.append(ocr_t.strip())
     except Exception as exc:
         print(f"[Gateway Guard] PDF OCR render failed: {exc}", flush=True)
+        failed_pages.append(0)
     finally:
         if doc is not None:
             try:
-                doc.close()
+                with _PYMUPDF_LOCK:
+                    doc.close()
             except Exception:
                 pass
+    if failed_pages:
+        # A page that could not be rendered was NOT scanned -> never report the PDF as fully read.
+        shown = ", ".join(str(p) for p in failed_pages[:20] if p) or "?"
+        parts.append(f"[UNSCANNED: pdf page(s) {shown}] page could not be rendered for OCR")
     return "\n".join(parts).strip()
 
 
@@ -2778,9 +2805,28 @@ def _is_plain_text_bytes(raw_b: bytes) -> bool:
     return good / len(s) >= 0.97
 
 
+# Markers emitted by the agent AND the proxy extractor when content could NOT be read.
+# The proxy writes "[ENCRYPTED_FILE: ...]" / "[PASSWORD_PROTECTED_FILE:...]" (underscore) while the agent
+# writes "[ENCRYPTED FILE]" (space) — both spellings must count as "not scanned" (fail-closed).
+_UNREADABLE_MARKERS = (
+    "[UNSCANNED",
+    "[ENCRYPTED FILE]",
+    "[ENCRYPTED_FILE",
+    "[PASSWORD_PROTECTED_FILE",
+    "[EXTRACT FAILED]",
+)
+
+
+def _has_unreadable_marker(text: str) -> bool:
+    """True when extracted text contains ANY 'could not read / encrypted / failed' marker (also inside archives)."""
+    if not text:
+        return False
+    return any(m in text for m in _UNREADABLE_MARKERS)
+
+
 def _extraction_outcome_ok(text: str, raw_b: bytes, file_name: str, content_type: str, raw_text: str) -> bool:
     """True only when the file was fully read. Unknown/unreadable content → False (fail-closed)."""
-    if text and "[UNSCANNED" in text:
+    if _has_unreadable_marker(text):
         return False
     if not raw_b or not raw_b.strip():
         return True
@@ -3013,7 +3059,19 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
                 )
             except Exception:
                 pass
-        elif not extracted_parts and not _ocr_hard_fail:
+        elif not extracted_parts and not _ocr_hard_fail and fext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff") and raw_b:
+            # Empty OCR is only "blank image" when the picture itself decodes. A truncated / corrupt / oversize
+            # image also yields "" - that is an UNREAD file and must not be reported as cleanly scanned.
+            try:
+                import io as _io_img
+                from PIL import Image as _PILImg
+
+                _im = _PILImg.open(_io_img.BytesIO(raw_b))
+                _im.load()
+            except Exception as _img_err:
+                _ocr_hard_fail = True
+                extracted_parts.append(f"[UNSCANNED: {fname or 'image'}] image could not be decoded for OCR ({str(_img_err)[:80]})")
+        if (not img_txt or len(img_txt.strip()) <= 1) and not extracted_parts and not _ocr_hard_fail:
             # OCR ran OK with no text (blank/logo) — NOT Verification Failed.
             extracted_parts.append(
                 f"[IMAGE:{fname or 'image'}] OCR complete — no readable text."
@@ -3642,7 +3700,9 @@ def _check_prompt_raw(
     import base64
     # Masked copies belong to ONE request: never reuse a previous file's copy by name.
     _LAST_REDACTED_B64.clear()
-    if _is_telemetry_payload(prompt, url):
+    # `url` here is the chat PAGE url (extension) — never a telemetry request url; testing it
+    # dropped every prompt on a page whose address contains /ces/, /uc/, /lat/ ... unchecked.
+    if _is_telemetry_payload(prompt, ""):
         return {"blocked": False, "passthrough": True, "action": "Allowed", "message": "", "rule": ""}
     # Desktop/web composer placeholders are not real user prompts.
     _ph = " ".join((prompt or "").strip().lower().split())
@@ -3905,9 +3965,13 @@ def _check_prompt_raw(
         if fb64:
             try:
                 import base64
-                raw_b = base64.b64decode(fb64)
+                _b64_src = fb64.split(",", 1)[1] if fb64.startswith("data:") and "," in fb64 else fb64
+                raw_b = base64.b64decode(_b64_src)
             except Exception:
-                pass
+                # Corrupt base64 used to leave the file EMPTY and "ok" (nothing scanned, then Allowed).
+                f["extract_failed"] = True
+                f["extract_ok"] = False
+                f["extracted_text"] = f"[UNSCANNED: {fname}] file data could not be decoded"
         if not raw_b and ftext:
             try:
                 raw_b = ftext.encode("utf-8", errors="ignore")
@@ -4470,7 +4534,7 @@ def _check_prompt_raw(
             # Encrypted / office miss = hard VF. Audio placeholder alone is NOT VF —
             # filename/metadata rules still apply; STT miss is not "corrupt file".
             _soft_miss = bool(
-                _body.startswith("[ENCRYPTED FILE]")
+                _has_unreadable_marker(_body)
                 or (
                     "no extractable text" in _body.lower()
                     and not _is_image
@@ -4478,6 +4542,10 @@ def _check_prompt_raw(
                 )
             )
             _client_usable = len(_client_text) > 20 and not _client_text.startswith("[EXTRACT FAILED]")
+            # Guard's OWN extract hit an unreadable/encrypted marker: client-sent text must never waive that
+            # (a page could ship any 21+ char string to turn a failed scan into Allowed).
+            if _client_usable and (_has_unreadable_marker(_extracted) or int(_f.get("received_bytes") or 0) > 0):
+                _client_usable = False
             # Hard fail only — do not VF when client already shipped readable text (re-predict race).
             _hard_fail = bool(
                 (
@@ -4603,6 +4671,51 @@ def _check_prompt_raw(
 
     if not text and not images_list and not files_list:
         return {"blocked": False, "message": "", "rule": ""}
+    # Send-time fail-closed: a file Guard could not read (encrypted / unreadable / extract error) must
+    # never be Allowed here just because the predict-time (eval_only) verdict was not honoured upstream.
+    try:
+        _send_fail_names: list[str] = []
+        for _sf in files_list:
+            if not isinstance(_sf, dict):
+                continue
+            _sn = str(_sf.get("name") or "").strip()
+            if not _sn:
+                continue
+            _sb = str(_sf.get("extracted_text") or "").strip()
+            if _sf.get("extract_failed") or _sf.get("extract_ok") is False or _has_unreadable_marker(_sb):
+                _send_fail_names.append(_sn)
+        if _send_fail_names:
+            _sf_str = ", ".join(f"'{n}'" for n in _send_fail_names)
+            _sf_msg = f"Security checking failed for {_sf_str}. Not allowed — remove the file(s) or try a readable copy."
+            _sf_verdicts = {n: "Blocked" for n in _send_fail_names}
+            try:
+                if send_log:
+                    _publish_extension_predict_logs(
+                        host=host,
+                        url=url,
+                        prompt=prompt or original_prompt or "",
+                        files_list=files_list,
+                        action="Verification Failed",
+                        rule="File Verification Failed",
+                        message=_sf_msg,
+                        file_verdicts=_sf_verdicts,
+                        violating_files=list(_send_fail_names),
+                        eval_id=str(eval_id or ""),
+                        persist=True,
+                    )
+            except Exception:
+                pass
+            return {
+                "file_verdicts": _sf_verdicts,
+                "blocked": True,
+                "action": "Verification Failed",
+                "rule": "File Verification Failed",
+                "message": _sf_msg,
+                "violating_files": list(_send_fail_names),
+                "redacted_prompt": "",
+            }
+    except Exception as _sf_exc:
+        print(f"[Gateway Guard] Send-time extract-fail guard error: {_sf_exc}", flush=True)
     # Format platform cleanly from database Target Websites mapping
     clean_host = (host or "").lower().strip(".")
     if clean_host.startswith("www."):
@@ -5256,16 +5369,20 @@ def _check_prompt_raw(
 
     # Filter out noise prompts and internal RPC protobuf blobs
     t_clean = text.strip()
-    if t_clean.lower() in (
-        "set", "ping", "pong", "heartbeat", "null", "me", "true", "false",
-        "upgrade", "upgrade now", "try pro", "try copilot pro", "get copilot pro",
-        "go pro", "sign in", "sign up", "subscribe",
-    ) or _is_telemetry_payload(t_clean, url):
-        return {"blocked": False, "passthrough": True, "message": "", "rule": ""}
-    if re.match(r"^(query|mutation|subscription)\s+\w+", t_clean, re.I) or "filepromptsquery" in t_clean.lower():
-        return {"blocked": False, "passthrough": True, "message": "", "rule": ""}
-    if len(t_clean) > 40 and " " not in t_clean and re.match(r"^[A-Za-z0-9+/=]+$", t_clean):
-        return {"blocked": False, "passthrough": True, "message": "", "rule": ""}
+    # NOISE only decides "no Prompt Log row". It must NEVER skip the DLP rule check: a typed
+    # "query customers ssn ..." or a lone pasted API key / token (>40 chars, no spaces) used to be
+    # waved through unchecked. The page URL is not used (it is the chat page, not a telemetry call).
+    _noise_prompt = bool(
+        t_clean.lower() in (
+            "set", "ping", "pong", "heartbeat", "null", "me", "true", "false",
+            "upgrade", "upgrade now", "try pro", "try copilot pro", "get copilot pro",
+            "go pro", "sign in", "sign up", "subscribe",
+        )
+        or _is_telemetry_payload(t_clean, "")
+        or re.match(r"^(query|mutation|subscription)\s+\w+", t_clean, re.I)
+        or "filepromptsquery" in t_clean.lower()
+        or (len(t_clean) > 40 and " " not in t_clean and re.match(r"^[A-Za-z0-9+/=]+$", t_clean))
+    )
 
     # Only collapse true double-posts of the SAME eval_id (browser fired twice).
     # Never skip by prompt text — every Enter/Send must create a Prompt Log row.
@@ -5313,6 +5430,9 @@ def _check_prompt_raw(
                 break
         except Exception:
             continue
+
+    if _noise_prompt and not local_decision:
+        return {"blocked": False, "passthrough": True, "message": "", "rule": ""}
 
     def _queue_or_post(post_payload: dict, sync_timeout: int = 0) -> tuple[int, dict | None]:
         """Post intercept; on failure queue for later flush. sync_timeout=0 → background only."""
