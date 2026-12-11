@@ -286,27 +286,44 @@ func TestAuthMiddleware_PromptBodyResolutionAttachmentHelperAndLiveBudget(t *tes
 		}
 	})
 
-	// 2. Bare x-uf-api-key-id without prompt is blocked on chat, blocked on OCR if unassigned, allowed on OCR if granted.
-	t.Run("bare direct api key only allowed on authorized attachment helpers", func(t *testing.T) {
-		reqChat := newRegHTTPCtx("POST", "/v1/chat/completions", []byte(`{"model":"openai/gpt-4o"}`))
-		reqChat.Request.Header.SetCookie("token", memberTok)
-		reqChat.Request.Header.Set("x-uf-api-key-id", keyAllowedID)
-		if msg := am.enrichInferenceFromDashboardSession(reqChat); msg == "" {
-			t.Fatalf("expected bare x-uf-api-key-id on /v1/chat/completions to be rejected")
+	// 2. Prompt Repository is VK-only: a direct provider key id is rejected on every path.
+	t.Run("direct api key id is rejected for members", func(t *testing.T) {
+		for _, path := range []string{"/v1/chat/completions", "/v1/ocr", "/v1/audio/transcriptions"} {
+			req := newRegHTTPCtx("POST", path, []byte(`{"model":"openai/gpt-4o"}`))
+			req.Request.Header.SetCookie("token", memberTok)
+			req.Request.Header.Set("x-uf-api-key-id", keyAllowedID)
+			if msg := am.enrichInferenceFromDashboardSession(req); msg != errDirectAPIKeyRemoved {
+				t.Fatalf("%s: expected direct key rejection, got %q", path, msg)
+			}
+		}
+		prompted := newRegHTTPCtx("POST", "/v1/chat/completions", []byte(`{"prompt_id":"`+promptID+`","prompt_version":1,"model":"openai/gpt-4o"}`))
+		prompted.Request.Header.SetCookie("token", memberTok)
+		prompted.Request.Header.Set("x-uf-api-key-id", keyAllowedID)
+		if msg := am.enforceCommittedPromptModelForMember(prompted); msg != errDirectAPIKeyRemoved {
+			t.Fatalf("expected committed-prompt direct key rejection, got %q", msg)
+		}
+	})
+
+	// 2b. x-uf-vk-id binds the real key server-side; the id header is consumed.
+	t.Run("x-uf-vk-id binds the assigned key and is consumed", func(t *testing.T) {
+		req := newRegHTTPCtx("POST", "/v1/chat/completions", []byte(`{"model":"openai/gpt-4o"}`))
+		req.Request.Header.SetCookie("token", memberTok)
+		req.Request.Header.Set(headerVirtualKeyID, vk.ID)
+		if msg := am.enrichInferenceFromDashboardSession(req); msg != "" {
+			t.Fatalf("unexpected block: %s", msg)
+		}
+		if got := string(req.Request.Header.Peek("Authorization")); got != "Bearer "+vkSecret {
+			t.Fatalf("expected VK injected server-side, got %q", got)
+		}
+		if req.Request.Header.Peek(headerVirtualKeyID) != nil {
+			t.Fatalf("x-uf-vk-id must not be forwarded downstream")
 		}
 
-		reqOCRDenoied := newRegHTTPCtx("POST", "/v1/ocr", []byte(`{}`))
-		reqOCRDenoied.Request.Header.SetCookie("token", memberTok)
-		reqOCRDenoied.Request.Header.Set("x-uf-api-key-id", keyDeniedID)
-		if msg := am.enrichInferenceFromDashboardSession(reqOCRDenoied); msg == "" {
-			t.Fatalf("expected unassigned bare x-uf-api-key-id on /v1/ocr to be rejected")
-		}
-
-		reqOCROK := newRegHTTPCtx("POST", "/v1/ocr", []byte(`{}`))
-		reqOCROK.Request.Header.SetCookie("token", memberTok)
-		reqOCROK.Request.Header.Set("x-uf-api-key-id", keyAllowedID)
-		if msg := am.enrichInferenceFromDashboardSession(reqOCROK); msg != "" {
-			t.Fatalf("expected assigned bare x-uf-api-key-id on /v1/ocr to pass, got %s", msg)
+		foreign := newRegHTTPCtx("POST", "/v1/chat/completions", []byte(`{"model":"openai/gpt-4o"}`))
+		foreign.Request.Header.SetCookie("token", memberTok)
+		foreign.Request.Header.Set(headerVirtualKeyID, "vk-not-mine")
+		if msg := am.enrichInferenceFromDashboardSession(foreign); msg == "" {
+			t.Fatalf("a VK the member cannot reach must be rejected")
 		}
 	})
 

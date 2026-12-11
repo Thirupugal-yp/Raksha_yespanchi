@@ -87,7 +87,7 @@ export function PromptFileImportBar({
 	onRecordingCancel,
 	className = "",
 }: PromptFileImportBarProps) {
-	const { apiKeyId, virtualKeyId } = usePromptContext();
+	const { virtualKeyId } = usePromptContext();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const [isRecording, setIsRecording] = useState(false);
 	const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -128,7 +128,7 @@ export function PromptFileImportBar({
 					onFilesSelected(arr);
 					return;
 				}
-				const attachments = await filesToAttachments(arr, { apiKeyId, virtualKeyId });
+				const attachments = await filesToAttachments(arr, { virtualKeyId });
 				if (attachments.length > 0) onAttachmentsAdded(attachments);
 			} catch (error) {
 				if (isAbortError(error)) return;
@@ -137,7 +137,7 @@ export function PromptFileImportBar({
 				});
 			}
 		},
-		[apiKeyId, virtualKeyId, onAttachmentsAdded, onFilesSelected],
+		[virtualKeyId, onAttachmentsAdded, onFilesSelected],
 	);
 
 	const cleanupStream = useCallback(() => {
@@ -406,7 +406,6 @@ export function PromptFileImportBar({
 				let whisperResult: Awaited<ReturnType<typeof transcribeAudioFile>> = null;
 				try {
 					whisperResult = await transcribeAudioFile(file, {
-						apiKeyId,
 						virtualKeyId,
 						signal: transcriptionAbort.signal,
 					});
@@ -435,7 +434,6 @@ export function PromptFileImportBar({
 
 				// Option C: Raw audio attachment fallback
 				const attachment = await fileToAttachment(file, {
-					apiKeyId,
 					virtualKeyId,
 					skipAudioTranscription: true,
 					silent: true,
@@ -475,7 +473,7 @@ export function PromptFileImportBar({
 			mediaRecorderRef.current = null;
 			toast.error(getMicrophoneErrorMessage(error));
 		}
-	}, [apiKeyId, virtualKeyId, cleanupAudioVisualizer, cleanupStream, cleanupTimer, onAttachmentsAdded]);
+	}, [virtualKeyId, cleanupAudioVisualizer, cleanupStream, cleanupTimer, onAttachmentsAdded]);
 
 	const stopAndExtract = useCallback(() => {
 		if (recognitionRef.current) {

@@ -7,12 +7,13 @@ import {
 	type ToolCall,
 	type VariableMap,
 } from "@/lib/message";
-import { baseApi, getErrorMessage, useAppDispatch, useGetVirtualKeyBillingBlocksQuery, useGetVirtualKeysQuery, useIsAuthEnabledQuery } from "@/lib/store";
+import { baseApi, getErrorMessage, useAppDispatch, useGetVirtualKeyBillingBlocksQuery, useIsAuthEnabledQuery } from "@/lib/store";
 import { useGetCoreConfigQuery } from "@/lib/store/apis/configApi";
 import { v4 as uuidv4 } from "uuid";
 import {
 	useDeleteFolderMutation,
 	useDeletePromptMutation,
+	useGetAssignableVirtualKeysQuery,
 	useGetFoldersQuery,
 	useGetPromptsQuery,
 	useGetPromptVersionQuery,
@@ -27,56 +28,56 @@ import { useGetModelParametersQuery } from "@/lib/store/apis/providersApi";
 import { useGetSkillQuery } from "@/lib/store/apis/skillsApi";
 import { Folder, ModelParams, Prompt, PromptFilters, PromptSession, PromptVersion } from "@/lib/types/prompts";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
-import { useGetUserVirtualKeysQuery } from "@enterprise/lib/store/apis/virtualKeyUsersApi";
 import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { executePrompt, executeToolCall, MCPAuthRequiredError } from "./utils/executor";
 import { isPromptMemberRole } from "./utils/memberRole";
+import { isVkSelection, toPromptVirtualKey } from "./utils/promptVirtualKeys";
 import { FilePasswordModal } from "./components/filePasswordModal";
 
-/** Resolve a playground VK selection (id / value / allowed list / member fallback) to an sk-uf- secret. */
+/**
+ * Resolve a playground VK selection (id / allowed list / member fallback) to a Virtual Key **id**.
+ * The browser never holds a VK secret: the id is sent as x-uf-vk-id and the gateway injects the key.
+ */
 function resolveExecVirtualKey(opts: {
 	virtualKeyId: string;
 	allowedVirtualKeys: string[] | null;
-	virtualKeys: Array<{ id: string; value?: string }> | undefined;
+	virtualKeys: Array<{ id: string }> | undefined;
 	isUserRole: boolean;
 	assignedMemberVkValue: string;
 	assignedVirtualKeyIds?: string[];
-	apiKeyId?: string;
 }): string {
 	// If the user explicitly deselected the VK (empty or __none__), do not force any VK!
 	if (opts.virtualKeyId === "" || opts.virtualKeyId === "__none__") {
 		return "";
 	}
-	const hasDirectApiKey = Boolean(opts.apiKeyId && opts.apiKeyId !== "__auto__" && opts.apiKeyId !== "" && !String(opts.apiKeyId).startsWith("sk-uf-"));
-	if (opts.isUserRole && hasDirectApiKey) return "";
 	const allVKs = opts.virtualKeys ?? [];
 	const assignedIds = new Set(opts.assignedVirtualKeyIds ?? []);
-	const findVkVal = (target: string) => {
-		const match = allVKs.find((vk) => vk.value === target || vk.id === target);
-		if (opts.isUserRole && (!match || !assignedIds.has(match.id))) return "";
-		return match?.value && String(match.value).startsWith("sk-uf-") ? match.value : "";
+	const findVkId = (target: string) => {
+		const match = allVKs.find((vk) => vk.id === target);
+		if (!match) return "";
+		if (opts.isUserRole && !assignedIds.has(match.id)) return "";
+		return match.id;
 	};
-	let execVkId = opts.virtualKeyId;
-	if (execVkId && execVkId !== "__auto__") {
-		const resolved = findVkVal(execVkId);
-		if (resolved) execVkId = resolved;
+	let execVkId = "";
+	if (isVkSelection(opts.virtualKeyId)) {
+		execVkId = findVkId(opts.virtualKeyId);
 	}
-	if (!String(execVkId).startsWith("sk-uf-")) {
+	if (!execVkId) {
 		for (const val of opts.allowedVirtualKeys ?? []) {
-			const resolved = findVkVal(val) || (String(val).startsWith("sk-uf-") ? val : "");
+			const resolved = findVkId(val);
 			if (resolved) {
 				execVkId = resolved;
 				break;
 			}
 		}
 	}
-	// Fall back to assignedMemberVkValue only if virtualKeyId is "__auto__" AND no direct provider API key is chosen
-	if (!String(execVkId).startsWith("sk-uf-") && opts.isUserRole && opts.assignedMemberVkValue && !hasDirectApiKey && opts.virtualKeyId === "__auto__") {
+	// Auto: fall back to the member's default key.
+	if (!execVkId && opts.isUserRole && opts.assignedMemberVkValue && opts.virtualKeyId === "__auto__") {
 		execVkId = opts.assignedMemberVkValue;
 	}
-	return execVkId || "";
+	return execVkId;
 }
 
 /** Resolve effective provider and model for execution, auto-inferring from active VK if empty or wildcard. */
@@ -86,14 +87,14 @@ function resolveExecProviderAndModel(opts: {
 	committedProvider?: string;
 	committedModel?: string;
 	execVkId: string;
-	virtualKeys: Array<{ id: string; value?: string; provider_configs?: Array<{ provider: string; allowed_models?: string[] }> }> | undefined;
+	virtualKeys: Array<{ id: string; provider_configs?: Array<{ provider: string; allowed_models?: string[] }> }> | undefined;
 }): { execProvider: string; execModel: string } {
 	let execProvider = opts.provider || opts.committedProvider || "";
 	let execModel = opts.model || opts.committedModel || "";
 
 	if (opts.execVkId) {
 		const allVks = opts.virtualKeys ?? [];
-		const activeVk = allVks.find((k) => k.value === opts.execVkId || k.id === opts.execVkId);
+		const activeVk = allVks.find((k) => k.id === opts.execVkId);
 		if (activeVk?.provider_configs && activeVk.provider_configs.length > 0) {
 			const vkProv = activeVk.provider_configs[0].provider;
 			if (!execProvider && vkProv && vkProv !== "*") {
@@ -155,8 +156,6 @@ interface PromptContextValue {
 	setModelParams: React.Dispatch<React.SetStateAction<ModelParams>>;
 	virtualKeyId: string;
 	setVirtualKeyId: React.Dispatch<React.SetStateAction<string>>;
-	apiKeyId: string;
-	setApiKeyId: React.Dispatch<React.SetStateAction<string>>;
 	/** Optional Skills Repository skill id for playground injection */
 	skillId: string;
 	setSkillId: React.Dispatch<React.SetStateAction<string>>;
@@ -170,8 +169,6 @@ interface PromptContextValue {
 	setAllowedModels: React.Dispatch<React.SetStateAction<string[] | null>>;
 	allowedVirtualKeys: string[] | null;
 	setAllowedVirtualKeys: React.Dispatch<React.SetStateAction<string[] | null>>;
-	allowedApiKeys: string[] | null;
-	setAllowedApiKeys: React.Dispatch<React.SetStateAction<string[] | null>>;
 	allowedSkills: string[] | null;
 	setAllowedSkills: React.Dispatch<React.SetStateAction<string[] | null>>;
 
@@ -303,15 +300,28 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 	const [createSession] = useCreateSessionMutation();
 	const [updateSession] = useUpdateSessionMutation();
 
-	const dispatch = useAppDispatch();
-	const { data: memberUserKeys } = useGetUserVirtualKeysQuery(authStatus?.user_id || "", {
-		skip: !isUserRole || !authStatus?.user_id,
-	});
+	const [{ promptId: selectedPromptId, sessionId: selectedSessionId, versionId: selectedVersionId }, setUrlState] = useQueryStates(
+		{
+			promptId: parseAsString,
+			sessionId: parseAsInteger,
+			versionId: parseAsInteger,
+		},
+		{ history: "replace" },
+	);
 
-	// Prefer an assigned Virtual Key when present; otherwise Auto (provider keys).
-	const { data: virtualKeysData, error: vkPollError } = useGetVirtualKeysQuery(undefined, {
+	const dispatch = useAppDispatch();
+
+	// Virtual Keys this login may use (inherited via user / team / BU / customer, plus admin
+	// grants on the prompt). The payload never carries a VK secret.
+	const { data: assignableVks, error: vkPollError } = useGetAssignableVirtualKeysQuery(selectedPromptId ?? undefined, {
 		pollingInterval: vkPollMs,
 	});
+	const virtualKeysData = useMemo(
+		() => ({ virtual_keys: (assignableVks?.virtual_keys ?? []).map(toPromptVirtualKey) }),
+		[assignableVks],
+	);
+	// Every key returned is already scoped to the caller, so it doubles as the "assigned" list.
+	const memberUserKeys = virtualKeysData;
 	const { data: billingBlocks, error: billingPollError } = useGetVirtualKeyBillingBlocksQuery(undefined, {
 		pollingInterval: billingPollMs,
 	});
@@ -327,15 +337,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 	}, [billingPollError]);
 
 	// UI state — persisted in URL query params
-	const [{ promptId: selectedPromptId, sessionId: selectedSessionId, versionId: selectedVersionId }, setUrlState] = useQueryStates(
-		{
-			promptId: parseAsString,
-			sessionId: parseAsInteger,
-			versionId: parseAsInteger,
-		},
-		{ history: "replace" },
-	);
-
 	// Sheet states
 	const [folderSheet, setFolderSheet] = useState<{ open: boolean; folder?: Folder; parentId?: string }>({ open: false });
 	const [promptSheet, setPromptSheet] = useState<{ open: boolean; prompt?: Prompt; folderId?: string }>({ open: false });
@@ -404,13 +405,11 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 	const [model, setModel] = useState("");
 	const [modelParams, setModelParams] = useState<ModelParams>({ stream: true, temperature: 0.7, max_tokens: 4096 });
 	const [virtualKeyId, setVirtualKeyId] = useState("__auto__");
-	const [apiKeyId, setApiKeyId] = useState("__auto__");
 	const [skillId, setSkillId] = useState("");
 	const [mcpIncludeTools, setMcpIncludeTools] = useState<string[] | null>(null);
 	const [allowedProviders, setAllowedProviders] = useState<string[] | null>(null);
 	const [allowedModels, setAllowedModels] = useState<string[] | null>(null);
 	const [allowedVirtualKeys, setAllowedVirtualKeys] = useState<string[] | null>(null);
-	const [allowedApiKeys, setAllowedApiKeys] = useState<string[] | null>(null);
 	const [allowedSkills, setAllowedSkills] = useState<string[] | null>(null);
 	const [isStreaming, setIsStreaming] = useState(false);
 	const activeRunRef = useRef<symbol | null>(null);
@@ -446,8 +445,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 		const validKeys = vks.filter((vk) => {
 			if (vk.is_active === false) return false;
 			if (vk.expires_at && new Date(vk.expires_at).getTime() <= now) return false;
-			if (typeof vk.value !== "string" || !vk.value.startsWith("sk-uf-")) return false;
-			return userAssignedKeyIds.has(vk.id) && (committedVkIds.has(vk.id) || committedVkIds.has(vk.value));
+			return userAssignedKeyIds.has(vk.id) && committedVkIds.has(vk.id);
 		});
 
 		if (validKeys.length === 0) return "";
@@ -463,7 +461,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			if (!vk.budgets || vk.budgets.length === 0) return true;
 			return !vk.budgets.some((b) => b.max_limit > 0 && (b.current_usage ?? 0) >= b.max_limit);
 		});
-		return withBudget?.value ?? sortedKeys[0]?.value ?? "";
+		return withBudget?.id ?? sortedKeys[0]?.id ?? "";
 	}, [virtualKeysData, billingBlocks, isUserRole, authStatus, memberUserKeys, allowedVirtualKeys, virtualKeyId]);
 
 	// Do not auto-select VKs. Only restore what the user saved (loadFromParams on session/prompt).
@@ -584,13 +582,13 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 
 		const loadFromParams = (params: ModelParams, prov: string, mod: string) => {
 			const {
-				api_key_id,
+				api_key_id: _legacyApiKeyId,
 				virtual_key_id,
 				skill_id,
 				prompt_allowed_providers,
 				prompt_allowed_models,
 				prompt_allowed_virtual_keys,
-				prompt_allowed_api_keys,
+				prompt_allowed_api_keys: _legacyAllowedApiKeys,
 				prompt_allowed_skills,
 				prompt_allowed_mcp_tools,
 				...rest
@@ -603,20 +601,14 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				max_tokens: typeof rest.max_tokens === "number" ? rest.max_tokens : 4096,
 				...rest,
 			});
-			let resolvedVk = virtual_key_id || "";
-			let resolvedApi = api_key_id || "";
-			if (!resolvedVk && resolvedApi && resolvedApi.startsWith("sk-uf-")) {
-				resolvedVk = resolvedApi;
-				resolvedApi = "__auto__";
-			}
+			// Saved configs hold a VK id. A legacy raw secret is never reused (and never shown).
+			const resolvedVk = typeof virtual_key_id === "string" && isVkSelection(virtual_key_id) ? virtual_key_id : "";
 			setVirtualKeyId(resolvedVk || "__auto__");
-			setApiKeyId(resolvedApi || "__auto__");
 			setSkillId(typeof skill_id === "string" ? skill_id : "");
 			setMcpIncludeTools(asList(prompt_allowed_mcp_tools));
 			setAllowedProviders(asList(prompt_allowed_providers));
 			setAllowedModels(asList(prompt_allowed_models));
 			setAllowedVirtualKeys(asList(prompt_allowed_virtual_keys));
-			setAllowedApiKeys(asList(prompt_allowed_api_keys));
 			setAllowedSkills(asList(prompt_allowed_skills));
 			setProvider(prov || "");
 			setModel(mod || "");
@@ -688,13 +680,11 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			setModel("");
 			setModelParams({ stream: true, temperature: 0.7, max_tokens: 4096 });
 			setVirtualKeyId("__auto__");
-			setApiKeyId("__auto__");
 			setSkillId("");
 			setMcpIncludeTools(null);
 			setAllowedProviders(null);
 			setAllowedModels(null);
 			setAllowedVirtualKeys(null);
-			setAllowedApiKeys(null);
 			setAllowedSkills(null);
 			setLoadedBaseVersionId(null);
 			loadedPlaygroundKeyRef.current = playgroundKey;
@@ -750,13 +740,16 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			if (provider !== refProvider) return true;
 			if (model !== refModel) return true;
 
-			const { api_key_id: refApiKeyId, virtual_key_id: refVkId, skill_id: refSkillId, ...refParamsRest } = refParams || ({} as ModelParams);
+			const {
+				api_key_id: _refLegacyApiKeyId,
+				prompt_allowed_api_keys: _refLegacyAllowedApiKeys,
+				virtual_key_id: refVkId,
+				skill_id: refSkillId,
+				...refParamsRest
+			} = refParams || ({} as ModelParams);
 			const currentVkId = virtualKeyId !== "__auto__" ? virtualKeyId : undefined;
-			const currentApiKeyId = apiKeyId !== "__auto__" ? apiKeyId : undefined;
-			const expectedRefVk = refVkId || (refApiKeyId?.startsWith("sk-uf-") ? refApiKeyId : undefined);
-			const expectedRefApiKey = !refApiKeyId?.startsWith("sk-uf-") ? refApiKeyId : undefined;
+			const expectedRefVk = isVkSelection(refVkId) ? refVkId : undefined;
 			if (currentVkId !== (expectedRefVk || undefined)) return true;
-			if (currentApiKeyId !== (expectedRefApiKey || undefined)) return true;
 			if ((skillId || undefined) !== (refSkillId || undefined)) return true;
 			const sameList = (current: string[] | null, saved: unknown) => {
 				const refList = Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : null;
@@ -768,7 +761,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			if (!sameList(allowedProviders, refParams?.prompt_allowed_providers)) return true;
 			if (!sameList(allowedModels, refParams?.prompt_allowed_models)) return true;
 			if (!sameList(allowedVirtualKeys, refParams?.prompt_allowed_virtual_keys)) return true;
-			if (!sameList(allowedApiKeys, refParams?.prompt_allowed_api_keys)) return true;
 			if (!sameList(allowedSkills, refParams?.prompt_allowed_skills)) return true;
 			if (!sameList(mcpIncludeTools, refParams?.prompt_allowed_mcp_tools)) return true;
 
@@ -795,7 +787,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 
 			return false;
 		},
-		[provider, model, modelParams, virtualKeyId, apiKeyId, skillId, messages, allowedProviders, allowedModels, allowedVirtualKeys, allowedApiKeys, allowedSkills, mcpIncludeTools],
+		[provider, model, modelParams, virtualKeyId, skillId, messages, allowedProviders, allowedModels, allowedVirtualKeys, allowedSkills, mcpIncludeTools],
 	);
 
 	// Diff detection — compare current playground state against the loaded session/version
@@ -860,7 +852,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			setProvider("");
 			setModel("");
 			setModelParams({ stream: true, temperature: 0.7, max_tokens: 4096 });
-			setApiKeyId("__auto__");
 			setUrlState({ promptId: id, sessionId: null, versionId: null });
 		},
 		[setUrlState],
@@ -943,43 +934,31 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 	// Persist playground chat to DB for every login (admin + user), keyed by user_id on the server.
 	const buildPersistParams = useCallback((): ModelParams => {
 		const committed = selectedPrompt?.latest_version?.model_params || ({} as ModelParams);
+		// Direct provider API keys no longer exist in Prompt Repository: never persist them.
+		const stripLegacy = (params: ModelParams): ModelParams => {
+			const { api_key_id: _a, prompt_allowed_api_keys: _b, ...rest } = params;
+			return rest as ModelParams;
+		};
 		if (isUserRole) {
-			const params = { ...committed, ...modelParams };
+			const params = stripLegacy({ ...committed, ...modelParams });
 			if (committed.prompt_allowed_providers) params.prompt_allowed_providers = committed.prompt_allowed_providers;
 			if (committed.prompt_allowed_models) params.prompt_allowed_models = committed.prompt_allowed_models;
 			if (committed.prompt_allowed_virtual_keys) params.prompt_allowed_virtual_keys = committed.prompt_allowed_virtual_keys;
-			if (committed.prompt_allowed_api_keys) params.prompt_allowed_api_keys = committed.prompt_allowed_api_keys;
 			if (committed.prompt_allowed_skills) params.prompt_allowed_skills = committed.prompt_allowed_skills;
 			if (committed.prompt_allowed_mcp_tools) params.prompt_allowed_mcp_tools = committed.prompt_allowed_mcp_tools;
+			// The server owns admin grants; members always send back what is stored.
+			if (committed.prompt_extra_virtual_keys) params.prompt_extra_virtual_keys = committed.prompt_extra_virtual_keys;
 			delete params.virtual_key_id;
-			delete params.api_key_id;
-			const assignedIds = new Set((memberUserKeys?.virtual_keys ?? []).map((key) => key.id));
-			const selectedVk = virtualKeysData?.virtual_keys?.find((key) => key.value === virtualKeyId || key.id === virtualKeyId);
-			const promptVkScope = Array.isArray(committed.prompt_allowed_virtual_keys)
-				? committed.prompt_allowed_virtual_keys
-				: committed.virtual_key_id && committed.virtual_key_id !== "__auto__" && committed.virtual_key_id !== "__none__"
-					? [committed.virtual_key_id]
-					: null;
-			if (virtualKeyId !== "__auto__" && virtualKeyId !== "__none__" && selectedVk && assignedIds.has(selectedVk.id) &&
-				(promptVkScope === null || promptVkScope.includes(selectedVk.id) || promptVkScope.includes(selectedVk.value))) {
-				params.virtual_key_id = selectedVk.value;
-			}
-			const promptApiKeyScope = Array.isArray(committed.prompt_allowed_api_keys)
-				? committed.prompt_allowed_api_keys
-				: committed.api_key_id && committed.api_key_id !== "__auto__" && committed.api_key_id !== "__none__"
-					? [committed.api_key_id]
-					: [];
-			if (apiKeyId !== "__auto__" && apiKeyId !== "__none__" && promptApiKeyScope.includes(apiKeyId)) {
-				params.api_key_id = apiKeyId;
+			// Per-user save: the member's own VK choice (id only), if it is one they can use.
+			const selectedVk = (memberUserKeys?.virtual_keys ?? []).find((key) => key.id === virtualKeyId);
+			if (isVkSelection(virtualKeyId) && selectedVk) {
+				params.virtual_key_id = selectedVk.id;
 			}
 			return params;
 		}
-		const params = { ...modelParams };
-		if (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__") {
+		const params = stripLegacy({ ...modelParams });
+		if (isVkSelection(virtualKeyId)) {
 			params.virtual_key_id = virtualKeyId;
-		}
-		if (apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__") {
-			params.api_key_id = apiKeyId;
 		}
 		if (skillId.trim()) {
 			params.skill_id = skillId.trim();
@@ -991,15 +970,12 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 		else if (model) params.prompt_allowed_models = [model];
 
 		if (allowedVirtualKeys !== null) params.prompt_allowed_virtual_keys = [...allowedVirtualKeys];
-		else if (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__") params.prompt_allowed_virtual_keys = [virtualKeyId];
-
-		if (allowedApiKeys !== null) params.prompt_allowed_api_keys = [...allowedApiKeys];
-		else if (apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__") params.prompt_allowed_api_keys = [apiKeyId];
+		else if (isVkSelection(virtualKeyId)) params.prompt_allowed_virtual_keys = [virtualKeyId];
 
 		if (allowedSkills) params.prompt_allowed_skills = allowedSkills;
 		if (mcpIncludeTools) params.prompt_allowed_mcp_tools = mcpIncludeTools;
 		return params;
-	}, [isUserRole, selectedPrompt, modelParams, virtualKeyId, apiKeyId, skillId, allowedProviders, provider, allowedModels, model, allowedVirtualKeys, allowedApiKeys, allowedSkills, mcpIncludeTools, memberUserKeys, virtualKeysData]);
+	}, [isUserRole, selectedPrompt, modelParams, virtualKeyId, skillId, allowedProviders, provider, allowedModels, model, allowedVirtualKeys, allowedSkills, mcpIncludeTools, memberUserKeys]);
 
 	const persistPlaygroundSession = useCallback(
 		async (finalMessages: Message[]) => {
@@ -1042,10 +1018,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			abortRef.current = abortController;
 			const isActive = () => activeRunRef.current === runToken;
 
-			let execApiKeyId = apiKeyId;
-			if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
-				execApiKeyId = allowedApiKeys[0];
-			}
 			const committed = selectedPrompt?.latest_version;
 			const execVkId = resolveExecVirtualKey({
 				virtualKeyId,
@@ -1054,7 +1026,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				isUserRole,
 				assignedMemberVkValue,
 				assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
-				apiKeyId: execApiKeyId,
 			});
 			const { execProvider, execModel } = resolveExecProviderAndModel({
 				provider,
@@ -1072,11 +1043,10 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				activeRunRef.current = null;
 				return;
 			}
-			const hasVk = String(execVkId).startsWith("sk-uf-");
-			const hasApiKey = Boolean(execApiKeyId && execApiKeyId !== "__auto__" && !String(execApiKeyId).startsWith("sk-uf-"));
-			if (!hasVk && !hasApiKey) {
-				toast.error("Virtual Key or API Key Required", {
-					description: "Select a Virtual Key (or a provider API key) in Settings before running. The dropdown must show a real selection — not just a budget preview.",
+			const hasVk = isVkSelection(execVkId);
+			if (!hasVk) {
+				toast.error("Virtual Key Required", {
+					description: "Select a Virtual Key in Settings before running. The dropdown must show a real selection — not just a budget preview.",
 				});
 				setIsStreaming(false);
 				activeRunRef.current = null;
@@ -1093,7 +1063,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 						provider: execProvider,
 						model: execModel,
 						modelParams,
-						apiKeyId: execApiKeyId,
 						virtualKeyId: execVkId,
 						variables,
 						customHeaders,
@@ -1171,7 +1140,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			model,
 			modelParams,
 			virtualKeyId,
-			apiKeyId,
 			allowedVirtualKeys,
 			virtualKeysData,
 			variables,
@@ -1210,10 +1178,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			setMessages(newMessages);
 
 			// Execute with the updated messages
-			let execApiKeyId = apiKeyId;
-			if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
-				execApiKeyId = allowedApiKeys[0];
-			}
 			const committed = selectedPrompt?.latest_version;
 			const execVkId = resolveExecVirtualKey({
 				virtualKeyId,
@@ -1222,7 +1186,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				isUserRole,
 				assignedMemberVkValue,
 				assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
-				apiKeyId: execApiKeyId,
 			});
 			const { execProvider, execModel } = resolveExecProviderAndModel({
 				provider,
@@ -1241,11 +1204,10 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				return;
 			}
 			{
-				const hasVk = String(execVkId).startsWith("sk-uf-");
-				const hasApiKey = Boolean(execApiKeyId && execApiKeyId !== "__auto__" && !String(execApiKeyId).startsWith("sk-uf-"));
-				if (!hasVk && !hasApiKey) {
-					toast.error("Virtual Key or API Key Required", {
-						description: "Select a Virtual Key (or a provider API key) in Settings before running.",
+				const hasVk = isVkSelection(execVkId);
+				if (!hasVk) {
+					toast.error("Virtual Key Required", {
+						description: "Select a Virtual Key in Settings before running.",
 					});
 					setIsStreaming(false);
 					activeRunRef.current = null;
@@ -1261,7 +1223,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 						provider: execProvider,
 						model: execModel,
 						modelParams,
-						apiKeyId: execApiKeyId,
 						virtualKeyId: execVkId,
 						variables,
 						customHeaders,
@@ -1327,16 +1288,12 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				}
 			}
 		},
-		[messages, provider, model, modelParams, virtualKeyId, apiKeyId, allowedVirtualKeys, virtualKeysData, variables, customHeaders, skillSystemPrompt, skillId, mcpIncludeTools, selectedPromptId, selectedPrompt, isUserRole, assignedMemberVkValue, persistPlaygroundSession, dispatch],
+		[messages, provider, model, modelParams, virtualKeyId, allowedVirtualKeys, virtualKeysData, variables, customHeaders, skillSystemPrompt, skillId, mcpIncludeTools, selectedPromptId, selectedPrompt, isUserRole, assignedMemberVkValue, persistPlaygroundSession, dispatch],
 	);
 
 	const handleExecuteToolCall = useCallback(
 		async (afterIndex: number, toolCall: ToolCall) => {
 			try {
-				let execApiKeyId = apiKeyId;
-				if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
-					execApiKeyId = allowedApiKeys[0];
-				}
 				const execVkId = resolveExecVirtualKey({
 					virtualKeyId,
 					allowedVirtualKeys,
@@ -1344,10 +1301,8 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 					isUserRole,
 					assignedMemberVkValue,
 					assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
-					apiKeyId: execApiKeyId,
 				});
 				const content = await executeToolCall(toolCall, {
-					apiKeyId: execApiKeyId,
 					virtualKeyId: execVkId,
 					promptId: selectedPromptId ?? undefined,
 					mcpIncludeTools: mcpIncludeTools ?? undefined,
@@ -1361,7 +1316,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				});
 			}
 		},
-		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders, handleSubmitToolResult],
+		[virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders, handleSubmitToolResult],
 	);
 
 	const handleSubmitAllToolResults = useCallback(
@@ -1393,10 +1348,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			}
 			setMessages(newMessages);
 
-			let execApiKeyId = apiKeyId;
-			if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
-				execApiKeyId = allowedApiKeys[0];
-			}
 			const committed = selectedPrompt?.latest_version;
 			const execVkId = resolveExecVirtualKey({
 				virtualKeyId,
@@ -1405,7 +1356,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				isUserRole,
 				assignedMemberVkValue,
 				assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
-				apiKeyId: execApiKeyId,
 			});
 			const { execProvider, execModel } = resolveExecProviderAndModel({
 				provider,
@@ -1424,11 +1374,10 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				return;
 			}
 			{
-				const hasVk = String(execVkId).startsWith("sk-uf-");
-				const hasApiKey = Boolean(execApiKeyId && execApiKeyId !== "__auto__" && !String(execApiKeyId).startsWith("sk-uf-"));
-				if (!hasVk && !hasApiKey) {
-					toast.error("Virtual Key or API Key Required", {
-						description: "Select a Virtual Key (or a provider API key) in Settings before running.",
+				const hasVk = isVkSelection(execVkId);
+				if (!hasVk) {
+					toast.error("Virtual Key Required", {
+						description: "Select a Virtual Key in Settings before running.",
 					});
 					setIsStreaming(false);
 					activeRunRef.current = null;
@@ -1445,7 +1394,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 						provider: execProvider,
 						model: execModel,
 						modelParams,
-						apiKeyId: execApiKeyId,
 						virtualKeyId: execVkId,
 						variables,
 						customHeaders,
@@ -1517,7 +1465,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			model,
 			modelParams,
 			virtualKeyId,
-			apiKeyId,
 			allowedVirtualKeys,
 			virtualKeysData,
 			variables,
@@ -1542,10 +1489,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				return undefined;
 			}
 
-			let execApiKeyId = apiKeyId;
-			if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
-				execApiKeyId = allowedApiKeys[0];
-			}
 			const execVkId = resolveExecVirtualKey({
 				virtualKeyId,
 				allowedVirtualKeys,
@@ -1553,13 +1496,11 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				isUserRole,
 				assignedMemberVkValue,
 				assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
-				apiKeyId: execApiKeyId,
 			});
 
 			const settled = await Promise.allSettled(
 				toolCalls.map(async (tc) => {
 					const content = await executeToolCall(tc, {
-						apiKeyId: execApiKeyId,
 						virtualKeyId: execVkId,
 						promptId: selectedPromptId ?? undefined,
 						mcpIncludeTools: mcpIncludeTools ?? undefined,
@@ -1595,7 +1536,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 
 			return successes.length > 0 ? successes : undefined;
 		},
-		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders, handleExecuteToolCall, handleSubmitAllToolResults],
+		[virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders, handleExecuteToolCall, handleSubmitAllToolResults],
 	);
 
 	const handleStopStreaming = useCallback(() => {
@@ -1607,10 +1548,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 
 	const fetchToolResult = useCallback(
 		async (toolCall: ToolCall): Promise<string> => {
-			let execApiKeyId = apiKeyId;
-			if ((!execApiKeyId || execApiKeyId === "__auto__") && allowedApiKeys && allowedApiKeys.length > 0) {
-				execApiKeyId = allowedApiKeys[0];
-			}
 			const execVkId = resolveExecVirtualKey({
 				virtualKeyId,
 				allowedVirtualKeys,
@@ -1618,17 +1555,15 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				isUserRole,
 				assignedMemberVkValue,
 				assignedVirtualKeyIds: (memberUserKeys?.virtual_keys ?? []).map((key) => key.id),
-				apiKeyId: execApiKeyId,
 			});
 			return executeToolCall(toolCall, {
-				apiKeyId: execApiKeyId,
 				virtualKeyId: execVkId,
 				promptId: selectedPromptId ?? undefined,
 				mcpIncludeTools: mcpIncludeTools ?? undefined,
 				customHeaders,
 			});
 		},
-		[apiKeyId, allowedApiKeys, virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders],
+		[virtualKeyId, allowedVirtualKeys, virtualKeysData, isUserRole, assignedMemberVkValue, memberUserKeys, selectedPromptId, mcpIncludeTools, customHeaders],
 	);
 
 	const teammateConflict = useMemo(() => {
@@ -1694,8 +1629,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 		setModelParams,
 		virtualKeyId,
 		setVirtualKeyId,
-		apiKeyId,
-		setApiKeyId,
 		skillId,
 		setSkillId,
 		mcpIncludeTools,
@@ -1706,8 +1639,6 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 		setAllowedModels,
 		allowedVirtualKeys,
 		setAllowedVirtualKeys,
-		allowedApiKeys,
-		setAllowedApiKeys,
 		allowedSkills,
 		setAllowedSkills,
 		variables,

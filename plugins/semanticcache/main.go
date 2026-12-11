@@ -407,6 +407,15 @@ func (plugin *Plugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.Gatew
 		plugin.logger.Debug("metadata build failed, caching disabled for this request: %v", err)
 		return req, nil, nil
 	}
+	// Scope cached answers to the Virtual Key so one key's responses are never served to another
+	// (different budgets, MCP/skill scope and guardrails). Folded into the params hash, which both
+	// the direct and semantic lookups already filter on; cache_key stays untouched for clearing.
+	if vkID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceVirtualKeyID); vkID != "" {
+		if metadata == nil {
+			metadata = make(map[string]interface{})
+		}
+		metadata["vk_scope"] = vkID
+	}
 	paramsHash, err := hashMap(metadata)
 	if err != nil {
 		plugin.clearCacheState(requestID)

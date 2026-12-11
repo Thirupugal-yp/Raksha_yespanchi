@@ -107,9 +107,13 @@ func isSectionGrantedForPath(granted, path string) bool {
 	case strings.HasPrefix(path, "/api/governance/model-configs"):
 		return hasGrant("models/budgets-limits")
 
+	case strings.HasPrefix(path, "/api/keys"):
+		// Provider key metadata: not part of Prompt Repository (VK-only), so the
+		// prompt-repository grant does not open it.
+		return hasGrant("models", "models/model-providers", "models/model-catalog", "models/budgets-limits", "models/routing-rules", "models/circuit-breaker", "models/complexity-router", "models/pricing-overrides", "models/model-settings", "governance", "governance/virtual-keys", "observability", "browser-ai")
+
 	case strings.HasPrefix(path, "/api/models"),
 		strings.HasPrefix(path, "/api/providers"),
-		strings.HasPrefix(path, "/api/keys"),
 		strings.HasPrefix(path, "/api/governance/providers"):
 		return hasGrant("models", "models/model-providers", "models/model-catalog", "models/budgets-limits", "models/routing-rules", "models/circuit-breaker", "models/complexity-router", "models/pricing-overrides", "models/model-settings", "prompt-repository", "governance", "governance/virtual-keys", "observability", "browser-ai")
 

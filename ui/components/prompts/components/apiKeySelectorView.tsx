@@ -6,22 +6,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { getErrorMessage } from "@/lib/store";
 import { useGetModelConfigsQuery, useGetProviderGovernanceQuery, useGetVirtualKeyBillingBlocksQuery } from "@/lib/store/apis/governanceApi";
 import { useIsAuthEnabledQuery } from "@/lib/store/apis/sessionApi";
-import type { Budget, DBKey, ModelConfig, RateLimit, VirtualKey } from "@/lib/types/governance";
-import { AlertTriangle, KeyRound, RotateCw, Shield } from "lucide-react";
+import type { Budget, ModelConfig, RateLimit, VirtualKey } from "@/lib/types/governance";
+import { AlertTriangle, RotateCw, Shield } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { isPromptMemberRole } from "../utils/memberRole";
 
 export function ApiKeySelectorView({
-	providerKeys,
 	virtualKeys,
 	virtualKeyValue,
 	onVirtualKeyChange,
 	virtualKeyValues,
 	onVirtualKeyValuesChange,
-	apiKeyIdValue,
-	onApiKeyIdChange,
-	apiKeyValues,
-	onApiKeyValuesChange,
 	provider,
 	model,
 	providerLabel,
@@ -39,16 +34,11 @@ export function ApiKeySelectorView({
 	value,
 	onValueChange,
 }: {
-	providerKeys: DBKey[];
 	virtualKeys: VirtualKey[];
 	virtualKeyValue?: string;
 	onVirtualKeyChange?: (v: string | null) => void;
 	virtualKeyValues?: string[];
 	onVirtualKeyValuesChange?: (values: string[]) => void;
-	apiKeyIdValue?: string;
-	onApiKeyIdChange?: (v: string | null) => void;
-	apiKeyValues?: string[];
-	onApiKeyValuesChange?: (values: string[]) => void;
 	provider?: string;
 	model?: string;
 	providerLabel?: string;
@@ -108,46 +98,18 @@ export function ApiKeySelectorView({
 		if (virtualKeyValue !== undefined) {
 			return virtualKeyValue;
 		}
-		if (value && value.startsWith("sk-uf-")) {
+		if (value && value !== "__auto__" && !value.startsWith("sk-uf-")) {
 			return value;
 		}
 		return "";
 	}, [virtualKeyValue, value]);
 
-	// Resolve effective Provider API Key selection
-	const resolvedApiKeyValue = useMemo(() => {
-		if (apiKeyIdValue !== undefined) {
-			return apiKeyIdValue;
-		}
-		if (value && !value.startsWith("sk-uf-") && value !== "__auto__") {
-			return value;
-		}
-		return "";
-	}, [apiKeyIdValue, value]);
-
-	const [userPreferredMode, setUserPreferredMode] = useState<"vk" | "api" | null>(null);
 
 	const handleVkChange = (v: string) => {
 		if (isMember && v && v !== "__auto__" && v !== "__none__") {
-			setUserPreferredMode("vk");
-			if (onApiKeyIdChange) onApiKeyIdChange("");
-			if (onApiKeyValuesChange) onApiKeyValuesChange([]);
 		}
 		if (onVirtualKeyChange) {
 			onVirtualKeyChange(v);
-		} else if (onValueChange) {
-			onValueChange(v);
-		}
-	};
-
-	const handleApiKeyChange = (v: string) => {
-		if (isMember && v && v !== "__auto__" && v !== "__none__") {
-			setUserPreferredMode("api");
-			if (onVirtualKeyChange) onVirtualKeyChange("__none__");
-			if (onVirtualKeyValuesChange) onVirtualKeyValuesChange([]);
-		}
-		if (onApiKeyIdChange) {
-			onApiKeyIdChange(v);
 		} else if (onValueChange) {
 			onValueChange(v);
 		}
@@ -170,7 +132,7 @@ export function ApiKeySelectorView({
 			}
 			const custName = vk.customer?.name || (vk.customers && vk.customers.length > 0 ? vk.customers[0].name : "");
 			const prefix = custName ? `[${custName}] ` : "";
-			opts.push({ label: `${prefix}${vk.name}${suffix}`, value: vk.value });
+			opts.push({ label: `${prefix}${vk.name}${suffix}`, value: vk.id });
 		}
 		return opts;
 	}, [virtualKeys, blocks, isRegularUser]);
@@ -179,7 +141,7 @@ export function ApiKeySelectorView({
 		const resolveToOptionValue = (raw: string) => {
 			if (vkOptions.some((option) => option.value === raw)) return raw;
 			const byId = virtualKeys.find((vk) => vk.id === raw);
-			if (byId && vkOptions.some((option) => option.value === byId.value)) return byId.value;
+			if (byId && vkOptions.some((option) => option.value === byId.id)) return byId.id;
 			return "";
 		};
 		if (virtualKeyValues !== undefined) {
@@ -197,20 +159,20 @@ export function ApiKeySelectorView({
 
 	const selectVkValue = useMemo(() => {
 		if (resolvedVkValue && resolvedVkValue !== "__auto__" && resolvedVkValue !== "__none__") {
-			const found = virtualKeys.find((vk) => vk.value === resolvedVkValue || vk.id === resolvedVkValue);
-			if (found) return found.value;
+			const found = virtualKeys.find((vk) => vk.id === resolvedVkValue);
+			if (found) return found.id;
 		}
 		return "";
 	}, [resolvedVkValue, virtualKeys]);
 
 	const selectedVK = useMemo(() => {
 		if (resolvedVkValue && resolvedVkValue !== "__auto__" && resolvedVkValue !== "__none__") {
-			const found = virtualKeys.find((vk) => vk.value === resolvedVkValue || vk.id === resolvedVkValue);
+			const found = virtualKeys.find((vk) => vk.id === resolvedVkValue);
 			if (found) return found;
 		}
 		if (effectiveVkValues.length > 0) {
 			const targetVal = effectiveVkValues[0];
-			const found = virtualKeys.find((vk) => vk.value === targetVal || vk.id === targetVal);
+			const found = virtualKeys.find((vk) => vk.id === targetVal);
 			if (found) return found;
 		}
 		if (virtualKeys.length === 1 && (selectVkValue || effectiveVkValues.length > 0)) {
@@ -272,13 +234,6 @@ export function ApiKeySelectorView({
 
 	const showUserBudget = isMember || (effectiveUserBudget !== undefined && effectiveUserBudget > 0) || Boolean(targetUserLabel);
 
-	const selectApiKeyValue = useMemo(() => {
-		if (resolvedApiKeyValue && resolvedApiKeyValue !== "__auto__" && resolvedApiKeyValue !== "__none__") {
-			if (providerKeys.some((k) => k.key_id === resolvedApiKeyValue)) return resolvedApiKeyValue;
-		}
-		return "";
-	}, [resolvedApiKeyValue, providerKeys]);
-
 	const hasSelectedVk = Boolean(selectVkValue || (effectiveVkValues && effectiveVkValues.length > 0));
 	const showVKBudget = Boolean(selectedVK) && hasSelectedVk;
 
@@ -286,9 +241,8 @@ export function ApiKeySelectorView({
 	const targetProvider = useMemo(() => {
 		const raw = (provider || providerLabel || "").trim().toLowerCase();
 		if (raw) return raw;
-		const selectedKey = providerKeys.find((k) => k.key_id === (selectApiKeyValue || resolvedApiKeyValue));
-		return (selectedKey?.provider || "").trim().toLowerCase();
-	}, [provider, providerLabel, providerKeys, selectApiKeyValue, resolvedApiKeyValue]);
+		return "";
+	}, [provider, providerLabel]);
 
 	const activeProviderGov = useMemo(() => {
 		if (!targetProvider) return undefined;
@@ -372,24 +326,13 @@ export function ApiKeySelectorView({
 		return [];
 	}, [activeProviderGov]);
 
-	const hasSelectedApiKey = Boolean(selectApiKeyValue || (apiKeyValues && apiKeyValues.length > 0));
-	const showProviderBudget = Boolean(targetProvider && (hasSelectedApiKey || hasSelectedVk));
+	const showProviderBudget = Boolean(targetProvider && hasSelectedVk);
 
 	const hasVirtualKeysToShow = !isMember || virtualKeys.length > 0;
-	const showProviderKeySection = !isMember || providerKeys.length > 0;
+	const showProviderKeySection = Boolean((provider || providerLabel || "").trim());
 
-	const activeMode = useMemo<"vk" | "api">(() => {
-		if (userPreferredMode) return userPreferredMode;
-		if (resolvedApiKeyValue && resolvedApiKeyValue !== "__auto__" && resolvedApiKeyValue !== "__none__") {
-			return "api";
-		}
-		if (resolvedVkValue && resolvedVkValue !== "__auto__" && resolvedVkValue !== "__none__") {
-			return "vk";
-		}
-		if (virtualKeys.length > 0) return "vk";
-		if (providerKeys.length > 0) return "api";
-		return "vk";
-	}, [userPreferredMode, resolvedApiKeyValue, resolvedVkValue, virtualKeys, providerKeys]);
+	// Prompt Repository is Virtual-Key-only: the Virtual Key section is always the active one.
+	const activeMode: "vk" | "api" = "vk";
 
 	const targetModel = (model || "").trim();
 	const targetBaseModel = targetModel.includes("/") ? targetModel.split("/").slice(1).join("/") : targetModel;
@@ -414,16 +357,8 @@ export function ApiKeySelectorView({
 		}
 		return out;
 	}, [modelConfigsData, targetModel, targetBaseModel, targetProvider, authStatus?.user_id, isMember, activeMode, selectedVK]);
-	const showModelBudget = Boolean(targetModel && (hasSelectedApiKey || hasSelectedVk));
+	const showModelBudget = Boolean(targetModel && hasSelectedVk);
 
-	const apiKeyOptions = useMemo(
-		() =>
-			providerKeys.map((key) => {
-				const prov = key.provider ? `${key.provider} --- ` : "";
-				return { label: `${prov}${key.name}`, value: key.key_id };
-			}),
-		[providerKeys],
-	);
 
 	const fmtCount = (n?: number) => Number(n ?? 0).toLocaleString();
 	const renderRateLimitMeters = (rl?: Partial<RateLimit>, accent = "bg-blue-500") => {
@@ -479,26 +414,6 @@ export function ApiKeySelectorView({
 		);
 	};
 
-	const switchToVk = () => {
-		setUserPreferredMode("vk");
-		handleApiKeyChange("");
-		if (onApiKeyValuesChange) onApiKeyValuesChange([]);
-		if (!selectVkValue && virtualKeys.length > 0) {
-			handleVkChange(virtualKeys[0].value);
-			if (onVirtualKeyValuesChange) onVirtualKeyValuesChange([virtualKeys[0].value]);
-		}
-	};
-
-	const switchToApi = () => {
-		setUserPreferredMode("api");
-		handleVkChange("__none__");
-		if (onVirtualKeyValuesChange) onVirtualKeyValuesChange([]);
-		if (!selectApiKeyValue && providerKeys.length > 0) {
-			handleApiKeyChange(providerKeys[0].key_id);
-			if (onApiKeyValuesChange) onApiKeyValuesChange([providerKeys[0].key_id]);
-		}
-	};
-
 	return (
 		<div className="flex flex-col gap-4">
 			{isMember && billingFailed ? (
@@ -508,104 +423,10 @@ export function ApiKeySelectorView({
 				/>
 			) : null}
 
-			{/* Mode Switcher: Shown strictly on User login side (isMember) when both keys are available */}
-			{isMember && hasVirtualKeysToShow && showProviderKeySection && (
-				<div className="flex items-center gap-1 p-1 bg-muted/60 border border-border/50 rounded-lg text-xs" data-testid="key-mode-switcher">
-					<button
-						type="button"
-						onClick={switchToApi}
-						disabled={disabled || providerKeys.length === 0}
-						className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md font-medium transition-all ${
-							activeMode === "api"
-								? "bg-background text-foreground shadow-sm border border-border/40 font-semibold"
-								: "text-muted-foreground hover:text-foreground opacity-75"
-						}`}
-					>
-						<KeyRound className={`h-3.5 w-3.5 ${activeMode === "api" ? "text-blue-500" : "text-muted-foreground"}`} />
-						<span>Direct API Key</span>
-						<span className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${activeMode === "api" ? "bg-blue-500/15 text-blue-600 dark:text-blue-400" : "bg-muted text-muted-foreground"}`}>
-							{activeMode === "api" ? "ON" : "OFF"}
-						</span>
-					</button>
-					<button
-						type="button"
-						onClick={switchToVk}
-						disabled={disabled || virtualKeys.length === 0}
-						className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md font-medium transition-all ${
-							activeMode === "vk"
-								? "bg-background text-foreground shadow-sm border border-border/40 font-semibold"
-								: "text-muted-foreground hover:text-foreground opacity-75"
-						}`}
-					>
-						<Shield className={`h-3.5 w-3.5 ${activeMode === "vk" ? "text-teal-500" : "text-muted-foreground"}`} />
-						<span>Virtual Key</span>
-						<span className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${activeMode === "vk" ? "bg-teal-500/15 text-teal-600 dark:text-teal-400" : "bg-muted text-muted-foreground"}`}>
-							{activeMode === "vk" ? "ON" : "OFF"}
-						</span>
-					</button>
-				</div>
-			)}
-
-			{/* 1. DIRECT API KEY SECTION (Item 3 in Sidebar Order: Provider -> Model -> API Key) */}
+			{/* 1. PROVIDER / MODEL BUDGETS (Prompt Repository is Virtual-Key-only: no direct API key mode) */}
 			{showProviderKeySection && (
-				<div className={`flex flex-col gap-1.5 transition-opacity ${isMember && activeMode !== "api" ? "opacity-60" : ""}`}>
-					<div className="flex items-center justify-between gap-1.5">
-						<div className="flex items-center gap-1.5">
-							<KeyRound className={`h-3.5 w-3.5 ${(!isMember || activeMode === "api") ? "text-blue-500" : "text-muted-foreground"}`} />
-							<Label className="text-muted-foreground text-xs font-semibold uppercase tracking-wider">API Key</Label>
-						</div>
-						{isMember && hasVirtualKeysToShow && showProviderKeySection && (
-							<span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${activeMode === "api" ? "bg-blue-500/15 text-blue-600 dark:text-blue-400" : "bg-muted text-muted-foreground border border-border/40"}`}>
-								{activeMode === "api" ? "ON" : "OFF"}
-							</span>
-						)}
-					</div>
-					<p className="text-muted-foreground text-[11px] leading-snug">
-						{isMember && activeMode !== "api"
-							? "Direct API key is turned OFF because Virtual Key is selected."
-							: `Direct provider API key configured for ${providerLabel || "the selected provider"}.`}
-					</p>
-					<ComboboxSelect
-						multiple
-						compactTrigger
-						options={apiKeyOptions}
-						value={
-							apiKeyValues && apiKeyValues.length > 0
-								? apiKeyValues.filter((value) => apiKeyOptions.some((option) => option.value === value))
-								: (!isMember || activeMode === "api") && selectApiKeyValue !== "__auto__" && selectApiKeyValue !== "__none__" && selectApiKeyValue
-									? [selectApiKeyValue]
-									: []
-						}
-						onValueChange={(next) => {
-							if (next.length > 0) setUserPreferredMode("api");
-							if (onApiKeyValuesChange) {
-								onApiKeyValuesChange(next);
-							}
-							if (next.length === 0) {
-								handleApiKeyChange("");
-							} else if (!next.includes(selectApiKeyValue)) {
-								handleApiKeyChange(isMember ? next[next.length - 1] : next[0]);
-							}
-						}}
-						disabled={disabled || (isMember && activeMode !== "api") || apiKeyOptions.length === 0}
-						placeholder={isMember && activeMode !== "api" ? "OFF (Virtual Key is active)" : apiKeyOptions.length === 0 ? "No API keys" : "Select API keys"}
-						searchPlaceholder="Search API keys..."
-						selectAllValue="*"
-						selectAllLabel="Select all"
-						data-testid={isMember ? "member-provider-key-select" : "admin-provider-key-select"}
-					/>
-
-					{isMember && activeMode !== "api" && hasVirtualKeysToShow && (
-						<button
-							type="button"
-							onClick={switchToApi}
-							className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline text-left self-start mt-0.5"
-						>
-							↳ Click here to turn ON Direct API Key
-						</button>
-					)}
-
-					{/* PROVIDER BUDGET CARD — Directly below API Key */}
+				<div className="flex flex-col gap-1.5">
+					{/* PROVIDER BUDGET CARD */}
 					{showProviderBudget && (
 						<div className="bg-muted/20 border-border/50 mt-1 space-y-1.5 rounded-md border p-2 text-xs" data-testid="provider-budget-card">
 							{providerBudgets.length > 0 ? (
@@ -875,7 +696,6 @@ export function ApiKeySelectorView({
 						options={vkOptions}
 						value={effectiveVkValues}
 						onValueChange={(next) => {
-							if (next.length > 0) setUserPreferredMode("vk");
 							if (next.length === 0) {
 								handleVkChange("__none__");
 							} else if (!next.includes(selectVkValue)) {
@@ -886,22 +706,12 @@ export function ApiKeySelectorView({
 							}
 						}}
 						disabled={disabled || (isMember && activeMode !== "vk") || vkOptions.length === 0}
-						placeholder={isMember && activeMode !== "vk" ? "OFF (Direct API Key is active)" : (placeholder ?? (vkOptions.length === 0 ? (isMember ? "No assigned keys" : "No active virtual keys") : "Select Virtual Key"))}
+						placeholder={isMember && activeMode !== "vk" ? "OFF" : (placeholder ?? (vkOptions.length === 0 ? (isMember ? "No assigned keys" : "No active virtual keys") : "Select Virtual Key"))}
 						searchPlaceholder="Search virtual keys..."
 						selectAllValue="*"
 						selectAllLabel="Select all"
 						data-testid={isMember ? "member-vk-select" : "admin-vk-select"}
 					/>
-
-					{isMember && activeMode !== "vk" && showProviderKeySection && (
-						<button
-							type="button"
-							onClick={switchToVk}
-							className="text-[11px] text-teal-600 dark:text-teal-400 hover:underline text-left self-start mt-0.5"
-						>
-							↳ Click here to turn ON Virtual Key
-						</button>
-					)}
 
 					{/* VK BUDGET CARD — Directly below Virtual Key selector */}
 					{showVKBudget && selectedVK && (() => {

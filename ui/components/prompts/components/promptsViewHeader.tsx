@@ -13,10 +13,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { SplitButton } from "@/components/ui/splitButton";
 import { Message, MessageRole } from "@/lib/message";
-import { getErrorMessage, useIsAuthEnabledQuery, useGetVirtualKeysQuery, useGetProviderGovernanceQuery } from "@/lib/store";
+import { getErrorMessage, useIsAuthEnabledQuery, useGetProviderGovernanceQuery } from "@/lib/store";
 import {
 	useCreateSessionMutation,
 	useDeleteSessionMutation,
+	useGetAssignableVirtualKeysQuery,
 	useGetSessionsQuery,
 	useGetVersionsQuery,
 	useRenameSessionMutation,
@@ -28,7 +29,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import {
 	Check,
 	Eye,
-	Files,
 	GitCommit,
 	History,
 	MoreHorizontal,
@@ -46,9 +46,10 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { toast } from "sonner";
 import { usePromptContext } from "../context";
 import { isPromptMemberRole } from "../utils/memberRole";
+import { isVkSelection, toPromptVirtualKey } from "../utils/promptVirtualKeys";
 import PromptHistoryControls from "./promptHistoryControls";
 
-export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => void }) {
+export default function PromptsViewHeader() {
 	const {
 		selectedPrompt,
 		messages,
@@ -57,12 +58,10 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 		setDeletePromptDialog,
 		setPromptAccessDialog,
 		virtualKeyId,
-		apiKeyId,
 		skillId,
 		allowedProviders,
 		allowedModels,
 		allowedVirtualKeys,
-		allowedApiKeys,
 		allowedSkills,
 		mcpIncludeTools,
 		modelParams,
@@ -92,9 +91,14 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 	const { data: authStatus, error: authError } = useIsAuthEnabledQuery(undefined, { pollingInterval: authPollMs });
 	const isUserRole = isPromptMemberRole(authStatus?.role);
 
-	const { data: virtualKeysData, error: vkError } = useGetVirtualKeysQuery(undefined, {
+	// Secret-free list of the Virtual Keys this login may use (see /api/prompt-repo/assignable-virtual-keys).
+	const { data: assignableVks, error: vkError } = useGetAssignableVirtualKeysQuery(selectedPrompt?.id, {
 		pollingInterval: vkPollMs,
 	});
+	const virtualKeysData = useMemo(
+		() => ({ virtual_keys: (assignableVks?.virtual_keys ?? []).map(toPromptVirtualKey) }),
+		[assignableVks],
+	);
 
 	const { data: providerGovData, error: provGovError } = useGetProviderGovernanceQuery(
 		{ fromMemory: true },
@@ -115,10 +119,8 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 
 	const selectedVK = useMemo(
 		() =>
-			(virtualKeysData?.virtual_keys ?? []).find(
-				(vk) => vk.value === virtualKeyId || vk.id === virtualKeyId || vk.value === apiKeyId || vk.id === apiKeyId,
-			),
-		[virtualKeysData?.virtual_keys, virtualKeyId, apiKeyId],
+			(virtualKeysData?.virtual_keys ?? []).find((vk) => vk.id === virtualKeyId),
+		[virtualKeysData?.virtual_keys, virtualKeyId],
 	);
 	const vkScopeLabel = useMemo(() => {
 		if (!selectedVK) return null;
@@ -228,14 +230,11 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 		[setUrlState],
 	);
 
-	// Build model_params with virtual_key_id and api_key_id for persistence
+	// Build model_params for persistence: VK id only (never a secret, never a direct API key).
 	const buildSaveParams = useCallback((): ModelParams => {
-		const params = { ...modelParams };
-		if (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__") {
+		const { api_key_id: _legacyApiKeyId, prompt_allowed_api_keys: _legacyAllowedApiKeys, ...params } = { ...modelParams } as ModelParams;
+		if (isVkSelection(virtualKeyId)) {
 			params.virtual_key_id = virtualKeyId;
-		}
-		if (apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__") {
-			params.api_key_id = apiKeyId;
 		}
 		if (skillId.trim()) {
 			params.skill_id = skillId.trim();
@@ -247,11 +246,7 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 		else if (model) params.prompt_allowed_models = [model];
 
 		if (allowedVirtualKeys !== null) params.prompt_allowed_virtual_keys = [...allowedVirtualKeys];
-		else if (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__")
-			params.prompt_allowed_virtual_keys = [virtualKeyId];
-
-		if (allowedApiKeys !== null) params.prompt_allowed_api_keys = [...allowedApiKeys];
-		else if (apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__") params.prompt_allowed_api_keys = [apiKeyId];
+		else if (isVkSelection(virtualKeyId)) params.prompt_allowed_virtual_keys = [virtualKeyId];
 
 		if (allowedSkills) params.prompt_allowed_skills = allowedSkills;
 		if (mcpIncludeTools) params.prompt_allowed_mcp_tools = mcpIncludeTools;
@@ -259,14 +254,12 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 	}, [
 		modelParams,
 		virtualKeyId,
-		apiKeyId,
 		skillId,
 		allowedProviders,
 		provider,
 		allowedModels,
 		model,
 		allowedVirtualKeys,
-		allowedApiKeys,
 		allowedSkills,
 		mcpIncludeTools,
 	]);
@@ -486,10 +479,6 @@ export default function PromptsViewHeader({ onOpenFiles }: { onOpenFiles: () => 
 					)}
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
-					<Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={onOpenFiles} data-testid="header-open-files">
-						<Files className="h-4 w-4" />
-						Files
-					</Button>
 					{messages.length > 1 && (
 						<Button
 							variant="ghost"

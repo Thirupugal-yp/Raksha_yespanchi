@@ -28,7 +28,6 @@ export function NewMessageInputView() {
 		requiredHeaders,
 		customHeaders,
 		selectedPrompt,
-		apiKeyId,
 		virtualKeyId,
 	} = usePromptContext();
 	const [userInput, setUserInput] = useState("");
@@ -169,7 +168,7 @@ export function NewMessageInputView() {
 			setPendingUploads((prev) => [...prev, ...newPending]);
 
 			try {
-				const newAttachments = await filesToAttachments(filesList, { apiKeyId, virtualKeyId });
+				const newAttachments = await filesToAttachments(filesList, { virtualKeyId });
 				if (newAttachments.length > 0) {
 					handleAddAttachments(newAttachments);
 				}
@@ -179,7 +178,7 @@ export function NewMessageInputView() {
 				setPendingUploads((prev) => prev.filter((p) => !newPending.some((np) => np.id === p.id)));
 			}
 		},
-		[apiKeyId, virtualKeyId, handleAddAttachments],
+		[virtualKeyId, handleAddAttachments],
 	);
 
 	useEffect(() => {

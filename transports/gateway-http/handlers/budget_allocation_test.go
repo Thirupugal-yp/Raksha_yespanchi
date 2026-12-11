@@ -317,3 +317,66 @@ func TestBuLimitsFromMap(t *testing.T) {
 		t.Fatal("empty budget should yield nil limits")
 	}
 }
+
+// combinedCustomerStore: customer 1000/month with one BU (400) that holds team "inbu" (350),
+// plus two direct teams (200 + 300). Allotted = 400 (BU) + 500 (direct teams) = 900.
+func combinedCustomerStore() *allocationStore {
+	cust, bu := "cust", "bu1"
+	return &allocationStore{
+		customer: &tables.TableCustomer{ID: cust, Budgets: monthly(1000)},
+		units:    []tables.TableBusinessUnit{{ID: bu, CustomerID: &cust, ParsedBudget: buBudget(400), ParsedTeamIDs: []string{"inbu"}}},
+		teams: []tables.TableTeam{
+			{ID: "inbu", CustomerID: &cust, BusinessUnitID: &bu, Budgets: monthly(350)},
+			{ID: "d1", CustomerID: &cust, Budgets: monthly(200)},
+			{ID: "d2", CustomerID: &cust, Budgets: monthly(300)},
+		},
+	}
+}
+
+func TestCustomerAllotmentCountsBUsAndDirectTeamsOnce(t *testing.T) {
+	h := &GovernanceHandler{configStore: combinedCustomerStore()}
+	ctx := context.Background()
+	// The team inside the BU is covered by the BU budget: it must not be counted twice.
+	if err := h.checkCustomerBUAllocation(ctx, "cust", "", map[string]float64{"1M": 100}, nil); err != nil {
+		t.Fatalf("400 BU + 500 teams + 100 new BU = 1000 should fit: %v", err)
+	}
+	if err := h.checkCustomerBUAllocation(ctx, "cust", "", map[string]float64{"1M": 101}, nil); err == nil {
+		t.Fatal("a new BU of 101 pushes BUs + direct teams past the customer budget")
+	}
+	if err := h.checkCustomerBudgetAllocation(ctx, "cust", "", map[string]float64{"1M": 100}, nil); err != nil {
+		t.Fatalf("a new direct team of 100 should fit: %v", err)
+	}
+	if err := h.checkCustomerBudgetAllocation(ctx, "cust", "", map[string]float64{"1M": 101}, nil); err == nil {
+		t.Fatal("a new direct team of 101 pushes BUs + direct teams past the customer budget")
+	}
+	if err := h.checkCustomerBudgetAllocation(ctx, "cust", "", nil, map[string]float64{"1M": 899}); err == nil {
+		t.Fatal("customer budget 899 is below the 900 already allotted")
+	}
+	if err := h.checkCustomerBudgetAllocation(ctx, "cust", "", nil, map[string]float64{"1M": 900}); err != nil {
+		t.Fatalf("customer budget 900 covers BU + direct teams: %v", err)
+	}
+}
+
+func TestBUWithoutOwnBudgetCountsItsTeams(t *testing.T) {
+	store := combinedCustomerStore()
+	store.units[0].ParsedBudget = nil // teams inside are no longer capped by the BU
+	h := &GovernanceHandler{configStore: store}
+	// 350 (team in BU) + 500 (direct) = 850 allotted.
+	if err := h.checkCustomerBudgetAllocation(context.Background(), "cust", "", map[string]float64{"1M": 150}, nil); err != nil {
+		t.Fatalf("850 + 150 = 1000 should fit: %v", err)
+	}
+	if err := h.checkCustomerBudgetAllocation(context.Background(), "cust", "", map[string]float64{"1M": 151}, nil); err == nil {
+		t.Fatal("850 + 151 exceeds the customer budget")
+	}
+}
+
+func TestMovedTeamIsNotDoubleCounted(t *testing.T) {
+	h := &GovernanceHandler{configStore: combinedCustomerStore()}
+	// Editing direct team d2 from 300 to 400 => 400 + 200 + 400 = 1000.
+	if err := h.checkCustomerBudgetAllocation(context.Background(), "cust", "d2", map[string]float64{"1M": 400}, nil); err != nil {
+		t.Fatalf("d2 raised to 400 fits exactly: %v", err)
+	}
+	if err := h.checkCustomerBudgetAllocation(context.Background(), "cust", "d2", map[string]float64{"1M": 401}, nil); err == nil {
+		t.Fatal("d2 raised to 401 must be rejected")
+	}
+}

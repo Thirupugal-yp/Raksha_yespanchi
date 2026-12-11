@@ -260,6 +260,7 @@ func ConvertToGatewayContext(ctx *fasthttp.RequestCtx, store HandlerStore) (*sch
 		"x-uf-api-key":    true,
 		"x-uf-api-key-id": true,
 		"x-uf-vk":         true,
+		"x-uf-vk-id":      true,
 		"x-uf-direct-key": true,
 	}
 

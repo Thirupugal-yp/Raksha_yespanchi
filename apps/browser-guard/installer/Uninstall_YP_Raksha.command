@@ -39,6 +39,15 @@ find_guard_bin() {
 
 # Full leftover wipe when the app is already gone (or as post-success belt-and-suspenders).
 cleanup_leftovers() {
+  # Fingerprint of the Guard CA(s) BEFORE their files are deleted, so the System-keychain copy can be removed.
+  local ca_shas=() pem sha
+  for pem in "$HOME/Library/Application Support/Gateway/Guard/mitmproxy-ca-cert.pem" \
+             "$HOME/.mitmproxy/mitmproxy-ca-cert.pem" \
+             "/Library/Application Support/Gateway/Guard/mitmproxy-ca-cert.pem"; do
+    [[ -f "$pem" ]] || continue
+    sha="$(openssl x509 -noout -fingerprint -sha1 -in "$pem" 2>/dev/null | sed 's/.*=//; s/://g')"
+    [[ -n "$sha" ]] && ca_shas+=("$sha")
+  done
   if command -v networksetup >/dev/null 2>&1; then
     while IFS= read -r svc; do
       [[ -z "$svc" || "$svc" == *"*"* ]] && continue
@@ -97,23 +106,38 @@ cleanup_leftovers() {
   rm -rf "/Library/Application Support/Gateway" 2>/dev/null || true
   [[ -e "/Library/Application Support/Gateway" ]] && need_admin+=("/Library/Application Support/Gateway")
 
-  if [[ ${#need_admin[@]} -gt 0 ]]; then
+  # Guard CA in the System keychain (installed by the .pkg as root): removing it needs admin rights.
+  local sys_kc="/Library/Keychains/System.keychain" ca_in_system=0 cn
+  for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
+    security find-certificate -c "$cn" "$sys_kc" >/dev/null 2>&1 && ca_in_system=1
+  done
+
+  if [[ ${#need_admin[@]} -gt 0 || $ca_in_system -eq 1 ]]; then
     local helper="/tmp/yp_raksha_wrapper_admin_rm_$$.sh"
-    cat > "$helper" <<'ADMIN_EOF'
-#!/bin/bash
-chflags -R nouchg "$@" 2>/dev/null || true
-rm -rf "$@"
-ADMIN_EOF
+    {
+      echo '#!/bin/bash'
+      echo 'KC="/Library/Keychains/System.keychain"'
+      # CA: by fingerprint first, then by name; -t also drops the trust setting.
+      for sha in "${ca_shas[@]:-}"; do
+        [[ -n "$sha" ]] && echo "{ security delete-certificate -Z $sha -t \"\$KC\" || security delete-certificate -Z $sha \"\$KC\"; } >/dev/null 2>&1 || true"
+      done
+      for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
+        echo "while { security delete-certificate -c \"$cn\" -t \"\$KC\" || security delete-certificate -c \"$cn\" \"\$KC\"; } >/dev/null 2>&1; do :; done"
+      done
+      echo 'chflags -R nouchg "$@" 2>/dev/null || true'
+      echo 'if [ "$#" -gt 0 ]; then rm -rf "$@"; fi'
+    } > "$helper"
     chmod 700 "$helper"
     local helper_q args_q=""
     helper_q=$(printf %q "$helper")
-    for a in "${need_admin[@]}"; do args_q="$args_q $(printf %q "$a")"; done
+    for a in "${need_admin[@]:-}"; do [[ -n "$a" ]] && args_q="$args_q $(printf %q "$a")"; done
     osascript -e "do shell script \"$helper_q$args_q\" with administrator privileges" >/dev/null 2>&1 || true
     rm -f "$helper" 2>/dev/null || true
   fi
 
+  # User (login) keychain copy: no admin needed.
   for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
-    security delete-certificate -c "$cn" 2>/dev/null || true
+    while { security delete-certificate -c "$cn" -t || security delete-certificate -c "$cn"; } >/dev/null 2>&1; do :; done
   done
 }
 

@@ -277,6 +277,10 @@ if [[ -f installer/Install_YP_Raksha.command ]]; then
 elif [[ -f installer/Install_Gateway_Guard.command ]]; then
   cp installer/Install_Gateway_Guard.command "$STAGE/Install_YP_Raksha.command"
 fi
+if [[ -f scripts/mac_selfcheck.sh ]]; then
+  cp scripts/mac_selfcheck.sh "$STAGE/mac_selfcheck.sh"
+  chmod 755 "$STAGE/mac_selfcheck.sh"
+fi
 if [[ -f installer/Uninstall_YP_Raksha.command ]]; then
   cp installer/Uninstall_YP_Raksha.command "$STAGE/Uninstall_YP_Raksha.command"
 elif [[ -f installer/Uninstall_Gateway_Guard.command ]]; then
@@ -382,6 +386,7 @@ rm -f release/MAC_ZIP_STALE.txt
 mkdir -p release/mac
 [[ -f installer/Install_YP_Raksha.command ]] && cp -f installer/Install_YP_Raksha.command release/mac/Install_YP_Raksha.command
 [[ -f installer/Uninstall_YP_Raksha.command ]] && cp -f installer/Uninstall_YP_Raksha.command release/mac/Uninstall_YP_Raksha.command
+[[ -f scripts/mac_selfcheck.sh ]] && cp -f scripts/mac_selfcheck.sh release/mac/mac_selfcheck.sh && chmod 755 release/mac/mac_selfcheck.sh
 [[ -f installer/Turn_On_YP_Raksha.command ]] && cp -f installer/Turn_On_YP_Raksha.command release/mac/Turn_On_YP_Raksha.command
 [[ -f installer/Turn_Off_YP_Raksha.command ]] && cp -f installer/Turn_Off_YP_Raksha.command release/mac/Turn_Off_YP_Raksha.command
 [[ -f installer/Trust_Certificate.command ]] && cp -f installer/Trust_Certificate.command release/mac/Trust_Certificate.command

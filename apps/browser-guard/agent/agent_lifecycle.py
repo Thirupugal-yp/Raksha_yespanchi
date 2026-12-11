@@ -607,13 +607,23 @@ def schedule_install_removal() -> None:
             for a in apps:
                 lines.append(f'if [ -e "{a}" ]; then NEED_ADMIN+=("{a}"); fi')
             lines.append(f'if [ -e "{machine_guard}" ]; then NEED_ADMIN+=("{machine_guard}"); fi')
+            # System-keychain Guard CAs (+ trust settings): same single admin prompt as the root-owned app removal.
+            try:
+                from guard_platform import mac_ca_admin_commands
+
+                ca_admin_cmds = mac_ca_admin_commands()
+            except Exception:
+                ca_admin_cmds = []
+            lines.append(f'NEED_CA={1 if ca_admin_cmds else 0}')
             lines.extend(
                 [
-                    f'if [ ${{#NEED_ADMIN[@]}} -gt 0 ]; then',
+                    f'if [ ${{#NEED_ADMIN[@]}} -gt 0 ] || [ "$NEED_CA" = "1" ]; then',
                     f'  cat > "{admin_helper}" <<\'ADMIN_EOF\'',
                     "#!/bin/bash",
-                    'chflags -R nouchg "$@" 2>/dev/null || true',
-                    'rm -rf "$@"',
+                    *ca_admin_cmds,
+                    '[ "$#" -gt 0 ] && chflags -R nouchg "$@" 2>/dev/null',
+                    '[ "$#" -gt 0 ] && rm -rf "$@"',
+                    "exit 0",
                     "ADMIN_EOF",
                     f'  chmod 700 "{admin_helper}"',
                     f'  HELPER_Q=$(printf %q "{admin_helper}")',
@@ -932,11 +942,23 @@ def _finalize_authorized_uninstall(schedule_cleanup: bool = True) -> int:
 
     unlock_install_dir_for_uninstall()
 
-    # Remove mitmproxy CA from Windows store / macOS login Keychain + ~/.mitmproxy.
+    # Remove mitmproxy CA from Windows store / macOS Keychains + ~/.mitmproxy. macOS may show ONE admin
+    # prompt for the System keychain: run it beside the rest of the cleanup (joined before the kill below)
+    # so an unattended / website-triggered uninstall is never held up by that prompt.
+    _ca_worker = None
     try:
+        import threading as _ca_thr
         from guard_platform import remove_ca_certificate
 
-        remove_ca_certificate()
+        # With schedule_cleanup the detached cleanup script removes the System-keychain CAs inside its own single
+        # admin prompt (together with a root-owned .app), so the user sees ONE password prompt, not two.
+        _ca_worker = _ca_thr.Thread(
+            target=remove_ca_certificate,
+            kwargs={"allow_admin": not (IS_MAC and schedule_cleanup)},
+            name="uninstall-ca",
+            daemon=False,
+        )
+        _ca_worker.start()
     except Exception as exc:
         print(f"[Gateway Guard WARNING] CA/Keychain uninstall cleanup: {exc}")
 
@@ -1027,6 +1049,8 @@ def _finalize_authorized_uninstall(schedule_cleanup: bool = True) -> int:
             schedule_install_removal()
         except Exception as exc:
             print(f"[Gateway Guard WARNING] schedule_install_removal: {exc}")
+    if _ca_worker is not None:
+        _ca_worker.join(timeout=100)
     # Kill other Guard instances NOW (keep this PID for success MessageBox).
     # Proxy already cleared above — Task Manager clear must not break browsing.
     try:

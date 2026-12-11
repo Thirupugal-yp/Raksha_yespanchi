@@ -1156,41 +1156,172 @@ def _mac_has_ca_thumbprint(thumb: str) -> bool:
     return False
 
 
-def _mac_purge_stale_mitmproxy_cas(keep_thumb: str = "") -> None:
-    """Remove old mitmproxy / Guard CAs from login + System keychains (Windows Root purge parity).
+_MAC_CA_COMMON_NAMES = ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha")
+_MAC_SYSTEM_KEYCHAIN = "/Library/Keychains/System.keychain"
 
-    Keeps the active Guard CA when keep_thumb matches. Stale CAs cause Chrome/Safari
-    privacy errors while MitM signs with the new CA.
-    """
-    keep = (keep_thumb or "").replace(" ", "").upper()
+
+def _mac_login_keychain_path() -> str:
     login = os.path.expanduser("~/Library/Keychains/login.keychain-db")
     if not os.path.exists(login):
         login = os.path.expanduser("~/Library/Keychains/login.keychain")
-    system_kc = "/Library/Keychains/System.keychain"
-    seen: set[str] = set()
-    for cn in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
-        for kc in ("", login, system_kc):
-            for h in _mac_keychain_sha1_hashes_for_cn(cn, kc):
-                if not h or h in seen:
-                    continue
-                seen.add(h)
-                if keep and h == keep:
-                    continue
-                try:
-                    # Prefer keychain-scoped delete when we know the store.
-                    cmd = ["security", "delete-certificate", "-Z", h]
-                    if kc:
-                        cmd.extend(["-k", kc])
-                    subprocess.run(
-                        cmd,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        timeout=15,
-                        check=False,
-                    )
-                except Exception:
-                    pass
+    return login
+
+
+def _mac_ca_hashes_in(keychain: str) -> list[str]:
+    """SHA-1 of every Guard / mitmproxy CA stored in ONE keychain (deduplicated)."""
+    out: list[str] = []
+    for cn in _MAC_CA_COMMON_NAMES:
+        for h in _mac_keychain_sha1_hashes_for_cn(cn, keychain):
+            if h and h not in out:
+                out.append(h)
+    return out
+
+
+def _mac_system_ca_pems() -> dict:
+    """{sha1: PEM} for the Guard / mitmproxy CAs in the System keychain (needed to drop admin trust settings)."""
+    import base64
+    import hashlib
+    import re as _re
+
+    pems: dict = {}
+    for cn in _MAC_CA_COMMON_NAMES:
+        try:
+            done = subprocess.run(
+                ["security", "find-certificate", "-a", "-p", "-c", cn, _MAC_SYSTEM_KEYCHAIN],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False,
+            )
+            for m in _re.finditer(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", done.stdout or "", _re.S):
+                block = m.group(0)
+                der = base64.b64decode("".join(block.splitlines()[1:-1]))
+                pems[hashlib.sha1(der).hexdigest().upper()] = block + "\n"
+        except Exception:
+            pass
+    return pems
+
+
+def _mac_system_cleanup_commands(hashes: list) -> list:
+    """Shell commands (root) that remove CAs from the System keychain INCLUDING their admin trust settings."""
+    cmds: list = []
+    pems = _mac_system_ca_pems() if hashes else {}
+    for h in hashes:
+        pem = pems.get(h)
+        if pem:
+            # remove-trusted-cert needs the certificate as a file: write it to a temp file inside the same command.
+            cmds.append(
+                "f=$(mktemp /tmp/yp_ca.XXXXXX) && printf '%s' '" + pem.replace("'", "") + "' > \"$f\" && "
+                "security remove-trusted-cert -d \"$f\" >/dev/null 2>&1; rm -f \"$f\""
+            )
+        # -t (also drop admin trust settings) needs an authorization that "osascript ... with administrator privileges"
+        # cannot grant ("no user interaction was possible") and then deletes NOTHING -> always fall back to a plain delete.
+        cmds.append(
+            f'{{ security delete-certificate -Z {h} -t "{_MAC_SYSTEM_KEYCHAIN}" || '
+            f'security delete-certificate -Z {h} "{_MAC_SYSTEM_KEYCHAIN}"; }} >/dev/null 2>&1'
+        )
+    return cmds
+
+
+def _mac_run_admin_commands(cmds: list, timeout: int = 120) -> tuple:
+    """Run shell commands as root through ONE macOS admin prompt (never one prompt per certificate)."""
+    if not cmds:
+        return 0, ""
+    script = "; ".join(cmds)
+    esc = script.replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        done = subprocess.run(
+            ["osascript", "-e", f'do shell script "{esc}" with administrator privileges'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, check=False,
+        )
+        return done.returncode, ((done.stdout or "") + (done.stderr or "")).strip()
+    except Exception as exc:
+        return 1, str(exc)
+
+
+def _mac_admin_trusts(thumb: str) -> bool:
+    """True when the machine-wide (admin-domain) trust settings contain this certificate thumbprint.
+
+    The login-keychain copy may only be dropped once the System keychain copy is really trusted: a copy that
+    is merely present (e.g. the admin trust dialog was cancelled) would leave the Mac with NO working trust.
+    """
+    import tempfile
+
+    t = (thumb or "").replace(" ", "").upper()
+    if not t:
+        return False
+    fd, path = tempfile.mkstemp(prefix="yp_ts_", suffix=".plist")
+    os.close(fd)
+    try:
+        done = subprocess.run(
+            ["security", "trust-settings-export", "-d", path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False,
+        )
+        if done.returncode != 0:
+            return False
+        with open(path, "rb") as fh:
+            return t.encode() in fh.read().upper()
+    except Exception:
+        return False
+    finally:
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+
+
+def _mac_purge_stale_mitmproxy_cas(keep_thumb: str = "", *, allow_admin: bool = False) -> int:
+    """Leave exactly ONE Guard CA on this Mac: the current one (keep_thumb), in ONE keychain.
+
+    - login keychain: user-level deletes, never needs admin.
+    - System keychain: root (pkg postinstall) deletes directly; otherwise ONE admin prompt, and only when
+      allow_admin is True (install / uninstall time). Health retries never prompt.
+    - When the current CA sits in both System and login keychain, the login copy is dropped.
+    Returns the number of stale Guard CAs still left in the System keychain.
+    """
+    keep = (keep_thumb or "").replace(" ", "").upper()
+    login = _mac_login_keychain_path()
+
+    system_hashes = _mac_ca_hashes_in(_MAC_SYSTEM_KEYCHAIN)
+    login_hashes = _mac_ca_hashes_in(login)
+
+    def _del_login(h: str) -> None:
+        try:
+            for args in (["-Z", h, "-t", login], ["-Z", h, login]):
+                if subprocess.run(
+                    ["security", "delete-certificate", *args],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
+                ).returncode == 0:
+                    break
+        except Exception:
+            pass
+
+    for h in login_hashes:
+        if not keep or h != keep:
+            _del_login(h)
+        elif h in system_hashes and _mac_admin_trusts(h):
+            _del_login(h)  # same CA already trusted machine-wide: do not keep a second copy
+
+    stale = [h for h in system_hashes if not keep or h != keep]
+    if not stale:
+        return 0
+    cmds = _mac_system_cleanup_commands(stale)
+    try:
+        is_root = os.geteuid() == 0
+    except Exception:
+        is_root = False
+    if is_root:
+        for c in cmds:
+            try:
+                subprocess.run(["/bin/bash", "-c", c], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=False)
+            except Exception:
+                pass
+    elif allow_admin:
+        _mac_run_admin_commands(cmds, timeout=60)
+    else:
+        print(
+            f"[Gateway Guard] {len(stale)} old Guard CA(s) remain in the System keychain "
+            "(removed at the next install / uninstall admin approval).",
+            flush=True,
+        )
+    return len(_mac_ca_hashes_in(_MAC_SYSTEM_KEYCHAIN)) - (1 if keep and keep in _mac_ca_hashes_in(_MAC_SYSTEM_KEYCHAIN) else 0)
 
 
 def ca_trusted(status_path: str) -> bool:
@@ -1413,21 +1544,19 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
                 return "'" + str(s).replace("'", "'\"'\"'") + "'"
 
             def _add_trusted_system_via_osascript() -> tuple[int, str]:
-                """Same role as Windows certutil Root: System keychain via admin prompt."""
-                as_cmd = (
-                    "do shell script \"security add-trusted-cert -d -r trustRoot -p ssl -p basic "
-                    f"-k {_shlex_quote(system_keychain)} {_shlex_quote(target_cert)}\" "
-                    "with administrator privileges"
+                """Same role as Windows certutil Root: System keychain via ONE admin prompt.
+
+                The same prompt also removes every stale Guard / mitmproxy CA from the System keychain, so a
+                reinstall never leaves a pile of old certificates behind.
+                """
+                keep_u = (thumb or "").replace(" ", "").upper()
+                stale = [h for h in _mac_ca_hashes_in(system_keychain) if not keep_u or h != keep_u]
+                cmds = _mac_system_cleanup_commands(stale)
+                cmds.append(
+                    "security add-trusted-cert -d -r trustRoot -p ssl -p basic "
+                    f"-k {_shlex_quote(system_keychain)} {_shlex_quote(target_cert)}"
                 )
-                completed = subprocess.run(
-                    ["osascript", "-e", as_cmd],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=180,
-                    check=False,
-                )
-                return completed.returncode, ((completed.stdout or "") + (completed.stderr or "")).strip()
+                return _mac_run_admin_commands(cmds, timeout=180)
 
             # Already SSL-trusted with current thumb → never re-prompt.
             if _ssl_ok():
@@ -1435,11 +1564,18 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
                 with open(status_path, "w", encoding="utf-8") as f:
                     f.write(f"OK thumb={thumb}\n" if thumb else "OK\n")
                 set_desktop_ai_environment(target_cert)
+                # Trusted already: still collapse old / duplicate copies (admin prompt only at install time).
+                try:
+                    _mac_purge_stale_mitmproxy_cas(keep_thumb=thumb, allow_admin=bool(can_prompt and not is_root))
+                except Exception:
+                    pass
                 return True
 
             # Purge stale mitmproxy CAs before install (Windows Root purge parity).
             print("[Gateway Guard] Replacing macOS Keychain mitmproxy CA with current Guard CA...")
-            _mac_purge_stale_mitmproxy_cas(keep_thumb=thumb)
+            # Root purges the System keychain directly; the interactive path folds it into its single admin
+            # prompt below, so no extra prompt here.
+            _mac_purge_stale_mitmproxy_cas(keep_thumb=thumb, allow_admin=False)
 
             # Root (pkg postinstall): write straight into System keychain — no password UI.
             if is_root:
@@ -1538,7 +1674,20 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
         return False
 
 
-def remove_ca_certificate() -> None:
+def mac_ca_admin_commands() -> list:
+    """Root shell commands that remove EVERY Guard CA (and its trust settings) from the macOS System keychain.
+
+    Lets the uninstall cleanup script fold the CA removal into its single admin prompt (app removal + CA).
+    """
+    if not IS_MAC:
+        return []
+    try:
+        return _mac_system_cleanup_commands(_mac_ca_hashes_in(_MAC_SYSTEM_KEYCHAIN))
+    except Exception:
+        return []
+
+
+def remove_ca_certificate(allow_admin: bool = True) -> None:
     """Best-effort remove mitmproxy CA from OS trust store after authorized uninstall.
 
     Windows: certutil -delstore Root (user store).
@@ -1568,43 +1717,26 @@ def remove_ca_certificate() -> None:
                 except Exception:
                     pass
         elif IS_MAC:
-            # Purge login + System keychain (Windows -delstore Root parity).
+            # Purge login + System keychain (Windows -delstore Root parity). System keychain = ONE admin prompt
+            # for all certificates (never one per certificate); no GUI session -> the prompt fails fast.
             try:
-                _mac_purge_stale_mitmproxy_cas(keep_thumb="")
+                _mac_purge_stale_mitmproxy_cas(keep_thumb="", allow_admin=allow_admin)
             except Exception:
                 pass
-            for cn in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
+            for cn in _MAC_CA_COMMON_NAMES:
                 try:
-                    subprocess.run(
-                        ["security", "delete-certificate", "-c", cn],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        timeout=15,
-                        check=False,
-                    )
+                    lk = _mac_login_keychain_path()
+                    for _ in range(20):
+                        if not any(
+                            subprocess.run(
+                                ["security", "delete-certificate", "-c", cn, *extra, lk],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
+                            ).returncode == 0
+                            for extra in (["-t"], [])
+                        ):
+                            break
                 except Exception:
                     pass
-            # Best-effort System.keychain wipe (may need admin; ignore failures).
-            try:
-                system_kc = "/Library/Keychains/System.keychain"
-                for cn in ("mitmproxy", "Gateway Guard", "YP Raksha"):
-                    for h in _mac_keychain_sha1_hashes_for_cn(cn, system_kc):
-                        subprocess.run(
-                            [
-                                "osascript",
-                                "-e",
-                                f'do shell script "security delete-certificate -Z {h} -k {system_kc}" '
-                                "with administrator privileges",
-                            ],
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE,
-                            text=True,
-                            timeout=60,
-                            check=False,
-                        )
-            except Exception:
-                pass
         # Local mitmproxy store (private key + cert) — safe to drop after uninstall.
         if os.path.isdir(mitm_dir):
             import shutil

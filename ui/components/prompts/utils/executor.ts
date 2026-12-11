@@ -25,12 +25,13 @@ import { getErrorMessage } from "@/lib/store";
 import type { ModelParams } from "@/lib/types/prompts";
 import { transcribeAudioFile, voiceTranscriptAttachment } from "./transcribeAudio";
 import { ocrImageFile, ocrTextAttachment } from "./ocrImage";
+import { vkIdHeader } from "./promptVirtualKeys";
 
 export interface ExecutionConfig {
 	provider: string;
 	model: string;
 	modelParams: ModelParams;
-	apiKeyId: string;
+	/** Virtual Key id (never the secret). Sent as x-uf-vk-id; the gateway injects the key. */
 	virtualKeyId?: string;
 	variables?: VariableMap;
 	customHeaders?: Record<string, string>;
@@ -55,29 +56,15 @@ function getBaseUrl() {
 }
 
 function buildHeaders(
-	config: Pick<ExecutionConfig, "apiKeyId" | "virtualKeyId" | "customHeaders" | "skillId" | "promptId" | "mcpIncludeTools">,
+	config: Pick<ExecutionConfig, "virtualKeyId" | "customHeaders" | "skillId" | "promptId" | "mcpIncludeTools">,
 ): Record<string, string> {
-	const headers: Record<string, string> = { "Content-Type": "application/json" };
-	const hasVirtualKey = Boolean(config.virtualKeyId && config.virtualKeyId !== "__auto__" && config.virtualKeyId.startsWith("sk-uf-"));
-	const hasDirectApiKey = Boolean(config.apiKeyId && config.apiKeyId !== "__auto__" && !config.apiKeyId.startsWith("sk-uf-"));
-	if (hasVirtualKey) {
-		headers["Authorization"] = `Bearer ${config.virtualKeyId}`;
-	}
-	if (hasDirectApiKey) {
-		headers["x-uf-api-key-id"] = config.apiKeyId!;
-	}
-	if (hasDirectApiKey && !hasVirtualKey) {
-		// Direct provider keys have no per-VK MCP grants; keep MCP filters explicitly empty.
-		headers["x-uf-mcp-include-clients"] = "";
-		headers["x-uf-mcp-include-tools"] = "";
-	} else {
-		// Playground always opts into MCP tool injection so it still works when
-		// MCP Settings has "disable auto tool inject" enabled. Virtual-key grants
-		// (and allow_on_all clients) still gate which tools are actually usable.
-		headers["x-uf-mcp-include-clients"] = "*";
-		if (config.mcpIncludeTools) {
-			headers["x-uf-mcp-include-tools"] = config.mcpIncludeTools.join(",");
-		}
+	const headers: Record<string, string> = { "Content-Type": "application/json", ...vkIdHeader(config.virtualKeyId) };
+	// Playground always opts into MCP tool injection so it still works when
+	// MCP Settings has "disable auto tool inject" enabled. Virtual-key grants
+	// (and allow_on_all clients) still gate which tools are actually usable.
+	headers["x-uf-mcp-include-clients"] = "*";
+	if (config.mcpIncludeTools) {
+		headers["x-uf-mcp-include-tools"] = config.mcpIncludeTools.join(",");
 	}
 	if (config.skillId?.trim()) {
 		headers["x-uf-skill-id"] = config.skillId.trim();
@@ -92,6 +79,8 @@ function buildHeaders(
 			"content-type",
 			"authorization",
 			"x-uf-api-key-id",
+			"x-uf-vk-id",
+			"x-uf-vk",
 			"x-uf-mcp-include-clients",
 			"x-uf-mcp-include-tools",
 			"x-uf-skill-id",
@@ -381,7 +370,7 @@ export interface ExecutionCallbacks {
 
 async function enrichVoiceWithWhisper(
 	messages: Message[],
-	opts: { apiKeyId?: string; virtualKeyId?: string; signal?: AbortSignal },
+	opts: { virtualKeyId?: string; signal?: AbortSignal },
 ): Promise<Message[]> {
 	const out: Message[] = [];
 	for (const msg of messages) {
@@ -432,7 +421,7 @@ async function enrichVoiceWithWhisper(
  */
 async function enrichImagesWithOcr(
 	messages: Message[],
-	opts?: { apiKeyId?: string; virtualKeyId?: string; signal?: AbortSignal },
+	opts?: { virtualKeyId?: string; signal?: AbortSignal },
 ): Promise<Message[]> {
 	const out: Message[] = [];
 	for (const msg of messages) {
@@ -465,7 +454,7 @@ async function enrichImagesWithOcr(
 			if (!url || !url.startsWith("data:")) continue;
 
 			try {
-				const ocr = await ocrImageFile(url, { apiKeyId: opts?.apiKeyId, virtualKeyId: opts?.virtualKeyId, signal: opts?.signal });
+				const ocr = await ocrImageFile(url, { virtualKeyId: opts?.virtualKeyId, signal: opts?.signal });
 				if (ocr?.text?.trim()) {
 					nextAttachments.push(ocrTextAttachment(img.image_url?.filename || "image", ocr.text.trim()));
 					existingFilenames.add(fn);
@@ -765,12 +754,10 @@ export async function executePrompt(
 
 	try {
 		resolvedMessages = await enrichVoiceWithWhisper(resolvedMessages, {
-			apiKeyId: config.apiKeyId,
 			virtualKeyId: config.virtualKeyId,
 			signal,
 		});
 		resolvedMessages = await enrichImagesWithOcr(resolvedMessages, {
-			apiKeyId: config.apiKeyId,
 			virtualKeyId: config.virtualKeyId,
 			signal,
 		});
@@ -1059,6 +1046,8 @@ export async function executePrompt(
 
 		const {
 			api_key_id: _,
+			prompt_extra_virtual_keys: _extraVks,
+			needs_vk: _needsVk,
 			virtual_key_id: _vk,
 			skill_id: _skill,
 			prompt_allowed_skills: _skills,
@@ -1346,7 +1335,7 @@ export class MCPAuthRequiredError extends Error {
 
 export async function executeToolCall(
 	toolCall: ToolCall,
-	config: Pick<ExecutionConfig, "apiKeyId" | "virtualKeyId" | "customHeaders" | "promptId" | "mcpIncludeTools">,
+	config: Pick<ExecutionConfig, "virtualKeyId" | "customHeaders" | "promptId" | "mcpIncludeTools">,
 ): Promise<string> {
 	const headers = buildHeaders(config);
 

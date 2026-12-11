@@ -129,6 +129,9 @@ func (h *PromptsHandler) createTeamWithDefaultBudget(ctx context.Context, team *
 
 // RegisterRoutes registers the routes for the PromptsHandler
 func (h *PromptsHandler) RegisterRoutes(r *router.Router, middlewares ...schemas.GatewayHTTPMiddleware) {
+	// Virtual keys the caller may use in Prompt Repository (never includes secrets)
+	r.GET("/api/prompt-repo/assignable-virtual-keys", lib.ChainMiddlewares(h.getAssignableVirtualKeys, middlewares...))
+
 	// Folders
 	r.GET("/api/prompt-repo/folders", lib.ChainMiddlewares(h.getFolders, middlewares...))
 	r.GET("/api/prompt-repo/folders/{id}", lib.ChainMiddlewares(h.getFolderByID, middlewares...))
@@ -1498,10 +1501,19 @@ func (h *PromptsHandler) createVersion(ctx *fasthttp.RequestCtx) {
 		}
 	}
 
+	var baselineParams tables.ModelParams
+	if prompt != nil && prompt.LatestVersion != nil {
+		baselineParams = prompt.LatestVersion.ModelParams
+	}
+	normalizedParams, paramsOK := h.normalizeParamsOrFail(ctx, req.ModelParams, baselineParams)
+	if !paramsOK {
+		return
+	}
+
 	version := &tables.TablePromptVersion{
 		PromptID:      promptID,
 		CommitMessage: req.CommitMessage,
-		ModelParams:   req.ModelParams,
+		ModelParams:   normalizedParams,
 		Provider:      req.Provider,
 		Model:         req.Model,
 		Variables:     versionVars,
@@ -2425,12 +2437,23 @@ func (h *PromptsHandler) createSession(ctx *fasthttp.RequestCtx) {
 		}
 	}
 
+	var sessionBaseline tables.ModelParams
+	if req.VersionID != nil {
+		if baseVersion, bErr := h.store.GetPromptVersionByID(ctx, *req.VersionID); bErr == nil && baseVersion != nil {
+			sessionBaseline = baseVersion.ModelParams
+		}
+	}
+	sessionParams, paramsOK := h.normalizeParamsOrFail(ctx, req.ModelParams, sessionBaseline)
+	if !paramsOK {
+		return
+	}
+
 	session := &tables.TablePromptSession{
 		PromptID:    promptID,
 		VersionID:   req.VersionID,
 		Name:        req.Name,
 		UserID:      "",
-		ModelParams: req.ModelParams,
+		ModelParams: sessionParams,
 		Provider:    req.Provider,
 		Model:       req.Model,
 		Variables:   req.Variables,
@@ -2524,7 +2547,11 @@ func (h *PromptsHandler) updateSession(ctx *fasthttp.RequestCtx) {
 	if req.Name != "" {
 		session.Name = req.Name
 	}
-	session.ModelParams = req.ModelParams
+	updatedParams, paramsOK := h.normalizeParamsOrFail(ctx, req.ModelParams, session.ModelParams)
+	if !paramsOK {
+		return
+	}
+	session.ModelParams = updatedParams
 	session.Provider = req.Provider
 	session.Model = req.Model
 	if req.Variables != nil {
@@ -2784,10 +2811,19 @@ func (h *PromptsHandler) commitSession(ctx *fasthttp.RequestCtx) {
 		}
 	}
 
+	var commitBaseline tables.ModelParams
+	if latestPrompt, lErr := h.store.GetPromptByID(ctx, session.PromptID); lErr == nil && latestPrompt != nil && latestPrompt.LatestVersion != nil {
+		commitBaseline = latestPrompt.LatestVersion.ModelParams
+	}
+	commitParams, paramsOK := h.normalizeParamsOrFail(ctx, session.ModelParams, commitBaseline)
+	if !paramsOK {
+		return
+	}
+
 	version := &tables.TablePromptVersion{
 		PromptID:      session.PromptID,
 		CommitMessage: req.CommitMessage,
-		ModelParams:   session.ModelParams,
+		ModelParams:   commitParams,
 		Provider:      session.Provider,
 		Model:         session.Model,
 		Variables:     versionVars,

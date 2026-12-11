@@ -738,19 +738,24 @@ var knownSyntheticChatParamKeys = map[string]struct{}{
 // playgroundOnlyParamKeys are stored in version model_params by the playground UI
 // (selected virtual key, selected skill, allowed lists) and must never reach a provider.
 var playgroundOnlyParamKeys = map[string]struct{}{
-	"api_key_id":                 {},
-	"virtual_key_id":             {},
-	"skill_id":                   {},
+	"api_key_id":                  {},
+	"virtual_key_id":              {},
+	"skill_id":                    {},
 	"prompt_allowed_skills":       {},
 	"prompt_allowed_models":       {},
 	"prompt_allowed_providers":    {},
 	"prompt_allowed_virtual_keys": {},
 	"prompt_allowed_api_keys":     {},
+	"prompt_extra_virtual_keys":   {},
+	"needs_vk":                    {},
+	"api_key":                     {},
+	"apiKey":                      {},
+	"direct_api_key":              {},
 	"prompt_allowed_mcp_tools":    {},
-	"mcp_include_tools":          {},
-	"mcp_include_clients":        {},
-	"prompt_id":                  {},
-	"prompt_version":             {},
+	"mcp_include_tools":           {},
+	"mcp_include_clients":         {},
+	"prompt_id":                   {},
+	"prompt_version":              {},
 }
 
 // buildMergedParamsMap builds a merged map[string]interface{} where version params

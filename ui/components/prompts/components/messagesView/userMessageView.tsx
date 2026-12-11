@@ -44,7 +44,7 @@ export function UserMessageView({
 	onRemove?: () => void;
 	onSend?: (updatedMessage: Message) => void;
 }) {
-	const { apiKeyId, virtualKeyId } = usePromptContext();
+	const { virtualKeyId } = usePromptContext();
 	const content = message.content;
 	const [editMode, setEditMode] = useState(false);
 	const [draftContent, setDraftContent] = useState(content);
@@ -148,11 +148,11 @@ export function UserMessageView({
 		async (e: React.ChangeEvent<HTMLInputElement>) => {
 			const files = e.target.files;
 			if (!files) return;
-			const attachments = await filesToAttachments(files, { apiKeyId, virtualKeyId });
+			const attachments = await filesToAttachments(files, { virtualKeyId });
 			if (attachments.length > 0) addAttachments(attachments);
 			e.target.value = "";
 		},
-		[addAttachments, apiKeyId, virtualKeyId],
+		[addAttachments, virtualKeyId],
 	);
 
 	// Drag & drop state
@@ -186,10 +186,10 @@ export function UserMessageView({
 			setIsDragging(false);
 			const files = e.dataTransfer.files;
 			if (!files || files.length === 0) return;
-			const attachments = await filesToAttachments(files, { apiKeyId, virtualKeyId });
+			const attachments = await filesToAttachments(files, { virtualKeyId });
 			if (attachments.length > 0) addAttachments(attachments);
 		},
-		[addAttachments, apiKeyId, virtualKeyId],
+		[addAttachments, virtualKeyId],
 	);
 
 	const selectionLooksLikeCopy = () => {

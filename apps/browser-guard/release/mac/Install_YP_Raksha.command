@@ -226,8 +226,41 @@ if [[ -n "$CERT" && -f "$CERT" ]]; then
   # Do NOT write into the signed .app bundle (breaks codesign seal). CA lives in USER_DATA.
   # ONE admin password only (quiet Trust_Certificate) — no multi yes/no, no extra dialogs.
   echo "Trusting YP Raksha CA in System keychain (one admin password — fast)..."
-  if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
-    echo "CA already trusted — skip admin prompt."
+
+# ── Guard CA bookkeeping: exactly ONE Guard CA on this Mac (current one, System keychain only) ──
+_ca_thumb() { openssl x509 -in "$1" -outform DER 2>/dev/null | openssl dgst -sha1 -hex 2>/dev/null | awk '{print toupper($NF)}' | tr -d ':'; }
+_guard_ca_hashes() {  # $1 = keychain file
+  local cn
+  for cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
+    security find-certificate -a -c "$cn" -Z "$1" 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' '
+  done | sort -u
+}
+_login_kc() { local k="$HOME/Library/Keychains/login.keychain-db"; [[ -e "$k" ]] || k="$HOME/Library/Keychains/login.keychain"; echo "$k"; }
+# True when the machine-wide (admin-domain) trust settings contain this thumbprint.
+_admin_trusts() {
+  local t; t="$(mktemp /tmp/yp_ts.XXXXXX)" || return 1
+  if security trust-settings-export -d "$t" >/dev/null 2>&1 && grep -qi "$1" "$t" 2>/dev/null; then rm -f "$t"; return 0; fi
+  rm -f "$t"; return 1
+}
+# Clean = System keychain holds ONLY the current CA (admin-trusted) and the login keychain holds no Guard CA.
+_ca_is_single() {
+  local keep="$1" sys login
+  [[ -n "$keep" ]] || return 1
+  sys="$(_guard_ca_hashes /Library/Keychains/System.keychain)"
+  login="$(_guard_ca_hashes "$(_login_kc)")"
+  [[ "$sys" == "$keep" && -z "$login" ]] && _admin_trusts "$keep"
+}
+# After the System keychain trusts the current CA machine-wide: drop every login-keychain copy (no admin needed).
+# Never drops it while the admin trust is missing (e.g. the trust dialog was cancelled).
+_drop_login_ca_copies() {
+  local kc h; kc="$(_login_kc)"
+  _admin_trusts "$1" || return 0
+  while IFS= read -r h; do
+    [[ -n "$h" ]] && { security delete-certificate -Z "$h" -t "$kc" || security delete-certificate -Z "$h" "$kc"; } >/dev/null 2>&1 || true
+  done < <(_guard_ca_hashes "$kc")
+}
+  if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1 && _ca_is_single "$(_ca_thumb "$CERT")"; then
+    echo "CA already trusted and it is the only Guard CA — skip admin prompt."
   elif [[ -x "$DIR/Trust_Certificate.command" ]]; then
     GATEWAY_GUARD_QUIET=1 GATEWAY_GUARD_SILENT_CA=1 bash "$DIR/Trust_Certificate.command" || true
   else

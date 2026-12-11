@@ -176,6 +176,12 @@ export const promptsApi = baseApi.injectEndpoints({
 			],
 		}),
 
+		// Virtual Keys the caller may use in Prompt Repository (never carries the VK secret).
+		getAssignableVirtualKeys: builder.query<AssignableVirtualKeysResponse, string | void>({
+			query: (promptId) => (promptId ? `/prompt-repo/assignable-virtual-keys?prompt_id=${encodeURIComponent(promptId)}` : "/prompt-repo/assignable-virtual-keys"),
+			providesTags: ["VirtualKeys"],
+		}),
+
 		// Get all sessions for a prompt
 		getSessions: builder.query<GetSessionsResponse, string>({
 			query: (promptId) => `/prompt-repo/prompts/${promptId}/sessions`,
@@ -299,6 +305,23 @@ export interface PromptHistorySettings {
 	retention: string;
 }
 
+export interface AssignableVirtualKey {
+	id: string;
+	name: string;
+	description?: string;
+	/** user | team | business_unit | customer | legacy | prompt_grant | admin */
+	source: string;
+	expires_at?: string | null;
+	providers: Array<{ provider: string; allowed_models: string[]; blacklisted_models?: string[] }>;
+	mcp: Array<{ client_name: string; tools: string[] }>;
+	budgets: Array<{ max_limit: number; current_usage: number; reset_duration: string; exhausted: boolean }>;
+}
+
+export interface AssignableVirtualKeysResponse {
+	virtual_keys: AssignableVirtualKey[];
+	count: number;
+}
+
 export interface ClearPromptHistoryResponse {
 	message: string;
 	deleted_count: number;
@@ -326,6 +349,8 @@ export const {
 	useLazyGetPromptVersionQuery,
 	useCreateVersionMutation,
 	useDeleteVersionMutation,
+	// Virtual Keys usable in Prompt Repository
+	useGetAssignableVirtualKeysQuery,
 	// Sessions
 	useGetSessionsQuery,
 	useGetSessionQuery,

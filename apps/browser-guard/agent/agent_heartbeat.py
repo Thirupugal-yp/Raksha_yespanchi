@@ -403,8 +403,9 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
                 fail_streak = 0
 
             if heartbeat_wants_uninstall(data):
+                # Success never returns (process exits). A refusal (server unreachable / not authorized yet)
+                # must NOT end this loop: heartbeat would stop and the website would show the Guard Offline.
                 apply_admin_uninstall(agent_id)
-                return
 
             cmd = str((data or {}).get("command") or "").strip().lower()
             agent_obj = (data or {}).get("agent") if isinstance((data or {}).get("agent"), dict) else {}
@@ -479,8 +480,7 @@ def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
                 print(f"[Gateway Guard] Server event: {event}")
                 if event == "uninstall":
                     print(f"[Gateway Guard] Remote uninstall command received from server.")
-                    apply_admin_uninstall(agent_id)
-                    return
+                    apply_admin_uninstall(agent_id)  # exits on success; on refusal keep listening
                 elif event == "rebuild":
                     # Spread fleet-wide bundle downloads so the server is not hit by every Guard at once.
                     stop_event.wait(random.uniform(0.0, 3.0))
@@ -491,7 +491,6 @@ def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
                 hb = send_heartbeat(agent_id, status="paused" if is_guard_paused() else "active")
                 if heartbeat_wants_uninstall(hb):
                     apply_admin_uninstall(agent_id)
-                    return
             if time.monotonic() - started < 1.0:
                 stop_event.wait(2)
             continue

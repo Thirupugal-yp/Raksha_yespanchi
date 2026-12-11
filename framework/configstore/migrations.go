@@ -503,6 +503,8 @@ var configstoreMigrationSteps = []migrationStep{
 	// Some older folders tables are missing parent_id (and other struct fields) as well —
 	// AutoMigrate brings the live schema in line with TableFolder.
 	{IDs: []string{"ensure_folders_table_schema_v2"}, run: migrationEnsureFoldersTableSchemaV2},
+	// Prompt Repository is Virtual-Key-only: drop direct API key params, store VK ids not secrets.
+	{IDs: []string{promptVKOnlyMigrationID}, run: migrationPromptRepoVKOnlyModelParams},
 }
 
 // migrationAddFolderTypeEntityDescriptionColumns ensures folders.type (and related

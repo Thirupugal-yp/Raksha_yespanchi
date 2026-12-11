@@ -89,8 +89,43 @@ _apply_node_ca_env() {
   fi
 }
 
-# Already trusted → refresh env only (no admin prompt)
-if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
+
+# ── Guard CA bookkeeping: exactly ONE Guard CA on this Mac (current one, System keychain only) ──
+_ca_thumb() { openssl x509 -in "$1" -outform DER 2>/dev/null | openssl dgst -sha1 -hex 2>/dev/null | awk '{print toupper($NF)}' | tr -d ':'; }
+_guard_ca_hashes() {  # $1 = keychain file
+  local cn
+  for cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
+    security find-certificate -a -c "$cn" -Z "$1" 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' '
+  done | sort -u
+}
+_login_kc() { local k="$HOME/Library/Keychains/login.keychain-db"; [[ -e "$k" ]] || k="$HOME/Library/Keychains/login.keychain"; echo "$k"; }
+# True when the machine-wide (admin-domain) trust settings contain this thumbprint.
+_admin_trusts() {
+  local t; t="$(mktemp /tmp/yp_ts.XXXXXX)" || return 1
+  if security trust-settings-export -d "$t" >/dev/null 2>&1 && grep -qi "$1" "$t" 2>/dev/null; then rm -f "$t"; return 0; fi
+  rm -f "$t"; return 1
+}
+# Clean = System keychain holds ONLY the current CA (admin-trusted) and the login keychain holds no Guard CA.
+_ca_is_single() {
+  local keep="$1" sys login
+  [[ -n "$keep" ]] || return 1
+  sys="$(_guard_ca_hashes /Library/Keychains/System.keychain)"
+  login="$(_guard_ca_hashes "$(_login_kc)")"
+  [[ "$sys" == "$keep" && -z "$login" ]] && _admin_trusts "$keep"
+}
+# After the System keychain trusts the current CA machine-wide: drop every login-keychain copy (no admin needed).
+# Never drops it while the admin trust is missing (e.g. the trust dialog was cancelled).
+_drop_login_ca_copies() {
+  local kc h; kc="$(_login_kc)"
+  _admin_trusts "$1" || return 0
+  while IFS= read -r h; do
+    [[ -n "$h" ]] && { security delete-certificate -Z "$h" -t "$kc" || security delete-certificate -Z "$h" "$kc"; } >/dev/null 2>&1 || true
+  done < <(_guard_ca_hashes "$kc")
+}
+
+KEEP_EARLY="$(_ca_thumb "$CERT")"
+# Already trusted AND no duplicate / stale Guard CA → refresh env only (no admin prompt)
+if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1 && _ca_is_single "$KEEP_EARLY"; then
   echo "OK" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
   _apply_node_ca_env "$CERT"
   _dialog "SSL certificate is already trusted.\n\nQuit ChatGPT / Claude / Cursor (Cmd+Q) and reopen so Electron picks up the CA." "YP Raksha" note
@@ -110,7 +145,7 @@ for kc in "$HOME/Library/Keychains/login.keychain-db" "$HOME/Library/Keychains/l
     while IFS= read -r h; do
       [[ -z "$h" ]] && continue
       [[ -n "$KEEP" && "$h" == "$KEEP" ]] && continue
-      security delete-certificate -Z "$h" -k "$kc" >/dev/null 2>&1 || true
+      { security delete-certificate -Z "$h" -t "$kc" || security delete-certificate -Z "$h" "$kc"; } >/dev/null 2>&1 || true
     done < <(security find-certificate -a -c "$cn" -Z "$kc" 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' ')
   done
 done
@@ -121,7 +156,7 @@ for cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
   while IFS= read -r h; do
     [[ -z "$h" ]] && continue
     [[ -n "$KEEP" && "$h" == "$KEEP" ]] && continue
-    SYS_PURGE+="security delete-certificate -Z $h -k /Library/Keychains/System.keychain >/dev/null 2>&1 || true; "
+    SYS_PURGE+="{ security delete-certificate -Z $h -t /Library/Keychains/System.keychain || security delete-certificate -Z $h /Library/Keychains/System.keychain; } >/dev/null 2>&1 || true; "
   done < <(security find-certificate -a -c "$cn" -Z /Library/Keychains/System.keychain 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' ')
 done
 
@@ -140,6 +175,8 @@ echo "Trusting CA (one admin password): $CERT"
 osascript -e "do shell script \"/bin/bash $(printf %q "$TRUST_SH")\" with administrator privileges" >/dev/null
 
 if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1; then
+  # System keychain now trusts the current CA machine-wide: remove the duplicate login-keychain copy.
+  [[ -n "$KEEP" ]] && _drop_login_ca_copies "$KEEP"
   if [[ -n "$KEEP" ]]; then
     echo "OK thumb=${KEEP}" > "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
   else

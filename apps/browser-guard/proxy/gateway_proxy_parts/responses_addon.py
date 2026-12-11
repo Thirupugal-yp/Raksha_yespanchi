@@ -5565,11 +5565,26 @@ def _host_needs_guard(host: str) -> bool:
     return False
 
 
+# Feature-flag / analytics endpoints of the AI desktop apps. They never carry prompts and some apps
+# (Statsig SDKs, pinned clients) refuse the Guard CA there, which only produces TLS handshake errors in
+# the log. Desktop (non-browser) clients get a plain TLS tunnel for them; browsers are unchanged.
+_AI_DESKTOP_TELEMETRY_HOSTS = (
+    "ab.chatgpt.com", "statsig.anthropic.com", "events.statsigapi.net", "api.statsig.com",
+    "featuregates.org", "featureassets.org", "prodregistryv2.org", "beyondwickedmapping.org",
+    "cdn.growthbook.io", "browser-intake-datadoghq.com", "http-intake.logs.datadoghq.com",
+)
+
+
+def _is_desktop_telemetry_host(host: str) -> bool:
+    h = (host or "").lower().strip(".")
+    return bool(h) and any(h == d or h.endswith("." + d) for d in _AI_DESKTOP_TELEMETRY_HOSTS)
+
+
 def _tls_clienthello(data) -> None:
-    """Passthrough (no MitM) for non-AI hosts coming from non-browser apps."""
+    """Passthrough (no MitM) for non-AI hosts and AI telemetry hosts coming from non-browser apps."""
     try:
         sni = (getattr(data.client_hello, "sni", "") or "").lower()
-        if not sni or _host_needs_guard(sni):
+        if not sni or (_host_needs_guard(sni) and not _is_desktop_telemetry_host(sni)):
             return
         peer = data.context.client.peername
         if str(peer[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):

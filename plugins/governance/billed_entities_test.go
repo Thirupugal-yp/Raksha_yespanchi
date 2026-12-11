@@ -744,3 +744,19 @@ func TestDeleteBusinessUnitInMemoryEvictsBudgetsAndRateLimits(t *testing.T) {
 		t.Fatalf("expected deleted BU rate limit bu_rl_bu-del to be evicted from memory")
 	}
 }
+// A user on two of a key's teams must always be billed the same team, whatever order the key's
+// team list or the membership list arrives in.
+func TestBilledTeamIDIsDeterministicAcrossOrders(t *testing.T) {
+	member := []string{"team-b", "team-a"}
+	ctx := context.WithValue(context.Background(), governanceUserTeamIDsContextKey, member)
+	orders := [][]string{{"team-a", "team-b"}, {"team-b", "team-a"}}
+	for _, order := range orders {
+		vk := &configstoreTables.TableVirtualKey{ID: "vk-multi", TeamIDs: order}
+		if got := billedTeamID(ctx, vk); got != "team-a" {
+			t.Fatalf("order %v: billedTeamID = %q, want team-a", order, got)
+		}
+	}
+	if member[0] != "team-b" {
+		t.Fatalf("billedTeamID must not reorder the caller's membership slice")
+	}
+}

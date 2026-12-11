@@ -638,6 +638,11 @@ func (h *ProviderHandler) deleteProvider(ctx *fasthttp.RequestCtx) {
 
 // listKeys handles GET /api/keys - List all keys
 func (h *ProviderHandler) listKeys(ctx *fasthttp.RequestCtx) {
+	// Prompt Repository is VK-only; provider key metadata is not for plain members.
+	if !memberMayReadProviderKeys(ctx, h.dbStore) {
+		SendError(ctx, fasthttp.StatusForbidden, "Forbidden: provider keys are not available to this account")
+		return
+	}
 	keys, err := h.inMemoryStore.GetAllKeys()
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Failed to get keys: %v", err))

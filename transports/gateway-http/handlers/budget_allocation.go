@@ -86,18 +86,11 @@ func checkCustomerTeamBudgetAllocation(ctx context.Context, store configstore.Co
 	if len(customerLimits) == 0 {
 		return nil
 	}
-	teams, err := loadTeamsForCustomer(ctx, store, tx, customerID)
+	// One combined figure: business units + teams that sit outside a unit. Checking teams and units
+	// separately let their sum exceed the customer budget.
+	allotted, err := customerAllottedByPeriod(ctx, store, tx, customerID, teamID, "")
 	if err != nil {
 		return err
-	}
-	allotted := make(map[string]float64)
-	for _, team := range teams {
-		if teamID != "" && team.ID == teamID {
-			continue
-		}
-		for period, limit := range budgetLimitsByPeriod(team.Budgets) {
-			allotted[period] += limit
-		}
 	}
 	for period, limit := range teamLimits {
 		allotted[period] += limit
@@ -121,6 +114,117 @@ func checkCustomerTeamBudgetAllocation(ctx context.Context, store configstore.Co
 		return &badRequestError{err: fmt.Errorf(
 			"team budgets under this customer would total $%.2f per %s, above the customer budget of $%.2f (available for this team: $%.2f)",
 			total, period, customerLimit, available)}
+	}
+	return nil
+}
+
+// customerAllottedByPeriod returns how much of a customer's budget is already committed, per reset
+// period, counting every downstream budget exactly once:
+//
+//   - a business unit counts its own budget; a unit without a budget for a period counts the budgets
+//     of the teams inside it for that period (those teams are then not capped by the unit);
+//   - a team inside one of the customer's units is covered by that unit and never counted again;
+//   - a team that belongs to the customer directly (no unit) counts its own budget.
+//
+// excludeTeamID / excludeBUID leave out the entity being created or edited; callers add its new
+// limits themselves.
+func customerAllottedByPeriod(ctx context.Context, store configstore.ConfigStore, tx *gorm.DB, customerID, excludeTeamID, excludeBUID string) (map[string]float64, error) {
+	allotted := make(map[string]float64)
+	teams, err := loadTeamsForCustomer(ctx, store, tx, customerID)
+	if err != nil {
+		return nil, err
+	}
+	units, err := loadBusinessUnitsForCustomer(ctx, store, tx, customerID)
+	if err != nil {
+		return nil, err
+	}
+
+	unitOfTeam := make(map[string]string) // team id -> customer BU id
+	for i := range units {
+		for _, tid := range units[i].ParsedTeamIDs {
+			if tid != "" {
+				unitOfTeam[tid] = units[i].ID
+			}
+		}
+	}
+	// Teams linked to a unit through team.business_unit_id may carry no customer_id themselves.
+	unitTeams := make(map[string][]configstoreTables.TableTeam)
+	seenInUnit := make(map[string]bool)
+	for i := range units {
+		if units[i].ID == excludeBUID {
+			continue
+		}
+		inUnit, err := loadTeamsForBusinessUnit(ctx, store, tx, units[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range inUnit {
+			if t.ID == excludeTeamID || seenInUnit[t.ID] {
+				continue
+			}
+			seenInUnit[t.ID] = true
+			unitTeams[units[i].ID] = append(unitTeams[units[i].ID], t)
+		}
+	}
+	for _, t := range teams {
+		if t.BusinessUnitID != nil && *t.BusinessUnitID != "" {
+			unitOfTeam[t.ID] = *t.BusinessUnitID
+		}
+	}
+
+	for i := range units {
+		if units[i].ID == excludeBUID {
+			continue
+		}
+		unitLimits := buLimitsFromBU(&units[i])
+		for period, limit := range unitLimits {
+			allotted[period] += limit
+		}
+		for _, t := range unitTeams[units[i].ID] {
+			for period, limit := range budgetLimitsByPeriod(t.Budgets) {
+				if _, capped := unitLimits[period]; !capped {
+					allotted[period] += limit
+				}
+			}
+		}
+	}
+	for _, t := range teams {
+		if t.ID == excludeTeamID || seenInUnit[t.ID] {
+			continue
+		}
+		if unitID, inUnit := unitOfTeam[t.ID]; inUnit && unitID != "" {
+			covered := false
+			for i := range units {
+				if units[i].ID == unitID {
+					covered = true
+					break
+				}
+			}
+			if covered {
+				// Covered by its unit (or by the excluded unit, whose new limits the caller adds).
+				if unitID != excludeBUID {
+					unitLimits := buLimitsFromBU(unitByID(units, unitID))
+					for period, limit := range budgetLimitsByPeriod(t.Budgets) {
+						if _, capped := unitLimits[period]; !capped {
+							allotted[period] += limit
+						}
+					}
+				}
+				continue
+			}
+		}
+		for period, limit := range budgetLimitsByPeriod(t.Budgets) {
+			allotted[period] += limit
+		}
+	}
+	return allotted, nil
+}
+
+func unitByID(units []configstoreTables.TableBusinessUnit, id string) *configstoreTables.TableBusinessUnit {
+	for i := range units {
+		if units[i].ID == id {
+			return &units[i]
+		}
 	}
 	return nil
 }
@@ -153,18 +257,9 @@ func checkCustomerBUBudgetAllocation(ctx context.Context, store configstore.Conf
 	if len(customerLimits) == 0 {
 		return nil
 	}
-	units, err := loadBusinessUnitsForCustomer(ctx, store, tx, customerID)
+	allotted, err := customerAllottedByPeriod(ctx, store, tx, customerID, "", buID)
 	if err != nil {
 		return err
-	}
-	allotted := make(map[string]float64)
-	for i := range units {
-		if buID != "" && units[i].ID == buID {
-			continue
-		}
-		for period, limit := range buLimitsFromBU(&units[i]) {
-			allotted[period] += limit
-		}
 	}
 	for period, limit := range buLimits {
 		allotted[period] += limit

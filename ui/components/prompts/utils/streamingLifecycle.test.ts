@@ -56,7 +56,6 @@ describe("Prompt Repository Streaming Lifecycle & Stop Button Reset", () => {
 		const config: ExecutionConfig = {
 			provider: "openai",
 			model: "gpt-4o",
-			apiKeyId: "test-key",
 			modelParams: {},
 		};
 
@@ -108,7 +107,6 @@ describe("Prompt Repository Streaming Lifecycle & Stop Button Reset", () => {
 		const config: ExecutionConfig = {
 			provider: "anthropic",
 			model: "claude-3-5-sonnet-20241022",
-			apiKeyId: "test-key",
 			modelParams: { stream: false },
 		};
 
@@ -156,7 +154,6 @@ describe("Prompt Repository Streaming Lifecycle & Stop Button Reset", () => {
 		const config: ExecutionConfig = {
 			provider: "openai",
 			model: "gpt-4o",
-			apiKeyId: "test-key",
 			modelParams: {},
 		};
 
@@ -206,7 +203,6 @@ describe("Prompt Repository Streaming Lifecycle & Stop Button Reset", () => {
 		const config: ExecutionConfig = {
 			provider: "openai",
 			model: "gpt-4o",
-			apiKeyId: "test-key",
 			modelParams: {},
 		};
 
@@ -268,7 +264,6 @@ describe("Prompt Repository Streaming Lifecycle & Stop Button Reset", () => {
 		const config: ExecutionConfig = {
 			provider: "openai",
 			model: "gpt-4o",
-			apiKeyId: "test-key",
 			modelParams: { stream: false },
 		};
 

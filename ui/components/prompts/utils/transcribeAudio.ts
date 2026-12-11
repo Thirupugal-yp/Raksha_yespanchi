@@ -1,4 +1,5 @@
 /** Whisper / transcription helpers for Prompt Repo voice. */
+import { vkIdHeader } from "./promptVirtualKeys";
 
 const DEFAULT_TRANSCRIPTION_MODELS = [
 	"openai/whisper-1",
@@ -15,15 +16,8 @@ const DEFAULT_TRANSCRIPTION_MODELS = [
 /** Keep browser uploads aligned with the gateway transcription endpoint's request limit (50 MB). */
 export const MAX_AUDIO_TRANSCRIPTION_BYTES = 50 * 1024 * 1024;
 
-function buildAuthHeaders(apiKeyId?: string, virtualKeyId?: string): Record<string, string> {
-	const headers: Record<string, string> = {};
-	if (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId.startsWith("sk-uf-")) {
-		headers["Authorization"] = `Bearer ${virtualKeyId}`;
-	}
-	if (apiKeyId && apiKeyId !== "__auto__" && !apiKeyId.startsWith("sk-uf-")) {
-		headers["x-uf-api-key-id"] = apiKeyId;
-	}
-	return headers;
+function buildAuthHeaders(virtualKeyId?: string): Record<string, string> {
+	return { ...vkIdHeader(virtualKeyId) };
 }
 
 function parseTranscriptionText(data: unknown): string {
@@ -54,14 +48,14 @@ export type TranscriptionResult = { text: string; model: string } | { text: ""; 
 
 export async function transcribeAudioFile(
 	file: File,
-	opts?: { apiKeyId?: string; virtualKeyId?: string; models?: string[]; signal?: AbortSignal },
+	opts?: { virtualKeyId?: string; models?: string[]; signal?: AbortSignal },
 ): Promise<TranscriptionResult | null> {
 	if (file.size === 0) return { text: "", model: "", error: "The audio file is empty." };
 	if (file.size > MAX_AUDIO_TRANSCRIPTION_BYTES) {
 		return { text: "", model: "", error: "Audio is larger than the 50 MB transcription limit." };
 	}
 	const models = (opts?.models?.length ? opts.models : DEFAULT_TRANSCRIPTION_MODELS).filter(Boolean);
-	const auth = buildAuthHeaders(opts?.apiKeyId, opts?.virtualKeyId);
+	const auth = buildAuthHeaders(opts?.virtualKeyId);
 	let lastError = "";
 
 	for (const model of models) {

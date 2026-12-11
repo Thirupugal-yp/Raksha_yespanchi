@@ -90,7 +90,7 @@ export default function PromptsView() {
 					<div className="bg-card flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-md">
 						{selectedPromptId ? (
 							<div className="flex h-full min-h-0 flex-col">
-								<PromptsViewHeader onOpenFiles={() => setFilesOpen(true)} />
+								<PromptsViewHeader />
 
 								{playgroundError ? (
 									<div className="flex flex-1 items-center justify-center p-4">

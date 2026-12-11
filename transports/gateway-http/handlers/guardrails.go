@@ -265,6 +265,10 @@ func (h *GuardrailsHandler) deleteProviderByID(ctx *fasthttp.RequestCtx) {
 
 // saveConfig validates, persists and applies a full guardrails config. Callers hold saveMu.
 func (h *GuardrailsHandler) saveConfig(ctx *fasthttp.RequestCtx, payload lib.GuardrailsConfig) {
+	if err := normalizeGuardrailRuleVKs(ctx, h.store, &payload); err != nil {
+		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		return
+	}
 	pluginCfg := &guardrails.Config{}
 	cfgBytes, err := json.Marshal(payload)
 	if err != nil {

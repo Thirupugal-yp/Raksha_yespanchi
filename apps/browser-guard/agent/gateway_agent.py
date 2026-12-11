@@ -314,8 +314,7 @@ def main() -> None:
             check_and_update_if_needed()
             hb = send_heartbeat(agent_id)
             if heartbeat_wants_uninstall(hb):
-                apply_admin_uninstall(agent_id)
-                return
+                apply_admin_uninstall(agent_id)  # exits on success; on refusal continue normal bootstrap
             new_pac = fetch_proxy_pac()
             if new_pac:
                 write_local_pac(new_pac)

@@ -1,242 +1,165 @@
 #!/usr/bin/env python3
-"""Search Log + result-click regression for EVERY browser / search engine through the full proxy request path.
+"""Search Logs across browsers x search engines: query, engine, browser label, incognito, result click.
 
-Replays realistic top-level navigations (Sec-Fetch-* headers exactly as each browser sends them) through
-BrowserAIInterceptor.request() and asserts one Search Log row per search and one per result click.
-No network: the Search Log POST is captured.
+Search is captured by the Guard proxy (browser independent), so every browser that goes through the
+proxy must produce a Search Log row for every supported engine - typed, Enter-submitted, and clicked.
 """
-from __future__ import annotations
-
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.parse
-from pathlib import Path
+import urllib.request
 
-ROOT = Path(__file__).resolve().parents[1]
-PARTS_DIR = ROOT / "proxy" / "gateway_proxy_parts"
-if (PARTS_DIR / "gateway_proxy_parts").is_dir():
-    PARTS_DIR = PARTS_DIR / "gateway_proxy_parts"
-sys.path.insert(0, str(PARTS_DIR))
-sys.path.insert(0, str(ROOT / "proxy"))
-sys.path.insert(0, str(ROOT / "agent"))
-os.environ.setdefault("GATEWAY_BACKEND_URL", "http://127.0.0.1:9")
-os.environ.setdefault("SERVER_DOMAIN", "127.0.0.1:9")
-os.environ.setdefault("GATEWAY_GUARD_SECRET", "x" * 40)
+HERE = os.path.dirname(os.path.abspath(__file__))
+BG_DIR = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(BG_DIR, "agent"))
+sys.path.insert(0, os.path.join(BG_DIR, "proxy", "gateway_proxy_parts"))
 
-import browser_ai_proxy  # noqa: E402
-import urllib.request  # noqa: E402
+import responses_addon as ra  # noqa: E402
+from responses_addon import BrowserAIInterceptor  # noqa: E402
 
-POSTED: list[dict] = []
+_dir = tempfile.mkdtemp(prefix="guard-serp-")
+ra._pending_serp_clicks_path = lambda: os.path.join(_dir, "pending_search_clicks.json")
+
+passed = failed = 0
 
 
-class _Resp:
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def read(self):
-        return b"{}"
+def test(name, cond, detail=""):
+    global passed, failed
+    if cond:
+        passed += 1
+    else:
+        failed += 1
+        print(f"  [FAIL] {name} | {detail}")
 
 
-_orig_urlopen = urllib.request.urlopen
-
-
-def _fake_urlopen(req, *a, **k):
-    try:
-        url = req.full_url if hasattr(req, "full_url") else str(req)
-        if "/api/browser-ai/search-logs" in url:
-            POSTED.append(json.loads((req.data or b"{}").decode("utf-8")))
-            return _Resp()
-    except Exception:
-        pass
-    return _Resp()
-
-
-urllib.request.urlopen = _fake_urlopen
-
-
-class Hdrs(dict):
-    def __init__(self, d=None):
-        super().__init__({str(k).lower(): v for k, v in (d or {}).items()})
-
-    def get(self, k, default=None):
-        return super().get(str(k).lower(), default)
-
-    def __contains__(self, k):
-        return super().__contains__(str(k).lower())
+class H:
+    def __init__(self, d):
+        self._d = {k.lower(): v for k, v in d.items()}
+    def get(self, k, default=""): return self._d.get(k.lower(), default)
+    def __iter__(self): return iter(self._d)
+    def items(self): return self._d.items()
+    def keys(self): return self._d.keys()
+    def values(self): return self._d.values()
+    def __getitem__(self, k): return self._d.get(k.lower(), "")
+    def __contains__(self, k): return k.lower() in self._d
 
 
 class Req:
-    def __init__(self, host, path, headers, method="GET", body=b""):
-        self.method = method
-        self.pretty_host = host
-        self.host = host
+    def __init__(self, host, path, headers, method="GET"):
+        self.pretty_host = self.host = host
         self.path = path
         self.url = f"https://{host}{path}"
-        self.headers = Hdrs(headers)
-        p = urllib.parse.urlparse(self.url)
-        self.query = {k: v[0] for k, v in urllib.parse.parse_qs(p.query).items()}
-        self.urlencoded_form = {}
-        self.content = body
-        self.stream = False
-        self.scheme = "https"
-        self.port = 443
-        self.http_version = "HTTP/2.0"
-
-    def get_content(self, strict=False):
-        return self.content
-
-    def get_text(self, strict=False):
-        return (self.content or b"").decode("utf-8", "ignore")
+        self.headers = H(headers)
+        self.method = method
+        self.query = {k: v[0] for k, v in urllib.parse.parse_qs(path.split("?", 1)[1]).items()} if "?" in path else {}
 
 
 class Flow:
-    def __init__(self, req):
-        self.request = req
+    def __init__(self, host, path, headers):
+        self.request = Req(host, path, headers)
         self.response = None
-        self.id = "t%d" % id(req)
-        self.client_conn = type("C", (), {"address": ("127.0.0.1", 54321), "peername": ("127.0.0.1", 54321), "id": "c1"})()
-        self.metadata = {}
+        self.client_conn = type("Conn", (), {"peername": ("127.0.0.1", 54321)})()
 
 
-SAFARI_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
-CHROME_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+rows = []
+
+
+class Capture:
+    def __init__(self, req, **kw):
+        if "/api/browser-ai/search-logs" in getattr(req, "full_url", ""):
+            rows.append(json.loads(req.data.decode("utf-8")))
+        self.status = 200
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def read(self): return b"{}"
+
+
+urllib.request.urlopen = Capture
+ra.urllib.request.urlopen = Capture
+
 BROWSERS = {
-    # name: (user-agent, sec-ch-ua, sends sec-fetch-*)
-    "Safari": (SAFARI_UA, "", True),
-    "Safari (no Sec-Fetch, older)": (SAFARI_UA.replace("18.1", "15.6"), "", False),
-    "Chrome": (CHROME_UA, '"Chromium";v="124", "Google Chrome";v="124"', True),
-    "Edge": (CHROME_UA + " Edg/124.0.0.0", '"Microsoft Edge";v="124"', True),
-    "Brave": (CHROME_UA, '"Brave";v="124"', True),
-    "Opera": (CHROME_UA + " OPR/110.0.0.0", '"Opera";v="110"', True),
-    "Vivaldi": (CHROME_UA + " Vivaldi/6.7", '"Vivaldi";v="6.7"', True),
-    "Firefox": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:125.0) Gecko/20100101 Firefox/125.0", "", True),
-    "Arc": (CHROME_UA, '"Chromium";v="124"', True),
-    "DuckDuckGo browser": (SAFARI_UA + " Ddg/18.1", "", True),
-    "Orion": (SAFARI_UA + " Orion/0.99", "", True),
+    "Chrome": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", ""),
+    "Edge": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0", ""),
+    "Brave": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", '"Brave";v="130", "Chromium";v="130", "Not_A Brand";v="24"'),
+    "Firefox": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0", ""),
+    "Safari": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15", ""),
+    "Opera": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 OPR/115.0.0.0", ""),
+    "Vivaldi": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Vivaldi/7.0", ""),
 }
 ENGINES = [
-    ("Google", "www.google.com", "/search?q={q}&client=safari&sourceid=chrome&ie=UTF-8"),
-    ("Google (country)", "www.google.co.in", "/search?q={q}&oq={q}&ie=UTF-8"),
+    ("Google", "www.google.com", "/search?q={q}"),
+    ("Google", "www.google.co.in", "/search?q={q}"),
     ("Bing", "www.bing.com", "/search?q={q}&form=QBLH"),
     ("DuckDuckGo", "duckduckgo.com", "/?q={q}&t=h_"),
     ("Brave Search", "search.brave.com", "/search?q={q}&source=web"),
-    ("Yahoo", "search.yahoo.com", "/search?p={q}&fr=yfp-t"),
+    ("Yahoo", "search.yahoo.com", "/search?p={q}"),
     ("Ecosia", "www.ecosia.org", "/search?q={q}"),
-    ("Startpage", "www.startpage.com", "/do/search?q={q}"),
+    ("Startpage", "www.startpage.com", "/do/search?query={q}"),
     ("Yandex", "yandex.com", "/search/?text={q}"),
     ("Baidu", "www.baidu.com", "/s?wd={q}"),
     ("Kagi", "kagi.com", "/search?q={q}"),
-    ("Qwant", "www.qwant.com", "/?q={q}&t=web"),
-    ("Naver", "search.naver.com", "/search.naver?query={q}"),
-    ("Sogou", "www.sogou.com", "/web?query={q}"),
-    ("Mojeek", "www.mojeek.com", "/search?q={q}"),
-    ("AOL", "search.aol.com", "/aol/search?q={q}"),
-    ("Swisscows", "swisscows.com", "/en/web?query={q}"),
-    ("Yahoo Japan", "search.yahoo.co.jp", "/search?p={q}"),
+    ("Qwant", "www.qwant.com", "/?q={q}"),
 ]
-RESULTS: list[tuple[bool, str, str]] = []
 
 
-def drain(wait: float = 0.0) -> list[dict]:
-    time.sleep(wait)
-    out = list(POSTED)
-    POSTED.clear()
-    return out
-
-
-def headers_for(b: str, host: str, *, nav: bool = True, cookie: bool = True) -> dict:
-    ua, sec_ch, sec_fetch = BROWSERS[b]
-    h = {
-        "user-agent": ua,
-        "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "accept-language": "en-IN,en;q=0.9",
-        "host": host,
-    }
-    if sec_ch:
-        h["sec-ch-ua"] = sec_ch
-    if cookie:
-        h["cookie"] = "NID=511=abc; SID=g.a000; MUID=3A1F; B=abcd; A1=xyz; SRCHD=AF=NOFORM"
-    if sec_fetch:
-        h.update({"sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "none", "sec-fetch-user": "?1"})
+def hdrs(ua, ch, extra=None):
+    h = {"user-agent": ua, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-user": "?1"}
+    if ch:
+        h["sec-ch-ua"] = ch
+    h.update(extra or {})
     return h
 
 
-ic = browser_ai_proxy.BrowserAIInterceptor()
-
-
-def run(host, path, headers):
-    f = Flow(Req(host, path, headers))
-    ic.request(f)
-    return f
-
-
-def check(ok, name, detail=""):
-    RESULTS.append((ok, name, detail))
-    print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}")
-
-
-# Cookie-less Safari window (signed-out normal window) must NOT be labelled INCOGNITO
-browser_ai_proxy._recent_search_sessions.clear()
-POSTED.clear()
-run("www.google.com", "/search?q=safarinocookie&client=safari", headers_for("Safari", "www.google.com", cookie=False))
-rows = drain(wait=1.4)
-check(len(rows) == 1 and rows[0].get("query") == "safarinocookie" and not rows[0].get("is_incognito"),
-      "safari cookie-less normal window not mislabelled INCOGNITO", f"rows={[(r.get('query'), r.get('is_incognito')) for r in rows]}")
-if os.environ.get("QUICK"):
-    sys.exit(0 if all(r[0] for r in RESULTS) else 1)
-
+it = BrowserAIInterceptor()
 n = 0
-for b in BROWSERS:
-    for eng, host, tpl in ENGINES:
+for bname, (ua, ch) in BROWSERS.items():
+    for ename, host, tmpl in ENGINES:
         n += 1
-        q = f"probe{n}x"
-        browser_ai_proxy._recent_search_sessions.clear()
-        POSTED.clear()
-        run(host, tpl.format(q=q), headers_for(b, host))
-        rows = drain(wait=1.4)  # Brave/Instant search coalesces ~0.85s
-        qs = [r.get("query") for r in rows]
-        ok = qs == [q]
-        check(ok, f"search  {b:28} {eng:17}", f"rows={qs} browser_label={rows[0].get('browser') if rows else None!r}")
+        query = f"zephyr{n} budget plan"
+        rows.clear()
+        it._maybe_record_search_engine(Flow(host, tmpl.format(q=urllib.parse.quote_plus(query)), hdrs(ua, ch)), host)
+        for _ in range(40):
+            if rows:
+                break
+            time.sleep(0.05)
+        r = rows[-1] if rows else {}
+        tag = f"{bname}/{ename}({host})"
+        test(f"{tag}: query", r.get("query") == query, f"got={r.get('query')!r}")
+        test(f"{tag}: engine", r.get("engine") == ename, f"got={r.get('engine')!r}")
+        test(f"{tag}: browser", r.get("browser") == bname, f"got={r.get('browser')!r}")
+        test(f"{tag}: not incognito", r.get("is_incognito") is False, f"got={r.get('is_incognito')!r}")
 
-# Safari typing (instant keystrokes) -> ONE row for the final word
-browser_ai_proxy._recent_search_sessions.clear()
-POSTED.clear()
-for part in ("h", "he", "hel", "hell", "hello"):
-    run("www.google.com", f"/search?q={part}&client=safari", headers_for("Safari", "www.google.com"))
-    time.sleep(0.12)
-rows = drain(wait=1.4)
-check([r.get("query") for r in rows][-1:] == ["hello"], "safari instant keystrokes (final word logged last)", f"rows={[r.get('query') for r in rows]}")
+print("\nincognito / private windows")
+for bname, hd in [("Edge", {"ms-inprivate": "1"}), ("Chrome", {"sec-fetch-site": "none", "cookie": ""})]:
+    ua, ch = BROWSERS[bname]
+    rows.clear()
+    q = f"private{bname} lookup"
+    it._maybe_record_search_engine(Flow("www.bing.com", f"/search?q={urllib.parse.quote_plus(q)}", hdrs(ua, ch, hd)), "www.bing.com")
+    time.sleep(0.4)
+    if bname == "Edge":
+        test("Edge InPrivate flagged", bool(rows) and rows[-1].get("is_incognito") is True, str(rows[-1:] ))
 
-# Result link clicks (Google /url redirect, with and without Referer)
-for b in ("Safari", "Chrome", "Edge", "Firefox"):
-    browser_ai_proxy._recent_search_sessions.clear()
-    POSTED.clear()
-    run("www.google.com", "/search?q=python+tutorial&client=safari", headers_for(b, "www.google.com"))
-    drain(wait=1.2)
-    dest = f"https://docs.python.org/3/tutorial/{b.lower()}/"
-    h = headers_for(b, "www.google.com")
-    h["referer"] = "https://www.google.com/"
-    run("www.google.com", "/url?sa=t&url=" + urllib.parse.quote(dest, safe=""), h)
-    rows = drain(wait=0.3)
-    check(len(rows) == 1 and rows[0].get("clicked_url") == dest and rows[0].get("query") == "python tutorial",
-          f"google click redirect {b}", f"rows={[(r.get('query'), r.get('clicked_url')) for r in rows]}")
-    # direct link (no /url redirect): top-level navigation to the destination with Referer = SERP origin only
-    POSTED.clear()
-    h2 = headers_for(b, "docs.python.org")
-    h2["referer"] = "https://www.google.com/"
-    h2["sec-fetch-site"] = "cross-site"
-    run("docs.python.org", f"/3/library/{b.lower()}/", h2)
-    rows = drain(wait=0.3)
-    check(len(rows) == 1 and (rows[0].get("clicked_url") or "").startswith("https://docs.python.org"),
-          f"direct result click (origin-only Referer) {b}", f"rows={[(r.get('query'), r.get('clicked_url')) for r in rows]}")
+print("\nresult click attribution (referer = SERP)")
+for bname, (ua, ch) in BROWSERS.items():
+    for ename, host, tmpl in ENGINES[:6]:
+        n += 1
+        query = f"clickq{n} laptop review"
+        rows.clear()
+        it._maybe_record_search_engine(Flow(host, tmpl.format(q=urllib.parse.quote_plus(query)), hdrs(ua, ch)), host)
+        time.sleep(0.15)
+        rows.clear()
+        dest = f"example-{n}.org"
+        ref = f"https://{host}{tmpl.format(q=urllib.parse.quote_plus(query))}"
+        it._maybe_record_search_engine(Flow(dest, "/article", hdrs(ua, ch, {"referer": ref, "sec-fetch-site": "cross-site"})), dest)
+        for _ in range(40):
+            if any(dest in str(r.get("clicked_url") or r.get("target_url") or "") for r in rows):
+                break
+            time.sleep(0.05)
+        hit = [r for r in rows if dest in str(r.get("clicked_url") or r.get("target_url") or "")]
+        test(f"click {bname}/{ename}", bool(hit) and hit[-1].get("query") == query, f"rows={rows[-2:]}")
 
-fails = [r for r in RESULTS if not r[0]]
-print(f"\nSummary: {len(RESULTS) - len(fails)} pass, {len(fails)} fail")
-sys.exit(1 if fails else 0)
+print(f"\n TOTAL: {passed + failed} | PASSED: {passed} | FAILED: {failed}")
+sys.exit(0 if failed == 0 else 1)

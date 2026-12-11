@@ -13,6 +13,8 @@ import { toast } from "sonner";
 import { useListSkillsQuery } from "@/lib/store/apis/skillsApi";
 import { useGetMCPClientsQuery } from "@/lib/store/apis/mcpApi";
 import { useGetUserVirtualKeysQuery } from "@enterprise/lib/store/apis/virtualKeyUsersApi";
+import { useGetAssignableVirtualKeysQuery } from "@/lib/store/apis/promptsApi";
+import { toPromptVirtualKey } from "../utils/promptVirtualKeys";
 import { useGetSessionUsersQuery } from "@/lib/store/apis/sessionUsersApi";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -107,8 +109,6 @@ export function SettingsPanel() {
 		setModelParams: onModelParamsChange,
 		virtualKeyId,
 		setVirtualKeyId,
-		apiKeyId,
-		setApiKeyId,
 		skillId,
 		setSkillId,
 		mcpIncludeTools,
@@ -119,8 +119,6 @@ export function SettingsPanel() {
 		setAllowedModels,
 		allowedVirtualKeys,
 		setAllowedVirtualKeys,
-		allowedApiKeys,
-		setAllowedApiKeys,
 		allowedSkills,
 		setAllowedSkills,
 		selectedPrompt,
@@ -140,11 +138,31 @@ export function SettingsPanel() {
 	const { data: authStatus, error: authPollError, refetch: refetchAuth } = useIsAuthEnabledQuery(undefined, { pollingInterval: authPollMs });
 	const isMemberOnly = isPromptMemberRole(authStatus?.role);
 
-	const { data: virtualKeysData, isError: vkFailed, error: vkError, refetch: refetchVk } = useGetVirtualKeysQuery(undefined, { pollingInterval: vkPollMs });
+	// Admins manage assignments with the full list (ids are what get saved, never secrets).
+	// Members only ever receive the secret-free list of keys they may use.
+	const {
+		data: fullVkData,
+		isError: fullVkFailed,
+		error: fullVkError,
+		refetch: refetchFullVk,
+	} = useGetVirtualKeysQuery(undefined, { pollingInterval: vkPollMs, skip: isMemberOnly });
+	const {
+		data: assignableVks,
+		isError: assignableFailed,
+		error: assignableError,
+		refetch: refetchAssignable,
+	} = useGetAssignableVirtualKeysQuery(selectedPrompt?.id, { pollingInterval: vkPollMs, skip: !isMemberOnly });
+	const virtualKeysData = useMemo(
+		() => (isMemberOnly ? { virtual_keys: (assignableVks?.virtual_keys ?? []).map(toPromptVirtualKey) } : fullVkData),
+		[isMemberOnly, assignableVks, fullVkData],
+	);
+	const vkFailed = isMemberOnly ? assignableFailed : fullVkFailed;
+	const vkError = isMemberOnly ? assignableError : fullVkError;
+	const refetchVk = isMemberOnly ? refetchAssignable : refetchFullVk;
 	const focusUserId = isMemberOnly
 		? (authStatus?.user_id || "")
 		: selectedPrompt?.user_ids?.split(",").map((id) => id.trim()).find(Boolean) || selectedPrompt?.owner_user_id || "";
-	const { data: focusUserKeys, isLoading: focusUserKeysLoading, refetch: refetchFocusUserKeys } = useGetUserVirtualKeysQuery(focusUserId, { skip: !focusUserId });
+	const { data: focusUserKeys, isLoading: focusUserKeysLoading, refetch: refetchFocusUserKeys } = useGetUserVirtualKeysQuery(focusUserId, { skip: !focusUserId || isMemberOnly });
 	const { data: teamsData, refetch: refetchTeams } = useGetTeamsQuery(undefined, { skip: isMemberOnly });
 	const { data: sessionUsers, refetch: refetchSessionUsers } = useGetSessionUsersQuery(undefined, { skip: isMemberOnly });
 	const { refetch: refetchProvGov } = useGetProviderGovernanceQuery({ fromMemory: true }, { skip: false });
@@ -248,7 +266,8 @@ export function SettingsPanel() {
 	const canLoadSkills = (hasSkillsAccess || isMemberOnly) && isSkillsEnabled;
 
 	const { data: providers, isLoading: isLoadingProviders, isError: providersFailed, error: providersError } = useGetProvidersQuery();
-	const { data: allKeys, isSuccess: hasLoadedAllKeys, isError: keysFailed, error: keysError } = useGetAllKeysQuery();
+	// Provider key metadata is admin-only; Prompt Repository members never load it.
+	const { data: allKeys, isSuccess: hasLoadedAllKeys, isError: keysFailed, error: keysError } = useGetAllKeysQuery(undefined, { skip: isMemberOnly });
 	const { data: skillsData, isError: skillsFailed, error: skillsError } = useListSkillsQuery(
 		{ limit: 100, offset: 0 },
 		{ skip: !canLoadSkills },
@@ -268,10 +287,6 @@ export function SettingsPanel() {
 				const hasPromptVk = Boolean((allowedVirtualKeys?.length ?? 0) > 0 || (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__"));
 				if (!hasPromptVk) setAllowedModels(null);
 			}
-			setApiKeyId("__auto__");
-			if (!isMemberOnly) {
-				setAllowedApiKeys([]);
-			}
 			onModelChange("");
 			onModelParamsChange((prev) => ({
 				stream: true,
@@ -279,7 +294,7 @@ export function SettingsPanel() {
 				max_tokens: typeof prev?.max_tokens === "number" ? prev.max_tokens : 4096,
 			}));
 		},
-		[setProvider, setApiKeyId, isMemberOnly, setAllowedApiKeys, setAllowedProviders, allowedVirtualKeys, virtualKeyId, onModelChange, setAllowedModels, onModelParamsChange],
+		[setProvider, isMemberOnly, setAllowedProviders, allowedVirtualKeys, virtualKeyId, onModelChange, setAllowedModels, onModelParamsChange],
 	);
 
 	const onVirtualKeyChange = useCallback(
@@ -290,14 +305,10 @@ export function SettingsPanel() {
 			setMcpIncludeTools(null);
 				return;
 			}
-			const targetVk = (virtualKeysData?.virtual_keys ?? []).find((vk) => vk.value === id || vk.id === id);
+			const targetVk = (virtualKeysData?.virtual_keys ?? []).find((vk) => vk.id === id);
 			if (!targetVk) return;
-			if (!isMemberOnly) setAllowedVirtualKeys([targetVk.value]);
+			if (!isMemberOnly) setAllowedVirtualKeys([targetVk.id]);
 		setMcpIncludeTools(null);
-			setApiKeyId("__auto__");
-			if (!isMemberOnly) {
-				setAllowedApiKeys([]);
-			}
 			// Automatically select the connected provider and model for this VK
 			const { providers: allowed, wildcardProviders, concreteModels, modelScopes } = providersFromVirtualKeys([targetVk]);
 			const targetProviders = wildcardProviders ? ["*"] : allowed;
@@ -317,15 +328,9 @@ export function SettingsPanel() {
 			else if (concreteModels.length > 0) onModelChange(concreteModels[0]);
 			if (!isMemberOnly) setAllowedModels(modelScopes);
 		},
-		[setVirtualKeyId, virtualKeysData, setAllowedVirtualKeys, setApiKeyId, isMemberOnly, setAllowedApiKeys, onModelChange, provider, onProviderChange, setAllowedModels, setAllowedProviders],
+		[setVirtualKeyId, virtualKeysData, setAllowedVirtualKeys, isMemberOnly, onModelChange, provider, onProviderChange, setAllowedModels, setAllowedProviders],
 	);
 
-	const onApiKeyIdChange = useCallback(
-		(id: string) => {
-			setApiKeyId(id);
-		},
-		[setApiKeyId],
-	);
 	const skillOptions = useMemo(() => {
 		const opts: { label: string; value: string }[] = (skillsData?.skills ?? []).map((s) => ({
 			label: `skill --- ${s.name}`,
@@ -414,14 +419,14 @@ export function SettingsPanel() {
 	const selectedVirtualKeys = useMemo(() => {
 		const vks = virtualKeysData?.virtual_keys ?? [];
 		if (isMemberOnly && virtualKeyId && virtualKeyId !== "__auto__") {
-			return vks.filter((vk) => vk.value === virtualKeyId || vk.id === virtualKeyId);
+			return vks.filter((vk) => vk.id === virtualKeyId);
 		}
 		const activeIds = new Set(
 			allowedVirtualKeys && allowedVirtualKeys.length > 0
 				? allowedVirtualKeys
 				: (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__" ? [virtualKeyId] : [])
 		);
-		return vks.filter((vk) => activeIds.has(vk.value) || activeIds.has(vk.id));
+		return vks.filter((vk) => activeIds.has(vk.id));
 	}, [virtualKeysData, allowedVirtualKeys, virtualKeyId, isMemberOnly]);
 
 	// Only the user-selected VK — never fall back to the first catalog key.
@@ -429,7 +434,7 @@ export function SettingsPanel() {
 		if (selectedVirtualKeys.length === 1) return selectedVirtualKeys[0];
 		if (!virtualKeyId || virtualKeyId === "__auto__" || virtualKeyId === "__none__") return undefined;
 		const all = virtualKeysData?.virtual_keys ?? [];
-		return all.find((vk) => vk.value === virtualKeyId || vk.id === virtualKeyId);
+		return all.find((vk) => vk.id === virtualKeyId);
 	}, [selectedVirtualKeys, virtualKeysData, virtualKeyId]);
 
 	// Active VK list for cascading restrictions
@@ -499,7 +504,8 @@ export function SettingsPanel() {
 				if (id) committedVkIds.add(id);
 			}
 		}
-		const assignedIds = new Set((focusUserKeys?.virtual_keys ?? []).map((k) => k.id));
+		// The assignable list is already scoped to this login (inherited keys + admin grants on the prompt).
+		const assignedIds = new Set((virtualKeysData?.virtual_keys ?? []).map((k) => k.id));
 		if (assignedIds.size === 0) return [];
 		if (allowedVirtualKeys === null) {
 			const legacyVK = selectedPrompt?.latest_version?.model_params?.virtual_key_id;
@@ -512,9 +518,9 @@ export function SettingsPanel() {
 				return allActive.filter((vk) => assignedIds.has(vk.id));
 			}
 		}
-		const committedKeys = allActive.filter((vk) => (committedVkIds.has(vk.id) || committedVkIds.has(vk.value)) && assignedIds.has(vk.id));
+		const committedKeys = allActive.filter((vk) => committedVkIds.has(vk.id) && assignedIds.has(vk.id));
 		return committedKeys;
-	}, [virtualKeysData, isMemberOnly, allowedVirtualKeys, selectedPrompt, focusUserKeys]);
+	}, [virtualKeysData, isMemberOnly, allowedVirtualKeys, selectedPrompt]);
 
 	// Provider options:
 	// If a Virtual Key is active, show ONLY providers configured in that VK.
@@ -535,17 +541,6 @@ export function SettingsPanel() {
 				allowed = promptProviders === null || promptProviders.includes("*")
 					? availableProviders
 					: availableProviders.filter((candidate) => promptProviders.some((value) => value.toLowerCase() === candidate.toLowerCase()));
-			} else {
-				const directKeyIds = allowedApiKeys !== null
-					? allowedApiKeys
-					: apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__" ? [apiKeyId] : [];
-				const availableProviders = [...new Set((allKeys ?? [])
-					.filter((key) => directKeyIds.includes(key.key_id))
-					.map((key) => String(key.provider || "").trim())
-					.filter(Boolean))];
-				allowed = promptProviders === null || promptProviders.includes("*")
-					? availableProviders
-					: availableProviders.filter((candidate) => promptProviders.some((value) => value.toLowerCase() === candidate.toLowerCase()));
 			}
 			if (allowed.length === 0) return [];
 		} else if (activeVkList.length > 0) {
@@ -563,7 +558,7 @@ export function SettingsPanel() {
 		}
 		const allowedSet = new Set(allowed.map((p) => p.toLowerCase()));
 		return list.filter((p) => allowedSet.has(p.value.toLowerCase()));
-	}, [configuredProviders, isMemberOnly, allowedProviders, allowedApiKeys, apiKeyId, allKeys, activeVkList, providerVirtualKeys, provider]);
+	}, [configuredProviders, isMemberOnly, allowedProviders, activeVkList, providerVirtualKeys, provider]);
 
 	// Auto-select / drop invalid providers when options change (deleted providers never stay selected).
 	useEffect(() => {
@@ -605,18 +600,14 @@ export function SettingsPanel() {
 		if (focusUserId && focusUserKeysLoading) return;
 		const savedParams = selectedPrompt.latest_version?.model_params;
 		const hasSavedKeyScope = Array.isArray(savedParams?.prompt_allowed_virtual_keys) ||
-			Array.isArray(savedParams?.prompt_allowed_api_keys) ||
-			(Boolean(savedParams?.virtual_key_id) && savedParams?.virtual_key_id !== "__auto__" && savedParams?.virtual_key_id !== "__none__") ||
-			(Boolean(savedParams?.api_key_id) && savedParams?.api_key_id !== "__auto__" && savedParams?.api_key_id !== "__none__");
+			(Boolean(savedParams?.virtual_key_id) && savedParams?.virtual_key_id !== "__auto__" && savedParams?.virtual_key_id !== "__none__");
 		if (hasSavedKeyScope || targetAssignedVirtualKeys.length === 0) return;
 
 		const keys = targetAssignedVirtualKeys;
-		const keyValues = keys.map((vk) => vk.value).filter((value) => typeof value === "string" && value.startsWith("sk-uf-"));
-		if (keyValues.length === 0) return;
-		setAllowedVirtualKeys(keyValues);
-		setVirtualKeyId(keyValues[0]);
-		setApiKeyId("__auto__");
-		setAllowedApiKeys([]);
+		const keyIds = keys.map((vk) => vk.id).filter(Boolean);
+		if (keyIds.length === 0) return;
+		setAllowedVirtualKeys(keyIds);
+		setVirtualKeyId(keyIds[0]);
 
 		const { providers: keyProviders, wildcardProviders, concreteModels, modelScopes } = providersFromVirtualKeys(keys);
 		const allowed = wildcardProviders
@@ -653,73 +644,12 @@ export function SettingsPanel() {
 		configuredProviders,
 		provider,
 		setAllowedVirtualKeys,
-		setApiKeyId,
-		setAllowedApiKeys,
 		setAllowedProviders,
 		setProvider,
 		setAllowedModels,
 		onModelChange,
 		setMcpIncludeTools,
 	]);
-
-	const providerKeys = useMemo(() => {
-		if (isMemberOnly && allowedProviders !== null && allowedProviders.length === 0) return [];
-		const activeProviders = (allowedProviders && allowedProviders.length > 0)
-			? allowedProviders.map((p) => p.toLowerCase())
-			: provider
-				? [provider.toLowerCase()]
-				: [];
-
-		if (activeProviders.length === 0) {
-			return [];
-		}
-
-		let keys = allKeys ?? [];
-		if (!activeProviders.includes("*")) {
-			const provSet = new Set(activeProviders);
-			keys = keys.filter((k) => provSet.has(String(k.provider).toLowerCase()));
-		}
-
-		if (isMemberOnly) {
-			const committedKeys = allowedApiKeys !== null
-				? allowedApiKeys
-				: (apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__")
-					? [apiKeyId]
-					: [];
-			if (committedKeys.length === 0) {
-				return [];
-			}
-			const allowedSet = new Set(committedKeys);
-			return keys.filter((k) => allowedSet.has(k.key_id));
-		}
-		return keys;
-	}, [allKeys, provider, allowedProviders, allowedApiKeys, apiKeyId, isMemberOnly]);
-
-	// Auto-sync apiKeyId when Direct API Key mode is active (no VK selected)
-	useEffect(() => {
-		if (isVkSelected) {
-			// When VK is active, keep direct API key OFF
-			if (apiKeyId && apiKeyId !== "__auto__") {
-				onApiKeyIdChange("__auto__");
-			}
-			return;
-		}
-		// Direct API Key mode: auto-select key for the chosen provider
-		if (providerKeys.length > 0) {
-			const isCurrentKeyValid = apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__" && providerKeys.some((k) => k.key_id === apiKeyId);
-			if (!isCurrentKeyValid) {
-				onApiKeyIdChange(providerKeys[0].key_id);
-				if (!isMemberOnly) {
-					setAllowedApiKeys([providerKeys[0].key_id]);
-				}
-			}
-		} else if (apiKeyId && apiKeyId !== "__auto__") {
-			onApiKeyIdChange("__auto__");
-			if (!isMemberOnly) {
-				setAllowedApiKeys([]);
-			}
-		}
-	}, [isVkSelected, providerKeys, apiKeyId, onApiKeyIdChange, isMemberOnly, setAllowedApiKeys]);
 
 	// Member: if no virtual key committed, ensure virtualKeyId stays __auto__ (not auto-assigned).
 	// If 1 key committed, select it.
@@ -730,26 +660,21 @@ export function SettingsPanel() {
 					onVirtualKeyChange("__auto__");
 				}
 			} else if (
-				!(apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__") &&
 				virtualKeyId !== "__none__" &&
 				(!virtualKeyId || virtualKeyId === "__auto__" ||
-					!providerVirtualKeys.some((vk) => (vk.value === virtualKeyId || vk.id === virtualKeyId) && !billingBlocks?.blocks?.[vk.id]))
+					!providerVirtualKeys.some((vk) => vk.id === virtualKeyId && !billingBlocks?.blocks?.[vk.id]))
 			) {
 				// Prefer an unblocked key; if every assigned key is at its limit, keep
 				// the deterministic gateway default so the UI shows the exhausted meter.
 				const defaultKey = providerVirtualKeys.find((vk) => !billingBlocks?.blocks?.[vk.id]) ?? providerVirtualKeys[0];
-				onVirtualKeyChange(defaultKey.value);
+				onVirtualKeyChange(defaultKey.id);
 			}
 		}
-	}, [isMemberOnly, providerVirtualKeys, virtualKeyId, apiKeyId, billingBlocks, onVirtualKeyChange]);
+	}, [isMemberOnly, providerVirtualKeys, virtualKeyId, billingBlocks, onVirtualKeyChange]);
 
 	// Separate keys/vks to pass to model fetch for filtering.
-	const filterKeys = useMemo(() => {
-		if (isMemberOnly) return undefined;
-		const selected = (allowedApiKeys && allowedApiKeys.length > 0 ? allowedApiKeys : apiKeyId && apiKeyId !== "__auto__" ? [apiKeyId] : [])
-			.filter((id) => providerKeys.some((k) => k.key_id === id));
-		return selected.length > 0 ? selected : undefined;
-	}, [apiKeyId, allowedApiKeys, providerKeys, isMemberOnly]);
+	// Direct provider keys no longer exist in Prompt Repository: models are scoped by Virtual Key only.
+	const filterKeys = undefined as string[] | undefined;
 
 	const filterVks = useMemo(() => {
 		if (selectedVirtualKeys.length > 0) return selectedVirtualKeys.map((vk) => vk.id);
@@ -972,6 +897,26 @@ export function SettingsPanel() {
 		[onModelParamsChange],
 	);
 
+	// Admin: keys picked for this prompt that the audience does NOT already inherit become explicit
+	// per-prompt grants (prompt_extra_virtual_keys). Inherited keys stay inherited, so removing a user
+	// from a team still removes their access. The server only accepts this field from admins.
+	useEffect(() => {
+		if (isMemberOnly || !canUpdate || allowedVirtualKeys === null) return;
+		if (!virtualKeysData || !teamsData || !sessionUsers || (focusUserId && focusUserKeysLoading)) return;
+		const inherited = new Set(targetAssignedVirtualKeys.map((vk) => vk.id));
+		const extra = [...new Set(allowedVirtualKeys.filter((id) => id && id !== "*" && !inherited.has(id)))].sort();
+		onModelParamsChange((prev) => {
+			const current = Array.isArray(prev?.prompt_extra_virtual_keys)
+				? [...(prev.prompt_extra_virtual_keys as string[])].sort()
+				: [];
+			if (JSON.stringify(current) === JSON.stringify(extra)) return prev;
+			const next = { ...prev };
+			if (extra.length > 0) next.prompt_extra_virtual_keys = extra;
+			else delete next.prompt_extra_virtual_keys;
+			return next;
+		});
+	}, [isMemberOnly, canUpdate, allowedVirtualKeys, virtualKeysData, teamsData, sessionUsers, focusUserId, focusUserKeysLoading, targetAssignedVirtualKeys, onModelParamsChange]);
+
 	const hasModel = Boolean(model);
 
 	// Key selector shows when either provider keys or virtual keys are available, or always for admins/members.
@@ -981,16 +926,11 @@ export function SettingsPanel() {
 	const keySelector =
 		showKeySelector || showMemberBudgetStrip ? (
 			<ApiKeySelectorView
-				providerKeys={providerKeys}
 				virtualKeys={providerVirtualKeys}
 				virtualKeyValue={virtualKeyId}
 				onVirtualKeyChange={(v) => {
 					if (isMemberOnly) setVirtualKeyId(v ?? "__auto__");
 					else onVirtualKeyChange(v ?? "__auto__");
-					if (v && v !== "__auto__" && v !== "__none__") {
-						onApiKeyIdChange("__auto__");
-						if (!isMemberOnly) setAllowedApiKeys([]);
-					}
 				}}
 				virtualKeyValues={
 					isMemberOnly
@@ -1008,26 +948,22 @@ export function SettingsPanel() {
 						? (next) => {
 								if (next.length > 0) {
 									setVirtualKeyId(next[next.length - 1]);
-									setApiKeyId("__auto__");
 								} else {
 									setVirtualKeyId("__auto__");
 								}
 							}
 						: (next) => {
-								const selectedValues = next.includes("*") ? providerVirtualKeys.map((vk) => vk.value) : next;
+								const selectedValues = next.includes("*") ? providerVirtualKeys.map((vk) => vk.id) : next;
 								setAllowedVirtualKeys(selectedValues);
 								setMcpIncludeTools(null);
 								if (selectedValues.length === 0) {
 									setVirtualKeyId("__none__");
 									return;
 								}
-								// Auto-clear direct API key so user/admin isn't using both!
-								setAllowedApiKeys([]);
-								onApiKeyIdChange("__auto__");
-								const selectedKeys = providerVirtualKeys.filter((vk) => selectedValues.includes(vk.value) || selectedValues.includes(vk.id));
-								const activeKey = selectedKeys.find((vk) => vk.value === virtualKeyId || vk.id === virtualKeyId) || selectedKeys[0];
+								const selectedKeys = providerVirtualKeys.filter((vk) => selectedValues.includes(vk.id));
+								const activeKey = selectedKeys.find((vk) => vk.id === virtualKeyId) || selectedKeys[0];
 								if (!activeKey) return;
-								setVirtualKeyId(activeKey.value);
+								setVirtualKeyId(activeKey.id);
 								const { providers: keyProviders, wildcardProviders, concreteModels, modelScopes } = providersFromVirtualKeys(selectedKeys);
 								const nextProviders = wildcardProviders ? configuredProviders.map((item) => item.name) : keyProviders;
 								const uniqueProviders = [...new Set(nextProviders)].sort((a, b) => a.localeCompare(b));
@@ -1041,58 +977,6 @@ export function SettingsPanel() {
 											return pair.model && pair.model !== "*" && (pair.provider === "*" || !selectedProvider || pair.provider.toLowerCase() === selectedProvider.toLowerCase());
 										});
 										onModelChange(nextModelScope ? splitModelScope(nextModelScope, selectedProvider).model : model || "");
-						  }
-				}
-				apiKeyIdValue={apiKeyId}
-				onApiKeyIdChange={(v) => {
-					onApiKeyIdChange(v ?? "__auto__");
-					if (v && v !== "__auto__" && v !== "__none__") {
-						if (isMemberOnly) setVirtualKeyId("__none__");
-						else {
-							onVirtualKeyChange("__none__");
-							setAllowedVirtualKeys([]);
-						}
-					}
-				}}
-				apiKeyValues={isMemberOnly ? (apiKeyId && apiKeyId !== "__auto__" && apiKeyId !== "__none__" ? [apiKeyId] : []) : (allowedApiKeys ?? [])}
-				onApiKeyValuesChange={
-					isMemberOnly
-						? (next) => {
-								setApiKeyId(next[next.length - 1] ?? "__auto__");
-								if (next.length > 0) setVirtualKeyId("__none__");
-							}
-						: (next) => {
-								setAllowedApiKeys(next);
-								if (next.length === 0) {
-									onApiKeyIdChange("__auto__");
-									return;
-								}
-								// Auto-clear VK so admin isn't selecting both!
-								setAllowedVirtualKeys([]);
-								onVirtualKeyChange("__none__");
-								const activeKeyId = next.includes(apiKeyId) ? apiKeyId : next[0];
-								onApiKeyIdChange(activeKeyId);
-									const selectedKeys = providerKeys.filter((key) => next.includes(key.key_id));
-									const nextProviders = [...new Set(selectedKeys.map((key) => key.provider).filter(Boolean))].sort((a, b) => a.localeCompare(b)) as ModelProviderName[];
-									setAllowedProviders(nextProviders);
-									const selectedProvider = (nextProviders.includes(provider as ModelProviderName) ? provider : nextProviders[0] || "") as ModelProviderName;
-									setProvider(selectedProvider);
-									const apiModelScopes = new Set<string>();
-									for (const key of selectedKeys) {
-										const keyProvider = String(key.provider || "").toLowerCase();
-										const models = key.models ?? [];
-										if (models.includes("*")) apiModelScopes.add(`${keyProvider}/*`);
-										for (const allowedModel of models) {
-											if (allowedModel && allowedModel !== "*") apiModelScopes.add(`${keyProvider}/${allowedModel}`);
-										}
-									}
-									const modelScopes = [...apiModelScopes];
-									setAllowedModels(modelScopes);
-									const nextModelScope = modelScopes.find((scope) => {
-										const pair = splitModelScope(scope, selectedProvider);
-										return pair.model && pair.model !== "*" && (pair.provider === "*" || !selectedProvider || pair.provider.toLowerCase() === selectedProvider.toLowerCase());
-									});
-									if (nextModelScope) onModelChange(splitModelScope(nextModelScope, selectedProvider).model);
 						  }
 				}
 				provider={provider}
@@ -1263,7 +1147,7 @@ export function SettingsPanel() {
 								</div>
 
 								{keySelector}
-								{isMemberOnly && providerVirtualKeys.length === 0 && providerKeys.length === 0 && (
+								{isMemberOnly && providerVirtualKeys.length === 0 && (
 									<p className="text-amber-600 text-xs" data-testid="settings-no-member-key">
 										No virtual key or API key is available for this prompt.
 									</p>

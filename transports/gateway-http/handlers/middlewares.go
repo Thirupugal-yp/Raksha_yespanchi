@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -181,6 +180,7 @@ func (c *CorsMiddleware) Middleware() schemas.GatewayHTTPMiddleware {
 				"x-uf-mcp-include-clients",
 				"x-uf-mcp-include-tools",
 				"x-uf-api-key-id",
+				"x-uf-vk-id",
 				"x-uf-skill-id",
 				"x-uf-prompt-id",
 				"x-uf-prompt-version",
@@ -804,6 +804,9 @@ func (m *AuthMiddleware) enrichInferenceFromDashboardSession(ctx *fasthttp.Reque
 	if isWorkspaceAdminRole(session.Role) {
 		ctx.SetUserValue(schemas.IsLocalAdminContextKey, true)
 	}
+	// The selected key id is consumed here and never forwarded downstream.
+	vkIDHeader := strings.TrimSpace(string(ctx.Request.Header.Peek(headerVirtualKeyID)))
+	ctx.Request.Header.Del(headerVirtualKeyID)
 
 	dbUser, err := m.store.GetUserByUsername(context.Background(), session.Username)
 	if err != nil || dbUser == nil {
@@ -813,7 +816,7 @@ func (m *AuthMiddleware) enrichInferenceFromDashboardSession(ctx *fasthttp.Reque
 			if session.Username != "" {
 				ctx.SetUserValue(schemas.GatewayContextKeyUserName, session.Username)
 			}
-			return ""
+			return m.bindAdminVirtualKeyID(ctx, vkIDHeader)
 		}
 		return "User account not found. Contact your admin."
 	}
@@ -827,10 +830,10 @@ func (m *AuthMiddleware) enrichInferenceFromDashboardSession(ctx *fasthttp.Reque
 		ctx.SetUserValue(schemas.GatewayContextKeyUserName, session.Username)
 	}
 
-	// Admins may pick any VK / Auto from the playground — do not force-bind.
+	// Admins may pick any VK / Auto from the playground — only bind when a key id was chosen.
 	if isWorkspaceAdminRole(session.Role) {
 		ctx.SetUserValue(schemas.IsLocalAdminContextKey, true)
-		return ""
+		return m.bindAdminVirtualKeyID(ctx, vkIDHeader)
 	}
 
 	// Double-lock: enforce user personal budget limit at the gateway level
@@ -861,107 +864,11 @@ func (m *AuthMiddleware) enrichInferenceFromDashboardSession(ctx *fasthttp.Reque
 		}
 	}
 
-	allowedIDs, err := ResolveAllowedVirtualKeyIDsForUser(context.Background(), m.store, dbUser.ID)
-	if err != nil {
-		return "Failed to resolve assigned Virtual Key. Contact your admin."
+	// Prompt Repository is VK-only: a direct provider API key is never accepted for members.
+	if strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-api-key-id"))) != "" {
+		return errDirectAPIKeyRemoved
 	}
-	existingVK := governance.ParseVirtualKeyFromFastHTTPRequest(ctx)
-	payload, payloadInvalid := parseOptionalJSONBody(ctx)
-	targetPrompt, targetVersion, targetErr := resolveInferencePromptTarget(ctx, m.store, payload)
-	// Direct provider keys are validated against committed prompt configs (or the user's
-	// accessible prompt configs for prompt-attached OCR/transcription helpers). Do not
-	// auto-bind a Virtual Key alongside an authorized direct API key.
-	if apiKeyIDHeader := strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-api-key-id"))); apiKeyIDHeader != "" {
-		if existingVK != nil && *existingVK != "" {
-			return "Choose either an assigned Virtual Key or an assigned provider API key."
-		}
-		if string(ctx.Path()) == "/v1/mcp/tool/execute" {
-			return "Direct provider API keys cannot execute MCP tools; select a Virtual Key."
-		}
-		if targetPrompt == nil {
-			if targetErr != "" {
-				return targetErr
-			}
-			if !isAttachmentAPIKeyHelperPath(string(ctx.Path())) {
-				return "Select a prompt to use a direct provider API key."
-			}
-			if !memberCanUseDirectAPIKeyAcrossPrompts(context.Background(), m.store, dbUser, apiKeyIDHeader) {
-				return "This provider API key is not assigned to any prompt you can access."
-			}
-		}
-		return ""
-	}
-	promptVKScope, promptVKScopeConfigured := []string(nil), false
-	if targetErr == "" && targetPrompt != nil {
-		promptVKScope, promptVKScopeConfigured = promptVirtualKeyScopeForVersion(targetVersion)
-	}
-	if payloadInvalid && targetPrompt != nil {
-		return "Invalid prompt request."
-	}
-	allowedValues := make(map[string]string, len(allowedIDs)) // value → id
-	var firstValue string
-	assignedKeys := 0
-	var usable []*tables.TableVirtualKey
-	for vkID := range allowedIDs {
-		vk, gerr := m.store.GetVirtualKey(context.Background(), vkID)
-		if errors.Is(gerr, configstore.ErrNotFound) {
-			continue
-		}
-		assignedKeys++
-		if gerr != nil || vk == nil || !vk.IsActiveValue() || vk.IsExpiredAt(time.Now().UTC()) {
-			continue
-		}
-		val := strings.TrimSpace(vk.Value.GetValue())
-		if val == "" || !strings.HasPrefix(strings.ToLower(val), governance.VirtualKeyPrefix) {
-			continue
-		}
-		if promptVKScopeConfigured && !promptAllowsValue(promptVKScope, vk.ID) && !promptAllowsValue(promptVKScope, val) {
-			continue
-		}
-		allowedValues[val] = vk.ID
-		usable = append(usable, vk)
-	}
-	// Map iteration order is random; pick the default key deterministically (oldest first)
-	// so the same member is always charged to the same VK → Team → Customer budget chain.
-	sort.Slice(usable, func(i, j int) bool {
-		if !usable[i].CreatedAt.Equal(usable[j].CreatedAt) {
-			return usable[i].CreatedAt.Before(usable[j].CreatedAt)
-		}
-		return usable[i].ID < usable[j].ID
-	})
-	if len(usable) > 0 {
-		firstValue = strings.TrimSpace(usable[0].Value.GetValue())
-	}
-	// No VK assigned (or every assigned VK was deleted): allow Prompt Repo only
-	// for an explicitly committed direct API key. Strip client-supplied VKs.
-	if assignedKeys == 0 {
-		if existingVK != nil && *existingVK != "" {
-			ctx.Request.Header.Del("Authorization")
-			ctx.Request.Header.Del("x-uf-vk")
-			ctx.Request.Header.Del("x-api-key")
-		}
-		return ""
-	}
-	if firstValue == "" {
-		if promptVKScopeConfigured {
-			return "No assigned Virtual Key is available for this prompt."
-		}
-		return "Assigned Virtual Key is inactive or invalid. Contact your admin."
-	}
-
-	if existingVK != nil && *existingVK != "" {
-		if _, ok := allowedValues[*existingVK]; !ok {
-			// Non-admin tried a foreign VK — replace with their assigned key.
-			ctx.Request.Header.Set("Authorization", "Bearer "+firstValue)
-			ctx.Request.Header.Del("x-uf-vk")
-			ctx.Request.Header.Del("x-api-key")
-		}
-		return ""
-	}
-
-	// Auto / no VK header: force assigned Virtual Key so budget ticks on the right meter.
-	ctx.Request.Header.Set("Authorization", "Bearer "+firstValue)
-	return ""
+	return m.bindMemberVirtualKey(ctx, dbUser, vkIDHeader)
 }
 
 func promptScopeStringList(params tables.ModelParams, key string) ([]string, bool) {
@@ -1056,57 +963,6 @@ func promptVirtualKeyScope(prompt *tables.TablePrompt) ([]string, bool) {
 		return nil, false
 	}
 	return promptVirtualKeyScopeForVersion(prompt.LatestVersion)
-}
-
-func promptAllowsDirectAPIKey(version *tables.TablePromptVersion, apiKeyID string) bool {
-	if version == nil || strings.TrimSpace(apiKeyID) == "" {
-		return false
-	}
-	params := version.ModelParams
-	if params == nil {
-		return false
-	}
-	if list, configured := promptScopeStringList(params, "prompt_allowed_api_keys"); configured {
-		return promptAllowsValue(list, apiKeyID)
-	}
-	if legacy, ok := params["api_key_id"].(string); ok {
-		legacy = strings.TrimSpace(legacy)
-		if legacy != "" && legacy != "__auto__" && legacy != "__none__" {
-			return strings.EqualFold(legacy, apiKeyID)
-		}
-	}
-	return false
-}
-
-func isAttachmentAPIKeyHelperPath(path string) bool {
-	return strings.HasSuffix(path, "/ocr") || strings.HasSuffix(path, "/audio/transcriptions")
-}
-
-func memberCanUseDirectAPIKeyAcrossPrompts(ctx context.Context, store configstore.ConfigStore, dbUser *tables.TableUser, apiKeyID string) bool {
-	if store == nil || dbUser == nil || strings.TrimSpace(apiKeyID) == "" {
-		return false
-	}
-	prompts, err := store.GetPrompts(ctx, nil)
-	if err != nil {
-		return false
-	}
-	for i := range prompts {
-		p := &prompts[i]
-		if !userCanAccessPrompt(ctx, store, dbUser, p) {
-			continue
-		}
-		if promptAllowsDirectAPIKey(p.LatestVersion, apiKeyID) {
-			return true
-		}
-		if versions, vErr := store.GetPromptVersions(ctx, p.ID); vErr == nil {
-			for vi := range versions {
-				if promptAllowsDirectAPIKey(&versions[vi], apiKeyID) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 func parseOptionalJSONBody(ctx *fasthttp.RequestCtx) (map[string]any, bool) {
@@ -1315,37 +1171,28 @@ func (m *AuthMiddleware) enforceCommittedPromptModelForMember(ctx *fasthttp.Requ
 	if params == nil {
 		params = tables.ModelParams{}
 	}
-	apiKeyID := strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-api-key-id")))
-	directKeyProvider := ""
+	if strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-api-key-id"))) != "" {
+		return errDirectAPIKeyRemoved
+	}
 	vkValue := governance.ParseVirtualKeyFromFastHTTPRequest(ctx)
-	if apiKeyID != "" && vkValue != nil && *vkValue != "" {
-		return "Choose either an assigned Virtual Key or an assigned provider API key."
+	if vkValue == nil || *vkValue == "" {
+		return "Select an assigned Virtual Key."
 	}
-	if apiKeyID != "" {
-		if !promptAllowsDirectAPIKey(targetVersion, apiKeyID) {
-			return "This provider API key is not assigned to this prompt."
-		}
-		keys, keyErr := m.store.GetKeysByIDs(context.Background(), []string{apiKeyID})
-		if keyErr != nil || len(keys) != 1 || (keys[0].Enabled != nil && !*keys[0].Enabled) {
-			return "The assigned provider API key is unavailable. Contact your admin."
-		}
-		directKeyProvider = strings.TrimSpace(keys[0].Provider)
+	vk, vkErr := m.store.GetVirtualKeyByValue(context.Background(), *vkValue)
+	if vkErr != nil || vk == nil {
+		return "Assigned Virtual Key is invalid. Contact your admin."
 	}
-	virtualKeyAllowlist, vkScopeConfigured := promptVirtualKeyScopeForVersion(targetVersion)
-	if vkValue != nil && *vkValue != "" {
-		vk, vkErr := m.store.GetVirtualKeyByValue(context.Background(), *vkValue)
-		if vkErr != nil || vk == nil {
-			return "Assigned Virtual Key is invalid. Contact your admin."
-		}
-		if vkScopeConfigured && !promptAllowsValue(virtualKeyAllowlist, vk.ID) && !promptAllowsValue(virtualKeyAllowlist, *vkValue) {
-			return "This Virtual Key is not assigned to this prompt."
-		}
-		allowedIDs, resolveErr := ResolveAllowedVirtualKeyIDsForUser(context.Background(), m.store, dbUser.ID)
-		if resolveErr != nil || !allowedIDs[vk.ID] {
-			return "This Virtual Key is not assigned to your account."
-		}
-	} else if apiKeyID == "" {
-		return "Select an assigned Virtual Key or provider API key."
+	reach, resolveErr := ResolveAllowedVirtualKeySourcesForUser(context.Background(), m.store, dbUser.ID)
+	if resolveErr != nil {
+		return "Failed to resolve assigned Virtual Key. Contact your admin."
+	}
+	_, inherited := reach[vk.ID]
+	isExtra := slices.Contains(promptExtraVirtualKeysForVersion(targetVersion), vk.ID)
+	if !inherited && !isExtra {
+		return "This Virtual Key is not assigned to your account."
+	}
+	if !memberVKAllowedForPrompt(targetVersion, vk, reach) {
+		return "This Virtual Key is not assigned to this prompt."
 	}
 
 	requested := ""
@@ -1376,25 +1223,13 @@ func (m *AuthMiddleware) enforceCommittedPromptModelForMember(ctx *fasthttp.Requ
 		requestedProvider = strings.TrimSpace(provider)
 		requestedModel = strings.TrimSpace(model)
 	}
-	if directKeyProvider != "" && !strings.EqualFold(directKeyProvider, requestedProvider) {
-		return "The selected provider does not match this API key."
-	}
 	if providers, configured := promptScopeStringList(params, "prompt_allowed_providers"); configured && !promptAllowsValue(providers, requestedProvider) {
 		return "The selected provider is not allowed for this prompt."
 	}
 	if models, configured := promptScopeStringList(params, "prompt_allowed_models"); configured && !promptAllowsModel(models, requestedProvider, requestedModel) {
 		return "The selected model is not allowed for this prompt."
 	}
-	if apiKeyID != "" && (vkValue == nil || *vkValue == "") {
-		if string(ctx.Path()) == "/v1/mcp/tool/execute" {
-			return "Direct provider API keys cannot execute MCP tools; select a Virtual Key."
-		}
-		// Direct provider keys have no per-VK MCP grants. Stamp explicit empty
-		// filters (converted to []string{""} by ConvertToGatewayContext) so
-		// global/non-VK MCP tools are never auto-injected on direct-key runs.
-		ctx.Request.Header.Set("x-uf-mcp-include-clients", "")
-		ctx.Request.Header.Set("x-uf-mcp-include-tools", "")
-	} else if apiKeyID == "" {
+	{
 		if allowedTools, configured := promptScopeStringList(params, "prompt_allowed_mcp_tools"); configured && !promptAllowsValue(allowedTools, "*") {
 			header := strings.TrimSpace(string(ctx.Request.Header.Peek("x-uf-mcp-include-tools")))
 			hasIncludeToolsHeader := false
@@ -1594,7 +1429,9 @@ func checkSession(ctx *fasthttp.RequestCtx, store configstore.ConfigStore, token
 			path == "/ws" ||
 			(path == "/api/config" && string(ctx.Method()) == "GET") ||
 			(path == "/api/version" && string(ctx.Method()) == "GET") ||
-			(strings.HasPrefix(path, "/api/keys") && string(ctx.Method()) == "GET") ||
+			// /api/keys is intentionally NOT listed: Prompt Repository is VK-only, so members
+			// have no use for provider key metadata. Roles granted a models/governance
+			// section still reach it through the section grants below.
 			(strings.HasPrefix(path, "/api/providers") && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/governance/virtual-keys") && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/governance/providers") && string(ctx.Method()) == "GET") ||
@@ -1959,6 +1796,13 @@ func isGuardKeyBrowserAIRoute(method, path string) bool {
 // middleware is the core authentication middleware that checks if the request should be authenticated or not.
 func (m *AuthMiddleware) middleware(shouldSkip func(*configstore.AuthConfig, string) bool) schemas.GatewayHTTPMiddleware {
 	return func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
+		// Every authenticated hand-off below goes through the wrapped handler so responses to
+		// non-admin dashboard sessions are scrubbed of VK secrets (Prompt Repository is VK-only).
+		innerNext := next
+		next = func(ctx *fasthttp.RequestCtx) {
+			innerNext(ctx)
+			scrubMemberAPIResponse(ctx)
+		}
 		return func(ctx *fasthttp.RequestCtx) {
 			url := string(ctx.Path())
 			method := string(ctx.Method())

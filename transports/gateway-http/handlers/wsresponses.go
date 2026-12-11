@@ -719,7 +719,7 @@ func isSecurityDeniedExtraHeader(name string) bool {
 	}
 	switch name {
 	case "authorization", "proxy-authorization", "cookie", "host", "content-length", "connection", "transfer-encoding",
-		"upgrade", "origin", "x-api-key", "x-goog-api-key", "x-uf-api-key", "x-uf-api-key-id", "x-uf-vk":
+		"upgrade", "origin", "x-api-key", "x-goog-api-key", "x-uf-api-key", "x-uf-api-key-id", "x-uf-vk", "x-uf-vk-id":
 		return true
 	default:
 		return false

@@ -463,11 +463,31 @@ func (h *SkillsHandler) listSkills(ctx *fasthttp.RequestCtx) {
 		}
 	}
 
+	memberRefs, memberRestricted := memberSkillScope(ctx, h.store)
+	requestedLimit, requestedOffset := params.Limit, params.Offset
+	if memberRestricted {
+		// Filter first, paginate after, so the page and total only count permitted skills.
+		params.Limit, params.Offset = 1000, 0
+	}
+
 	skills, total, err := h.store.ListSkills(ctx, params)
 	if err != nil {
 		logger.Error("failed to list skills: %v", err)
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return
+	}
+	if memberRestricted {
+		permitted := make([]tables.TableSkill, 0, len(skills))
+		for i := range skills {
+			if skillInMemberScope(ctx, h.store, memberRefs, &skills[i]) {
+				permitted = append(permitted, skills[i])
+			}
+		}
+		total = int64(len(permitted))
+		start := min(requestedOffset, len(permitted))
+		end := min(start+requestedLimit, len(permitted))
+		skills = permitted[start:end]
+		params.Limit, params.Offset = requestedLimit, requestedOffset
 	}
 
 	SendJSON(ctx, map[string]any{
@@ -495,6 +515,10 @@ func (h *SkillsHandler) getSkill(ctx *fasthttp.RequestCtx) {
 			}
 			logger.Error("failed to get skill: %v", err)
 			SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
+			return
+		}
+		if refs, restricted := memberSkillScope(ctx, h.store); restricted && !skillInMemberScope(ctx, h.store, refs, skill) {
+			SendError(ctx, fasthttp.StatusNotFound, "skill not found")
 			return
 		}
 		found, err := h.store.GetSkillVersion(ctx, id, versionParam)
@@ -532,6 +556,11 @@ func (h *SkillsHandler) getSkill(ctx *fasthttp.RequestCtx) {
 		}
 		logger.Error("failed to get skill: %v", err)
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if refs, restricted := memberSkillScope(ctx, h.store); restricted && !skillInMemberScope(ctx, h.store, refs, skill) {
+		SendError(ctx, fasthttp.StatusNotFound, "skill not found")
 		return
 	}
 

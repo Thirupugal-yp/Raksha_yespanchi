@@ -171,7 +171,6 @@ func RBACMiddleware(store configstore.ConfigStore) func(fasthttp.RequestHandler)
 				strings.HasPrefix(path, "/api/session/users") ||
 				strings.HasPrefix(path, "/api/users") ||
 				strings.HasPrefix(path, "/api/providers") ||
-				strings.HasPrefix(path, "/api/keys") ||
 				strings.HasPrefix(path, "/api/models") ||
 				strings.HasPrefix(path, "/api/mcp/clients") ||
 				strings.HasPrefix(path, "/api/teams") ||

@@ -3281,6 +3281,11 @@ func billedTeamID(ctx context.Context, vk *configstoreTables.TableVirtualKey) st
 	if len(teams) == 0 {
 		return ""
 	}
+	// Sorted so a user on two of the key's teams is always billed the same one, independent of the
+	// order the join rows were loaded in.
+	primary := teams[0]
+	teams = slices.Clone(teams)
+	slices.Sort(teams)
 	if ctx != nil {
 		if member, _ := ctx.Value(governanceUserTeamIDsContextKey).([]string); len(member) > 0 {
 			for _, tid := range teams {
@@ -3291,7 +3296,7 @@ func billedTeamID(ctx context.Context, vk *configstoreTables.TableVirtualKey) st
 			return ""
 		}
 	}
-	return teams[0]
+	return primary
 }
 
 // billedTeam is billedTeamID plus the customer-key and business-unit cases. A key assigned to a
@@ -3330,6 +3335,10 @@ func (gs *LocalGovernanceStore) billedTeam(ctx context.Context, vk *configstoreT
 			}
 		}
 	}
+	// Deterministic billing: membership order comes from map/join iteration and must not decide
+	// which team pays when a user belongs to several teams under the key's business unit/customer.
+	member = slices.Clone(member)
+	slices.Sort(member)
 	if tid := gs.teamInLinkedBusinessUnit(member, unitIDs); tid != "" {
 		return tid
 	}

@@ -1026,7 +1026,6 @@ function isPdfFile(file: File, mimeType: string): boolean {
  * Zip archives are expanded and each supported inner file is imported.
  */
 export type AttachmentImportOptions = {
-	apiKeyId?: string;
 	virtualKeyId?: string;
 	archiveDepth?: number;
 	silent?: boolean;
@@ -1214,7 +1213,7 @@ async function tryPdfOcr(file: File, opts?: AttachmentImportOptions): Promise<{ 
 	if (!opts?.silent) toast.message(`Running OCR on scanned PDF ${file.name}…`);
 	try {
 		const dataUrl = await fileToBase64(file, "application/pdf");
-		const ocr = await ocrPdfFile(dataUrl, { apiKeyId: opts?.apiKeyId, virtualKeyId: opts?.virtualKeyId });
+		const ocr = await ocrPdfFile(dataUrl, { virtualKeyId: opts?.virtualKeyId });
 		if (ocr?.text) {
 			if (!opts?.silent && ocr.text.includes("[Truncated:")) {
 				toast.warning(`OCR read only part of ${file.name}`, {
@@ -1255,7 +1254,7 @@ async function imageFileAttachments(file: File, mimeType: string, opts?: Attachm
 	if (ocrSource) {
 		if (!opts?.silent) toast.message(`Extracting text from image ${file.name}…`);
 		try {
-			const ocr = await ocrImageFile(ocrSource, { apiKeyId: opts?.apiKeyId, virtualKeyId: opts?.virtualKeyId });
+			const ocr = await ocrImageFile(ocrSource, { virtualKeyId: opts?.virtualKeyId });
 			if (ocr?.text?.trim()) extracted = ocr.text.trim();
 		} catch (error) {
 			console.warn(`OCR failed for image "${file.name}":`, error);
@@ -1391,7 +1390,7 @@ async function videoFileAttachments(file: File, mimeType: string, opts?: Attachm
 	if (normalized) {
 		toast.message(`Transcribing speech in video ${file.name}…`);
 		try {
-			const transcript = await transcribeAudioFile(normalized, { apiKeyId: opts?.apiKeyId, virtualKeyId: opts?.virtualKeyId });
+			const transcript = await transcribeAudioFile(normalized, { virtualKeyId: opts?.virtualKeyId });
 			if (transcript && transcript.text?.trim()) {
 				transcriptText = transcript.text.trim();
 				toast.success(`Video speech transcribed (${transcript.model})`);
@@ -1415,7 +1414,7 @@ async function videoFileAttachments(file: File, mimeType: string, opts?: Attachm
 		const texts: string[] = [];
 		for (const fr of keyframes.slice(0, 3)) {
 			try {
-				const ocr = await ocrImageFile(fr.url, { apiKeyId: opts?.apiKeyId, virtualKeyId: opts?.virtualKeyId });
+				const ocr = await ocrImageFile(fr.url, { virtualKeyId: opts?.virtualKeyId });
 				const t = ocr?.text?.trim();
 				if (t && !texts.includes(t)) texts.push(`[${fr.time.toFixed(1)}s] ${t}`);
 			} catch (err) {
@@ -1561,7 +1560,6 @@ export async function fileToAttachment(
 				transcript = { text: "", model: "", error: "Converted audio is larger than the 50 MB transcription limit." };
 			} else {
 				transcript = await transcribeAudioFile(transcriptionFile, {
-					apiKeyId: opts?.apiKeyId,
 					virtualKeyId: opts?.virtualKeyId,
 				});
 			}

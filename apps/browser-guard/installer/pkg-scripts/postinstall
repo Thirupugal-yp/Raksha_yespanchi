@@ -226,6 +226,29 @@ PLISTEOF
       fi
       chown "$CONSOLE_USER" "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
       echo "postinstall: SSL CA trusted in System keychain"
+      # Keep exactly ONE Guard CA: delete every older Guard / mitmproxy CA from the System keychain (root, no
+      # prompt) and the duplicate copy of the current one from the user's login keychain.
+      if [[ -n "$_THUMB" ]]; then
+        for _cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
+          for _h in $(security find-certificate -a -c "$_cn" -Z /Library/Keychains/System.keychain 2>/dev/null | awk '/SHA-1 hash:/{print toupper($NF)}'); do
+            [[ "$_h" == "$_THUMB" ]] && continue
+            { security delete-certificate -Z "$_h" -t /Library/Keychains/System.keychain || security delete-certificate -Z "$_h" /Library/Keychains/System.keychain; } >/dev/null 2>&1 || true
+          done
+        done
+        _TS="$(mktemp /tmp/yp_ts.XXXXXX)"
+        security trust-settings-export -d "$_TS" >/dev/null 2>&1 || true
+        if grep -qi "$_THUMB" "$_TS" 2>/dev/null; then _ADMIN_TRUST=1; else _ADMIN_TRUST=0; fi
+        rm -f "$_TS"
+        _LOGIN_KC="$USER_HOME/Library/Keychains/login.keychain-db"
+        [[ -e "$_LOGIN_KC" ]] || _LOGIN_KC="$USER_HOME/Library/Keychains/login.keychain"
+        if [[ "$_ADMIN_TRUST" -eq 1 && -e "$_LOGIN_KC" ]]; then
+          for _cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
+            for _h in $(sudo -u "$CONSOLE_USER" security find-certificate -a -c "$_cn" -Z "$_LOGIN_KC" 2>/dev/null | awk '/SHA-1 hash:/{print toupper($NF)}'); do
+              { sudo -u "$CONSOLE_USER" security delete-certificate -Z "$_h" -t "$_LOGIN_KC" || sudo -u "$CONSOLE_USER" security delete-certificate -Z "$_h" "$_LOGIN_KC"; } >/dev/null 2>&1 || true
+            done
+          done
+        fi
+      fi
       # Node/Claude Code need session CA env (System keychain alone is not enough).
       for _n in NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE CURL_CA_BUNDLE; do
         sudo -u "$CONSOLE_USER" launchctl setenv "$_n" "$CERT" 2>/dev/null || true

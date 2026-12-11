@@ -1,20 +1,12 @@
 /** OCR helpers for Prompt Repo (Mistral OCR via /v1/ocr). */
+import { vkIdHeader } from "./promptVirtualKeys";
 
 const DEFAULT_OCR_MODELS = ["mistral/mistral-ocr-latest", "mistral-ocr-latest", "mistral/mistral-ocr-2505-22", "mistral-ocr-2505-22"];
 
 export type OcrDocumentInput = { type: "image_url"; image_url: string } | { type: "document_url"; document_url: string };
 
-function buildAuthHeaders(apiKeyId?: string, virtualKeyId?: string): Record<string, string> {
-	const headers: Record<string, string> = {
-		"Content-Type": "application/json",
-	};
-	if (virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId.startsWith("sk-uf-")) {
-		headers["Authorization"] = `Bearer ${virtualKeyId}`;
-	}
-	if (apiKeyId && apiKeyId !== "__auto__" && !apiKeyId.startsWith("sk-uf-")) {
-		headers["x-uf-api-key-id"] = apiKeyId;
-	}
-	return headers;
+function buildAuthHeaders(virtualKeyId?: string): Record<string, string> {
+	return { "Content-Type": "application/json", ...vkIdHeader(virtualKeyId) };
 }
 
 function parseOcrMarkdown(data: unknown, pageNumbers?: number[]): string {
@@ -50,7 +42,7 @@ function shouldTryNextOcrModel(status: number, message: string): boolean {
  */
 export async function ocrDocument(
 	document: OcrDocumentInput,
-	opts?: { apiKeyId?: string; virtualKeyId?: string; models?: string[]; signal?: AbortSignal; pages?: number[] },
+	opts?: { virtualKeyId?: string; models?: string[]; signal?: AbortSignal; pages?: number[] },
 ): Promise<{ text: string; model: string } | null> {
 	const url = document.type === "image_url" ? document.image_url : document.document_url;
 	if (!url?.startsWith("data:")) {
@@ -58,7 +50,7 @@ export async function ocrDocument(
 	}
 
 	const models = (opts?.models?.length ? opts.models : DEFAULT_OCR_MODELS).filter(Boolean);
-	const auth = buildAuthHeaders(opts?.apiKeyId, opts?.virtualKeyId);
+	const auth = buildAuthHeaders(opts?.virtualKeyId);
 	let lastError = "";
 
 	const bodyDocument =
@@ -143,7 +135,7 @@ export async function clientSideOcr(dataUrl: string): Promise<string> {
 /** OCR an image data URL (cloud first, in-browser Tesseract fallback). */
 export async function ocrImageFile(
 	dataUrl: string,
-	opts?: { apiKeyId?: string; virtualKeyId?: string; models?: string[]; signal?: AbortSignal },
+	opts?: { virtualKeyId?: string; models?: string[]; signal?: AbortSignal },
 ): Promise<{ text: string; model: string } | null> {
 	// 1. Try cloud OCR via gateway /v1/ocr
 	const cloud = await ocrDocument({ type: "image_url", image_url: dataUrl }, opts);
@@ -163,7 +155,7 @@ export async function ocrImageFile(
 /** OCR a PDF data URL — used for scanned / image-only PDFs (cloud first, in-browser canvas render + Tesseract fallback). */
 export async function ocrPdfFile(
 	dataUrl: string,
-	opts?: { apiKeyId?: string; virtualKeyId?: string; models?: string[]; signal?: AbortSignal; pages?: number[] },
+	opts?: { virtualKeyId?: string; models?: string[]; signal?: AbortSignal; pages?: number[] },
 ): Promise<{ text: string; model: string } | null> {
 	// 1. Try cloud OCR via gateway /v1/ocr
 	const cloud = await ocrDocument({ type: "document_url", document_url: dataUrl }, opts);
