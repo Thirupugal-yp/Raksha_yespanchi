@@ -122,6 +122,10 @@ apps/browser-guard/release/windows/*.exe
 apps/browser-guard/release/extension/*.crx
 apps/browser-guard/release/extension/*.zip
 apps/browser-guard/release/extension/*.xpi
+# Generated extension / app copies (single source = apps/browser-guard/extension/)
+apps/browser-guard/release/windows/extension/
+apps/browser-guard/release/mac-universal/
+/yp-raksha.crx
 # Codesign / Finder / debug junk
 *.cstemp
 copilot_netlog.json
