@@ -2581,6 +2581,42 @@ def _regex_extract_prompt_from_text(text: str) -> str | None:
 # Multi-Format Extractors (URL-encoded / Multipart / GraphQL / XML / NDJSON)
 # ─────────────────────────────────────────────
 
+# Form fields that carry site metadata (model / style / ids / tokens), never the typed prompt.
+_FORM_METADATA_FIELD_NAMES = frozenset({
+    "model", "style", "chat_style", "mode", "type", "lang", "language", "locale", "version", "format",
+    "size", "quality", "token", "key", "api_key", "apikey", "api-key", "session", "session_uuid",
+    "session_id", "uuid", "id", "user_id", "userid", "csrf", "csrf_token", "nonce", "signature", "sig",
+    "timestamp", "ts", "hacker_is_stinky", "client_id", "device_id", "visitor_id", "fingerprint",
+    "enabled_tools", "enable_reasoning", "enablereasoning", "tools", "stream", "temperature", "seed",
+})
+# Form fields whose value is the conversation as JSON (the real prompt lives inside).
+_FORM_HISTORY_FIELD_NAMES = frozenset({
+    "chathistory", "chat_history", "messages", "history", "conversation", "contents", "turns",
+})
+_FORM_META_SUFFIXES = ("_id", "_uuid", "_token", "_key", "_style", "_type", "_mode", "_version", "_flag")
+
+
+def _is_form_metadata_field(name: str, value: str) -> bool:
+    """True when a generic form field is site metadata (model/style/session id), not a typed prompt.
+
+    Only used by the generic "any text field" fallback so a known prompt field still wins and short
+    typed Sends ("ok", "hi") on unknown fields keep working.
+    """
+    n = (name or "").strip().lower()
+    v = (value or "").strip()
+    if n in _FORM_METADATA_FIELD_NAMES or n.endswith(_FORM_META_SUFFIXES):
+        return True
+    if not v:
+        return True
+    if re.fullmatch(r"[0-9a-fA-F]{8,}(?:-[0-9a-fA-F]{4,}){0,5}", v):  # hex / uuid ids
+        return True
+    if re.fullmatch(r"\d+(?:\.\d+)*\s+\S*_\S*", v):  # "2.0 user_6eea5403-..." version + id
+        return True
+    if re.fullmatch(r"[a-z][a-z0-9]*(?:[_.:-][a-z0-9]+)+", v) and ("_" in v or ":" in v):  # snake_case enum
+        return True
+    return False
+
+
 def _extract_from_urlencoded(text: str) -> str | None:
     """Extract prompt from application/x-www-form-urlencoded bodies.
 
@@ -2621,6 +2657,8 @@ def _extract_from_urlencoded(text: str) -> str | None:
                     continue
                 if any(tok in v for tok in ("-1.2.1.1-", "-1.0.1.1-", "-2.0.1.1-")):
                     continue
+                if not v.lstrip().startswith(("{", "[")) and _is_form_metadata_field(k, v):
+                    continue
                 got = _prompt_from_json_string(v) or _clean_prompt_text(v)
                 # Short Sends ("ok", "hi", "a") must still extract — never require len>=3.
                 if got and len(got) >= 1 and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
@@ -2643,6 +2681,8 @@ def _extract_from_multipart(text: str) -> str | None:
     try:
         best = None
         best_len = 0
+        best_known = None
+        best_known_len = 0
         # Find boundary parts
         parts = re.split(r'--[A-Za-z0-9\-_]{10,}', text)
         for part in parts:
@@ -2664,22 +2704,25 @@ def _extract_from_multipart(text: str) -> str | None:
             body_part = part[header_end:].strip('\r\n ')
             if not body_part:
                 continue
-            # If field name matches a known prompt key — accept directly
-            if field_name in _UNIVERSAL_PROMPT_KEYS or field_name in {k.lower() for k in _UNIVERSAL_PROMPT_KEYS}:
+            known = {k.lower() for k in _UNIVERSAL_PROMPT_KEYS}
+            if field_name in known or field_name in _FORM_HISTORY_FIELD_NAMES:
+                # Known prompt / conversation field: always beats generic fields.
                 got = _prompt_from_json_string(body_part) or _clean_prompt_text(body_part)
                 if got and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
+                    if len(got) > best_known_len:
+                        best_known = got
+                        best_known_len = len(got)
+            else:
+                # Generic text field — still accept short typed Sends ("ok", "hi"), but never site
+                # metadata such as model / chat_style / session ids.
+                if not body_part.lstrip().startswith(("{", "[")) and _is_form_metadata_field(field_name, body_part):
+                    continue
+                got = _prompt_from_json_string(body_part) or _clean_prompt_text(body_part)
+                if got and len(got) >= 1 and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
                     if len(got) > best_len:
                         best = got
                         best_len = len(got)
-            else:
-                # Generic text field — still accept short typed Sends ("ok", "hi").
-                got = _prompt_from_json_string(body_part) or _clean_prompt_text(body_part)
-                if got and len(got) >= 1 and looks_like_user_prompt(got) and not _is_opaque_wire_blob(got):
-                    if " " in got or len(got) >= 1:
-                        if len(got) > best_len:
-                            best = got
-                            best_len = len(got)
-        return best
+        return best_known or best
     except Exception:
         return None
 
