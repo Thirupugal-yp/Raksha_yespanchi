@@ -821,6 +821,57 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       try { sendResponse({ ok: false }); } catch (_) {}
       return false;
     }
+    if (msg.type === "guard_resolve_base") {
+      // Content scripts share the page origin, which Chrome (Local Network Access) and Brave
+      // (Shields) refuse to let reach 127.0.0.1. The probing therefore happens here.
+      if (!sender || sender.id !== chrome.runtime.id) return false;
+      resolveGuardBase(function (found) {
+        try { sendResponse({ base: found || "" }); } catch (_) {}
+      });
+      return true;
+    }
+    if (msg.type === "guard_fetch") {
+      // Relay a content-script request to the Guard EXE from the extension origin.
+      if (!sender || sender.id !== chrome.runtime.id) return false;
+      var gfPath = String(msg.path || "");
+      var gfMethod = String(msg.method || "GET").toUpperCase();
+      if (!/^\/extension\/(check|file-progress|authorize_session|search-click)$/.test(gfPath) ||
+          (gfMethod !== "GET" && gfMethod !== "POST")) {
+        try { sendResponse({ error: "forbidden" }); } catch (_) {}
+        return false;
+      }
+      var gfTimeout = Number(msg.timeout_ms) > 0 ? Number(msg.timeout_ms) : 0;
+      resolveGuardBase(function (gfBase) {
+        gfBase = String(gfBase || "").trim().replace(/\/+$/, "");
+        if (!gfBase) {
+          try { sendResponse({ error: "guard_unreachable" }); } catch (_) {}
+          return;
+        }
+        var gfCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var gfTimer = (gfCtrl && gfTimeout) ? setTimeout(function () { try { gfCtrl.abort(); } catch (_) {} }, gfTimeout) : null;
+        var gfOpts = {
+          method: gfMethod,
+          cache: "no-store",
+          credentials: "omit",
+          headers: { "X-Browser-Guard-Extension": "1", "Accept": "application/json" }
+        };
+        if (gfMethod === "POST") {
+          gfOpts.headers["Content-Type"] = "application/json";
+          gfOpts.body = typeof msg.body === "string" ? msg.body : "";
+        }
+        if (gfCtrl) gfOpts.signal = gfCtrl.signal;
+        fetch(gfBase + gfPath, gfOpts).then(function (r) {
+          return r.text().then(function (text) {
+            if (gfTimer) clearTimeout(gfTimer);
+            try { sendResponse({ ok: !!r.ok, status: r.status, text: text }); } catch (_) {}
+          });
+        }).catch(function (err) {
+          if (gfTimer) clearTimeout(gfTimer);
+          try { sendResponse({ error: (err && err.name === "AbortError") ? "timeout" : "guard_unreachable" }); } catch (_) {}
+        });
+      });
+      return true;
+    }
     if (msg.type === "direct_intercept") {
       if (sender && sender.tab && msg.payload && typeof msg.payload === "object") {
         postDirectIntercept(msg.payload);

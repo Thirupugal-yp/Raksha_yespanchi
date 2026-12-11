@@ -81,6 +81,52 @@ function _finishGuardWaiters(base) {
   }
 }
 
+// True inside a content script on a web page (http/https). Such a script shares the PAGE
+// origin: Chrome's Local Network Access and Brave Shields block page-origin requests to
+// 127.0.0.1 and log a console error on every website. Only the extension origin (background
+// worker / popup, covered by host_permissions) may talk to the Guard EXE.
+function guardIsPageContext() {
+  try {
+    if (typeof importScripts === "function") return false; // service worker
+    return typeof location !== "undefined" && /^https?:$/.test(String(location.protocol || ""));
+  } catch (_) {
+    return false;
+  }
+}
+
+// Page context: ask the background worker which Guard EXE base answers (it does the probing).
+function resolveGuardBaseViaBackground() {
+  var answered = false;
+  function finish(base) {
+    if (answered) return;
+    answered = true;
+    base = String(base || "").trim().replace(/\/+$/, "");
+    if (base) {
+      _guardResolved = base;
+      _guardResolvedAt = Date.now();
+    } else {
+      _guardResolved = "";
+      _guardResolvedAt = 0;
+    }
+    _finishGuardWaiters(base);
+  }
+  try {
+    if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.id || !chrome.runtime.sendMessage) {
+      finish("");
+      return;
+    }
+    chrome.runtime.sendMessage({ type: "guard_resolve_base" }, function (resp) {
+      var base = "";
+      try {
+        if (!chrome.runtime.lastError && resp && typeof resp.base === "string") base = resp.base;
+      } catch (_) {}
+      finish(base);
+    });
+  } catch (_) {
+    finish("");
+  }
+}
+
 function resolveGuardBase(done) {
   if (_guardResolved && Date.now() - _guardResolvedAt < GUARD_RESOLVE_TTL_MS) {
     done(_guardResolved);
@@ -92,11 +138,43 @@ function resolveGuardBase(done) {
   }
   _guardWaiters = [done];
 
+  if (guardIsPageContext()) {
+    resolveGuardBaseViaBackground();
+    return;
+  }
+
   function startProbe(stored) {
-    var cands = guardBaseCandidates(stored);
+    // Probe the known base first (stored / last resolved / configured). Only when none of
+    // them answers, probe the neighbouring ports — a refused connection is a console error,
+    // so the normal case must be exactly one request.
+    var primary = [];
+    [stored, _guardResolved, typeof GATEWAY_GUARD_BASE === "string" ? GATEWAY_GUARD_BASE : "", GUARD_BASE_FALLBACK]
+      .forEach(function (u) {
+        u = String(u || "").trim().replace(/\/+$/, "");
+        if (u && primary.indexOf(u) < 0) primary.push(u);
+      });
+    var all = guardBaseCandidates(stored);
+    var secondary = all.filter(function (u) { return primary.indexOf(u) < 0; });
+    probeRound(primary, function (found) {
+      if (found) return;
+      if (!secondary.length) {
+        failAll();
+        return;
+      }
+      probeRound(secondary, function (found2) {
+        if (!found2) failAll();
+      });
+    });
+  }
+
+  function failAll() {
+    forgetGuardBase();
+    _finishGuardWaiters("");
+  }
+
+  function probeRound(cands, onDone) {
     if (!cands.length) {
-      forgetGuardBase();
-      _finishGuardWaiters("");
+      onDone(false);
       return;
     }
     // Parallel probe — first live /extension/ping wins (instant connect when EXE appears).
@@ -106,8 +184,7 @@ function resolveGuardBase(done) {
       pending -= 1;
       if (!settled && pending <= 0) {
         settled = true;
-        forgetGuardBase();
-        _finishGuardWaiters("");
+        onDone(false);
       }
     }
     function win(base) {
@@ -115,6 +192,7 @@ function resolveGuardBase(done) {
       settled = true;
       rememberGuardBase(base);
       _finishGuardWaiters(base);
+      onDone(true);
     }
     for (var i = 0; i < cands.length; i++) {
       (function (base) {

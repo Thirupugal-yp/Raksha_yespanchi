@@ -75,7 +75,7 @@ fi
 
 # Employee zip (universal app + helpers)
 VERSION="$(tr -d '[:space:]\ufeff' < release/VERSION.txt 2>/dev/null || true)"
-VERSION="${VERSION:-1.5.15}"
+VERSION="${VERSION:-1.5}"
 printf '%s\n' "$VERSION" > release/mac/VERSION.txt
 
 ZIP_STAGE="$ROOT/build/mac-zip-universal"

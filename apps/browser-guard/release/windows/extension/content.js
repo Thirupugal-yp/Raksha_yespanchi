@@ -64,6 +64,71 @@
     }
   }
 
+  // Every call to the local Guard EXE goes through the background worker. A content script
+  // runs with the PAGE origin, and Chrome (Local Network Access) / Brave (Shields) refuse
+  // page-origin requests to 127.0.0.1 — printing a console error on every Target website.
+  // Resolves like fetch(): { ok, status, json(), text() }. Rejects with name "AbortError" on
+  // timeout, or a plain Error when the EXE is unreachable (callers already handle both).
+  function guardFetch(path, init) {
+    init = init || {};
+    return new Promise(function (resolve, reject) {
+      function direct() {
+        // Degraded path only (messaging unavailable): the old page-origin request.
+        if (!base) {
+          reject(new Error("guard_unreachable"));
+          return;
+        }
+        var opts = { method: init.method || "GET", headers: init.headers || {}, cache: "no-store" };
+        if (init.body !== undefined) opts.body = init.body;
+        if (init.keepalive) opts.keepalive = true;
+        fetch(base + path, opts).then(resolve, reject);
+      }
+      var canRelay = false;
+      try {
+        canRelay = Boolean(chrome && chrome.runtime && chrome.runtime.id && chrome.runtime.sendMessage);
+      } catch (_) {
+        canRelay = false;
+      }
+      if (!canRelay) {
+        direct();
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage({
+          type: "guard_fetch",
+          path: path,
+          method: init.method || "GET",
+          body: typeof init.body === "string" ? init.body : undefined,
+          timeout_ms: init.timeoutMs || 0
+        }, function (resp) {
+          var lastErr = null;
+          try { lastErr = chrome.runtime.lastError; } catch (_) { lastErr = { message: "context invalidated" }; }
+          if (lastErr || !resp) {
+            direct();
+            return;
+          }
+          if (resp.error) {
+            var e = new Error(resp.error);
+            if (resp.error === "timeout") e.name = "AbortError";
+            reject(e);
+            return;
+          }
+          var text = typeof resp.text === "string" ? resp.text : "";
+          resolve({
+            ok: Boolean(resp.ok),
+            status: resp.status || 0,
+            text: function () { return Promise.resolve(text); },
+            json: function () {
+              try { return Promise.resolve(JSON.parse(text)); } catch (parseErr) { return Promise.reject(parseErr); }
+            }
+          });
+        });
+      } catch (_) {
+        direct();
+      }
+    });
+  }
+
   // Intercept and cleanly suppress harmless orphan context errors when extension is updated/reloaded
   if (typeof window !== "undefined") {
     window.addEventListener("error", function (e) {
@@ -425,9 +490,8 @@
     };
     withBase(function () {
       if (base) {
-        fetch(base + "/extension/check", {
+        guardFetch("/extension/check", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Browser-Guard-Extension": "1" },
           body: JSON.stringify(checkPayload)
         }).catch(function () {
           if (serverHost) {
@@ -1473,11 +1537,7 @@
           sendProg([]);
           return;
         }
-        fetch(base + "/extension/file-progress", {
-          method: "GET",
-          headers: { "X-Browser-Guard-Extension": "1", "Accept": "application/json" },
-          cache: "no-store"
-        })
+        guardFetch("/extension/file-progress", { method: "GET" })
           .then(function (r) { return r.json(); })
           .then(function (j) { sendProg((j && j.files) || []); })
           .catch(function () { sendProg([]); });
@@ -1581,9 +1641,8 @@
       }
 
       withBase(function () {
-        fetch(base + "/extension/authorize_session", {
+        guardFetch("/extension/authorize_session", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Browser-Guard-Extension": "1" },
           body: JSON.stringify(authPayload)
         })
           .then(function (r) {
@@ -1704,16 +1763,12 @@
           // Agent returns local DLP instantly; keep headroom for file OCR / cold cache.
           // Files: 60s ceiling (Safari/page_hook parity) then fail-closed — never hang forever.
           var checkTimeout = hasFiles ? 0 : 35000; // files: no time limit (progress shown), never cut mid-extract
-          var ctrl = (checkTimeout && typeof AbortController !== "undefined") ? new AbortController() : null;
-          var tId = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, checkTimeout) : null;
-          fetch(base + "/extension/check", {
+          guardFetch("/extension/check", {
             method: "POST",
-            headers: { "Content-Type": "application/json", "X-Browser-Guard-Extension": "1" },
             body: JSON.stringify(checkPayload),
-            signal: ctrl ? ctrl.signal : undefined
+            timeoutMs: checkTimeout
           })
             .then(function (r) {
-              if (tId) clearTimeout(tId);
               return r.json();
             })
             .then(function (decision) {

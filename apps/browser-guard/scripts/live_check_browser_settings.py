@@ -150,7 +150,7 @@ def make_handler(mock: Mock):
             mock.requests.append(("GET", path))
             if path in ("/extension/ping", "/extension/status"):
                 self._json({"status": "ok", "agent_online": True, "connected": True,
-                            "extension_status": "connected", "agent_version": "1.5.16"})
+                            "extension_status": "connected", "agent_version": "1.5"})
             elif path == "/extension/sites":
                 self._json({"hosts": mock.targets, "blocked_hosts": [], "apps_monitor_hosts": [],
                             "server_host": "", "policy_version": mock.version,

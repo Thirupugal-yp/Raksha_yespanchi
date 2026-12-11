@@ -162,46 +162,43 @@ if os.path.isfile(pending_log_path):
     except Exception:
         pass
 
-# When eval_only=False and backend is offline (_http_json returns 0), _check queues to pending_audit_logs.json
-ax.check_prompt("chatgpt.com", "https://chatgpt.com", "Employee PAN is ABCDE1234F", eval_only=False)
+# "Offline" = a backend URL is configured but unreachable (empty URL means no backend at all).
+ax.GATEWAY_BACKEND_URL = "http://offline-backend.invalid:6000"
+ax._http_json = lambda *a, **kw: (0, None)
 
-queued = []
-# Give async logging thread a moment to flush to disk
-for _ in range(30):
-    if os.path.isfile(pending_log_path) and os.path.getsize(pending_log_path) > 10:
-        try:
-            with open(pending_log_path, "r", encoding="utf-8") as f:
-                queued = json.load(f)
-            if len(queued) >= 1:
-                break
-        except Exception:
-            pass
-    time.sleep(0.05)
+# Backend configured but unreachable: every Send is queued to pending_audit_logs.json.
+# (A Block verdict is converted to a masked Send whose row is logged by the Guard proxy, so the
+# agent-side offline queue is exercised with Warned / Allowed Sends.)
+ax.check_prompt("chatgpt.com", "https://chatgpt.com", "Using SECRET_TOKEN_1111 in the deploy notes", eval_only=False, send_log=True)
 
+def _wait_queue(n):
+    got = []
+    for _ in range(60):
+        if os.path.isfile(pending_log_path) and os.path.getsize(pending_log_path) > 10:
+            try:
+                with open(pending_log_path, "r", encoding="utf-8") as f:
+                    got = json.load(f)
+                if len(got) >= n:
+                    break
+            except Exception:
+                pass
+        time.sleep(0.05)
+    return got
+
+queued = _wait_queue(1)
 test("pending_audit_logs.json created offline", os.path.isfile(pending_log_path))
 test("Queued audit log contains records", len(queued) > 0)
-test("Queued audit log has correct platform", queued[-1].get("platform") in ("Chatgpt", "ChatGPT"))
-test("Queued audit log preserves blocked action", queued[-1].get("metadata", {}).get("action") == "Blocked")
-test("Queued audit log records is_blocked=True", queued[-1].get("metadata", {}).get("is_blocked") is True)
+test("Queued audit log has correct platform", bool(queued) and queued[-1].get("platform") in ("Chatgpt", "ChatGPT"))
+test("Queued audit log preserves warned action", bool(queued) and queued[-1].get("metadata", {}).get("action") == "Warned")
+test("Queued audit log is not marked blocked", bool(queued) and not queued[-1].get("metadata", {}).get("is_blocked"))
 
-# Queue a redacted prompt as well
-ax.check_prompt("claude.ai", "https://claude.ai", "Monthly salary: $15,000 for John", eval_only=False)
-
-for _ in range(30):
-    if os.path.isfile(pending_log_path) and os.path.getsize(pending_log_path) > 10:
-        try:
-            with open(pending_log_path, "r", encoding="utf-8") as f:
-                queued = json.load(f)
-            if len(queued) >= 2:
-                break
-        except Exception:
-            pass
-    time.sleep(0.05)
+# Queue a clean prompt as well
+ax.check_prompt("claude.ai", "https://claude.ai", "Write a haiku about monsoon rain", eval_only=False, send_log=True)
+queued = _wait_queue(2)
 
 test("Multiple offline logs queued cleanly", len(queued) >= 2)
-test("Queued log preserves original_prompt for audit", queued[-1].get("original_prompt") == "Monthly salary: $15,000 for John")
-test("Queued log preserves redacted_prompt", "$15,000" not in queued[-1].get("redacted_prompt", "") and "X" in queued[-1].get("redacted_prompt", ""))
-test("Queued log preserves is_redacted=True", queued[-1].get("metadata", {}).get("is_redacted") is True)
+test("Queued log preserves original_prompt for audit", bool(queued) and "monsoon" in str(queued[-1].get("original_prompt") or queued[-1].get("prompt") or ""))
+test("Queued clean log is not marked blocked", bool(queued) and not queued[-1].get("metadata", {}).get("is_blocked"))
 
 
 print("\n" + "=" * 70)

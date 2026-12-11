@@ -1,5 +1,5 @@
 #define MyAppName "YP Raksha"
-#define MyAppVersion "1.5.15"
+#define MyAppVersion "1.5"
 ; Publisher comes from GATEWAY_COMPANY_SHORT_NAME via build_installer.bat /DMyAppPublisher=...
 #ifndef MyAppPublisher
 #define MyAppPublisher "Company"

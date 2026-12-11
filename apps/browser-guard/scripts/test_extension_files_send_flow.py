@@ -2,8 +2,9 @@
 """Extension file flow regression: predict + Send decisions, many files / images, mixed verdicts.
 
 Covers (agent side of the extension flow, no network, no real backend):
-  * N distinct files -> one extract meta + one Prompt Log row each (predict, eval_only=True)
-  * images only in upload_images (no file entry) are scanned + logged (not skipped)
+  * N distinct files -> one extract meta each at attach/predict (no Prompt Log row yet: rows are
+    written ONLY on a real Send, send_log=True, one row per file)
+  * images only in upload_images (no file entry) are scanned + logged on Send (not skipped)
   * mixed batch verdicts: Blocked / Redacted / Warned / Allowed (per file, predict)
   * Send decision lists ONLY violating files (prompt-only violation lists none)
   * Warn-only Send is not described as "blocked / remove"
@@ -63,11 +64,12 @@ def F(name: str, body: bytes, ct: str = "text/plain") -> dict:
     return {"name": name, "type": ct, "base64": B(body), "size": len(body)}
 
 
-def call(host, prompt, files, images=(), eval_only=True):
+def call(host, prompt, files, images=(), eval_only=True, send_log=False):
     ae._RECENT_FILE_POSTS.clear()
     ae._ext_predict_log_at.clear()
     with contextlib.redirect_stdout(io.StringIO()):
-        return ae.check_prompt(host, f"https://{host}/", prompt, list(files), list(images), eval_only=eval_only)
+        return ae.check_prompt(host, f"https://{host}/", prompt, list(files), list(images),
+                               eval_only=eval_only, send_log=send_log)
 
 
 def wait_rows(n: int, timeout: float = 15.0) -> int:
@@ -92,9 +94,16 @@ for host in SITES:
         files = [clean(i) for i in range(n)]
         r = call(host, "", files)
         meta = r.get("file_extract_meta") or {}
+        time.sleep(0.15)
+        with _LOCK:
+            predict_rows = len(POSTED)
+        rec(len(meta) == n and predict_rows == 0 and all(v.get("ok") for v in meta.values()),
+            f"{host} {n} files (attach/predict: meta, no orphan row)", f"meta={len(meta)}/{n} rows={predict_rows}")
+        with _LOCK:
+            POSTED.clear()
+        call(host, "please review", files, send_log=True)  # caption: a caption-less file row is held 15s for the real Send
         rows = wait_rows(n)
-        rec(len(meta) == n and rows == n and all(v.get("ok") for v in meta.values()),
-            f"{host} {n} files", f"meta={len(meta)}/{n} rows={rows}/{n}")
+        rec(rows == n, f"{host} {n} files (Send: one row per file)", f"rows={rows}/{n}")
 
 # 2) images only in upload_images are scanned + logged; identical images each count
 imgs = [f"data:image/png;base64,{B(m._png_text_image('PNG'))}" for _ in range(8)]
@@ -102,8 +111,10 @@ with _LOCK:
     POSTED.clear()
 r = call("chatgpt.com", "", [], imgs)
 meta = r.get("file_extract_meta") or {}
+rec(len(meta) == 8, "8 staged-only images scanned at attach (identical bytes)", f"meta={len(meta)}")
+call("chatgpt.com", "please review", [], imgs, send_log=True)
 rows = wait_rows(8)
-rec(len(meta) == 8 and rows == 8, "8 staged-only images (identical bytes)", f"meta={len(meta)} rows={rows}")
+rec(rows == 8, "8 staged-only images: one Send row each", f"rows={rows}")
 with _LOCK:
     POSTED.clear()
 doc = F("a.docx", m._docx(), "application/octet-stream")
