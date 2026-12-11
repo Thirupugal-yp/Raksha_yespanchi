@@ -1069,7 +1069,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 						skillSystemPrompt,
 						skillId,
 						promptId: selectedPromptId ?? undefined,
-						mcpIncludeTools: mcpIncludeTools ?? undefined,
+						mcpIncludeTools: mcpIncludeTools ?? [],
 					},
 					{
 						onStreamingStart: (allMessages, placeholder) => {
@@ -1229,7 +1229,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 						skillSystemPrompt,
 						skillId,
 						promptId: selectedPromptId ?? undefined,
-						mcpIncludeTools: mcpIncludeTools ?? undefined,
+						mcpIncludeTools: mcpIncludeTools ?? [],
 					},
 					{
 						onStreamingStart: (allMessages, placeholder) => {
@@ -1305,7 +1305,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 				const content = await executeToolCall(toolCall, {
 					virtualKeyId: execVkId,
 					promptId: selectedPromptId ?? undefined,
-					mcpIncludeTools: mcpIncludeTools ?? undefined,
+					mcpIncludeTools: mcpIncludeTools ?? [],
 					customHeaders,
 				});
 				await handleSubmitToolResult(afterIndex, toolCall.id, content);
@@ -1400,7 +1400,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 						skillSystemPrompt,
 						skillId,
 						promptId: selectedPromptId ?? undefined,
-						mcpIncludeTools: mcpIncludeTools ?? undefined,
+						mcpIncludeTools: mcpIncludeTools ?? [],
 					},
 					{
 						onStreamingStart: (allMessages, placeholder) => {
@@ -1503,7 +1503,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 					const content = await executeToolCall(tc, {
 						virtualKeyId: execVkId,
 						promptId: selectedPromptId ?? undefined,
-						mcpIncludeTools: mcpIncludeTools ?? undefined,
+						mcpIncludeTools: mcpIncludeTools ?? [],
 						customHeaders,
 					});
 					return { toolCallId: tc.id, content };
@@ -1559,7 +1559,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			return executeToolCall(toolCall, {
 				virtualKeyId: execVkId,
 				promptId: selectedPromptId ?? undefined,
-				mcpIncludeTools: mcpIncludeTools ?? undefined,
+				mcpIncludeTools: mcpIncludeTools ?? [],
 				customHeaders,
 			});
 		},

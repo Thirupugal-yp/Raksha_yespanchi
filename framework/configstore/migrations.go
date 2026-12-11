@@ -505,6 +505,8 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"ensure_folders_table_schema_v2"}, run: migrationEnsureFoldersTableSchemaV2},
 	// Prompt Repository is Virtual-Key-only: drop direct API key params, store VK ids not secrets.
 	{IDs: []string{promptVKOnlyMigrationID}, run: migrationPromptRepoVKOnlyModelParams},
+	// BU <-> team membership has two sources; make them agree and drop dangling VK join rows.
+	{IDs: []string{governanceReconcileMigrationID}, run: migrationGovernanceReconcile},
 }
 
 // migrationAddFolderTypeEntityDescriptionColumns ensures folders.type (and related

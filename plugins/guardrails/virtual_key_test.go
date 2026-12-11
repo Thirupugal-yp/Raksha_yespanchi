@@ -128,12 +128,12 @@ func TestVirtualKeyBinding(t *testing.T) {
 		t.Fatal("expected request without VK to skip scoped rule, but it was blocked")
 	}
 
-	// 5. Raw VK matching
+	// 5. A raw VK secret is never matched against rule ids (rules are migrated to ids)
 	ctxRawVK := &schemas.GatewayContext{}
 	ctxRawVK.SetValue(schemas.GatewayContextKeyVirtualKey, "vk-scoped-123")
 	_, scRaw, _ := gpScopedOnly.PreLLMHook(ctxRawVK, makeReq(secretText))
-	if scRaw == nil {
-		t.Fatal("expected raw VK header match to trigger rule and block violation")
+	if scRaw != nil {
+		t.Fatal("a raw VK value must not match a rule scoped by id")
 	}
 
 	// 6. Global rule (empty VirtualKeyIDs) blocks all keys on violation

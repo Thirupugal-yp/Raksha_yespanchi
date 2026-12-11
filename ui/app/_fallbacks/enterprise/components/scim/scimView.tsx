@@ -27,7 +27,6 @@ import {
 	RefreshCw,
 	CheckCircle2,
 	AlertCircle,
-	Shield,
 	PlugZap,
 	Users,
 } from "lucide-react";

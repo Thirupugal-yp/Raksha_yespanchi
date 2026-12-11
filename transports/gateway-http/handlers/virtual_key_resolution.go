@@ -3,10 +3,12 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/configstore/tables"
+	"github.com/valyala/fasthttp"
 )
 
 // Reach sources describe WHY a user can use a virtual key. They are shown in the Prompt
@@ -187,5 +189,27 @@ func ResolveAllowedVirtualKeySourcesForUser(ctx context.Context, store configsto
 		}
 	}
 
+	return sources, nil
+}
+
+const vkReachRequestKeyPrefix = "vk_reach:"
+
+// resolveVKReachForRequest is ResolveAllowedVirtualKeySourcesForUser memoised for the lifetime of
+// ONE HTTP request (the binder and the committed-prompt check both need it on the same call).
+// Nothing outlives the request, so a membership or key change is visible on the very next request.
+func resolveVKReachForRequest(rctx *fasthttp.RequestCtx, store configstore.ConfigStore, userID string) (map[string]string, error) {
+	key := vkReachRequestKeyPrefix + userID
+	if rctx != nil {
+		if cached, ok := rctx.UserValue(key).(map[string]string); ok {
+			return maps.Clone(cached), nil
+		}
+	}
+	sources, err := ResolveAllowedVirtualKeySourcesForUser(context.Background(), store, userID)
+	if err != nil {
+		return nil, err
+	}
+	if rctx != nil {
+		rctx.SetUserValue(key, maps.Clone(sources))
+	}
 	return sources, nil
 }

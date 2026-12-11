@@ -965,6 +965,7 @@ func LoadConfig(ctx context.Context, configDirPath string) (*Config, error) {
 	}
 	// 14. Guardrails config (store → file → defaults)
 	config.GuardrailsConfig = loadGuardrailsConfig(ctx, config, &configData)
+	migrateGuardrailRuleVKSecrets(ctx, config)
 	// 15. Server config
 	if configData.Server != nil {
 		config.ServerConfig = configData.Server

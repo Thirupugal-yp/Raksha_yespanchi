@@ -3,14 +3,15 @@ package guardrails
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/google/cel-go/cel"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/alerts"
 	"github.com/gateway/gateway/plugins/prompts"
+	"github.com/google/cel-go/cel"
 )
 
 const PluginName = "guardrails"
@@ -154,7 +155,6 @@ func (p *GuardrailsPlugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.
 	}
 
 	currentVKID := virtualKeyIDFromContext(ctx)
-	rawVK := rawVirtualKeyFromContext(ctx)
 	currentVKName := virtualKeyNameFromContext(ctx)
 
 	vars := map[string]interface{}{
@@ -169,7 +169,7 @@ func (p *GuardrailsPlugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.
 			continue
 		}
 
-		if !ruleMatchesVirtualKey(rule, currentVKID, rawVK) {
+		if !ruleMatchesVirtualKey(rule, currentVKID) {
 			continue
 		}
 
@@ -223,7 +223,6 @@ func (p *GuardrailsPlugin) PostLLMHook(ctx *schemas.GatewayContext, resp *schema
 	}
 
 	currentVKID := virtualKeyIDFromContext(ctx)
-	rawVK := rawVirtualKeyFromContext(ctx)
 	currentVKName := virtualKeyNameFromContext(ctx)
 
 	modelName := modelNameFromResponse(resp)
@@ -242,7 +241,7 @@ func (p *GuardrailsPlugin) PostLLMHook(ctx *schemas.GatewayContext, resp *schema
 			continue
 		}
 
-		if !ruleMatchesVirtualKey(rule, currentVKID, rawVK) {
+		if !ruleMatchesVirtualKey(rule, currentVKID) {
 			continue
 		}
 
@@ -393,8 +392,8 @@ func skipStreamChunkError() *schemas.GatewayError {
 	skip := true
 	return &schemas.GatewayError{
 		IsGatewayError: true,
-		Error:         &schemas.ErrorField{Message: "stream blocked by guardrail"},
-		StreamControl: &schemas.StreamControl{SkipStream: &skip},
+		Error:          &schemas.ErrorField{Message: "stream blocked by guardrail"},
+		StreamControl:  &schemas.StreamControl{SkipStream: &skip},
 	}
 }
 
@@ -426,7 +425,7 @@ func guardrailViolationError(message string) *schemas.GatewayError {
 	code := "guardrail_violation"
 	return &schemas.GatewayError{
 		IsGatewayError: true,
-		StatusCode:    &statusCode,
+		StatusCode:     &statusCode,
 		Error: &schemas.ErrorField{
 			Message: message,
 			Code:    &code,
@@ -441,19 +440,6 @@ func virtualKeyIDFromContext(ctx *schemas.GatewayContext) string {
 	if vkID := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceVirtualKeyID); vkID != "" {
 		return vkID
 	}
-	if v, ok := ctx.Value(schemas.GatewayContextKeyVirtualKey).(string); ok && v != "" {
-		return v
-	}
-	return ""
-}
-
-func rawVirtualKeyFromContext(ctx *schemas.GatewayContext) string {
-	if ctx == nil {
-		return ""
-	}
-	if v, ok := ctx.Value(schemas.GatewayContextKeyVirtualKey).(string); ok && v != "" {
-		return v
-	}
 	return ""
 }
 
@@ -464,17 +450,14 @@ func virtualKeyNameFromContext(ctx *schemas.GatewayContext) string {
 	return gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceVirtualKeyName)
 }
 
-func ruleMatchesVirtualKey(rule GuardrailRule, currentVKID string, rawVK string) bool {
+// ruleMatchesVirtualKey matches by Virtual Key id only. Raw secrets are never compared; legacy
+// rules that stored one are rewritten to ids at startup (and on save).
+func ruleMatchesVirtualKey(rule GuardrailRule, currentVKID string) bool {
 	if len(rule.VirtualKeyIDs) == 0 {
 		return true // rule applies to all virtual keys
 	}
-	if currentVKID == "" && rawVK == "" {
+	if currentVKID == "" {
 		return false // rule requires specific virtual keys, but request has no virtual key
 	}
-	for _, id := range rule.VirtualKeyIDs {
-		if (currentVKID != "" && id == currentVKID) || (rawVK != "" && id == rawVK) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(rule.VirtualKeyIDs, currentVKID)
 }

@@ -1182,7 +1182,7 @@ func (m *AuthMiddleware) enforceCommittedPromptModelForMember(ctx *fasthttp.Requ
 	if vkErr != nil || vk == nil {
 		return "Assigned Virtual Key is invalid. Contact your admin."
 	}
-	reach, resolveErr := ResolveAllowedVirtualKeySourcesForUser(context.Background(), m.store, dbUser.ID)
+	reach, resolveErr := resolveVKReachForRequest(ctx, m.store, dbUser.ID)
 	if resolveErr != nil {
 		return "Failed to resolve assigned Virtual Key. Contact your admin."
 	}

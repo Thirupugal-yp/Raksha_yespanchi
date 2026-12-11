@@ -70,7 +70,7 @@ func setBoundVirtualKey(ctx *fasthttp.RequestCtx, value string) {
 // and injects it. vkID is the (already read) x-uf-vk-id header. Returns a user-facing error to
 // block the request.
 func (m *AuthMiddleware) bindMemberVirtualKey(ctx *fasthttp.RequestCtx, dbUser *tables.TableUser, vkID string) string {
-	reach, err := ResolveAllowedVirtualKeySourcesForUser(context.Background(), m.store, dbUser.ID)
+	reach, err := resolveVKReachForRequest(ctx, m.store, dbUser.ID)
 	if err != nil {
 		return "Failed to resolve assigned Virtual Key. Contact your admin."
 	}

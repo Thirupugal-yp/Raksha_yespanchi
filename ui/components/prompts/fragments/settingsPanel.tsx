@@ -838,12 +838,6 @@ export function SettingsPanel() {
 	const mcpToolValues = useMemo(() => mcpToolOptions.map((option) => option.value), [mcpToolOptions]);
 	const selectedMcpTools = (mcpIncludeTools ?? []).filter((value) => mcpToolValues.includes(value));
 
-	// Default MCP selection to the union of tools reachable through selected VKs.
-	useEffect(() => {
-		if (!isVkSelected || activeVkList.length === 0 || mcpIncludeTools !== null) return;
-		setMcpIncludeTools(mcpToolOptions.map((option) => option.value));
-	}, [isVkSelected, activeVkList, mcpToolOptions, mcpIncludeTools, setMcpIncludeTools]);
-
 	const handleModelParamsChange = useCallback(
 		(params: Record<string, any>) => {
 			onModelParamsChange(params as ModelParams);
