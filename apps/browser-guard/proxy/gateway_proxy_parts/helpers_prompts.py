@@ -2406,6 +2406,8 @@ def _deep_extract_from_json(data, depth: int = 0, max_depth: int = 10) -> str | 
                 # For direct known-key hits: only reject true protocol wire blobs,
                 # NOT language-based filters. Any user text in a named prompt field
                 # must be accepted regardless of length or language.
+                if _GRAPHQL_DOC_RE.match(sval):
+                    continue
                 if not _is_opaque_wire_blob(sval) and not _is_clear_protocol_junk(sval):
                     got = _clean_prompt_text(sval) or _single_letter_user_prompt(sval)
                     if got:
@@ -2767,6 +2769,16 @@ def _extract_from_graphql(data) -> str | None:
             got = _deep_extract_from_json(variables)
             if got:
                 return got
+            # Variable with a site-specific name ({"i": "typed text"}): any non-metadata string leaf.
+            leaf_best = ""
+            for vk, vv in variables.items():
+                if isinstance(vv, str) and vv.strip() and not vv.lstrip().startswith(("{", "[")):
+                    if _is_form_metadata_field(str(vk), vv) or not _struct_value_ok(vv):
+                        continue
+                    if len(vv) > len(leaf_best):
+                        leaf_best = vv
+            if leaf_best:
+                return leaf_best.strip()
 
         # Nested input objects
         for nest_key in ("input", "request", "args", "params", "data"):
@@ -3520,20 +3532,58 @@ def _struct_text_of(v) -> str:
     return ""
 
 
-def _struct_walk(node, depth: int, out: list, counter: list) -> None:
+_STRUCT_HISTORY_KEYS = frozenset({
+    "history", "chat_history", "chathistory", "conversation_history", "conversationhistory",
+    "previous_messages", "previousmessages", "prev_messages", "past_messages", "pastmessages",
+    "context_messages", "memory", "thread_history", "prior_messages", "previous", "past",
+    "conversation", "thread",
+})
+_STRUCT_FUZZY_WORDS = frozenset({
+    "prompt", "query", "question", "utterance", "message", "msg", "instruction", "input", "human",
+    "sentence", "statement", "problem", "command", "cmd", "topic", "ask", "chat", "text", "search",
+})
+_STRUCT_META_WORDS = frozenset({
+    "id", "ids", "model", "token", "key", "url", "uri", "type", "style", "lang", "language", "locale",
+    "name", "status", "error", "version", "hash", "signature", "session", "count", "index", "time",
+    "timestamp", "date", "format", "size", "mode", "source", "path", "title", "code", "kind", "flag",
+    "enabled", "color", "colour", "font", "theme", "align", "placeholder", "label", "hint", "mime",
+})
+
+
+def _struct_key_words(k: str) -> list:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(k))
+    return [w for w in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if w]
+
+
+def _struct_fuzzy_key(k: str) -> bool:
+    """queryText / humanInput / text_input / searchQuery ... : prompt-like key name that is not metadata."""
+    words = _struct_key_words(k)
+    if not words or any(w in _STRUCT_META_WORDS for w in words):
+        return False
+    return any(w in _STRUCT_FUZZY_WORDS for w in words)
+
+
+def _struct_natural_text(v) -> str:
+    """A multi-word natural-language sentence (last-resort leaf, any key that is not metadata)."""
+    if isinstance(v, str) and len(v.split()) >= 4 and _struct_value_ok(v) and not _is_form_metadata_field("", v):
+        return v
+    return ""
+
+
+def _struct_walk(node, depth: int, out: list, counter: list, hist: bool = False) -> None:
     if depth > 10:
         return
     if isinstance(node, str):
         s = node.strip()
         if s[:1] in "{[" and len(s) < 500_000:
             try:
-                _struct_walk(json.loads(s), depth + 1, out, counter)
+                _struct_walk(json.loads(s), depth + 1, out, counter, hist)
             except Exception:
                 pass
         return
     if isinstance(node, list):
         for item in node:
-            _struct_walk(item, depth + 1, out, counter)
+            _struct_walk(item, depth + 1, out, counter, hist)
         return
     if not isinstance(node, dict):
         return
@@ -3546,18 +3596,30 @@ def _struct_walk(node, depth: int, out: list, counter: list) -> None:
                 got = _struct_text_of(node[k])
                 if got:
                     counter[0] += 1
-                    out.append((1000, counter[0], got))
+                    out.append((1000, counter[0], got, hist))
                     return
     for k, v in node.items():
-        rank = _STRUCT_KEY_RANK.get(str(k).lower())
+        kl = str(k).lower()
+        rank = _STRUCT_KEY_RANK.get(kl)
+        if rank is None and not isinstance(v, (dict, list)) and _struct_fuzzy_key(k):
+            if not (isinstance(v, str) and _is_form_metadata_field(str(k), v)):
+                rank = len(_STRUCT_INTENT_KEYS)
         if rank is not None and not isinstance(v, dict):
             got = _struct_text_of(v)
             if got:
                 counter[0] += 1
-                out.append((500 - rank * 5 - depth, counter[0], got))
+                out.append((500 - rank * 5 - depth, counter[0], got, hist))
+                continue
+        if isinstance(v, str) and rank is None and v.lstrip()[:1] not in "{[" and not any(
+            w in _STRUCT_META_WORDS for w in _struct_key_words(k)
+        ):
+            nat = _struct_natural_text(v)
+            if nat:
+                counter[0] += 1
+                out.append((100 - depth, counter[0], nat, hist))
                 continue
         if isinstance(v, (dict, list)) or (isinstance(v, str) and v.lstrip()[:1] in "{["):
-            _struct_walk(v, depth + 1, out, counter)
+            _struct_walk(v, depth + 1, out, counter, hist or kl.replace("-", "_") in _STRUCT_HISTORY_KEYS)
 
 
 def _structural_user_text(body: str, content_type: str = "", min_score: int = 0) -> str | None:
@@ -3597,6 +3659,10 @@ def _structural_user_text(body: str, content_type: str = "", min_score: int = 0)
     _struct_walk(data, 0, out, [0])
     if not out:
         return None
+    # The new prompt wins over earlier turns the site replays inside a history container.
+    live = [c for c in out if not c[3]]
+    if live and any(c[0] >= STRUCT_STRONG_SCORE for c in live):
+        out = live
     best = max(out, key=lambda c: (c[0], c[1]))
     if best[0] < min_score:
         return None
