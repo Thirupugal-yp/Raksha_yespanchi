@@ -86,6 +86,42 @@ def load_env(repo_root: Path) -> dict[str, str]:
     return env_vars
 
 
+GUARD_CFG_COMMENT = (
+    "Generated from .env \u2014 run sync_config_from_env.py after changing "
+    "SERVER_DOMAIN / GATEWAY_PROXY_ADDR / PAC_HTTP_HOST / PAC_HTTP_PORT / "
+    "GATEWAY_GUARD_SECRET / GATEWAY_PAC_ROUTE_MODE"
+)
+ENDPOINT_JS_HEADER = "/* Auto-synchronized from root .env by sync_config_from_env.py \u2014 do not hardcode hosts */\n"
+
+
+def inside_signed_app(path: Path) -> bool:
+    """True for files inside a codesigned .app (any edit breaks 'a sealed resource is missing or invalid')."""
+    for parent in path.parents:
+        if parent.suffix == ".app":
+            return (parent / "Contents" / "_CodeSignature").is_dir()
+    return False
+
+
+def write_if_changed(path: Path, text: str, stale_signed: list[str] | None = None) -> bool:
+    """Write text only when different. Never touch a signed .app (record it so the caller can ask for a rebuild)."""
+    try:
+        if path.is_file() and path.read_text(encoding="utf-8", errors="ignore") == text:
+            return False
+    except Exception:
+        pass
+    if inside_signed_app(path):
+        if stale_signed is not None:
+            stale_signed.append(str(path))
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    return True
+
+
+STALE_SIGNED_BUNDLE_FILES: list[str] = []
+
+
 def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
     server_domain = env_vars.get("SERVER_DOMAIN", "").rstrip("/")
     if not server_domain:
@@ -212,14 +248,14 @@ def update_guard_config_jsons(repo_root: Path, env_vars: dict[str, str]) -> int:
             "pac_route_mode": pac_route_mode,
             "pac_url": pac_url,
             "guard_secret": guard_secret or existing_data.get("guard_secret", ""),
-            "_comment": "Auto-synchronized from root .env by configure_env.py",
+            "_comment": GUARD_CFG_COMMENT,
         }
 
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
-        updated_count += 1
+        # Same bytes as sync_config_from_env.py would write; skip when already identical and
+        # never edit a codesigned .app (rebuild + re-sign instead).
+        text = json.dumps(data, indent=2) + "\n"
+        if write_if_changed(path, text, STALE_SIGNED_BUNDLE_FILES):
+            updated_count += 1
 
         # Purge stale encrypted config next to JSON so agent doesn't read obsolete URL
         enc_file = path.parent / "gateway_guard_config.enc"
@@ -260,9 +296,9 @@ def update_extension_files(repo_root: Path, env_vars: dict[str, str]) -> int:
     if sh.lower().startswith("www."):
         sh = sh[4:]
     endpoint_content = (
-        "/* Auto-synchronized from root .env by configure_env.py — do not hardcode hosts */\n"
-        f'var GATEWAY_GUARD_BASE = "{guard_base}";\n'
-        f'var GATEWAY_SERVER_HOST = "{sh}";\n'
+        ENDPOINT_JS_HEADER
+        + f"var GATEWAY_GUARD_BASE = {json.dumps(guard_base)};\n"
+        + f"var GATEWAY_SERVER_HOST = {json.dumps(sh)};\n"
     )
     # Never write into a signed YP-Raksha Safari.app / .appex — that breaks
     # codesign ("sealed resource is missing or invalid"). Sync sources only;
@@ -283,10 +319,8 @@ def update_extension_files(repo_root: Path, env_vars: dict[str, str]) -> int:
     for endpoint_path in endpoint_targets:
         if endpoint_path != ext_dir / "endpoint.js" and not endpoint_path.parent.is_dir():
             continue
-        endpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(endpoint_path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(endpoint_content)
-        updated += 1
+        if write_if_changed(endpoint_path, endpoint_content, STALE_SIGNED_BUNDLE_FILES):
+            updated += 1
 
     # 2. background.js
     bg_js = ext_dir / "background.js"
@@ -1021,6 +1055,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    - {e}")
         return 1
     print("[✓] Verify OK.")
+    if STALE_SIGNED_BUNDLE_FILES:
+        print("[!] These files live inside codesigned .app bundles and differ from the .env-generated content (NOT edited, to keep")
+        print("    the code seal valid). Rebuild + re-sign the app (python configure_env.py on a Mac):")
+        for _p in STALE_SIGNED_BUNDLE_FILES:
+            print(f"      - {_p}")
 
     if skip_build:
         print("\n[6/7] Skipping master build (--sync-only / --skip-build).")

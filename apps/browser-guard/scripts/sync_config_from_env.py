@@ -125,6 +125,18 @@ def should_force_runtime_config(path: str) -> bool:
     return any(m in norm for m in markers)
 
 
+def inside_signed_app(path: str) -> bool:
+    """True for files inside a codesigned .app: editing them breaks the seal ('sealed resource is missing')."""
+    cur = os.path.dirname(os.path.abspath(path))
+    while True:
+        if cur.endswith(".app"):
+            return os.path.isdir(os.path.join(cur, "Contents", "_CodeSignature"))
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
 def update_failsafe_contact(path: str, server_domain: str, guard_secret: str = "") -> bool:
     """Keep failsafe_contact.json backend_url aligned with SERVER_DOMAIN (no stale remote)."""
     if not os.path.isfile(path):
@@ -232,6 +244,14 @@ def update_json_config(
             changed = True
 
         if not changed and os.path.isfile(path):
+            return False
+
+        if inside_signed_app(path):
+            print(
+                f"[sync_config_from_env] SKIP signed app bundle {rel(path, repo_root)} (editing it would break "
+                "the code seal) - rebuild + re-sign the app so it picks up the new .env values.",
+                file=sys.stderr,
+            )
             return False
 
         os.makedirs(parent, exist_ok=True)
@@ -797,7 +817,12 @@ def main() -> int:
             if os.path.isfile(ep):
                 with open(ep, "r", encoding="utf-8", errors="ignore") as f:
                     prev = f.read()
-            if prev != endpoint_body:
+            if prev != endpoint_body and inside_signed_app(ep):
+                print(
+                    f"[sync_config_from_env] SKIP signed app bundle {rel(ep, repo_root)} (rebuild + re-sign needed)",
+                    file=sys.stderr,
+                )
+            elif prev != endpoint_body:
                 with open(ep, "w", encoding="utf-8", newline="\n") as f:
                     f.write(endpoint_body)
                 print(f"[sync_config_from_env] Updated {rel(ep, repo_root)}")
