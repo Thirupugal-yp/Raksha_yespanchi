@@ -230,6 +230,50 @@ def guard_popup_title(kind: str, rule: str = "") -> str:
     return f"YP-Raksha - {label}"
 
 
+# The proxy registers a lookup "rule name -> the admin's block message" here, so a block popup
+# can show exactly what the Guard Rule says (the agent process has no rule cache of its own).
+_block_message_resolvers: list = []
+
+
+def set_block_message_resolver(fn) -> None:
+    """Register a lookup (process-wide; several may exist: proxy cache, agent cache)."""
+    if fn is not None and fn not in _block_message_resolvers:
+        _block_message_resolvers.append(fn)
+
+
+_GENERIC_BLOCK_REASONS = (
+    "restricted content",
+    "this message contains restricted content.",
+    "your message was not sent.",
+    "message blocked - not sent.",
+    "evaluation failed",
+)
+
+
+def guard_block_message(rule: str = "", reason: str = "") -> str:
+    """The text a Guard Rule BLOCK popup shows: the rule's own block message, nothing else.
+
+    Order: admin message of the rule -> a specific reason the caller already has ->
+    short default naming the rule.
+    """
+    r = (rule or "").strip()
+    if r:
+        for _fn in list(_block_message_resolvers):
+            try:
+                admin = (_fn(r) or "").strip()
+            except Exception:
+                admin = ""
+            if admin:
+                return admin
+    why = " ".join((reason or "").replace("\u26d4", " ").split())
+    low = why.lower()
+    if why and low not in _GENERIC_BLOCK_REASONS and "evaluation failed" not in low:
+        return why
+    if r and r.lower() not in ("security policy", "guard rule"):
+        return f"Blocked by YP-Raksha ({r})."
+    return "Blocked by YP-Raksha."
+
+
 def guard_notice_text(kind: str, host: str = "", rule: str = "", reason: str = "", files: str = "") -> str:
     """Popup body shared by desktop apps (agent) and browser sites (proxy).
 
@@ -240,6 +284,9 @@ def guard_notice_text(kind: str, host: str = "", rule: str = "", reason: str = "
         k = "warn"
     if k == "redacted":
         k = "redact"
+    if k in ("block", "block_masked"):
+        # Guard Rule block: ONLY the rule's block message (no headline / app / tip lines).
+        return guard_block_message(rule, reason)
     app = guard_app_name(host)
     headline = {
         "block": "Message blocked - not sent.",

@@ -8830,21 +8830,73 @@
     if (typeof el.replaceChildren === "function") el.replaceChildren(_emptyParagraph());
     else { while (el.firstChild) el.removeChild(el.firstChild); el.appendChild(_emptyParagraph()); }
   }
-  var _ypTtPolicy;  // undefined = not tried, null = unavailable
-  function _ypHtml(html) {
-    if (_ypTtPolicy === undefined) {
-      _ypTtPolicy = null;
-      try {
-        if (window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
-          _ypTtPolicy = window.trustedTypes.createPolicy("yp-raksha-guard", { createHTML: function (x) { return x; } });
+  // Our own overlay markup is turned into DOM nodes directly. Every HTML-string sink
+  // (innerHTML, DOMParser, <template>, createContextualFragment) is a Trusted Types violation on
+  // Gemini / Google pages, and registering our own Trusted Types policy is rejected there too
+  // ("Creating a TrustedTypePolicy named ... violates the following Content Security policy
+  // directive") — both print console errors on the website. Building elements never does.
+  // Only a small allow-list of tags/attributes is honoured, so page-controlled text embedded in
+  // the markup (an account e-mail, an admin message) can never create script, links or handlers.
+  var _YP_OWN_TAGS = { div: 1, span: 1, strong: 1, b: 1, em: 1, p: 1, h1: 1, h2: 1, h3: 1, small: 1, button: 1, br: 1 };
+  var _YP_VOID_TAGS = { br: 1 };
+  var _YP_OWN_ATTRS = { id: 1, class: 1, style: 1, title: 1, role: 1, type: 1 };
+  function _ypDecodeEntities(s) {
+    return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g, function (m, e) {
+      if (e === "amp") return "&";
+      if (e === "lt") return "<";
+      if (e === "gt") return ">";
+      if (e === "quot") return '"';
+      if (e === "apos") return "'";
+      if (e === "nbsp") return "\u00a0";
+      var cp = e.charAt(1) === "x" || e.charAt(1) === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      try { return isFinite(cp) && cp > 0 ? String.fromCodePoint(cp) : m; } catch (_) { return m; }
+    });
+  }
+  function _ypBuildOwnMarkup(html) {
+    var frag = document.createDocumentFragment();
+    var stack = [];
+    var tokenRe = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[a-zA-Z_:][-a-zA-Z0-9_:.]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>|<!--[\s\S]*?-->|([^<]+)|</g;
+    var attrRe = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+    function parent() { return stack.length ? stack[stack.length - 1].el : frag; }
+    var m;
+    while ((m = tokenRe.exec(html)) !== null) {
+      if (m[5] !== undefined) {
+        parent().appendChild(document.createTextNode(_ypDecodeEntities(m[5])));
+      } else if (m[2] !== undefined) {
+        var tag = m[2].toLowerCase();
+        if (m[1]) {
+          for (var si = stack.length - 1; si >= 0; si--) {
+            if (stack[si].tag === tag) { stack.length = si; break; }
+          }
+        } else if (_YP_OWN_TAGS[tag] === 1) {
+          var node = document.createElement(tag);
+          var am;
+          attrRe.lastIndex = 0;
+          while ((am = attrRe.exec(m[3] || "")) !== null) {
+            var an = am[1].toLowerCase();
+            if (_YP_OWN_ATTRS[an] !== 1) continue;
+            var av = _ypDecodeEntities(am[2] !== undefined ? am[2] : (am[3] !== undefined ? am[3] : (am[4] !== undefined ? am[4] : "")));
+            // CSSOM write: not blocked by a page's style-src the way a style="" attribute string can be.
+            if (an === "style") node.style.cssText = av;
+            else node.setAttribute(an, av);
+          }
+          parent().appendChild(node);
+          if (_YP_VOID_TAGS[tag] !== 1 && !m[4]) stack.push({ tag: tag, el: node });
         }
-      } catch (_) { _ypTtPolicy = null; }
+      } else if (m[0] === "<") {
+        parent().appendChild(document.createTextNode("<"));
+      }
     }
-    return _ypTtPolicy ? _ypTtPolicy.createHTML(html) : html;
+    return frag;
   }
   /** Our own static markup only (never page/user HTML). Falls back to plain text. */
   function _setOwnHtml(el, html) {
-    try { el.innerHTML = _ypHtml(html); return; } catch (_) {}
+    try {
+      var frag = _ypBuildOwnMarkup(String(html));
+      while (el.firstChild) el.removeChild(el.firstChild);
+      el.appendChild(frag);
+      return;
+    } catch (_) {}
     try {
       el.textContent = String(html).replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
     } catch (__) {}

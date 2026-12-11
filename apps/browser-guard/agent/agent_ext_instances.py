@@ -32,6 +32,9 @@ OFF_CONFIRM_SEC = 1.0
 # Kept as a live-badge window only (UI "recently pinged"), not an Off timer.
 SILENCE_OFF_SEC = 8.0  # unused for Off — do not mark Off from silence
 LIVE_CONNECTED_SEC = 6.0  # "live" badge only
+# Fallback Off ONLY when browser Preferences are unreadable (macOS without Full Disk
+# Access). Must exceed the MV3 `guard-keepalive` alarm period (30s) with margin.
+SILENCE_FALLBACK_SEC = 60.0
 _KEEP_UNINSTALLED_SEC = 24 * 3600
 _KEEP_IDLE_SEC = 7 * 24 * 3600
 
@@ -422,15 +425,85 @@ def note_wake() -> None:
             _save()
 
 
-def tick(wake_grace: bool = False) -> None:
-    """Called every ~0.5s: prune ghosts only.
+_CHROMIUM_BROWSERS = frozenset({"chrome", "edge", "brave", "opera", "vivaldi", "arc", "chromium"})
+_browser_up_since: dict[str, float] = {}
+_last_silence_scan = 0.0
 
-    NEVER mark Off from silence / wake / wait timing. Off = prefs disable only
-    (on_wait_closed / watcher). Uninstall = uninstall URL / pluginkit.
-    ``wake_grace`` kept for API compat; unused for Off.
+
+def _silence_off_candidates(now: float, wake_grace: bool) -> list[str]:
+    """Copies that must be marked Off because Preferences can't be read.
+
+    Prefs are the only exact "disabled" signal. When macOS blocks that read (no Full
+    Disk Access) a disabled extension would stay Connected forever. Fallback: a copy
+    whose browser has been open the whole time and has sent NO keepalive for
+    ``SILENCE_FALLBACK_SEC`` is Off. A live MV3 worker pings every 1s and the
+    ``guard-keepalive`` alarm wakes a suspended one every 30s, so only a disabled
+    extension stays silent this long. Sleep/wake, browser quit, and relaunch never
+    count (wake grace, browser-open-since clock, note_wake).
     """
-    _ = wake_grace
+    global _last_silence_scan
+    if wake_grace or now - _last_silence_scan < 2.0:
+        return []
+    with _lock:
+        silent = [
+            (k, (r.get("browser") or "").strip().lower(), float(r.get("last_seen") or 0))
+            for k, r in _instances.items()
+            if r.get("status") == "connected"
+            and (r.get("browser") or "").strip().lower() in _CHROMIUM_BROWSERS
+            and float(r.get("last_seen") or 0)
+            and now - float(r.get("last_seen") or 0) > SILENCE_FALLBACK_SEC / 3
+        ]
+    if not silent:
+        _browser_up_since.clear()
+        return []
+    _last_silence_scan = now
+    try:
+        from agent_extension import prefs_unreadable
+    except Exception:
+        return []
+    out: list[str] = []
+    open_now: set[str] = set()
+    for key, browser, last in silent:
+        try:
+            if not prefs_unreadable(browser):
+                continue  # prefs readable → exact prefs path decides Off, never silence
+        except Exception:
+            continue
+        if not _browser_running(browser):
+            _browser_up_since.pop(browser, None)  # quit → sticky, restart clock
+            continue
+        open_now.add(browser)
+        # First time we see it open: if the last ping was only just missed the browser
+        # was open then too (it pinged) → count from that ping; otherwise from now.
+        first = last if now - last < SILENCE_FALLBACK_SEC / 3 + 10 else now
+        up_since = _browser_up_since.setdefault(browser, first)
+        if now - max(last, up_since) > SILENCE_FALLBACK_SEC:
+            out.append(key)
+    for b in list(_browser_up_since):
+        if b not in open_now:
+            _browser_up_since.pop(b, None)
+    return out
+
+
+def tick(wake_grace: bool = False) -> None:
+    """Called every ~0.5s: prune ghosts, and the prefs-unreadable silence fallback.
+
+    With readable prefs, Off is prefs-disable only (on_wait_closed / watcher) and
+    silence / wake / wait timing NEVER marks Off. When prefs are unreadable (macOS
+    without Full Disk Access) a long keepalive silence with the browser still open
+    marks Off. Uninstall = uninstall URL / pluginkit.
+    """
     now = time.time()
+    try:
+        for key in _silence_off_candidates(now, wake_grace):
+            if _mark(key, "off"):
+                print(
+                    f"[Gateway Guard] Extension Off — no keepalive for >{int(SILENCE_FALLBACK_SEC)}s "
+                    "while its browser is open (Preferences unreadable).",
+                    flush=True,
+                )
+    except Exception:
+        pass
     pruned = False
     with _lock:
         _load()

@@ -129,25 +129,25 @@ rule_names = [r.get("name") for r in rules]
 test("Rules loaded from disk cache while offline", "PAN Card Blocker" in rule_names and "Salary Masking" in rule_names and "Internal Token Alert" in rule_names)
 
 # Test 1.4: Blocked entire website evaluation offline
-res_site_block = ada._check("blocked-ai.com", "https://blocked-ai.com", "Hello AI", eval_only=True)
+res_site_block = ax.check_prompt("blocked-ai.com", "https://blocked-ai.com", "Hello AI", eval_only=True)
 test("Blocked website evaluated offline as Blocked", res_site_block.get("blocked") is True and res_site_block.get("action") == "Blocked")
 
 # Test 1.5: Rule evaluation offline for Blocked action
-res_pan = ada._check("chatgpt.com", "https://chatgpt.com", "Employee PAN is ABCDE1234F", eval_only=True)
+res_pan = ax.check_prompt("chatgpt.com", "https://chatgpt.com", "Employee PAN is ABCDE1234F", eval_only=True)
 test("PAN blocked accurately offline", res_pan.get("blocked") is True and res_pan.get("action") == "Blocked")
 test("PAN rule name matches", res_pan.get("rule") == "PAN Card Blocker")
 
 # Test 1.6: Rule evaluation offline for Redacted action
-res_sal = ada._check("chatgpt.com", "https://chatgpt.com", "Monthly salary: $15,000 for John", eval_only=True)
+res_sal = ax.check_prompt("chatgpt.com", "https://chatgpt.com", "Monthly salary: $15,000 for John", eval_only=True)
 test("Salary redacted accurately offline", res_sal.get("blocked") is False and res_sal.get("action") == "Redacted")
 test("Salary prompt text masked offline", "$15,000" not in res_sal.get("redacted_prompt", "") and "X" in res_sal.get("redacted_prompt", ""))
 
 # Test 1.7: Rule evaluation offline for Warned action
-res_warn = ada._check("chatgpt.com", "https://chatgpt.com", "Using SECRET_TOKEN_9876 in prompt", eval_only=True)
+res_warn = ax.check_prompt("chatgpt.com", "https://chatgpt.com", "Using SECRET_TOKEN_9876 in prompt", eval_only=True)
 test("Internal Token evaluated offline as Warned", res_warn.get("blocked") is False and res_warn.get("action") == "Warned")
 
 # Test 1.8: Clean prompt Allowed offline
-res_clean = ada._check("chatgpt.com", "https://chatgpt.com", "Write a function to sort a list in Python", eval_only=True)
+res_clean = ax.check_prompt("chatgpt.com", "https://chatgpt.com", "Write a function to sort a list in Python", eval_only=True)
 test("Clean prompt Allowed offline", res_clean.get("blocked") is False and res_clean.get("action") == "Allowed")
 
 
@@ -163,7 +163,7 @@ if os.path.isfile(pending_log_path):
         pass
 
 # When eval_only=False and backend is offline (_http_json returns 0), _check queues to pending_audit_logs.json
-ada._check("chatgpt.com", "https://chatgpt.com", "Employee PAN is ABCDE1234F", eval_only=False)
+ax.check_prompt("chatgpt.com", "https://chatgpt.com", "Employee PAN is ABCDE1234F", eval_only=False)
 
 queued = []
 # Give async logging thread a moment to flush to disk
@@ -185,7 +185,7 @@ test("Queued audit log preserves blocked action", queued[-1].get("metadata", {})
 test("Queued audit log records is_blocked=True", queued[-1].get("metadata", {}).get("is_blocked") is True)
 
 # Queue a redacted prompt as well
-ada._check("claude.ai", "https://claude.ai", "Monthly salary: $15,000 for John", eval_only=False)
+ax.check_prompt("claude.ai", "https://claude.ai", "Monthly salary: $15,000 for John", eval_only=False)
 
 for _ in range(30):
     if os.path.isfile(pending_log_path) and os.path.getsize(pending_log_path) > 10:

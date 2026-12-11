@@ -3422,6 +3422,14 @@ def rule_block_message(rule_name: str) -> str:
     return ""
 
 
+try:  # block popups (agent + proxy) read the admin's message through this lookup
+    import guard_platform as _gp_blockmsg
+
+    _gp_blockmsg.set_block_message_resolver(rule_block_message)
+except Exception:
+    pass
+
+
 def _security_reply_text(rule_triggered: str, warning_message: str = "") -> str:
     w = (warning_message or "").strip()
     if w:
@@ -3429,7 +3437,7 @@ def _security_reply_text(rule_triggered: str, warning_message: str = "") -> str:
     name = (rule_triggered or "").strip()
     if name:
         return f"Blocked by YP-Raksha ({name})."
-    return "This request was blocked by YP-Raksha."
+    return "Blocked by YP-Raksha."
 
 
 def _wait_rules_ready(timeout_s: float = 1.5) -> None:

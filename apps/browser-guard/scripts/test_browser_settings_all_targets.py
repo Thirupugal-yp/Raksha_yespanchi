@@ -10,8 +10,7 @@ Verifies:
 5. Drag & Drop Ingestion Blocking
 6. Screenshot & Screen Capture Protection
 7. Corporate Account & Domain Authorization (Company vs Personal Email)
-8. Native Desktop App Governance Backstop
-9. Local Cache & Persistence (governance_cache.json)
+8. Local Cache & Persistence (governance_cache.json)
 
 Targets tested:
 - chatgpt.com
@@ -293,48 +292,12 @@ for dom in TARGET_DOMAINS:
     test(f"Personal email allowed on {dom} when corporate enforcement is disabled", auth_free.get("decision") == "allow")
 
 
-print("\n" + "=" * 80)
-print(" 8. Testing Native Desktop App Governance Backstop")
-print("=" * 80)
-
-# Apps Monitor must be on for desktop backstop (3rd Target toggle).
-ax.apps_monitor_hosts = lambda: list(TARGET_DOMAINS)
-ada._desktop_gov = lambda: {
-    "block_upload": True,
-    "upload_target_websites": "all",
-    "block_clipboard": True,
-    "clipboard_target_websites": "all",
-    "block_screenshot": True,
-    "screenshot_target_websites": "all",
-    "block_drag_drop": True,
-    "drag_drop_target_websites": "all",
-    "block_download": True,
-    "download_target_websites": "all",
-    "block_file_extension": True,
-    "file_extension_mode": "block_listed",
-    "restricted_file_extensions": ".pdf,.exe",
-    "file_extension_target_websites": "all",
-    "enforce_corporate_domains": True,
-    "corporate_target_websites": "all",
-}
-
-for dom in TARGET_DOMAINS:
-    test(f"Desktop app detects upload policy on {dom}", ada._upload_policy_applies(dom) is True)
-    test(f"Desktop app detects clipboard policy on {dom}", ada._clipboard_policy_applies(dom) is True)
-    test(f"Desktop app detects screenshot policy on {dom}", ada._screenshot_policy_applies(dom) is True)
-    test(f"Desktop app detects drag & drop policy on {dom}", ada._drag_drop_policy_applies(dom) is True)
-    test(f"Desktop app detects download policy on {dom}", ada._download_policy_applies(dom) is True)
-    test(f"Desktop app detects corporate policy on {dom}", ada._corporate_policy_applies(dom) is True)
-    
-    blk_pdf, msg_pdf = ada._file_extension_blocked(dom, "C:\\work\\confidential.pdf")
-    test(f"Desktop app blocks restricted .pdf on {dom}", blk_pdf is True and "restricted" in msg_pdf.lower())
-    
-    blk_txt, _ = ada._file_extension_blocked(dom, "C:\\work\\notes.txt")
-    test(f"Desktop app allows permitted .txt on {dom}", blk_txt is False)
-
+# NOTE: the former "8. Native Desktop App Governance Backstop" section was removed with the
+# desktop keyboard/clipboard hooks (agent_desktop_apps.py no longer enforces Browser Settings;
+# the extension enforces them in-page, covered by scripts/live_check_browser_settings.py).
 
 print("\n" + "=" * 80)
-print(" 9. Testing Local Governance Cache Serialization & Persistence")
+print(" 8. Testing Local Governance Cache Serialization & Persistence")
 print("=" * 80)
 
 test_dir = tempfile.mkdtemp(prefix="raksha_gov_test_")

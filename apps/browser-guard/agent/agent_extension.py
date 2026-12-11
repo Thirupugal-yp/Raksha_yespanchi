@@ -1513,7 +1513,7 @@ def interpret_guard_decision(data: dict, text: str, rule: str = "") -> dict:
     rule_name = rule or str(data.get("rule_triggered") or "")
     warning = str(data.get("warning_message") or "").strip()
     reply = str(data.get("reply_text") or data.get("security_message") or "").strip()
-    effective_msg = warning or reply or "This request was blocked by corporate security policy."
+    effective_msg = warning or reply or (f"Blocked by YP-Raksha ({rule_name})." if rule_name else "Blocked by YP-Raksha.")
     if (not allowed) or act in ("blocked", "block", "bot answered", "replied"):
         return {
             "blocked": True,
@@ -4353,13 +4353,9 @@ def _check_prompt_raw(
 
         # If user configured a custom blocked/warning message on the rule, use it directly!
         if rule_reason:
-            if violating_files:
-                f_str = ", ".join(f"'{fn}'" for fn in violating_files)
-                f_label = "File" if len(violating_files) == 1 else "Files"
-                _warn_only = (not is_blocked) and str(matched_action or "").upper() in ("WARN", "WARNED", "ALERT")
-                block_message = f"{rule_reason} ({f_label}: {f_str}). " + ("Review before sending." if _warn_only else "Please remove before sending.")
-            else:
-                block_message = rule_reason
+            # EXACTLY the Guard Rule's message — nothing appended (file names are listed by the
+            # per-file Blocked/Redacted summary, not in the rule message).
+            block_message = rule_reason
         elif not block_message and not is_blocked and str(matched_action or "").upper() in ("WARN", "WARNED", "ALERT"):
             # Warn-only: the Send is ALLOWED after the warning, so never say "blocked / remove".
             if violating_files:
@@ -4369,18 +4365,8 @@ def _check_prompt_raw(
             else:
                 block_message = f"Warning: this request matched Guard Rule ({r_name}). Review before sending."
         elif not block_message:
-            if violating_files and prompt_violated:
-                f_str = ", ".join(f"'{fn}'" for fn in violating_files)
-                f_label = "file" if len(violating_files) == 1 else "files"
-                block_message = f"Prompt and {f_label} {f_str} contain restricted data: {r_name}. Request blocked by security policy. Please remove the file(s) before sending."
-            elif violating_files:
-                f_str = ", ".join(f"'{fn}'" for fn in violating_files)
-                f_label = "File" if len(violating_files) == 1 else "Files"
-                block_message = f"{f_label} {f_str} contain restricted data: {r_name}. Upload blocked by corporate DLP policy. Please remove before sending."
-            elif prompt_violated:
-                block_message = f"Prompt contains restricted data: {r_name}. Request blocked by security policy."
-            else:
-                block_message = f"Blocked by corporate DLP policy: {r_name}."
+            # Rule has no message of its own: one short default naming the rule.
+            block_message = f"Blocked by YP-Raksha ({r_name})."
         if rule_reason and rule_reason.lower() != r_name.lower():
             rule = r_name
 
@@ -4560,7 +4546,7 @@ def _check_prompt_raw(
             }
         _mw = list(matched_words_all)[:20]
         _rule_out = rule or (matched_rule_dict.get("name") if matched_rule_dict else "")
-        _msg_out = block_message or ("Blocked by security policy." if blocked_out else "")
+        _msg_out = block_message or ("Blocked by YP-Raksha." if blocked_out else "")
         # Prompt Logs: ONLY on real Send (send_log). Attach/predict (eval_only + files,
         # empty caption) used to persist a filename-only orphan row beside the later
         # Send row ("Screenshot…" + "ok da (Screenshot…)"). Verdicts still return to
@@ -4669,7 +4655,7 @@ def _check_prompt_raw(
             return {
                 "blocked": True,
                 "action": "Blocked",
-                "message": block_message or (f"Blocked by security policy: {rule}" if rule else "Blocked by security policy."),
+                "message": block_message or (f"Blocked by YP-Raksha ({rule})." if rule else "Blocked by YP-Raksha."),
                 "rule": rule or "Data Loss Prevention Rule",
                 "violating_files": all_v,
                 "file_verdicts": {fn: "Blocked" for fn in all_v},
@@ -4716,7 +4702,7 @@ def _check_prompt_raw(
                             return {
                                 "blocked": True,
                                 "action": "Blocked",
-                                "message": warn_msg or f"Blocked by {r_name}",
+                                "message": r_reason or f"Blocked by YP-Raksha ({r_name}).",
                                 "rule": rule_label,
                                 "violating_files": all_v,
                                 "file_verdicts": {fn: "Blocked" for fn in all_v},
@@ -5113,7 +5099,7 @@ def _check_prompt_raw(
             # Prompt-text-only block: clean attached files are NOT violating (never list them).
             if not all_v and files_list and not prompt_violated:
                 all_v = [(f.get("name") if isinstance(f, dict) else str(f)).strip() for f in files_list]
-            b_msg = block_message or (f"Blocked by security policy: {rule}" if rule else "Blocked by security policy.")
+            b_msg = block_message or (f"Blocked by YP-Raksha ({rule})." if rule else "Blocked by YP-Raksha.")
             if all_v and not any(fn in b_msg for fn in all_v):
                 f_str = ", ".join(f"'{fn}'" for fn in all_v)
                 f_label = "File" if len(all_v) == 1 else "Files"
@@ -5245,7 +5231,7 @@ def _check_prompt_raw(
                     daemon=True,
                 ).start()
                 break
-        b_msg = block_message or (f"Blocked by security policy: {rule}" if rule else "Blocked by security policy.")
+        b_msg = block_message or (f"Blocked by YP-Raksha ({rule})." if rule else "Blocked by YP-Raksha.")
         if violating_files and not any(fn in b_msg for fn in violating_files):
             f_str = ", ".join(f"'{fn}'" for fn in violating_files)
             f_label = "File" if len(violating_files) == 1 else "Files"
@@ -5301,7 +5287,7 @@ def _check_prompt_raw(
                 local_decision = {
                     "blocked": True,
                     "action": "Blocked",
-                    "message": warn_msg or f"Blocked by {r_name}",
+                    "message": warn_msg or f"Blocked by YP-Raksha ({r_name}).",
                     "rule": r_name,
                     "redacted_prompt": "",
                 }
@@ -5487,7 +5473,7 @@ def _check_prompt_raw(
             ollama_active_be = bool(data_out.get("ollama_active", False))
 
             if not allowed_be or action_be in ("Blocked", "Block"):
-                b_msg = warn_msg or (f"Blocked by security policy: {rule_be}" if rule_be else "Blocked by security policy.")
+                b_msg = warn_msg or (f"Blocked by YP-Raksha ({rule_be})." if rule_be else "Blocked by YP-Raksha.")
                 if violating_files and not any(fn in b_msg for fn in violating_files):
                     f_str = ", ".join(f"'{fn}'" for fn in violating_files)
                     f_label = "File" if len(violating_files) == 1 else "Files"
@@ -6992,6 +6978,12 @@ _MAC_OFF_SILENCE_SEC = 8.0
 # Legacy disconnect-URL confirm (prefs-first). Wait-socket Off is per-copy (~1s).
 _OFF_CONFIRM_SEC = 1.0
 _prefs_tcc_warned: bool = False
+# None = unknown yet, True = Preferences readable, False = blocked (macOS TCC / locked).
+_prefs_readable: bool | None = None
+# exe name ("chrome.exe", "brave.exe"…) → True readable / False blocked. Per browser so a
+# readable Chrome never hides an unreadable Brave copy.
+_prefs_state: dict[str, bool] = {}
+_prefs_probe_at: float = 0.0
 # browser key ("chrome"/"edge"/"brave"/"safari"/...) → last keepalive time.
 # Off / "browser closed" checks only look at the browser our extension really runs in,
 # so Safari or Cursor being open can't turn a Chrome quit into a false Off.
@@ -7542,7 +7534,7 @@ def _extension_disabled_in_browser_prefs() -> bool:
     can't keep the status Connected. Uninstall is handled by the uninstall flag.
     Missing prefs / locked files / browser closed must NOT flip to Off.
     """
-    global _prefs_tcc_warned
+    global _prefs_tcc_warned, _prefs_readable
     running = _running_browser_exes()
     if not running:
         return False
@@ -7554,6 +7546,8 @@ def _extension_disabled_in_browser_prefs() -> bool:
     for root, exe in _browser_user_data_roots_with_exe():
         if exe not in running or not os.path.isdir(root):
             continue
+        root_readable = False
+        root_blocked = False
         try:
             profiles = ["Default"] + [
                 name for name in os.listdir(root)
@@ -7570,8 +7564,10 @@ def _extension_disabled_in_browser_prefs() -> bool:
                     with open(path, "r", encoding="utf-8", errors="ignore") as f:
                         data = json.loads(f.read())
                     saw_readable_prefs = True
+                    root_readable = True
                 except PermissionError:
                     tcc_blocked = True
+                    root_blocked = True
                     continue
                 except Exception:
                     continue
@@ -7591,6 +7587,18 @@ def _extension_disabled_in_browser_prefs() -> bool:
                         found_disabled = True
                     else:
                         found_enabled = True
+        if root_readable:
+            _prefs_state[exe] = True
+        elif root_blocked:
+            _prefs_state[exe] = False
+    # Remember whether Preferences can be read at all. When macOS blocks the read
+    # (no Full Disk Access) the prefs check can NEVER see "disabled", so the silence
+    # fallback (see prefs_unreadable / agent_ext_instances.tick) must take over —
+    # otherwise turning the extension Off is never shown on the website.
+    if saw_readable_prefs:
+        _prefs_readable = True
+    elif tcc_blocked:
+        _prefs_readable = False
     if tcc_blocked and not saw_readable_prefs and not _prefs_tcc_warned:
         _prefs_tcc_warned = True
         print(
@@ -7600,6 +7608,66 @@ def _extension_disabled_in_browser_prefs() -> bool:
             flush=True,
         )
     return found_disabled and not found_enabled
+
+
+def prefs_unreadable(browser_key: str = "") -> bool:
+    """True when the browser Preferences cannot be read (macOS TCC / locked file).
+
+    Prefs are the only instant, exact "extension disabled" signal. When they are
+    unreadable, Off must be inferred from a long keepalive silence instead
+    (see agent_ext_instances.tick). Probes once so the answer is known even
+    before any copy has paired. ``browser_key`` ("chrome"/"brave"…) limits the
+    answer to that browser, so a readable Chrome never hides an unreadable Brave.
+    """
+    global _prefs_probe_at
+    if not _prefs_state and time.time() - _prefs_probe_at > 5.0:
+        _prefs_probe_at = time.time()
+        try:
+            _extension_disabled_in_browser_prefs()
+        except Exception:
+            pass
+    b = (browser_key or "").strip().lower()
+    if b:
+        procs = _BROWSER_KEY_TO_PROCS.get(b, frozenset())
+        known = [_prefs_state[e] for e in procs if e in _prefs_state]
+        return bool(known) and not any(known)
+    return _prefs_readable is False
+
+
+_installed_off_cache: tuple[float, bool] = (0.0, False)
+
+
+def _installed_but_disabled() -> bool:
+    """Extension is in a running browser but switched Off (prefs, cached 2s).
+
+    Used when no copy has paired yet (status would be a plain "installed"): a copy
+    that exists but is disabled must show Off on the website, not "Installed".
+    """
+    global _installed_off_cache
+    now = time.time()
+    ts, val = _installed_off_cache
+    if now - ts < 2.0:
+        return val
+    try:
+        val = bool(_any_browser_process_running_for_prefs() and _extension_disabled_in_browser_prefs())
+    except Exception:
+        val = False
+    _installed_off_cache = (now, val)
+    return val
+
+
+def _any_browser_process_running_for_prefs() -> bool:
+    return bool(_running_browser_exes())
+
+
+def _installed_or_off() -> str:
+    """'off' when our extension is present-but-disabled, else 'installed'."""
+    try:
+        if _installed_but_disabled():
+            return "off"
+    except Exception:
+        pass
+    return "installed"
 
 
 def _extension_off_by_mac_silence() -> bool:
@@ -7830,14 +7898,14 @@ def get_extension_status() -> str:
             with open(seen_file, "r", encoding="utf-8") as f:
                 content = f.read().strip()
             if content in ("installed", "install", "not_connected"):
-                return "installed"
+                return _installed_or_off()
             try:
                 ts = float(content)
                 # Stale fake Connected (old curl/ping without extension header): never paired
                 # a real extension ID → treat as not connected until a real extension checks in.
                 if not _known_extension_ids() and (time.time() - ts) > 20.0:
                     if last <= 0 or (time.time() - last) > 20.0:
-                        return "installed"
+                        return _installed_or_off()
                 if last <= 0:
                     with _extension_status_lock:
                         _last_extension_ping = ts
@@ -7850,15 +7918,39 @@ def get_extension_status() -> str:
                 # Sticky Connected: browser close must NOT become Off.
                 return "connected"
             except (ValueError, TypeError):
-                return "installed"
+                return _installed_or_off()
     except Exception:
         pass
 
     if last > 0 and _known_extension_ids():
         return "connected"
 
-    return "installed"
+    # Never paired (fresh install / wiped state). A copy that is in the browser but
+    # switched Off must still show Off on the website — not a plain "Installed".
+    return _installed_or_off()
 
 
 
 
+
+
+def _admin_block_message_for_rule(rule_name: str) -> str:
+    """The Guard Rule's own block message (warning_message) by rule name — used by block popups."""
+    name = str(rule_name or "").strip().lower()
+    if not name:
+        return ""
+    # "Rule: reason" labels (rule_label) -> the rule name part
+    base = name.split(":")[0].strip()
+    for r in dynamic_rules():
+        rn = str(r.get("name") or "").strip().lower()
+        if rn and rn in (name, base):
+            return str(r.get("warning_message") or "").strip()
+    return ""
+
+
+try:
+    from guard_platform import set_block_message_resolver as _set_bmr
+
+    _set_bmr(_admin_block_message_for_rule)
+except Exception:
+    pass
