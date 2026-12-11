@@ -4,6 +4,17 @@
  * to storage changes. Tabs never poll the agent themselves, so websites that are
  * not Target Websites generate no traffic and receive no policy data.
  */
+// Never let a stray error / rejected promise land in chrome://extensions → Errors.
+// The worker must keep running: every loop below already recovers on its own.
+try {
+  self.addEventListener("error", function (e) {
+    try { if (e && e.preventDefault) e.preventDefault(); } catch (_) {}
+  });
+  self.addEventListener("unhandledrejection", function (e) {
+    try { if (e && e.preventDefault) e.preventDefault(); } catch (_) {}
+  });
+} catch (_) {}
+
 if (typeof importScripts === "function") {
   // Chrome service worker. Safe isolated imports with fallback to prevent NetworkError crashes
   try {
@@ -946,6 +957,9 @@ var WATCH_WAIT_SECONDS = 20; // under the 30s MV3 service worker idle limit
 var WATCH_RETRY_MS = 250;  // Keep searching every 250ms until EXE/extension pair connects
 var _watchRunning = false;
 var _watchVersion = -1;
+var _watchGen = 0;
+var _watchTickAt = 0; // last time the watch loop made progress (watchdog)
+var WATCH_STALL_MS = 45000; // one long-poll is at most ~25s; longer = loop is stuck
 
 function fetchJsonWithTimeout(url, ms) {
   // Wait for guard_instance_id BEFORE any identity request. MV3 SW cold-start used to
@@ -1007,14 +1021,28 @@ function clearPolicyOnAgentOff() {
 }
 
 function watchAgent() {
-  if (_watchRunning) return;
+  if (_watchRunning) {
+    // Watchdog: a loop that stopped ticking (hung callback / suspended timer) is restarted
+    // so the extension never stays disconnected until the browser is restarted.
+    if (_watchTickAt && Date.now() - _watchTickAt > WATCH_STALL_MS) {
+      _watchRunning = false;
+    } else {
+      return;
+    }
+  }
   _watchRunning = true;
+  _watchTickAt = Date.now();
+  var myGen = ++_watchGen; // a restarted loop retires the stuck one if it ever wakes up
 
   function next(delayMs) {
+    if (myGen !== _watchGen) return;
+    _watchTickAt = Date.now();
     setTimeout(loop, delayMs);
   }
 
   function loop() {
+    if (myGen !== _watchGen) return;
+    _watchTickAt = Date.now();
     // Any extension API call resets the service worker idle timer, keeping this loop alive.
     chrome.storage.local.get(["last_sync", "agent_link_status"], function (saved) {
       resolveGuardBase(function (base) {
@@ -1092,6 +1120,19 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
     }
   });
 }
+
+// Any browser activity wakes a sleeping service worker (listeners must exist at top level),
+// and each wake re-arms the ping + watch loops, so the extension stays Connected.
+function kickGuardAlive() {
+  try { pingGuardAlive(); } catch (_) {}
+  try { watchAgent(); } catch (_) {}
+}
+try {
+  if (chrome.tabs && chrome.tabs.onActivated) chrome.tabs.onActivated.addListener(kickGuardAlive);
+  if (chrome.tabs && chrome.tabs.onCreated) chrome.tabs.onCreated.addListener(kickGuardAlive);
+  if (chrome.windows && chrome.windows.onFocusChanged) chrome.windows.onFocusChanged.addListener(kickGuardAlive);
+  if (chrome.windows && chrome.windows.onCreated) chrome.windows.onCreated.addListener(kickGuardAlive);
+} catch (_) {}
 
 // After an install / update / reload, Chrome does NOT inject the new content script into
 // tabs that are already open — an open ChatGPT/Gemini/... tab ran with no YP-Raksha at all
