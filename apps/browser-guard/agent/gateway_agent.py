@@ -490,6 +490,23 @@ def main() -> None:
     print("[Gateway Guard] Agent is active. Sleep/shutdown keep monitoring; only uninstall stops Guard.")
     print("[Gateway Guard] IMPORTANT: Fully quit Chrome/Edge/Safari (all windows) then reopen for PAC to stick.")
     # mitmdump/asyncio requires the main thread (macOS: set_wakeup_fd). Do NOT run proxy in a worker thread.
+    def _guard_is_uninstalling() -> bool:
+        # Uninstall (key / remote) stops the worker on purpose — never respawn it, or an
+        # orphan MitM keeps intercepting with a CA that was just removed (TLS errors).
+        try:
+            import agent_policy_sync
+
+            if agent_policy_sync.is_uninstalling():
+                return True
+        except Exception:
+            pass
+        try:
+            from agent_lifecycle import _authorized_uninstall_in_progress
+
+            return bool(_authorized_uninstall_in_progress())
+        except Exception:
+            return False
+
     bundle_quick_failures = 0
     try:
         while not stop_event.is_set():
@@ -508,6 +525,10 @@ def main() -> None:
                 print(f"[Gateway Guard WARNING] Proxy crashed: {e}")
             if stop_event.is_set():
                 break
+            if _guard_is_uninstalling():
+                print("[Gateway Guard] Proxy stopped for uninstall — not restarting.", flush=True)
+                stop_event.set()
+                break
             if running_bundle_sha() and time.time() - started < 60:
                 bundle_quick_failures += 1
                 if bundle_quick_failures >= 2:
@@ -522,6 +543,10 @@ def main() -> None:
             free_proxy_port(port)
             # Fast rebind after sleep/crash so Admin UI does not flip Offline / Degraded.
             stop_event.wait(0.5)
+            if _guard_is_uninstalling():
+                print("[Gateway Guard] Uninstall in progress — proxy restart cancelled.", flush=True)
+                stop_event.set()
+                break
     finally:
         stop_event.set()
         if not SERVER_MODE and not _cleaned["done"] and not _update_in_progress():

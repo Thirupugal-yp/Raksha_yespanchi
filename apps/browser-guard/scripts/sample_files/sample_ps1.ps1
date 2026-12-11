@@ -1,0 +1,3 @@
+# config
+SECRET = "Customer record ZEBRA036QUARTZ Aadhaar 4573 4747 4637 PAN ABCDE1234F"
+print(SECRET)

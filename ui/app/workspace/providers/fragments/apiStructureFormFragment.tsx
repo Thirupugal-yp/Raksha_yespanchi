@@ -121,6 +121,8 @@ export function ApiStructureFormFragment({ provider }: Props) {
 										<SelectItem value="cohere">Cohere</SelectItem>
 										<SelectItem value="gemini">Gemini</SelectItem>
 										<SelectItem value="replicate">Replicate</SelectItem>
+										<SelectItem value="fireworks">Fireworks</SelectItem>
+										<SelectItem value="huggingface">Hugging Face</SelectItem>
 									</SelectContent>
 								</Select>
 								<FormDescription>The underlying provider this custom provider will use</FormDescription>

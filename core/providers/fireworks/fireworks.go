@@ -13,12 +13,13 @@ import (
 
 // FireworksProvider implements the Provider interface for Fireworks AI's API.
 type FireworksProvider struct {
-	logger              schemas.Logger        // Logger for provider operations
-	client              *fasthttp.Client      // HTTP client for unary API requests (ReadTimeout bounds overall response)
-	streamingClient     *fasthttp.Client      // HTTP client for streaming API requests (no ReadTimeout; idle governed by NewIdleTimeoutReader)
-	networkConfig       schemas.NetworkConfig // Network configuration including extra headers
-	sendBackRawRequest  bool                  // Whether to include raw request in GatewayResponse
-	sendBackRawResponse bool                  // Whether to include raw response in GatewayResponse
+	logger               schemas.Logger                // Logger for provider operations
+	client               *fasthttp.Client              // HTTP client for unary API requests (ReadTimeout bounds overall response)
+	streamingClient      *fasthttp.Client              // HTTP client for streaming API requests (no ReadTimeout; idle governed by NewIdleTimeoutReader)
+	networkConfig        schemas.NetworkConfig         // Network configuration including extra headers
+	customProviderConfig *schemas.CustomProviderConfig // Custom provider config (nil for the built-in Fireworks provider)
+	sendBackRawRequest   bool                          // Whether to include raw request in GatewayResponse
+	sendBackRawResponse  bool                          // Whether to include raw response in GatewayResponse
 }
 
 // NewFireworksProvider creates a new Fireworks AI provider instance.
@@ -50,18 +51,28 @@ func NewFireworksProvider(config *schemas.ProviderConfig, logger schemas.Logger)
 	config.NetworkConfig.BaseURL = providerUtils.NormalizeOpenAICompatibleBaseURL(config.NetworkConfig.BaseURL)
 
 	return &FireworksProvider{
-		logger:              logger,
-		client:              client,
-		streamingClient:     streamingClient,
-		networkConfig:       config.NetworkConfig,
-		sendBackRawRequest:  config.SendBackRawRequest,
-		sendBackRawResponse: config.SendBackRawResponse,
+		logger:               logger,
+		client:               client,
+		streamingClient:      streamingClient,
+		networkConfig:        config.NetworkConfig,
+		customProviderConfig: config.CustomProviderConfig,
+		sendBackRawRequest:   config.SendBackRawRequest,
+		sendBackRawResponse:  config.SendBackRawResponse,
 	}, nil
 }
 
 // GetProviderKey returns the provider identifier for Fireworks AI.
 func (provider *FireworksProvider) GetProviderKey() schemas.ModelProvider {
-	return schemas.Fireworks
+	return providerUtils.GetProviderName(schemas.Fireworks, provider.customProviderConfig)
+}
+
+// buildRequestURL constructs the full request URL, honoring custom provider path overrides.
+func (provider *FireworksProvider) buildRequestURL(ctx *schemas.GatewayContext, defaultPath string, requestType schemas.RequestType) string {
+	path, isCompleteURL := providerUtils.GetRequestPath(ctx, defaultPath, provider.customProviderConfig, requestType)
+	if isCompleteURL {
+		return path
+	}
+	return provider.networkConfig.BaseURL + path
 }
 
 // ListModels lists models for Fireworks AI from each key's configured models and aliases.
@@ -69,6 +80,9 @@ func (provider *FireworksProvider) GetProviderKey() schemas.ModelProvider {
 // "Error listing deployed models"), so models are sourced from config rather than a live
 // API call, mirroring the Replicate non-deployment path.
 func (provider *FireworksProvider) ListModels(ctx *schemas.GatewayContext, keys []schemas.Key, request *schemas.GatewayListModelsRequest) (*schemas.GatewayListModelsResponse, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.ListModelsRequest); err != nil {
+		return nil, err
+	}
 	return providerUtils.HandleMultipleListModelsRequests(ctx, keys, request, provider.listModelsByKey)
 }
 
@@ -80,7 +94,7 @@ func (provider *FireworksProvider) ListModels(ctx *schemas.GatewayContext, keys 
 // yield an empty list and drop configured models/aliases from the unfiltered catalog view.
 func (provider *FireworksProvider) listModelsByKey(_ *schemas.GatewayContext, key schemas.Key, _ *schemas.GatewayListModelsRequest) (*schemas.GatewayListModelsResponse, *schemas.GatewayError) {
 	return (&openai.OpenAIListModelsResponse{}).ToGatewayListModelsResponse(
-		schemas.Fireworks,
+		provider.GetProviderKey(),
 		key.Models,
 		key.BlacklistedModels,
 		key.Aliases,
@@ -90,10 +104,13 @@ func (provider *FireworksProvider) listModelsByKey(_ *schemas.GatewayContext, ke
 
 // TextCompletion performs a text completion request to the Fireworks AI API.
 func (provider *FireworksProvider) TextCompletion(ctx *schemas.GatewayContext, key schemas.Key, request *schemas.GatewayTextCompletionRequest) (*schemas.GatewayTextCompletionResponse, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.TextCompletionRequest); err != nil {
+		return nil, err
+	}
 	return openai.HandleOpenAITextCompletionRequest(
 		ctx,
 		provider.client,
-		provider.networkConfig.BaseURL+providerUtils.GetPathFromContext(ctx, "/v1/completions"),
+		provider.buildRequestURL(ctx, "/v1/completions", schemas.TextCompletionRequest),
 		request,
 		openai.BearerAuthHeader(key),
 		provider.networkConfig.ExtraHeaders,
@@ -108,10 +125,13 @@ func (provider *FireworksProvider) TextCompletion(ctx *schemas.GatewayContext, k
 
 // TextCompletionStream performs a streaming text completion request to the Fireworks AI API.
 func (provider *FireworksProvider) TextCompletionStream(ctx *schemas.GatewayContext, postHookRunner schemas.PostHookRunner, postHookSpanFinalizer func(context.Context), key schemas.Key, request *schemas.GatewayTextCompletionRequest) (chan *schemas.GatewayStreamChunk, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.TextCompletionStreamRequest); err != nil {
+		return nil, err
+	}
 	return openai.HandleOpenAITextCompletionStreaming(
 		ctx,
 		provider.streamingClient,
-		provider.networkConfig.BaseURL+providerUtils.GetPathFromContext(ctx, "/v1/completions"),
+		provider.buildRequestURL(ctx, "/v1/completions", schemas.TextCompletionStreamRequest),
 		request,
 		openai.BearerAuthHeader(key),
 		provider.networkConfig.ExtraHeaders,
@@ -130,10 +150,13 @@ func (provider *FireworksProvider) TextCompletionStream(ctx *schemas.GatewayCont
 
 // ChatCompletion performs a chat completion request to the Fireworks AI API.
 func (provider *FireworksProvider) ChatCompletion(ctx *schemas.GatewayContext, key schemas.Key, request *schemas.GatewayChatRequest) (*schemas.GatewayChatResponse, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.ChatCompletionRequest); err != nil {
+		return nil, err
+	}
 	return openai.HandleOpenAIChatCompletionRequest(
 		ctx,
 		provider.client,
-		provider.networkConfig.BaseURL+providerUtils.GetPathFromContext(ctx, "/v1/chat/completions"),
+		provider.buildRequestURL(ctx, "/v1/chat/completions", schemas.ChatCompletionRequest),
 		request,
 		openai.BearerAuthHeader(key),
 		provider.networkConfig.ExtraHeaders,
@@ -152,17 +175,20 @@ func (provider *FireworksProvider) ChatCompletion(ctx *schemas.GatewayContext, k
 // Uses Fireworks AI's OpenAI-compatible streaming format.
 // Returns a channel containing GatewayStreamChunk objects representing the stream or an error if the request fails.
 func (provider *FireworksProvider) ChatCompletionStream(ctx *schemas.GatewayContext, postHookRunner schemas.PostHookRunner, postHookSpanFinalizer func(context.Context), key schemas.Key, request *schemas.GatewayChatRequest) (chan *schemas.GatewayStreamChunk, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.ChatCompletionStreamRequest); err != nil {
+		return nil, err
+	}
 	return openai.HandleOpenAIChatCompletionStreaming(
 		ctx,
 		provider.streamingClient,
-		provider.networkConfig.BaseURL+providerUtils.GetPathFromContext(ctx, "/v1/chat/completions"),
+		provider.buildRequestURL(ctx, "/v1/chat/completions", schemas.ChatCompletionStreamRequest),
 		request,
 		openai.BearerAuthHeader(key),
 		provider.networkConfig.ExtraHeaders,
 		provider.networkConfig.StreamIdleTimeoutInSeconds,
 		providerUtils.ShouldSendBackRawRequest(ctx, provider.sendBackRawRequest),
 		providerUtils.ShouldSendBackRawResponse(ctx, provider.sendBackRawResponse),
-		schemas.Fireworks,
+		provider.GetProviderKey(),
 		postHookRunner,
 		nil,
 		nil,
@@ -177,10 +203,13 @@ func (provider *FireworksProvider) ChatCompletionStream(ctx *schemas.GatewayCont
 
 // Responses performs a responses request to the Fireworks AI API.
 func (provider *FireworksProvider) Responses(ctx *schemas.GatewayContext, key schemas.Key, request *schemas.GatewayResponsesRequest) (*schemas.GatewayResponsesResponse, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.ResponsesRequest); err != nil {
+		return nil, err
+	}
 	return openai.HandleOpenAIResponsesRequest(
 		ctx,
 		provider.client,
-		provider.networkConfig.BaseURL+providerUtils.GetPathFromContext(ctx, "/v1/responses"),
+		provider.buildRequestURL(ctx, "/v1/responses", schemas.ResponsesRequest),
 		request,
 		openai.BearerAuthHeader(key),
 		provider.networkConfig.ExtraHeaders,
@@ -196,10 +225,13 @@ func (provider *FireworksProvider) Responses(ctx *schemas.GatewayContext, key sc
 
 // ResponsesStream performs a streaming responses request to the Fireworks AI API.
 func (provider *FireworksProvider) ResponsesStream(ctx *schemas.GatewayContext, postHookRunner schemas.PostHookRunner, postHookSpanFinalizer func(context.Context), key schemas.Key, request *schemas.GatewayResponsesRequest) (chan *schemas.GatewayStreamChunk, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.ResponsesStreamRequest); err != nil {
+		return nil, err
+	}
 	return openai.HandleOpenAIResponsesStreaming(
 		ctx,
 		provider.streamingClient,
-		provider.networkConfig.BaseURL+providerUtils.GetPathFromContext(ctx, "/v1/responses"),
+		provider.buildRequestURL(ctx, "/v1/responses", schemas.ResponsesStreamRequest),
 		request,
 		openai.BearerAuthHeader(key),
 		provider.networkConfig.ExtraHeaders,
@@ -220,10 +252,13 @@ func (provider *FireworksProvider) ResponsesStream(ctx *schemas.GatewayContext, 
 
 // Embedding performs an embedding request to the Fireworks AI provider.
 func (provider *FireworksProvider) Embedding(ctx *schemas.GatewayContext, key schemas.Key, request *schemas.GatewayEmbeddingRequest) (*schemas.GatewayEmbeddingResponse, *schemas.GatewayError) {
+	if err := providerUtils.CheckOperationAllowed(schemas.Fireworks, provider.customProviderConfig, schemas.EmbeddingRequest); err != nil {
+		return nil, err
+	}
 	return openai.HandleOpenAIEmbeddingRequest(
 		ctx,
 		provider.client,
-		provider.networkConfig.BaseURL+providerUtils.GetPathFromContext(ctx, "/v1/embeddings"),
+		provider.buildRequestURL(ctx, "/v1/embeddings", schemas.EmbeddingRequest),
 		request,
 		openai.BearerAuthHeader(key),
 		provider.networkConfig.ExtraHeaders,

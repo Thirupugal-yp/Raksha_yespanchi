@@ -128,7 +128,7 @@ func NewCohereProvider(config *schemas.ProviderConfig, logger schemas.Logger) (*
 	if config.NetworkConfig.BaseURL == "" {
 		config.NetworkConfig.BaseURL = "https://api.cohere.ai"
 	}
-	config.NetworkConfig.BaseURL = providerUtils.NormalizeOpenAICompatibleBaseURL(config.NetworkConfig.BaseURL)
+	config.NetworkConfig.BaseURL = providerUtils.NormalizeCohereBaseURL(config.NetworkConfig.BaseURL)
 
 	return &CohereProvider{
 		logger:               logger,

@@ -26,10 +26,12 @@ import { AllowedRequestsFields } from "../fragments/allowedRequestsFields";
 const formSchema = z.object({
 	name: z.string().min(1),
 	baseFormat: z.string().min(1),
-	base_url: z.preprocess(
-		(val) => prepareProviderBaseURL(typeof val === "string" ? val : ""),
-		z.string().min(1, "Base URL is required").url("Must be a valid URL"),
-	),
+	// transform+pipe (instead of preprocess) keeps the input type `string`, so the form
+	// input/output types stay identical and react-hook-form typing works.
+	base_url: z
+		.string()
+		.transform((val) => prepareProviderBaseURL(val ?? ""))
+		.pipe(z.string().min(1, "Base URL is required").url("Must be a valid URL")),
 	allowed_requests: allowedRequestsSchema,
 	request_path_overrides: z.record(z.string(), z.string().optional()).optional(),
 	is_key_less: z.boolean().optional(),
@@ -199,7 +201,8 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 													<SelectItem value="cohere">Cohere</SelectItem>
 													<SelectItem value="bedrock">AWS Bedrock</SelectItem>
 													<SelectItem value="replicate">Replicate</SelectItem>
-								<SelectItem value="fireworks">Fireworks</SelectItem>
+													<SelectItem value="fireworks">Fireworks</SelectItem>
+													<SelectItem value="huggingface">Hugging Face</SelectItem>
 												</SelectContent>
 											</Select>
 										</FormControl>
@@ -228,7 +231,10 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 											<span className="block">
 												Any common paste works — host only, with/without <code className="text-xs">https://</code>, with/without{" "}
 												<code className="text-xs">/v1</code>, or a full docs URL. {PRODUCT_NAME} normalizes it and appends the
-												right paths for every method (models, chat, embeddings, …).
+												right paths for every method (models, chat, embeddings, …). Gemini gets <code className="text-xs">/v1beta</code>{" "}
+												added when missing, and OpenAI-format URLs that already include a version (e.g.{" "}
+												<code className="text-xs">/api/paas/v4</code>, <code className="text-xs">/v1beta/openai</code>) are
+												handled automatically.
 											</span>
 											{connectsAs ? (
 												<span className="block" data-testid="base-url-connects-as">
@@ -243,6 +249,7 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 												{" · "}Bedrock <code className="text-xs">{CustomProviderBaseUrlExamples.bedrock}</code>
 												{" · "}Replicate <code className="text-xs">{CustomProviderBaseUrlExamples.replicate}</code>
 												{" · "}Fireworks <code className="text-xs">{CustomProviderBaseUrlExamples.fireworks}</code>
+												{" · "}Hugging Face <code className="text-xs">{CustomProviderBaseUrlExamples.huggingface}</code>
 											</span>
 										</FormDescription>
 										<FormMessage />

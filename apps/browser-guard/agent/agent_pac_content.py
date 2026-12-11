@@ -587,7 +587,8 @@ def _expand_ai_companion_hosts(hosts: list[str], *, desktop_apps: bool = False) 
             "content-alkalicore-pa.googleapis.com",
             "aitk.googleapis.com",
             "www.googleapis.com",
-            "googleapis.com",
+            # No bare "googleapis.com": it pulled EVERY Google API host (play., cloudcode-pa.,
+            # aicode. …) through MitM and apps that do not trust the Guard CA failed TLS.
             "clients6.google.com",
             "ogads-pa.clients6.google.com",
             "oauth2.googleapis.com",
@@ -797,6 +798,13 @@ def build_pac_from_targets(proxy_addr: str) -> str | None:
             ]
     if not isinstance(targets, list):
         return None
+    # Auto-learned API/upload hosts of Monitored Targets (monitor-only rows).
+    try:
+        from companion_hosts import merge_into_targets
+
+        targets = merge_into_targets(targets)
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] companion hosts merge (PAC) failed: {e}")
 
     # Browser Target Monitored / Block → fail-closed primary PAC hosts.
     # Apps Monitor ON alone must NOT add the UI host (gemini.google.com tabs stayed

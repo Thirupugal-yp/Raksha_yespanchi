@@ -389,6 +389,66 @@ def _notify_block_masked_async(host: str, result: dict) -> None:
         pass
 
 
+_companion_pac_lock = threading.Lock()
+_companion_pac_pending = False
+
+
+def _rebuild_pac_for_companions() -> None:
+    """New companion host → rebuild local PAC so the browser routes it via the proxy."""
+    global _companion_pac_pending
+    try:
+        time.sleep(1.5)  # coalesce a burst of reports into one rebuild
+        with _companion_pac_lock:
+            _companion_pac_pending = False
+        try:
+            from agent_desktop_apps import _proxy_listening
+
+            if not _proxy_listening():
+                return  # never arm fail-closed routes while MitM is down
+        except Exception:
+            pass
+        from agent_config import PROXY_ADDR
+        from agent_pac_content import build_pac_from_targets, write_local_pac
+
+        pac = build_pac_from_targets(PROXY_ADDR)
+        if pac:
+            write_local_pac(pac)
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] companion PAC rebuild failed: {e}", flush=True)
+
+
+def _ingest_companion_hosts(data: dict) -> list:
+    """Validate a Target tab's report and store new companion hosts.
+
+    The page host must itself be a Monitored Target — a non-target page can never add
+    hosts. Hosts are filtered + capped in companion_hosts.record().
+    """
+    global _companion_pac_pending
+    page_host = str(data.get("page_host") or "").strip().lower()
+    hosts = data.get("hosts")
+    if not page_host or not isinstance(hosts, list) or not hosts:
+        return []
+    try:
+        from agent_extension import host_monitored, monitored_hosts
+
+        if not host_monitored(page_host, monitored_hosts()):
+            return []
+        import companion_hosts
+
+        added = companion_hosts.record(page_host, hosts[:50])
+    except Exception as e:
+        print(f"[Gateway Guard WARNING] companion hosts ingest failed: {e}", flush=True)
+        return []
+    if added:
+        print(f"[Gateway Guard] Companion hosts learned for {page_host}: {', '.join(added)}", flush=True)
+        with _companion_pac_lock:
+            start = not _companion_pac_pending
+            _companion_pac_pending = True
+        if start:
+            threading.Thread(target=_rebuild_pac_for_companions, name="companion-pac", daemon=True).start()
+    return added
+
+
 class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
     def _check_and_record_extension_activity(self, path: str) -> None:
         _check_and_record_extension_activity(self, path)
@@ -452,6 +512,21 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             from agent_extension import authorize_ai_session
             result = authorize_ai_session(data)
             self._json(200, result)
+            return
+
+        if path in ("/extension/companion-hosts", "/extension/companions"):
+            # Target tab reported cross-host API/upload hosts (page_hook → content.js).
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except Exception:
+                length = 0
+            raw = self.rfile.read(min(length, 50_000)) if length > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
+            except Exception:
+                data = {}
+            added = _ingest_companion_hosts(data if isinstance(data, dict) else {})
+            self._json(200, {"status": "ok", "added": added})
             return
 
         if path in ("/extension/sync_storage", "/extension/storage"):

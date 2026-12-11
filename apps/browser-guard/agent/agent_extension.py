@@ -2756,6 +2756,8 @@ _KNOWN_DOC_TYPES = frozenset({
     "pdf", "docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "msg",
     "pages", "numbers", "key", "iwork", "zip", "7z", "gz", "rar", "tar", "eml", "epub",
     "bz2", "xz", "tgz", "tbz2", "tbz", "txz",
+    # SQLite databases are parsed table-by-table (_extract_sqlite_text), so a real read counts as verified.
+    "sqlite", "sqlite3", "db", "db3",
 })
 
 

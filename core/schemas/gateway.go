@@ -145,6 +145,7 @@ var SupportedBaseProviders = []ModelProvider{
 	OpenAI,
 	HuggingFace,
 	Replicate,
+	Fireworks,
 }
 
 // StandardProviders is the list of all built-in (non-custom) providers.

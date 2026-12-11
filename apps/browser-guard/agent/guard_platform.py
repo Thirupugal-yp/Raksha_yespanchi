@@ -51,14 +51,65 @@ GUARD_POPUP_SECONDS = 4.0
 _MAC_HUD_JS = r"""
 ObjC.import('Cocoa');
 function run(argv) {
-  var title = argv[0] || 'YP-Raksha', body = argv[1] || '', kind = argv[2] || 'block';
+  var rawTitle = argv[0] || 'YP-Raksha', body = argv[1] || '', kind = argv[2] || 'block';
   var secs = parseFloat(argv[3] || '4');
-  $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
-  var colors = {block: [0.90, 0.22, 0.22], redact: [0.22, 0.62, 0.92], warn: [0.96, 0.66, 0.10]};
-  var c = colors[kind] || colors.block;
+  var renderTo = argv[4] || '';  // preview/test only: draw to PNG instead of showing
+  if (!(secs > 0)) secs = 4;
+  var app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+
+  // Channels clamped below 1.0: JXA crashes bridging .CGColor of exact-white sRGB colours.
+  function rgba(r, g, b, a) {
+    function k(x) { return Math.min(0.999, Math.max(0.001, x)); }
+    return $.NSColor.colorWithSRGBRedGreenBlueAlpha(k(r), k(g), k(b), a);
+  }
+  var THEME = {
+    block:  {c: [0.94, 0.30, 0.30], sym: 'xmark.octagon.fill',            glyph: '✕', okText: [1, 1, 1]},
+    warn:   {c: [0.98, 0.72, 0.16], sym: 'exclamationmark.triangle.fill', glyph: '!',      okText: [0.12, 0.10, 0.04]},
+    redact: {c: [0.30, 0.60, 0.98], sym: 'eye.slash.fill',                glyph: '•', okText: [1, 1, 1]}
+  };
+  var th = THEME[kind] || THEME.block, c = th.c;
+
+  // "YP-Raksha - Blocked: File Policy" → brand line + "Blocked: File Policy" headline.
+  var head = String(rawTitle).replace(/^\s*YP[-\s]?Raksha\s*[-–—:·]\s*/i, '').trim() || 'YP-Raksha';
+  var msg = String(body).replace(/\s+/g, ' ').trim();
+
+  var W = 400, PAD = 16, ICON = 30, GAP = 12;
+  var textX = PAD + ICON + GAP, textW = W - textX - PAD - 18;
+  var bodyX = textX, bodyW = W - bodyX - PAD;
+  var BTN_H = 24, BAR_H = 3, GAP_BTN = 10, PAD_BOT = 12;
+
+  function makeLabel(text, size, weight, rgb, alpha, wrap) {
+    var t = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 100, 20));
+    t.setStringValue(text);
+    t.setBezeled(false); t.setDrawsBackground(false); t.setEditable(false); t.setSelectable(false);
+    t.setFont(weight ? $.NSFont.systemFontOfSizeWeight(size, weight) : $.NSFont.systemFontOfSize(size));
+    t.setTextColor(rgba(rgb[0], rgb[1], rgb[2], alpha));
+    if (wrap) {
+      t.cell.setWraps(true);
+      t.cell.setLineBreakMode($.NSLineBreakByWordWrapping);
+      t.cell.setTruncatesLastVisibleLine(true);
+    } else {
+      t.cell.setLineBreakMode($.NSLineBreakByTruncatingTail);
+    }
+    return t;
+  }
+  function fitHeight(t, width, maxH) {
+    var s = t.cell.cellSizeForBounds($.NSMakeRect(0, 0, width, 10000));
+    return Math.min(Math.ceil(s.height), maxH);
+  }
+
+  var brand = makeLabel('YP-RAKSHA', 10, 0.4, [1, 1, 1], 0.50, false);
+  var title = makeLabel(head, 14, 0.4, [1, 1, 1], 0.97, true);
+  var text = makeLabel(msg, 12.5, 0, [1, 1, 1], 0.80, true);
+  var titleH = fitHeight(title, textW, 38);
+  var bodyH = msg ? fitHeight(text, bodyW, 128) : 0;
+
+  var headerH = Math.max(ICON, 14 + 2 + titleH);
+  var H = PAD + headerH + (msg ? 6 + bodyH : 0) + GAP_BTN + BTN_H + PAD_BOT + BAR_H;
+
   var scr = $.NSScreen.mainScreen.visibleFrame;
-  var w = 460, h = 178, btnH = 28, btnY = 14;
-  var rect = $.NSMakeRect(scr.origin.x + scr.size.width - w - 18, scr.origin.y + scr.size.height - h - 14, w, h);
+  var rect = $.NSMakeRect(scr.origin.x + scr.size.width - W - 16, scr.origin.y + scr.size.height - H - 12, W, H);
   var p = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(rect, 128, $.NSBackingStoreBuffered, false);
   p.setLevel(1000);
   p.setCollectionBehavior(1 | 16 | 256);
@@ -66,59 +117,110 @@ function run(argv) {
   p.setOpaque(false);
   p.setBackgroundColor($.NSColor.clearColor);
   p.setHasShadow(true);
+
   var v = p.contentView;
   v.setWantsLayer(true);
-  v.layer.setCornerRadius(12);
-  v.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.13, 0.97).CGColor);
-  var bar = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 6, h));
-  bar.setWantsLayer(true);
-  bar.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0], c[1], c[2], 1).CGColor);
-  v.addSubview(bar);
-  function label(text, y, hgt, size, bold, rgb) {
-    var t = $.NSTextField.alloc.initWithFrame($.NSMakeRect(20, y, w - 48, hgt));
-    t.setStringValue(text);
-    t.setBezeled(false); t.setDrawsBackground(false); t.setEditable(false); t.setSelectable(false);
-    t.setFont(bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
-    t.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(rgb[0], rgb[1], rgb[2], 1));
-    t.cell.setWraps(true);
-    t.cell.setLineBreakMode($.NSLineBreakByTruncatingTail);
-    v.addSubview(t);
+  v.layer.setCornerRadius(14);
+  v.layer.setMasksToBounds(true);
+  v.layer.setBackgroundColor(rgba(0.115, 0.115, 0.13, 0.98).CGColor);
+  v.layer.setBorderWidth(1);
+  v.layer.setBorderColor(rgba(1, 1, 1, 0.09).CGColor);
+
+  // y grows upward in AppKit: lay out from the top edge down.
+  var top = H - PAD;
+
+  // Icon badge: tinted circle + SF Symbol (falls back to a glyph on old macOS).
+  var badge = $.NSView.alloc.initWithFrame($.NSMakeRect(PAD, top - ICON, ICON, ICON));
+  badge.setWantsLayer(true);
+  badge.layer.setCornerRadius(ICON / 2);
+  badge.layer.setBackgroundColor(rgba(c[0], c[1], c[2], 0.18).CGColor);
+  v.addSubview(badge);
+  var img = null;
+  try { img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription(th.sym, $()); } catch (e) { img = null; }
+  if (img && !img.isNil()) {
+    try {
+      var cfg = $.NSImageSymbolConfiguration.configurationWithPointSizeWeight(15, 0.3);
+      img = img.imageWithSymbolConfiguration(cfg);
+    } catch (e) {}
+    var iv = $.NSImageView.alloc.initWithFrame($.NSMakeRect(PAD, top - ICON, ICON, ICON));
+    iv.setImage(img);
+    iv.setImageScaling(0);  // proportionally down
+    try { iv.setContentTintColor(rgba(c[0], c[1], c[2], 1)); } catch (e) {}
+    v.addSubview(iv);
+  } else {
+    var g = makeLabel(th.glyph, 15, 0.6, c, 1, false);
+    g.setAlignment(1);
+    g.setFrame($.NSMakeRect(PAD, top - ICON + 6, ICON, 20));
+    v.addSubview(g);
   }
-  label(title, h - 40, 24, 15, true, c);
-  label(body, btnY + btnH + 8, h - 52 - (btnY + btnH), 12.5, false, [0.92, 0.92, 0.94]);
-  // ✕ close (top-right). Non-activating panel: clicks never steal chat-app focus.
-  var cx = w - 30, cy = h - 30, cs = 22;
-  var xb = $.NSTextField.alloc.initWithFrame($.NSMakeRect(cx, cy, cs, cs));
-  xb.setStringValue('✕');
-  xb.setBezeled(false); xb.setDrawsBackground(false); xb.setEditable(false); xb.setSelectable(false);
-  xb.setAlignment(2);
-  xb.setFont($.NSFont.boldSystemFontOfSize(14));
-  xb.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.75, 0.75, 0.78, 1));
+
+  brand.setFrame($.NSMakeRect(textX - 2, top - 14, textW, 14));
+  v.addSubview(brand);
+  title.setFrame($.NSMakeRect(textX - 2, top - 16 - titleH, textW + 4, titleH));
+  v.addSubview(title);
+
+  // ✕ (top-right, muted).
+  var XS = 20, xX = W - PAD - XS + 4, xY = H - PAD - XS + 4;
+  var xb = makeLabel('✕', 11.5, 0.4, [1, 1, 1], 0.45, false);
+  xb.setAlignment(1);
+  xb.setFrame($.NSMakeRect(xX, xY + 2, XS, XS - 4));
   v.addSubview(xb);
-  // Hit targets: [x0, y0, x1, y1] — dismiss on click (OK / ✕).
-  var hits = [[cx - 6, cy - 6, cx + cs + 6, cy + cs + 6]];
-  var okW = 72, okX = w - 18 - okW;
-  var okBg = $.NSView.alloc.initWithFrame($.NSMakeRect(okX, btnY, okW, btnH));
+  var hits = [[xX - 8, xY - 8, xX + XS + 8, xY + XS + 8]];
+
+  var y = top - headerH;
+  if (msg) {
+    y -= 6 + bodyH;
+    text.setFrame($.NSMakeRect(bodyX - 2, y, bodyW + 4, bodyH));
+    v.addSubview(text);
+  }
+
+  // OK button (accent fill, right aligned).
+  var okW = 64, okX = W - PAD - okW, okY = BAR_H + PAD_BOT;
+  var okBg = $.NSView.alloc.initWithFrame($.NSMakeRect(okX, okY, okW, BTN_H));
   okBg.setWantsLayer(true);
-  okBg.layer.setCornerRadius(6);
-  okBg.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(c[0], c[1], c[2], 0.95).CGColor);
+  okBg.layer.setCornerRadius(7);
+  okBg.layer.setBackgroundColor(rgba(c[0], c[1], c[2], 1).CGColor);
   v.addSubview(okBg);
-  var ok = $.NSTextField.alloc.initWithFrame($.NSMakeRect(okX, btnY, okW, btnH));
-  ok.setStringValue('OK');
-  ok.setBezeled(false); ok.setDrawsBackground(false); ok.setEditable(false); ok.setSelectable(false);
+  var ok = makeLabel('OK', 12.5, 0.4, th.okText, 1, false);
   ok.setAlignment(1);
-  ok.setFont($.NSFont.boldSystemFontOfSize(12.5));
-  ok.setTextColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.98, 0.98, 0.99, 1));
+  ok.setFrame($.NSMakeRect(okX, okY + 4, okW, 16));
   v.addSubview(ok);
-  hits.push([okX - 2, btnY - 2, okX + okW + 2, btnY + btnH + 2]);
-  var app = $.NSApplication.sharedApplication;
+  hits.push([okX - 3, okY - 3, okX + okW + 3, okY + BTN_H + 3]);
+
+  // Auto-dismiss countdown (thin accent line along the bottom edge).
+  var track = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, W, BAR_H));
+  track.setWantsLayer(true);
+  track.layer.setBackgroundColor(rgba(1, 1, 1, 0.06).CGColor);
+  v.addSubview(track);
+  var bar = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, W, BAR_H));
+  bar.setWantsLayer(true);
+  bar.layer.setBackgroundColor(rgba(c[0], c[1], c[2], 0.85).CGColor);
+  v.addSubview(bar);
+
+  if (renderTo) {
+    // Preview: render the card (on a neutral backdrop) to PNG and exit.
+    // Show off-screen (never visible), let AppKit draw, then grab the window's own backing.
+    p.setFrameOrigin($.NSMakePoint(-10000, -10000));
+    p.orderFrontRegardless;
+    p.display;
+    var rep = v.bitmapImageRepForCachingDisplayInRect(v.bounds);
+    v.cacheDisplayInRectToBitmapImageRep(v.bounds, rep);
+    var png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+    png.writeToFileAtomically(renderTo, true);
+    p.orderOut(null);
+    return;
+  }
+
   app.finishLaunching;
   p.orderFrontRegardless;
   // NOT $.NSEventMaskAny: in JXA it is 2^63-1 → rounds to 2^63 as a JS double → the mask
   // matched NO event, so OK / ✕ clicks were never dequeued and the toast only timed out.
   var ANY_EVENT_MASK = 9007199254740991;  // 2^53-1: exact in a double, covers every event type
+  var t0 = $.NSDate.date;
   var end = $.NSDate.dateWithTimeIntervalSinceNow(secs);
   while ($.NSDate.date.compare(end) < 0) {
+    var left = Math.max(0, 1 - (-t0.timeIntervalSinceNow) / secs);
+    bar.setFrame($.NSMakeRect(0, 0, Math.round(W * left), BAR_H));
     var ev = app.nextEventMatchingMaskUntilDateInModeDequeue(
       ANY_EVENT_MASK, $.NSDate.dateWithTimeIntervalSinceNow(0.05), $.NSDefaultRunLoopMode, true);
     if (ev && !ev.isNil()) {
@@ -350,74 +452,126 @@ _WIN_HUD_PS = r"""
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = 'Stop'
+[Windows.Forms.Application]::EnableVisualStyles()
 function Dec([string]$b) {
   if (-not $b) { return '' }
   return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b))
 }
-$title = Dec '__TITLE_B64__'
-$body  = Dec '__BODY_B64__'
+$rawTitle = Dec '__TITLE_B64__'
+$body  = ((Dec '__BODY_B64__') -replace '\s+', ' ').Trim()
 $kind  = '__KIND__'
 $secs  = [double]'__SECS__'
 if ($secs -lt 1) { $secs = 4 }
-$map = @{
-  block  = [Drawing.Color]::FromArgb(230, 56, 56)
-  redact = [Drawing.Color]::FromArgb(56, 158, 235)
-  warn   = [Drawing.Color]::FromArgb(245, 168, 26)
+# Same look as the macOS HUD: icon badge, brand line, headline, wrapped body, OK, countdown.
+$themes = @{
+  block  = @{ c = [Drawing.Color]::FromArgb(240, 77, 77);  glyph = [char]0xE711; okText = [Drawing.Color]::White }
+  warn   = @{ c = [Drawing.Color]::FromArgb(250, 184, 41); glyph = [char]0xE7BA; okText = [Drawing.Color]::FromArgb(31, 26, 10) }
+  redact = @{ c = [Drawing.Color]::FromArgb(77, 153, 250); glyph = [char]0xED1A; okText = [Drawing.Color]::White }
 }
-$accent = $map[$kind]; if (-not $accent) { $accent = $map['block'] }
+$th = $themes[$kind]; if (-not $th) { $th = $themes['block'] }
+$accent = $th.c
+$bg = [Drawing.Color]::FromArgb(29, 29, 33)
+$head = ($rawTitle -replace '^\s*YP[-\s]?Raksha\s*[-–—:·]\s*', '').Trim()
+if (-not $head) { $head = 'YP-Raksha' }
+
+$W = 400; $PAD = 16; $ICON = 30; $GAP = 12
+$textX = $PAD + $ICON + $GAP; $textW = $W - $textX - $PAD - 18; $bodyW = $W - $textX - $PAD
+$BTN_H = 26; $BAR_H = 3; $GAP_BTN = 10; $PAD_BOT = 12
+$fBrand = New-Object Drawing.Font('Segoe UI Semibold', 7.5)
+$fTitle = New-Object Drawing.Font('Segoe UI Semibold', 10.5)
+$fBody  = New-Object Drawing.Font('Segoe UI', 9.5)
+$wrap = [Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::NoPadding
+$titleH = [Math]::Min(40, [Windows.Forms.TextRenderer]::MeasureText($head, $fTitle, (New-Object Drawing.Size($textW, 1000)), $wrap).Height)
+$bodyH = 0
+if ($body) { $bodyH = [Math]::Min(150, [Windows.Forms.TextRenderer]::MeasureText($body, $fBody, (New-Object Drawing.Size($bodyW, 1000)), $wrap).Height) }
+$headerH = [Math]::Max($ICON, 16 + $titleH)
+$H = $PAD + $headerH + $(if ($body) { 6 + $bodyH } else { 0 }) + $GAP_BTN + $BTN_H + $PAD_BOT + $BAR_H
+
 $form = New-Object Windows.Forms.Form
 $form.FormBorderStyle = 'None'
 $form.StartPosition = 'Manual'
 $form.ShowInTaskbar = $false
 $form.TopMost = $true
-$form.BackColor = [Drawing.Color]::FromArgb(28, 28, 33)
-$form.Size = New-Object Drawing.Size(460, 178)
+$form.BackColor = $bg
+$form.Size = New-Object Drawing.Size($W, $H)
 $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$form.Location = New-Object Drawing.Point(($wa.Right - 478), ($wa.Top + 14))
-$bar = New-Object Windows.Forms.Panel
-$bar.BackColor = $accent
-$bar.Location = New-Object Drawing.Point(0, 0)
-$bar.Size = New-Object Drawing.Size(6, 178)
-$form.Controls.Add($bar)
-$ttl = New-Object Windows.Forms.Label
-$ttl.Text = $title
-$ttl.ForeColor = $accent
-$ttl.Font = New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)
-$ttl.Location = New-Object Drawing.Point(18, 12)
-$ttl.Size = New-Object Drawing.Size(390, 24)
-$form.Controls.Add($ttl)
-$xb = New-Object Windows.Forms.Button
-$xb.Text = [char]0x2715
-$xb.FlatStyle = 'Flat'
-$xb.FlatAppearance.BorderSize = 0
-$xb.BackColor = [Drawing.Color]::FromArgb(28, 28, 33)
-$xb.ForeColor = [Drawing.Color]::FromArgb(190, 190, 198)
-$xb.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
-$xb.Location = New-Object Drawing.Point(420, 8)
-$xb.Size = New-Object Drawing.Size(28, 28)
+$form.Location = New-Object Drawing.Point(($wa.Right - $W - 16), ($wa.Top + 12))
+function RoundRegion([int]$w, [int]$h, [int]$r) {
+  $gp = New-Object Drawing.Drawing2D.GraphicsPath
+  $d = $r * 2
+  $gp.AddArc(0, 0, $d, $d, 180, 90); $gp.AddArc($w - $d, 0, $d, $d, 270, 90)
+  $gp.AddArc($w - $d, $h - $d, $d, $d, 0, 90); $gp.AddArc(0, $h - $d, $d, $d, 90, 90)
+  $gp.CloseFigure()
+  return New-Object Drawing.Region($gp)
+}
+$form.Region = RoundRegion $W $H 14
+
+function Blend($a, $b, [double]$t) {
+  return [Drawing.Color]::FromArgb([int]($a.R * $t + $b.R * (1 - $t)), [int]($a.G * $t + $b.G * (1 - $t)), [int]($a.B * $t + $b.B * (1 - $t)))
+}
+$badge = New-Object Windows.Forms.Label
+$badge.Text = $th.glyph
+$badge.Font = New-Object Drawing.Font('Segoe MDL2 Assets', 11)
+$badge.ForeColor = $accent
+$badge.BackColor = Blend $accent $bg 0.20
+$badge.TextAlign = 'MiddleCenter'
+$badge.Location = New-Object Drawing.Point($PAD, $PAD)
+$badge.Size = New-Object Drawing.Size($ICON, $ICON)
+$badge.Region = RoundRegion $ICON $ICON 15
+$form.Controls.Add($badge)
+
+function AddLabel([string]$text, $font, $color, [int]$x, [int]$y, [int]$w, [int]$h) {
+  $l = New-Object Windows.Forms.Label
+  $l.Text = $text; $l.Font = $font; $l.ForeColor = $color; $l.BackColor = $bg
+  $l.UseMnemonic = $false; $l.AutoSize = $false
+  $l.Location = New-Object Drawing.Point($x, $y); $l.Size = New-Object Drawing.Size($w, $h)
+  $form.Controls.Add($l)
+  return $l
+}
+[void](AddLabel 'YP-RAKSHA' $fBrand ([Drawing.Color]::FromArgb(140, 140, 146)) $textX ($PAD - 1) $textW 14)
+[void](AddLabel $head $fTitle ([Drawing.Color]::FromArgb(247, 247, 249)) $textX ($PAD + 14) $textW ($titleH + 2))
+$y = $PAD + $headerH
+if ($body) {
+  [void](AddLabel $body $fBody ([Drawing.Color]::FromArgb(206, 206, 212)) $textX ($y + 6) ($bodyW + 2) ($bodyH + 2))
+}
+
+$xb = AddLabel ([string][char]0x2715) (New-Object Drawing.Font('Segoe UI', 9)) ([Drawing.Color]::FromArgb(130, 130, 136)) ($W - $PAD - 18) ($PAD - 4) 22 22
+$xb.TextAlign = 'MiddleCenter'
+$xb.Cursor = [Windows.Forms.Cursors]::Hand
 $xb.Add_Click({ $form.Close() })
-$form.Controls.Add($xb)
-$msg = New-Object Windows.Forms.Label
-$msg.Text = $body
-$msg.ForeColor = [Drawing.Color]::FromArgb(235, 235, 240)
-$msg.Font = New-Object Drawing.Font('Segoe UI', 9.5)
-$msg.Location = New-Object Drawing.Point(18, 44)
-$msg.Size = New-Object Drawing.Size(420, 88)
-$form.Controls.Add($msg)
+
 $ok = New-Object Windows.Forms.Button
 $ok.Text = 'OK'
 $ok.FlatStyle = 'Flat'
 $ok.FlatAppearance.BorderSize = 0
+$ok.FlatAppearance.MouseOverBackColor = Blend $accent ([Drawing.Color]::White) 0.88
 $ok.BackColor = $accent
-$ok.ForeColor = [Drawing.Color]::White
-$ok.Font = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
-$ok.Location = New-Object Drawing.Point(370, 136)
-$ok.Size = New-Object Drawing.Size(72, 28)
+$ok.ForeColor = $th.okText
+$ok.Font = New-Object Drawing.Font('Segoe UI Semibold', 9)
+$ok.Size = New-Object Drawing.Size(64, $BTN_H)
+$ok.Location = New-Object Drawing.Point(($W - $PAD - 64), ($H - $BAR_H - $PAD_BOT - $BTN_H))
+$ok.Region = RoundRegion 64 $BTN_H 7
+$ok.Cursor = [Windows.Forms.Cursors]::Hand
 $ok.Add_Click({ $form.Close() })
 $form.Controls.Add($ok)
+
+$track = New-Object Windows.Forms.Panel
+$track.BackColor = Blend ([Drawing.Color]::White) $bg 0.06
+$track.Location = New-Object Drawing.Point(0, ($H - $BAR_H)); $track.Size = New-Object Drawing.Size($W, $BAR_H)
+$bar = New-Object Windows.Forms.Panel
+$bar.BackColor = $accent
+$bar.Location = New-Object Drawing.Point(0, 0); $bar.Size = New-Object Drawing.Size($W, $BAR_H)
+$track.Controls.Add($bar)
+$form.Controls.Add($track)
+
+$sw = [Diagnostics.Stopwatch]::StartNew()
 $timer = New-Object Windows.Forms.Timer
-$timer.Interval = [Math]::Max(1000, [int]($secs * 1000))
-$timer.Add_Tick({ $timer.Stop(); $form.Close() })
+$timer.Interval = 50
+$timer.Add_Tick({
+  $left = 1 - ($sw.Elapsed.TotalSeconds / $secs)
+  if ($left -le 0) { $timer.Stop(); $form.Close(); return }
+  $bar.Width = [int]($W * $left)
+})
 $form.Add_Shown({ $timer.Start() })
 [void]$form.ShowDialog()
 """

@@ -1522,6 +1522,32 @@
       return;
     }
 
+    if (msg.type === "companion_hosts") {
+      // Cross-host API/upload hosts seen on this Target tab. page_host is taken from
+      // this frame's own location — never from the page message. Guard re-checks it.
+      try {
+        var compHosts = [];
+        (Array.isArray(msg.hosts) ? msg.hosts : []).slice(0, 20).forEach(function (h) {
+          var hn = String((h && h.host) || "").toLowerCase().slice(0, 200);
+          var kd = String((h && h.kind) || "").slice(0, 8);
+          if (/^[a-z0-9.-]+$/.test(hn)) compHosts.push({ host: hn, kind: kd });
+        });
+        if (!compHosts.length) return;
+        withBase(function () {
+          if (!base) return;
+          guardFetch("/extension/companion-hosts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Browser-Guard-Extension": "1" },
+            body: JSON.stringify({
+              page_host: String(location.hostname || "").toLowerCase(),
+              hosts: compHosts
+            })
+          }).catch(function () {});
+        });
+      } catch (_) {}
+      return;
+    }
+
     if (msg.type === "file_progress") {
       function sendProg(files) {
         window.postMessage({
@@ -1727,7 +1753,9 @@
           last_prompt_check: {
             timestamp: Date.now(),
             host: checkPayload.host,
-            prompt_preview: (checkPayload.prompt || "").slice(0, 100),
+            // Never keep typed text in extension storage: it would outlive the page (old text
+            // must not be recoverable after the site is reopened). Nothing reads this field.
+            prompt_length: (checkPayload.prompt || "").length,
             file_count: checkPayload.files.length,
             image_count: checkPayload.upload_images.length
           }

@@ -2830,6 +2830,179 @@ func NormalizeOpenAICompatibleBaseURL(baseURL string) string {
 	return baseURL
 }
 
+// isVersionSegment reports whether a URL path segment looks like an API version
+// ("v1", "v2", "v4", "v1beta", "v1alpha", "v1beta1", ...).
+func isVersionSegment(seg string) bool {
+	seg = strings.ToLower(seg)
+	if len(seg) < 2 || seg[0] != 'v' || seg[1] < '0' || seg[1] > '9' {
+		return false
+	}
+	i := 1
+	for i < len(seg) && seg[i] >= '0' && seg[i] <= '9' {
+		i++
+	}
+	rest := seg[i:]
+	if rest == "" {
+		return true
+	}
+	for _, suffix := range []string{"alpha", "beta"} {
+		if strings.HasPrefix(rest, suffix) {
+			tail := rest[len(suffix):]
+			for _, c := range tail {
+				if c < '0' || c > '9' {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func urlPathSegments(baseURL string) []string {
+	u, err := url.Parse(PrepareProviderBaseURL(baseURL))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg != "" {
+			out = append(out, seg)
+		}
+	}
+	return out
+}
+
+// BaseURLHasVersionSegment reports whether the Base URL path already contains an API
+// version segment (e.g. ".../api/paas/v4", ".../v1beta/openai", ".../v1/openai").
+// OpenAI-style providers append "/v1/<resource>" themselves, so such a Base URL would
+// otherwise produce broken paths like ".../v4/v1/chat/completions".
+func BaseURLHasVersionSegment(baseURL string) bool {
+	for _, seg := range urlPathSegments(baseURL) {
+		if isVersionSegment(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+// VersionlessOpenAIPathOverrides returns request-path overrides that drop the "/v1" prefix
+// from the OpenAI default paths. They are applied automatically for OpenAI-format custom
+// providers whose Base URL already carries its own version segment.
+func VersionlessOpenAIPathOverrides() map[schemas.RequestType]string {
+	return map[schemas.RequestType]string{
+		schemas.ListModelsRequest:            "/models",
+		schemas.TextCompletionRequest:        "/completions",
+		schemas.TextCompletionStreamRequest:  "/completions",
+		schemas.ChatCompletionRequest:        "/chat/completions",
+		schemas.ChatCompletionStreamRequest:  "/chat/completions",
+		schemas.ResponsesRequest:             "/responses",
+		schemas.ResponsesStreamRequest:       "/responses",
+		schemas.EmbeddingRequest:             "/embeddings",
+		schemas.SpeechRequest:                "/audio/speech",
+		schemas.SpeechStreamRequest:          "/audio/speech",
+		schemas.TranscriptionRequest:         "/audio/transcriptions",
+		schemas.TranscriptionStreamRequest:   "/audio/transcriptions",
+		schemas.ImageGenerationRequest:       "/images/generations",
+		schemas.ImageGenerationStreamRequest: "/images/generations",
+		schemas.ImageEditRequest:             "/images/edits",
+		schemas.ImageEditStreamRequest:       "/images/edits",
+		schemas.ImageVariationRequest:        "/images/variations",
+		schemas.CountTokensRequest:           "/responses/input_tokens",
+	}
+}
+
+// NormalizeGeminiBaseURL cleans a Gemini Base URL: scheme/quotes via PrepareProviderBaseURL,
+// strips full endpoint pastes ("/models/...:generateContent") and the OpenAI-compat "/openai"
+// mount, and appends "/v1beta" when the URL carries no version segment (host-only pastes).
+func NormalizeGeminiBaseURL(baseURL string) string {
+	baseURL = PrepareProviderBaseURL(baseURL)
+	if baseURL == "" {
+		return ""
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return strings.TrimRight(baseURL, "/")
+	}
+	var segs []string
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg != "" {
+			segs = append(segs, seg)
+		}
+	}
+	for i, seg := range segs {
+		if strings.EqualFold(seg, "models") {
+			segs = segs[:i]
+			break
+		}
+	}
+	if n := len(segs); n > 0 && strings.EqualFold(segs[n-1], "openai") {
+		segs = segs[:n-1]
+	}
+	hasVersion := false
+	for _, seg := range segs {
+		if isVersionSegment(seg) {
+			hasVersion = true
+			break
+		}
+	}
+	if !hasVersion {
+		segs = append(segs, "v1beta")
+	}
+	u.Path = "/" + strings.Join(segs, "/")
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/")
+}
+
+var cohereAPIResources = map[string]struct{}{
+	"chat": {}, "embed": {}, "rerank": {}, "models": {}, "classify": {}, "tokenize": {},
+	"detokenize": {}, "datasets": {}, "embed-jobs": {}, "connectors": {}, "generate": {},
+	"summarize": {}, "check-api-key": {},
+}
+
+// NormalizeCohereBaseURL strips "/v1" or "/v2" (and full endpoint pastes such as
+// "/v2/chat") from a Cohere Base URL, because the provider appends "/v1/..." or "/v2/..."
+// itself. Mounts in front of the version (e.g. a proxy prefix) are preserved.
+func NormalizeCohereBaseURL(baseURL string) string {
+	baseURL = PrepareProviderBaseURL(baseURL)
+	if baseURL == "" {
+		return ""
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return NormalizeOpenAICompatibleBaseURL(baseURL)
+	}
+	var segs []string
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg != "" {
+			segs = append(segs, seg)
+		}
+	}
+	for i := len(segs) - 1; i >= 0; i-- {
+		lower := strings.ToLower(segs[i])
+		if lower != "v1" && lower != "v2" {
+			continue
+		}
+		if i == len(segs)-1 {
+			segs = segs[:i]
+			break
+		}
+		if _, ok := cohereAPIResources[strings.ToLower(segs[i+1])]; ok {
+			segs = segs[:i]
+			break
+		}
+	}
+	if len(segs) == 0 {
+		u.Path = ""
+	} else {
+		u.Path = "/" + strings.Join(segs, "/")
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/")
+}
+
 // GetProviderName extracts the provider name from custom provider configuration.
 // If a custom provider key is specified, it returns that; otherwise, it returns the default provider.
 // Note: CustomProviderKey is internally set by Gateway and should always match the provider name.

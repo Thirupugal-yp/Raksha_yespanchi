@@ -25,6 +25,32 @@ def _is_coding_agent_api_host(host: str) -> bool:
     return bool(h) and any(h == d or h.endswith("." + d) or h.endswith("-" + d) for d in _CODING_AGENT_API_HOSTS)
 
 
+_STRONG_ATTACH_MARKERS = (
+    "file-service://", "attachment://", "asset_pointer", "input_file", "input_image",
+    '"attachmentids"', '"referencedattachments"', '"parttype":"file"', '"contentorigin":"upload"',
+    "extracted_content", '"inline_data"', '"inlinedata"', '"filedata"', '"file_data"',
+    '"messagetype":"image"', "converted_file",
+)
+
+
+def _strong_attachment_evidence(raw_text: str) -> bool:
+    """A real file part / pointer in THIS Send (not just a generic array or URL key)."""
+    try:
+        low = (_isolate_active_send_message(raw_text) or "").lower().replace(" ", "")
+    except Exception:
+        low = (raw_text or "").lower().replace(" ", "")
+    if not low:
+        return False
+    if any(m in low for m in _STRONG_ATTACH_MARKERS):
+        return True
+    # Non-empty core attachment arrays (not generic sources/media/assets/docs).
+    return bool(re.search(
+        r'"(?:attachments|files|file_ids|file_uuids|attachment_ids|uploaded_files|uploadedfiles|'
+        r'fileattachments|imageattachments|ref_file_ids)":\[(?:\{|"[a-z0-9_\-\.]{4,})',
+        low,
+    ))
+
+
 _FILE_LOG_COALESCE: dict = {}
 _FILE_LOG_COALESCE_LOCK = threading.Lock()
 _FILE_LOG_COALESCE_SEC = 0.25
@@ -683,6 +709,26 @@ def enforce_file_send_policy(
                     "cache_uid": f"inline|{time.time():.6f}",
                 }]
 
+    # No bytes captured: only a REAL attachment reference may fail-closed. A file name that
+    # merely appears in text / a URL field ("image_url": ".../avatar.png", "sources":[…])
+    # is not an attachment — blocking it popped "Blocked: File Policy … content not
+    # captured" on ordinary background calls with nothing attached. Prompt rules still run.
+    if not cached_list and has_attach:
+        _rt = raw_text or ""
+        _real_ref = bool(
+            _extract_file_ids_from_chat(_rt)
+            or _strong_attachment_evidence(_rt)
+            or _extract_transcript_fields_from_json(_rt)
+            or (file_name_hint or "").strip()
+        )
+        if not _real_ref:
+            print(
+                f"[Gateway Proxy] FILE SEND skipped — no file id/part/bytes (names in text only) | "
+                f"{host} {path[:120]!r}",
+                flush=True,
+            )
+            return False, "", "", 0, False
+
     # Cache miss but Send clearly carries file/voice — never fail-open for Block Upload.
     all_hints: list[str] = []
     if not cached_list and has_attach:
@@ -736,13 +782,33 @@ def enforce_file_send_policy(
         n_files = len(all_hints)
         hint = all_hints[0]
 
-        # has_attach is already True here — generic "attachment" with no ids still must
-        # fail-closed (never silent Allow without extract/rules/Prompt Log).
+        # Generic "attachment": no file name, no file id, no transcript. Only fail-closed when
+        # the body carries STRONG upload evidence (file pointer / upload part). Weak markers
+        # alone — "sources":[…], "media":[…], "image_url":"https://…" — appear in ordinary
+        # background calls on every chat site, and fail-closing them popped
+        # "Blocked: File Policy … content not captured" with no file attached.
+        if (
+            hint == "attachment"
+            and not _extract_file_ids_from_chat(raw_text or "")
+            and not _extract_transcript_fields_from_json(raw_text or "")
+            and not _strong_attachment_evidence(raw_text or "")
+        ):
+            print(
+                f"[Gateway Proxy] FILE SEND weak markers, no file name/id/bytes — not a file Send | "
+                f"{host} {path[:120]!r}",
+                flush=True,
+            )
+            return False, "", "", 0, False
         if (
             hint == "attachment"
             and not _extract_file_ids_from_chat(raw_text or "")
             and not _extract_transcript_fields_from_json(raw_text or "")
         ):
+            print(
+                f"[Gateway Proxy] FILE SEND VF (generic attachment, strong markers, no bytes) | "
+                f"{client_ip} -> {host} {path[:120]!r}",
+                flush=True,
+            )
             vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
             prompt_log = _user_prompt_log_text(voice=False, file_label="attachment", caption="", index=1, total=1)
             post_upload_intercept(

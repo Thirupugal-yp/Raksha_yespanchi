@@ -797,6 +797,14 @@ def _apply_targets_from_data(data: dict) -> None:
     global _cached_apps_platform
     global _cached_blocked_apps, _cached_ask_monitor, _cached_blocked_ask, _cached_web_monitored
     targets = data.get("targets", []) if isinstance(data, dict) else []
+    # Auto-learned API/upload hosts of Monitored Targets → monitor-only rows with the
+    # Target's platform (same upload family), so their prompts/uploads are checked too.
+    try:
+        from companion_hosts import merge_into_targets
+
+        targets = merge_into_targets(targets)
+    except Exception as e:
+        print(f"[Gateway Proxy WARNING] companion hosts merge failed: {e}")
     new_blocked_apps: dict = {}
     new_ask: set[str] = set()
     new_blocked_ask: dict = {}
@@ -865,7 +873,7 @@ def _apply_targets_from_data(data: dict) -> None:
         "login.microsoftonline.com", "graph.microsoft.com",
     )
     _GEMINI_COMPANIONS = (
-        "generativelanguage.googleapis.com", "www.googleapis.com", "googleapis.com",
+        "generativelanguage.googleapis.com", "www.googleapis.com",  # no bare googleapis.com (all Google APIs)
         "clients6.google.com", "alkalimakersuite-pa.clients6.google.com",
         "content-alkalicore-pa.googleapis.com", "aitk.googleapis.com",
     )

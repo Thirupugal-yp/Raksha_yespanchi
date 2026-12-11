@@ -226,6 +226,7 @@ export const CustomProviderBaseUrlExamples: Record<string, string> = {
 	bedrock: "https://bedrock-runtime.us-east-1.amazonaws.com",
 	replicate: "https://api.replicate.com",
 	fireworks: "https://api.fireworks.ai/inference",
+	huggingface: "https://router.huggingface.co",
 };
 
 export const DefaultCustomProviderBaseUrlExample = CustomProviderBaseUrlExamples.openai;
@@ -351,6 +352,20 @@ export const PROVIDER_SUPPORTED_REQUESTS: Record<BaseProvider, string[]> = {
 		"responses",
 		"responses_stream",
 		"embedding",
+	],
+	huggingface: [
+		"list_models",
+		"chat_completion",
+		"chat_completion_stream",
+		"responses",
+		"responses_stream",
+		"embedding",
+		"speech",
+		"transcription",
+		"image_generation",
+		"image_generation_stream",
+		"image_edit",
+		"image_edit_stream",
 	],
 };
 

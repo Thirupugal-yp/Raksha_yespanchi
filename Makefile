@@ -3,6 +3,14 @@
 -include .env
 export
 
+# `go install` tools (air, pulse, dlv, gotestsum) land in $(go env GOPATH)/bin, which is often not on PATH.
+# Without this, `which air` fails, air is "re-installed" every run and then `air: command not found`.
+GO_TOOLS_BIN := $(shell go env GOBIN 2>/dev/null)
+ifeq ($(strip $(GO_TOOLS_BIN)),)
+GO_TOOLS_BIN := $(shell go env GOPATH 2>/dev/null)/bin
+endif
+export PATH := $(GO_TOOLS_BIN):$(PATH)
+
 # Variables
 HOST ?= $(APP_HOST)
 PORT ?= $(APP_PORT)

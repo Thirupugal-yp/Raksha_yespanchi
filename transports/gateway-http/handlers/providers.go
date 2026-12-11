@@ -304,6 +304,7 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 		if payload.NetworkConfig.BaseURL != "" {
 			// Normalize before validate so scheme-less / trailing-/v1 pastes are accepted.
 			payload.NetworkConfig.BaseURL = normalizeProviderBaseURL(payload.NetworkConfig.BaseURL, payload.CustomProviderConfig)
+			applyVersionedOpenAIPathOverrides(payload.NetworkConfig.BaseURL, payload.CustomProviderConfig)
 			if err := gateway.ValidateExternalURL(payload.NetworkConfig.BaseURL, payload.NetworkConfig.AllowPrivateNetwork); err != nil {
 				SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid base URL: %v", err))
 				return
@@ -497,6 +498,7 @@ func (h *ProviderHandler) updateProvider(ctx *fasthttp.RequestCtx) {
 	if nc.BaseURL != "" {
 		// Normalize before validate so scheme-less / trailing-/v1 pastes are accepted.
 		nc.BaseURL = normalizeProviderBaseURL(nc.BaseURL, payload.CustomProviderConfig)
+		applyVersionedOpenAIPathOverrides(nc.BaseURL, payload.CustomProviderConfig)
 		if err := gateway.ValidateExternalURL(nc.BaseURL, nc.AllowPrivateNetwork); err != nil {
 			SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid base URL: %v", err))
 			return
@@ -1340,10 +1342,37 @@ func normalizeProviderBaseURL(baseURL string, custom *schemas.CustomProviderConf
 		baseType = string(custom.BaseProviderType)
 	}
 	switch baseType {
-	case "gemini", "bedrock":
+	case "gemini":
+		return providerUtils.NormalizeGeminiBaseURL(baseURL)
+	case "cohere":
+		return providerUtils.NormalizeCohereBaseURL(baseURL)
+	case "bedrock":
 		return strings.TrimRight(providerUtils.PrepareProviderBaseURL(baseURL), "/")
 	default:
 		return providerUtils.NormalizeOpenAICompatibleBaseURL(baseURL)
+	}
+}
+
+// applyVersionedOpenAIPathOverrides handles OpenAI-format custom providers whose Base URL
+// already carries its own API version (e.g. ".../api/paas/v4", ".../v1beta/openai",
+// ".../v1/openai"). The OpenAI provider appends "/v1/<resource>" by default, which would
+// 404 on such hosts, so the "/v1" prefix is dropped via request path overrides. Overrides the
+// user already set are never replaced.
+func applyVersionedOpenAIPathOverrides(baseURL string, custom *schemas.CustomProviderConfig) {
+	if custom == nil || custom.BaseProviderType != schemas.OpenAI {
+		return
+	}
+	if !providerUtils.BaseURLHasVersionSegment(baseURL) {
+		return
+	}
+	if custom.RequestPathOverrides == nil {
+		custom.RequestPathOverrides = make(map[schemas.RequestType]string)
+	}
+	for requestType, path := range providerUtils.VersionlessOpenAIPathOverrides() {
+		if existing, ok := custom.RequestPathOverrides[requestType]; ok && strings.TrimSpace(existing) != "" {
+			continue
+		}
+		custom.RequestPathOverrides[requestType] = path
 	}
 }
 

@@ -240,6 +240,7 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 													{" · "}Bedrock <code className="text-xs">{CustomProviderBaseUrlExamples.bedrock}</code>
 													{" · "}Replicate <code className="text-xs">{CustomProviderBaseUrlExamples.replicate}</code>
 													{" · "}Fireworks <code className="text-xs">{CustomProviderBaseUrlExamples.fireworks}</code>
+													{" · "}Hugging Face <code className="text-xs">{CustomProviderBaseUrlExamples.huggingface}</code>
 												</span>
 											</FormDescription>
 										) : null}

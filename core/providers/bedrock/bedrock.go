@@ -261,6 +261,29 @@ func newBedrockStreamException(providerName, excType string, payload []byte) *sc
 	return streamErr
 }
 
+// runtimeModelURL builds the bedrock-runtime "/model/{path}" URL. When a custom Base URL is
+// configured (VPC endpoint, proxy, or regional host) it is used instead of the default
+// regional bedrock-runtime host. A trailing "/model" on the configured URL is tolerated.
+func (provider *BedrockProvider) runtimeModelURL(region, path string) string {
+	if base := normalizeBedrockRuntimeBaseURL(provider.networkConfig.BaseURL); base != "" {
+		return base + "/model/" + path
+	}
+	return fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s", region, path)
+}
+
+// normalizeBedrockRuntimeBaseURL cleans a user-supplied Bedrock runtime Base URL: adds a scheme
+// when missing, trims trailing slashes and drops a trailing "/model" segment.
+func normalizeBedrockRuntimeBaseURL(baseURL string) string {
+	baseURL = strings.TrimRight(providerUtils.PrepareProviderBaseURL(baseURL), "/")
+	if baseURL == "" {
+		return ""
+	}
+	if strings.HasSuffix(strings.ToLower(baseURL), "/model") {
+		baseURL = strings.TrimRight(baseURL[:len(baseURL)-len("/model")], "/")
+	}
+	return baseURL
+}
+
 // completeRequest sends a request to Bedrock's API and handles the response.
 // It constructs the API URL, sets up AWS authentication, and processes the response.
 // Returns the response body, request latency, or an error if the request fails.
@@ -269,7 +292,7 @@ func (provider *BedrockProvider) completeRequest(ctx *schemas.GatewayContext, js
 	region := resolveBedrockRegion(ctx, key, model)
 
 	// Create the request with the JSON body
-	requestURL := fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s", region, path)
+	requestURL := provider.runtimeModelURL(region, path)
 	req, err := http.NewRequestWithContext(ctx, "POST", requestURL, bytes.NewBuffer(jsonData))
 	if err != nil {
 		return nil, 0, nil, &schemas.GatewayError{
@@ -506,7 +529,7 @@ func (provider *BedrockProvider) makeStreamingRequest(ctx *schemas.GatewayContex
 	path, region := provider.getModelPathAndRegion(ctx, action, model, key)
 
 	// Create HTTP request for streaming
-	requestURL := fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s", region, path)
+	requestURL := provider.runtimeModelURL(region, path)
 	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(jsonData))
 	if reqErr != nil {
 		return nil, providerUtils.NewGatewayOperationError("error creating request", reqErr)

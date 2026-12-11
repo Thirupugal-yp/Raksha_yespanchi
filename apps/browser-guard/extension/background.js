@@ -835,10 +835,22 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       if (!sender || sender.id !== chrome.runtime.id) return false;
       var gfPath = String(msg.path || "");
       var gfMethod = String(msg.method || "GET").toUpperCase();
-      if (!/^\/extension\/(check|file-progress|authorize_session|search-click)$/.test(gfPath) ||
+      if (!/^\/extension\/(check|file-progress|authorize_session|search-click|companion-hosts)$/.test(gfPath) ||
           (gfMethod !== "GET" && gfMethod !== "POST")) {
         try { sendResponse({ error: "forbidden" }); } catch (_) {}
         return false;
+      }
+      if (gfPath === "/extension/companion-hosts") {
+        // Page host comes from the sending frame's real URL, never from the page.
+        try {
+          var cmpBody = JSON.parse(String(msg.body || "{}"));
+          var cmpUrl = (sender && (sender.url || (sender.tab && sender.tab.url))) || "";
+          cmpBody.page_host = String(new URL(cmpUrl).hostname || "").toLowerCase();
+          msg.body = JSON.stringify(cmpBody);
+        } catch (_) {
+          try { sendResponse({ error: "forbidden" }); } catch (_e) {}
+          return false;
+        }
       }
       var gfTimeout = Number(msg.timeout_ms) > 0 ? Number(msg.timeout_ms) : 0;
       resolveGuardBase(function (gfBase) {

@@ -779,6 +779,292 @@
     return true;
   }
 
+  // Allowed / Warned files: same "still attached?" evidence as Blocked/Redacted (file input,
+  // staged image data URL, exact-name chip card) WITHOUT the loose screenshot-prefix chip match.
+  // ChatGPT shows image thumbnails with no readable file name, so a pill-name-only check used to
+  // prune every Allowed screenshot and the Send card listed only the Blocked one.
+  function _softStagedStillAttached(sf) {
+    try {
+      if (!sf || !sf.name) return false;
+      var names = _stagedNameList(sf);
+      var fin = querySelectorAllDeep("input[type='file']");
+      for (var i = 0; i < fin.length; i++) {
+        var fl = fin[i] && fin[i].files;
+        if (!fl) continue;
+        for (var q = 0; q < fl.length; q++) {
+          var fn = fl[q] && fl[q].name;
+          if (!fn) continue;
+          for (var n2 = 0; n2 < names.length; n2++) {
+            if (_fileKey(fn) === _fileKey(names[n2]) || _aliasKey(fn) === _aliasKey(names[n2])) return true;
+          }
+        }
+      }
+      if (sf._dataUrl && stagedImages && stagedImages.indexOf(sf._dataUrl) >= 0) return true;
+      var root = _composerRootForChips() || document.body;
+      var nodes = root.querySelectorAll("[data-testid*='attachment' i], [data-testid*='file' i], [class*='attachment' i], [class*='file-preview' i], [class*='file-tile' i], [class*='file-card' i], [class*='file-pill' i], [class*='upload' i], div.group, div.relative");
+      for (var ni = 0; ni < nodes.length; ni++) {
+        var el = nodes[ni];
+        if (!el || (el.closest && el.closest("[id^='yp-raksha'], user-query, model-response, [data-message-author-role], nav, aside"))) continue;
+        var txt = _normMatchText((el.innerText || el.textContent || "") + " " + (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || ""));
+        if (!txt || txt.length > 500) continue;
+        for (var n3 = 0; n3 < names.length; n3++) {
+          var nk = _normMatchText(_fileKey(names[n3]));
+          if (nk && txt.indexOf(nk) >= 0) return true;
+        }
+      }
+    } catch (_) {
+      return true;
+    }
+    return false;
+  }
+
+  // ── Ghost files: staged in Guard, but their chip is no longer in the composer ───────────────
+  // Removing a chip on the site (Gemini / ChatGPT / Claude ...) does not always reach our ✕ click
+  // handler, and chips show truncated names ("YP-Raksha-...chitecture", no extension) so the
+  // name-only pill check never pruned. Old files then stayed in the Send card ("previous files")
+  // and kept Send locked. Truth = the chips that are in the composer RIGHT NOW (common for every
+  // site, nothing host specific).
+  var _chipUnitsEverSeenAt = 0;
+  var _pruningGhosts = false;
+
+  function _composerChipUnits() {
+    var root0 = _composerRootForChips();
+    if (!root0) return null; // composer not found → unknown, never prune
+    // Some sites draw the chips in a sibling block just above the input: widen the search a
+    // little (max 2 levels) only when the composer itself holds no chip.
+    var scope = root0, units = [];
+    for (var lvl = 0; lvl < 3 && scope && scope !== document.body && scope !== document.documentElement; lvl++) {
+      units = _composerChipUnitsIn(scope);
+      if (units === null) return null;
+      if (units.length) return units;
+      scope = scope.parentElement;
+    }
+    return [];
+  }
+
+  function _composerChipUnitsIn(root) {
+    var sel =
+      "uploader-file-preview, uploader-file-card, file-chip, mat-chip, " +
+      "[data-testid*='attachment' i], [data-testid='file-preview'], [class*='file-preview' i], " +
+      "[class*='file-card' i], [class*='file-pill' i], [class*='file-tile' i], [class*='file-item' i], " +
+      "[class*='attachment' i], [class*='upload-preview' i], [class*='uploaded-file' i]";
+    var all = [];
+    try { all = Array.prototype.slice.call(root.querySelectorAll(sel)); } catch (_) { return null; }
+    var cands = [];
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!el || el === root) continue;
+      var tag = String(el.tagName || "").toUpperCase();
+      if (tag === "BUTTON" || tag === "A" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SVG" || tag === "PATH") continue;
+      var role = (el.getAttribute && el.getAttribute("role")) || "";
+      if (role === "button") continue;
+      if (el.closest && el.closest("[id^='yp-raksha'], user-query, model-response, [data-message-author-role], nav, aside")) continue;
+      // The composer / a wrapper around it is not a chip.
+      try { if (el.querySelector("textarea, [contenteditable='true'], [role='textbox']")) continue; } catch (_) {}
+      var tl = (el.textContent || "").length;
+      if (tl > 600) continue;
+      cands.push(el);
+    }
+    function hasCandAncestor(el) {
+      for (var j = 0; j < cands.length; j++) {
+        if (cands[j] !== el && cands[j].contains(el)) return true;
+      }
+      return false;
+    }
+    var outer = cands.filter(function (e) { return !hasCandAncestor(e); });
+    // A candidate holding 2+ separate candidates is a wrapper around chips: use the inner ones.
+    // (If a real chip is split into 2 units we over-count chips — that only keeps files, never drops.)
+    function expand(el) {
+      var inner = cands.filter(function (c) { return c !== el && el.contains(c); });
+      var innerOuter = inner.filter(function (c) {
+        for (var k = 0; k < inner.length; k++) { if (inner[k] !== c && inner[k].contains(c)) return false; }
+        return true;
+      });
+      if (innerOuter.length >= 2) {
+        var out = [];
+        for (var m = 0; m < innerOuter.length; m++) out = out.concat(expand(innerOuter[m]));
+        return out;
+      }
+      return [el];
+    }
+    var units = [];
+    for (var u = 0; u < outer.length; u++) units = units.concat(expand(outer[u]));
+    return units;
+  }
+
+  function _chipUnitText(el) {
+    var parts = [];
+    try {
+      var tw = document.createTreeWalker(el, 4); // SHOW_TEXT
+      var tn;
+      while ((tn = tw.nextNode())) {
+        var v = (tn.nodeValue || "").trim();
+        if (v) parts.push(v);
+      }
+    } catch (_) { parts.push(el.textContent || ""); }
+    try {
+      var attrEls = [el].concat(Array.prototype.slice.call(el.querySelectorAll("[aria-label], [title], [alt], [data-filename], [data-file-name], [data-name]")));
+      for (var i = 0; i < attrEls.length; i++) {
+        var a = attrEls[i];
+        ["aria-label", "title", "alt", "data-filename", "data-file-name", "data-name"].forEach(function (an) {
+          var av = a.getAttribute && a.getAttribute(an);
+          if (av) parts.push(av);
+        });
+      }
+    } catch (_) {}
+    return _normMatchText(parts.join("\n")).replace(/ ?\n ?/g, "\n");
+  }
+
+  function _chipTextMatchesFile(txt, sf) {
+    var names = _stagedNameList(sf);
+    for (var i = 0; i < names.length; i++) {
+      var n = _normMatchText(String(names[i] || "").replace(/\\/g, "/").split("/").pop());
+      if (!n) continue;
+      if (txt.indexOf(n) >= 0) return true;
+      var stem = n.replace(/\.[a-z0-9]{1,8}$/i, "");
+      if (stem.length >= 4 && txt.indexOf(stem) >= 0) return true;
+      var ak = "";
+      try { ak = _aliasKey(names[i]); } catch (_) { ak = ""; }
+      if (ak && ak.length >= 4 && txt.indexOf(ak) >= 0) return true;
+      // Truncated chip text: "yp-raksha-…chitecture" / "screenshot 2026-12-...".
+      var lines = txt.split("\n");
+      for (var li = 0; li < lines.length; li++) {
+        var line = lines[li];
+        if (!/\u2026|\.\.\./.test(line)) continue;
+        var seg = line.split(/\u2026|\.\.\./);
+        var P = (seg[0] || "").trim();
+        var S = (seg[seg.length - 1] || "").trim();
+        if (seg.length < 2 || (P.length + S.length) < 6) continue;
+        var okP = !P;
+        if (P) {
+          // The visible text may carry a type label glued in front ("pdfyp-raksha-"): try suffixes.
+          for (var k = 0; k <= P.length - 4; k++) {
+            if (n.indexOf(P.slice(k)) === 0) { okP = true; break; }
+          }
+        }
+        var okS = !S || n.indexOf(S, Math.max(0, P.length > 0 ? 1 : 0)) >= 0;
+        if (okP && okS) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Staged files whose chip is no longer in the composer (pure: does not change anything). */
+  function _findGhostStagedByChips() {
+    var staged = (stagedFiles || []).filter(function (f) { return f && f.name; });
+    if (!staged.length) return [];
+    var units = _composerChipUnits();
+    if (units === null) return [];
+    var now = Date.now();
+    function isHard(f) {
+      var v = String(f.verdict || f._prev_verdict || "").toLowerCase();
+      return v === "blocked" || v === "redacted" || !!f.is_blocked;
+    }
+    function young(f) { return now - (f.timestamp || 0) < _CHIP_GRACE_MS || (f.scan_pending && !f.verdict && now - (f.timestamp || 0) < 3 * _CHIP_GRACE_MS); }
+
+    if (!units.length) {
+      // Chips were readable on this page before and now there is none: everything left is a ghost.
+      if (_chipUnitsEverSeenAt && now - _chipUnitsEverSeenAt > 1500) {
+        return staged.filter(function (f) { return !young(f); });
+      }
+      return [];
+    }
+    _chipUnitsEverSeenAt = now;
+
+    var texts = units.map(_chipUnitText);
+    var cands = staged.map(function (f) {
+      var c = [];
+      for (var ui = 0; ui < texts.length; ui++) if (_chipTextMatchesFile(texts[ui], f)) c.push(ui);
+      return c;
+    });
+    var namedUnit = {};
+    cands.forEach(function (c) { c.forEach(function (ui) { namedUnit[ui] = true; }); });
+    var spare = 0; // chips whose text names none of our files (e.g. image thumbnails)
+    for (var ti = 0; ti < texts.length; ti++) if (!namedUnit[ti]) spare++;
+
+    // Hard (Blocked/Redacted) files first, then newest-first: they keep their chip.
+    var order = staged.map(function (f, idx) { return idx; });
+    order.sort(function (a, b) {
+      var ha = isHard(staged[a]) ? 0 : 1, hb = isHard(staged[b]) ? 0 : 1;
+      if (ha !== hb) return ha - hb;
+      return (staged[b].timestamp || 0) - (staged[a].timestamp || 0);
+    });
+    var claimed = {};
+    var ghosts = [];
+    var unmatched = [];
+    for (var oi = 0; oi < order.length; oi++) {
+      var idx = order[oi], f = staged[idx];
+      var got = false;
+      for (var ci = 0; ci < cands[idx].length; ci++) {
+        var unit = cands[idx][ci];
+        if (!claimed[unit]) { claimed[unit] = true; got = true; break; }
+      }
+      if (got) continue;
+      if (young(f)) continue; // chip may not be rendered yet
+      unmatched.push(f);
+    }
+    var capacity = spare;
+    for (var ui2 = 0; ui2 < unmatched.length; ui2++) {
+      var uf = unmatched[ui2];
+      if (isHard(uf)) {
+        // Fail-closed: a spare unnamed chip could be this Blocked file.
+        if (capacity > 0) { capacity--; continue; }
+        ghosts.push(uf);
+      } else {
+        if (capacity > 0) { capacity--; continue; }
+        ghosts.push(uf);
+      }
+    }
+    return ghosts;
+  }
+
+  function _pruneGhostStagedByChips(noCardRefresh) {
+    if (_pruningGhosts) return false;
+    _pruningGhosts = true;
+    try {
+      var ghosts = _findGhostStagedByChips();
+      if (!ghosts.length) return false;
+      for (var gi = 0; gi < ghosts.length; gi++) {
+        var g = ghosts[gi];
+        var key = String(g.name).toLowerCase().trim();
+        try {
+          delete stagedFilesCache[key];
+          delete stagedFilesCache[g.name];
+          delete stagedFilesCache[_stageCacheKey(g.name, g.size)];
+          delete stagedFilesCache[_fileKey(g.name)];
+          delete _excludedSendFiles[_fileKey(g.name)];
+        } catch (_) {}
+        try {
+          if (g._dataUrl) {
+            var pos = stagedImages.indexOf(g._dataUrl);
+            if (pos >= 0) stagedImages.splice(pos, 1);
+          }
+        } catch (_) {}
+        try { _removeChipPercentForFile(g.name); } catch (_) {}
+      }
+      stagedFiles = stagedFiles.filter(function (f) { return ghosts.indexOf(f) < 0; });
+      clearDecisionCaches();
+      if (stagedFiles.length === 0) {
+        clearAllStagedFiles();
+      } else {
+        invalidateRemainingFileVerdicts("ghost-prune");
+        _compositionSig = compositionSignature();
+      }
+      try { scheduleComposerSendLockSync(); } catch (_) {}
+      if (!noCardRefresh) {
+        try {
+          var _gc = document.getElementById("yp-raksha-alert-card");
+          if (_gc && _gc.getAttribute("data-yp-file-card") === "1") refreshFileCardAfterRemoval();
+        } catch (_) {}
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _pruningGhosts = false;
+    }
+  }
+
   // Is an attachment with this name still in the composer? Unknown = yes (fail-closed).
   function _unstagedChipPresent(name) {
     try {
@@ -803,6 +1089,9 @@
   }
 
   function pruneDetachedBlockedStaged() {
+    // Chip truth first: files whose chip is gone (any site) are dropped before anything else
+    // looks at them — Send card, Send lock and the Prompt Log all read stagedFiles.
+    try { _pruneGhostStagedByChips(); } catch (_) {}
     if (!stagedFiles || !stagedFiles.length) return;
     var now = Date.now();
     var before = stagedFiles.length;
@@ -1060,13 +1349,32 @@
   }
 
   function showFileSendSummary(groups) {
-    var b = groups.blocked || [];
-    var r = groups.redacted || [];
-    var w = groups.warned || [];
+    // Never list a file whose chip is already gone ("previous files" in the card).
+    var _hadHard = !!((groups.blocked && groups.blocked.length) || (groups.redacted && groups.redacted.length));
+    try { _pruneGhostStagedByChips(true); } catch (_) {}
+    function _stillStaged(item) {
+      if (!item || typeof item !== "object") return true; // bare name string (already-sent list)
+      if (item.staged && stagedFiles.indexOf(item.staged) >= 0) return true;
+      if (item.staged) return false;
+      try { return !!_stagedByName(item.name, item.size); } catch (_) { return true; }
+    }
+    var b = (groups.blocked || []).filter(_stillStaged);
+    var r = (groups.redacted || []).filter(_stillStaged);
+    var w = (groups.warned || []).filter(_stillStaged);
     var mk = groups.masked || [];
     var sent = groups.sent || [];
-    var allowed = groups.allowed || [];
-    if (!b.length && !r.length && !w.length && !mk.length && !allowed.length && !sent.length) return;
+    var allowed = (groups.allowed || []).filter(_stillStaged);
+    if (!b.length && !r.length && !w.length && !mk.length && !allowed.length && !sent.length) {
+      dismissAlertCard();
+      return;
+    }
+    // The Blocked/Redacted file(s) that stopped this Send were removed: nothing is held any more,
+    // so do not show an "Allowed (sent)" card for a Send that did not happen.
+    if (_hadHard && !b.length && !r.length) {
+      dismissAlertCard();
+      try { scheduleComposerSendLockSync(); } catch (_) {}
+      return;
+    }
     _fileSummaryUntil = Date.now() + _FILE_SUMMARY_MS;
     var modalId = "yp-raksha-alert-card";
     var old = document.getElementById(modalId);
@@ -1089,6 +1397,7 @@
       : (maskedOnly ? "#38bdf8" : (warnOnly ? "#fbbf24" : "#86efac"));
     var card = document.createElement("div");
     card.id = modalId;
+    card.setAttribute("data-yp-file-card", "1");
     card.setAttribute("role", "alertdialog");
     card.style.cssText =
       "all:initial;display:block;box-sizing:border-box;position:fixed;left:50%;bottom:140px;transform:translateX(-50%);max-width:520px;width:fit-content;min-width:300px;max-height:60vh;overflow:auto;" +
@@ -8984,6 +9293,21 @@
       try {
         window.addEventListener("pagehide", function () { purgeAiComposerDraftStorage(); });
       } catch (_) {}
+      // Back/forward cache (and "reopen closed tab") restores the old page WITHOUT a reload, so the
+      // arm message never re-runs: the previous typed text and Guard's cached decision came back.
+      // Treat a restored page like a fresh open: forget cached text and wipe restored drafts.
+      // Attached files are NOT touched here (their chips are still on the page).
+      try {
+        window.addEventListener("pageshow", function (ev) {
+          if (!ev || !ev.persisted || !armed) return;
+          _aiUserTypedThisPage = false;
+          lastDecisionCache = { text: "", time: 0, decision: null };
+          _lastHandledPromptText = "";
+          _lastBlockedPromptText = "";
+          _lastAskSig = "";
+          schedulePurgePasses();
+        });
+      } catch (_) {}
     }
     schedulePurgePasses();
   }
@@ -9524,6 +9848,23 @@
   }
 
 
+
+  // A file and its warning are separate things. Dismissing the warning never removes the file
+  // (see _dismissFileSummaryKeepLock); removing a file removes only THAT file's warning row.
+  // The per-file card is rebuilt from the files still attached, and closed only when none of them
+  // is Blocked/Redacted any more. Any other alert (text prompt, etc.) keeps the old behaviour.
+  function refreshFileCardAfterRemoval() {
+    try {
+      var card = document.getElementById("yp-raksha-alert-card");
+      if (!card) return;
+      if (card.getAttribute("data-yp-file-card") !== "1") { dismissAlertCard(); return; }
+      var g = _stagedGroupsForSummary();
+      if (g.blocked.length || g.redacted.length) showFileSendSummary(g);
+      else dismissAlertCard();
+    } catch (_) {
+      try { dismissAlertCard(); } catch (__) {}
+    }
+  }
 
   function checkAndDismissOnEmptyComposer(e) {
 
@@ -12892,7 +13233,7 @@
               if (_nameMatchesPill(names[hi], hgFileish)) return true;
             }
             if (sf.scan_pending && (Date.now() - (sf.timestamp || 0) < _CHIP_GRACE_MS)) return true;
-            return false;
+            return _softStagedStillAttached(sf);
           });
           if (stagedFiles.length !== hgBefore) {
             clearDecisionCaches();
@@ -12978,11 +13319,19 @@
           (ak && pt.indexOf(ak) >= 0) ||
           (!stemShared && shortStem.length >= 3 && pt.indexOf(shortStem) >= 0);
       });
-      return pillHit;
+      if (pillHit) return true;
+      // Name not readable in a pill (e.g. ChatGPT image thumbnails): keep Allowed/Warned files
+      // while other evidence shows they are still attached, so the Send card lists every file.
+      return _softStagedStillAttached(sf);
     });
     if (stagedFiles.length !== beforeN) {
       clearDecisionCaches();
       _excludedSendFiles = {};
+      // File removed outside our ✕ handler (site UI): drop only its row from an open file card.
+      try {
+        var _fc = document.getElementById("yp-raksha-alert-card");
+        if (_fc && _fc.getAttribute("data-yp-file-card") === "1") refreshFileCardAfterRemoval();
+      } catch (_) {}
       if (stagedFiles.length > 0 && stagedFiles.length < beforeN) {
         invalidateRemainingFileVerdicts("reconcile-remove");
       } else {
@@ -13741,6 +14090,14 @@
         return;
       }
 
+      // The site removes the chip a moment AFTER this click (and our name match below can miss a
+      // truncated chip name): re-check the composer once the DOM settled and drop what is gone.
+      [350, 1200, 3000].forEach(function (ms) {
+        setTimeout(function () {
+          try { _pruneGhostStagedByChips(); } catch (_) {}
+        }, ms);
+      });
+
       // User is removing an attachment — allow DOM event to proceed naturally
 
       var removedAny = false;
@@ -13785,7 +14142,7 @@
         // verdicts when the click was ambiguous (warning dismiss bypass).
 
         if (removedAny) {
-          dismissAlertCard();
+          refreshFileCardAfterRemoval();
 
           lastDecisionCache = { text: "", time: 0, decision: null };
 
@@ -17143,6 +17500,89 @@
     }, true);
 
   });
+
+
+
+  // ── Companion host discovery ─────────────────────────────────────────────────
+  // A Target site often sends chat / upload requests to a host outside the Target
+  // domain (api.x.com, x-cdn.net, bucket.s3…). Report those hosts (host only — never
+  // URL, path or body) so Guard routes them through the proxy too. Armed Target tabs
+  // only; Guard re-checks the page host and filters/caps every host.
+  (function installCompanionHostDiscovery() {
+    var seen = {};
+    var queue = [];
+    var timer = null;
+    var NOISE_PATH = /\/(log|logs|collect|track|tracking|telemetry|analytics|metrics|beacon|rum|ping|events?\/batch|v1\/traces|otel)(\/|$|\?)/i;
+    function pageHost() {
+      try { return String(location.hostname || "").toLowerCase().replace(/^www\./, ""); } catch (_) { return ""; }
+    }
+    function flush() {
+      timer = null;
+      if (!queue.length || !armed) { queue = []; return; }
+      var hosts = queue.splice(0, 20);
+      try {
+        window.postMessage({
+          source: "gateway-guard-page",
+          nonce: guardNonce,
+          type: "companion_hosts",
+          hosts: hosts
+        }, "*");
+      } catch (_) {}
+    }
+    function note(url, method, kind) {
+      try {
+        if (!armed || !url) return;
+        var m = String(method || "GET").toUpperCase();
+        if (kind !== "ws" && m !== "POST" && m !== "PUT" && m !== "PATCH") return;
+        var u = new URL(String(url), location.href);
+        if (u.protocol !== "https:" && u.protocol !== "wss:") return;
+        var h = String(u.hostname || "").toLowerCase().replace(/^www\./, "");
+        var ph = pageHost();
+        if (!h || !ph || h === ph || h.endsWith("." + ph) || ph.endsWith("." + h)) return;
+        if (isProductHost(h)) return;
+        if (NOISE_PATH.test(u.pathname || "")) return;
+        if (seen[h]) return;
+        seen[h] = 1;
+        queue.push({ host: h, kind: kind });
+        if (!timer) timer = setTimeout(flush, 1500);
+      } catch (_) {}
+    }
+    try {
+      var prevFetch = window.fetch;
+      if (typeof prevFetch === "function") {
+        window.fetch = function (input, init) {
+          try {
+            var m = (init && init.method) || (input && input.method) || "GET";
+            var u = typeof input === "string" ? input : (input && input.url) || String(input || "");
+            note(u, m, "fetch");
+          } catch (_) {}
+          return prevFetch.apply(this, arguments);
+        };
+      }
+    } catch (_) {}
+    try {
+      var prevOpen = XMLHttpRequest.prototype.open;
+      var prevSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        try { this._ggCompM = method; this._ggCompU = url; } catch (_) {}
+        return prevOpen.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.send = function () {
+        try { note(this._ggCompU, this._ggCompM, "xhr"); } catch (_) {}
+        return prevSend.apply(this, arguments);
+      };
+    } catch (_) {}
+    try {
+      if (window.WebSocket && window.WebSocket.prototype) {
+        var prevWsSend = window.WebSocket.prototype.send;
+        window.WebSocket.prototype.send = function () {
+          try { note(this.url, "POST", "ws"); } catch (_) {}
+          return prevWsSend.apply(this, arguments);
+        };
+      }
+    } catch (_) {}
+    // navigator.sendBeacon is telemetry by design — intentionally not reported.
+  })();
 
 
 

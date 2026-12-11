@@ -5616,9 +5616,103 @@ def _tls_clienthello(data) -> None:
         return
 
 
+# Desktop apps that refuse the Guard CA (own trust store / pinning / started before the CA
+# existed) fail every TLS handshake to a MitM'd host — the app breaks and the log floods with
+# "client does not trust the proxy's certificate". After a few such failures from the same
+# NON-browser process for the same host, tunnel that (process, host) untouched for a while.
+# Generic: no host or app list. Browsers are never exempted (a browser rejecting the CA is a
+# broken install, not a reason to skip DLP).
+_UNTRUSTED_FAILS: dict = {}          # (proc, sni) -> [timestamps]
+_UNTRUSTED_PASS: dict = {}           # (proc, sni) -> until_ts
+_UNTRUSTED_LOCK = threading.Lock()
+_UNTRUSTED_THRESHOLD = 3
+_UNTRUSTED_WINDOW_SEC = 300
+_UNTRUSTED_PASS_SEC = 3600
+
+
+_UNTRUSTED_PORT_KEY: dict = {}       # client port -> (proc, sni), noted while the socket is open
+
+
+def _untrusted_key(data, *, from_hello: bool = False) -> tuple[str, str] | None:
+    try:
+        conn = getattr(data, "conn", None) or getattr(getattr(data, "context", None), "client", None)
+        sni = (getattr(conn, "sni", "") or getattr(getattr(data, "client_hello", None), "sni", "") or "").lower()
+        peer = conn.peername
+        if not sni or str(peer[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return None
+        port = int(peer[1])
+        if not from_hello:
+            # Handshake already failed → socket is gone; use what clienthello saw.
+            with _UNTRUSTED_LOCK:
+                k = _UNTRUSTED_PORT_KEY.pop(port, None)
+            if k:
+                return k
+        proc = _process_name_for_local_port(port) or ""
+        if not proc or _proc_is_browser(proc):
+            return None
+        key = (proc.lower(), sni)
+        if from_hello:
+            with _UNTRUSTED_LOCK:
+                if len(_UNTRUSTED_PORT_KEY) > 2000:
+                    _UNTRUSTED_PORT_KEY.clear()
+                _UNTRUSTED_PORT_KEY[port] = key
+        return key
+    except Exception:
+        return None
+
+
+def _tls_failed_client(data) -> None:
+    """Count CA-rejection handshake failures per (non-browser process, host)."""
+    try:
+        err = str(getattr(getattr(data, "conn", None), "error", "") or "").lower()
+        if err and not any(m in err for m in ("does not trust", "bad certificate", "unknown ca", "certificate unknown")):
+            return
+        key = _untrusted_key(data)
+        if not key:
+            return
+        now = time.time()
+        with _UNTRUSTED_LOCK:
+            ts = [t for t in _UNTRUSTED_FAILS.get(key, []) if now - t <= _UNTRUSTED_WINDOW_SEC]
+            ts.append(now)
+            _UNTRUSTED_FAILS[key] = ts
+            if len(ts) >= _UNTRUSTED_THRESHOLD and _UNTRUSTED_PASS.get(key, 0) < now:
+                _UNTRUSTED_PASS[key] = now + _UNTRUSTED_PASS_SEC
+                _UNTRUSTED_FAILS.pop(key, None)
+                print(
+                    f"[Gateway Proxy] {key[0]} does not trust the Guard CA for {key[1]} — "
+                    f"tunnelling it untouched for {_UNTRUSTED_PASS_SEC // 60} min",
+                    flush=True,
+                )
+    except Exception:
+        return
+
+
+def _untrusted_passthrough(data) -> bool:
+    key = _untrusted_key(data, from_hello=True)
+    if not key:
+        return False
+    with _UNTRUSTED_LOCK:
+        until = _UNTRUSTED_PASS.get(key, 0)
+        if until and until < time.time():
+            _UNTRUSTED_PASS.pop(key, None)
+            return False
+        return bool(until)
+
+
+def _tls_clienthello_guarded(data) -> None:
+    try:
+        if _untrusted_passthrough(data):
+            data.ignore_connection = True
+            return
+    except Exception:
+        pass
+    _tls_clienthello(data)
+
+
 def _make_addon() -> BrowserAIInterceptor:
     addon = BrowserAIInterceptor()
-    addon.tls_clienthello = _off_event_loop(_tls_clienthello)
+    addon.tls_clienthello = _off_event_loop(_tls_clienthello_guarded)
+    addon.tls_failed_client = _off_event_loop(_tls_failed_client)
     addon.request = _off_event_loop(addon.request)
     # response() runs regex/JSON walks over up to 2 MB — keep it off the event loop too.
     addon.response = _off_event_loop(addon.response)
