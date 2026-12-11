@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { getErrorMessage } from "@/lib/store";
+import { getErrorMessage, useGetTeamsQuery } from "@/lib/store";
 import {
 	useGetSCIMConfigQuery,
 	useUpdateSCIMConfigMutation,
@@ -13,8 +13,11 @@ import {
 	useTestActiveDirectoryConnectionMutation,
 	useSyncActiveDirectoryUsersMutation,
 	ActiveDirectoryConfig,
+	ADSyncReport,
 	ADTestResponse,
 } from "@enterprise/lib/store/apis/scimApi";
+import { ADProvisioningSettings } from "./adProvisioningSettings";
+import { MdmTab } from "./mdmTab";
 import { SCIMConfig } from "@enterprise/lib/types/workspace";
 import {
 	Save,
@@ -29,6 +32,7 @@ import {
 	AlertCircle,
 	PlugZap,
 	Users,
+	MonitorSmartphone,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -38,7 +42,7 @@ import { getExampleBaseUrl } from "@/lib/utils/port";
 
 export default function SCIMView() {
 	// Top Navigation Tabs
-	const [activeTab, setActiveTab] = useState<"scim" | "active_directory">("scim");
+	const [activeTab, setActiveTab] = useState<"scim" | "active_directory" | "mdm">("scim");
 
 	// ==========================================
 	// 1. SCIM (Cloud Providers) State & Queries
@@ -53,6 +57,9 @@ export default function SCIMView() {
 		const origin = getExampleBaseUrl() || (typeof window !== "undefined" ? window.location.origin : "");
 		return origin ? `${origin}/scim/v2` : "/scim/v2";
 	}, []);
+
+	const { data: teamsData } = useGetTeamsQuery({ limit: 500, offset: 0 });
+	const teamOptions = (teamsData?.teams || []).slice().sort((a, b) => a.name.localeCompare(b.name));
 
 	useEffect(() => {
 		if (scimData) setConfig({ ...scimData, config: scimData.config || {} });
@@ -173,7 +180,11 @@ export default function SCIMView() {
 		try {
 			const res = await syncADUsers().unwrap();
 			if (res.success) {
-				toast.success(res.message);
+				if ((res.setup_failed_count ?? 0) > 0 || res.quota_reached) {
+					toast.warning(res.message);
+				} else {
+					toast.success(res.message);
+				}
 				void refetchAD();
 			} else {
 				toast.error(res.message || "Active Directory sync failed");
@@ -184,14 +195,22 @@ export default function SCIMView() {
 	};
 
 	const handleToggleAD = async (enabled: boolean) => {
-		const next = { ...adConfig, enabled };
-		setAdConfig(next);
+		// Flip only the switch on the last saved configuration, so half-typed edits are not saved by accident.
+		const previous = adConfig.enabled;
+		const base = adData ?? adConfig;
+		setAdConfig((prev) => ({ ...prev, enabled }));
 		try {
-			const saved = await updateADConfig(next).unwrap();
-			setAdConfig((prev) => ({ ...prev, ...saved }));
+			const saved = await updateADConfig({ ...base, enabled }).unwrap();
+			setAdConfig((prev) => ({
+				...prev,
+				enabled: saved.enabled,
+				last_sync_at: saved.last_sync_at,
+				last_sync_status: saved.last_sync_status,
+				last_sync_message: saved.last_sync_message,
+			}));
 			toast.success(enabled ? "Active Directory sync enabled" : "Active Directory sync disabled");
 		} catch (err) {
-			setAdConfig(adConfig);
+			setAdConfig((prev) => ({ ...prev, enabled: previous }));
 			toast.error(getErrorMessage(err));
 		}
 	};
@@ -228,19 +247,19 @@ export default function SCIMView() {
 			<div>
 				<h1 className="flex items-center gap-2 text-2xl font-semibold">
 					<UserRoundCog className="h-6 w-6" />
-					SCIM / User Provisioning
+					User Provisioning
 				</h1>
 				<p className="text-muted-foreground mt-1 text-sm">
 					Connect Okta, Entra, Keycloak, or on-premises Microsoft Active Directory so directory users appear in{" "}
 					<a href="/workspace/governance/users" className="text-teal-400 underline-offset-2 hover:underline">
 						Users
 					</a>
-					. Users are automatically provisioned with the user role; administrators can reassign roles and teams under Governance.
+					. New users get the default role (or the role mapped to their group); administrators can change roles and teams under Governance. Laptops are covered in the Device Management tab.
 				</p>
 			</div>
 
 			{/* Directory Type Tabs */}
-			<div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-1 rounded-xl bg-muted/40 border border-border">
+			<div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-1 rounded-xl bg-muted/40 border border-border">
 				<button
 					type="button"
 					onClick={() => setActiveTab("scim")}
@@ -286,7 +305,26 @@ export default function SCIMView() {
 						</span>
 					)}
 				</button>
+
+				<button
+					type="button"
+					onClick={() => setActiveTab("mdm")}
+					data-testid="tab-mdm"
+					className={`flex items-center justify-between gap-3 px-4 py-3 rounded-lg text-left transition-all ${
+						activeTab === "mdm" ? "bg-teal-600 text-white shadow-md font-medium" : "hover:bg-muted/60 text-muted-foreground"
+					}`}
+				>
+					<div className="flex items-center gap-2.5 min-w-0">
+						<MonitorSmartphone className="h-5 w-5 shrink-0" />
+						<div className="truncate">
+							<p className="text-xs font-semibold leading-tight">Device Management (MDM)</p>
+							<p className="text-[11px] opacity-80 leading-tight">Jamf, Intune, Kandji, Mosyle</p>
+						</div>
+					</div>
+				</button>
 			</div>
+
+			{activeTab === "mdm" && <MdmTab />}
 
 			{/* =======================================================
 			    TAB 1: CLOUD IDP (SCIM 2.0 — ENTRA, OKTA, KEYCLOAK)
@@ -388,6 +426,26 @@ export default function SCIMView() {
 									<Field label="Realm" value={config.config.realm || ""} onChange={(value) => setField("realm", value)} />
 								</>
 							)}
+
+							<div className="space-y-1">
+								<Label>Default team for new SCIM users</Label>
+								<select
+									value={config.config?.defaultTeam || ""}
+									onChange={(e) => setField("defaultTeam", e.target.value)}
+									className="border-input bg-background h-9 w-full rounded-md border px-3 text-sm"
+									data-testid="scim-default-team"
+								>
+									<option value="">None</option>
+									{teamOptions.map((t) => (
+										<option key={t.id} value={t.id}>
+											{t.name}
+										</option>
+									))}
+								</select>
+								<p className="text-muted-foreground text-[11px]">
+									Users the IdP provisions without a group land here. A user can belong to only one team. Click Save to apply.
+								</p>
+							</div>
 
 							<div className="space-y-1">
 								<Label>SCIM bearer token (for IdP → {PRODUCT_NAME})</Label>
@@ -644,6 +702,8 @@ export default function SCIMView() {
 						</CardContent>
 					</Card>
 
+					<ADProvisioningSettings config={adConfig} onChange={setAdConfig} />
+
 					{/* Connection Test Results */}
 					{adTestResult && (
 						<div
@@ -683,21 +743,30 @@ export default function SCIMView() {
 									{new Date(adConfig.last_sync_at).toLocaleString()}
 								</span>
 							</div>
-							<div className="flex items-center justify-between text-xs pt-1">
-								<div className="flex items-center gap-2">
+							<div className="flex items-start justify-between gap-3 text-xs pt-1">
+								<div className="flex shrink-0 items-center gap-2">
 									<span>Status:</span>
 									<span
+										data-testid="ad-last-sync-status"
 										className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
 											adConfig.last_sync_status === "success"
 												? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-												: "bg-red-500/20 text-red-300 border border-red-500/30"
+												: adConfig.last_sync_status === "partial"
+													? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+													: "bg-red-500/20 text-red-300 border border-red-500/30"
 										}`}
 									>
 										{adConfig.last_sync_status?.toUpperCase()}
 									</span>
+									{adConfig.last_sync_trigger && (
+										<span className="text-muted-foreground text-[10px]">
+											({adConfig.last_sync_trigger === "scheduled" ? "automatic" : "manual"})
+										</span>
+									)}
 								</div>
-								<p className="text-muted-foreground text-[11px]">{adConfig.last_sync_message}</p>
+								<p className="text-muted-foreground text-right text-[11px]">{adConfig.last_sync_message}</p>
 							</div>
+							{adConfig.last_sync_report && <SyncReport report={adConfig.last_sync_report} />}
 						</div>
 					)}
 
@@ -738,6 +807,41 @@ export default function SCIMView() {
 					</div>
 				</div>
 			)}
+		</div>
+	);
+}
+
+const REPORT_SECTIONS: { key: keyof ADSyncReport; label: string; tone: string }[] = [
+	{ key: "created", label: "Created", tone: "text-emerald-300" },
+	{ key: "updated", label: "Updated", tone: "text-sky-300" },
+	{ key: "deactivated", label: "Disabled", tone: "text-amber-300" },
+	{ key: "teams_created", label: "Teams created", tone: "text-teal-300" },
+	{ key: "skipped", label: "Skipped", tone: "text-muted-foreground" },
+	{ key: "errors", label: "Needs attention", tone: "text-red-300" },
+];
+
+/** What the last sync actually did, so an admin sees which users and teams changed. */
+function SyncReport({ report }: { report: ADSyncReport }) {
+	const rows = REPORT_SECTIONS.filter((s) => (report[s.key]?.length ?? 0) > 0);
+	if (rows.length === 0) return null;
+	return (
+		<div className="space-y-1.5 border-t pt-2" data-testid="ad-sync-report">
+			{rows.map((s) => {
+				const items = report[s.key] || [];
+				return (
+					<details key={s.key} className="text-xs" open={s.key === "errors"}>
+						<summary className={`cursor-pointer font-medium ${s.tone}`}>
+							{s.label} ({items.length}
+							{items.length >= 50 ? "+" : ""})
+						</summary>
+						<ul className="text-muted-foreground mt-1 max-h-32 list-disc space-y-0.5 overflow-y-auto pl-5 font-mono text-[11px]">
+							{items.map((item, i) => (
+								<li key={`${item}-${i}`}>{item}</li>
+							))}
+						</ul>
+					</details>
+				);
+			})}
 		</div>
 	);
 }

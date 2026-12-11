@@ -442,7 +442,18 @@ export default function TeamsTable({
 												</TableCell>
 												<TableCell className="max-w-[200px] py-4">
 													<div className="flex flex-col gap-2">
-														<span className="truncate font-medium">{team.name}</span>
+														<div className="flex items-center gap-2">
+															<span className="truncate font-medium">{team.name}</span>
+															{team.source_id?.startsWith("ad:") ? (
+																<Badge variant="outline" className="shrink-0 text-[10px]" title="Created by Active Directory sync">
+																	AD
+																</Badge>
+															) : team.source_id ? (
+																<Badge variant="outline" className="shrink-0 text-[10px]" title="Provisioned by SCIM (Okta / Entra / Keycloak)">
+																	SCIM
+																</Badge>
+															) : null}
+														</div>
 														{isBudgetExhausted ? (
 															<Badge variant="destructive" className="w-fit text-xs bg-red-600 hover:bg-red-700 text-white font-medium">
 																Budget Exhausted

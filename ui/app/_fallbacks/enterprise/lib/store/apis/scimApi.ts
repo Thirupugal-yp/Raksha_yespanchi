@@ -1,6 +1,22 @@
 import { SCIMConfig } from "@enterprise/lib/types/workspace";
 import { baseApi } from "@/lib/store/apis/baseApi";
 
+export interface ADRoleMapping {
+	group: string;
+	role: string;
+}
+
+export interface ADSyncReport {
+	created?: string[];
+	updated?: string[];
+	deactivated?: string[];
+	skipped?: string[];
+	teams_created?: string[];
+	errors?: string[];
+}
+
+export type ADTeamSource = "auto" | "department" | "group";
+
 export interface ActiveDirectoryConfig {
 	enabled: boolean;
 	server_url: string;
@@ -15,6 +31,22 @@ export interface ActiveDirectoryConfig {
 	email_attr?: string;
 	display_name_attr?: string;
 	default_role?: string;
+	role_mappings?: ADRoleMapping[];
+	team_source?: ADTeamSource;
+	team_group_prefix?: string;
+	default_team_id?: string;
+	default_virtual_key_id?: string;
+	default_business_unit_id?: string;
+	default_customer_id?: string;
+	default_budget?: number;
+	default_rate_limit?: number;
+	default_allowed_sections?: string;
+	deactivate_removed?: boolean;
+	sync_interval_minutes?: number;
+	auth_via_ad?: boolean;
+	disable_local_password_for_ad?: boolean;
+	last_sync_trigger?: string;
+	last_sync_report?: ADSyncReport;
 	last_sync_at?: string;
 	last_sync_status?: string;
 	last_sync_message?: string;
@@ -35,6 +67,10 @@ export interface ADSyncResponse {
 	discovered_count?: number;
 	created_count?: number;
 	existing_count?: number;
+	updated_count?: number;
+	deactivated_count?: number;
+	skipped_count?: number;
+	setup_failed_count?: number;
 	teams_created_count?: number;
 	emails_sent_count?: number;
 	quota_reached?: boolean;

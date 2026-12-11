@@ -1,47 +1,106 @@
 package handlers
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/gateway/gateway/framework/configstore/tables"
-	"github.com/gateway/gateway/framework/encrypt"
 	"github.com/go-ldap/ldap/v3"
-	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
 )
 
 const WorkspaceSettingActiveDirectory = "active_directory"
 
+// Allowed values for ActiveDirectoryConfig.TeamSource.
+const (
+	adTeamSourceAuto       = "auto"       // department first, then the first matching group
+	adTeamSourceDepartment = "department" // only the department attribute
+	adTeamSourceGroup      = "group"      // only a memberOf group (optionally filtered by prefix)
+)
+
+// ADRoleMapping maps one Active Directory group (CN) to a workspace role. The first mapping in the
+// list that matches a user wins. Nothing is mapped to admin unless the administrator adds it here.
+type ADRoleMapping struct {
+	Group string `json:"group"`
+	Role  string `json:"role"`
+}
+
+// ADSyncReport lists what the last sync did, capped per list so the stored setting stays small.
+type ADSyncReport struct {
+	Created      []string `json:"created,omitempty"`
+	Updated      []string `json:"updated,omitempty"`
+	Deactivated  []string `json:"deactivated,omitempty"`
+	Skipped      []string `json:"skipped,omitempty"`
+	TeamsCreated []string `json:"teams_created,omitempty"`
+	Errors       []string `json:"errors,omitempty"`
+}
+
+const adReportCap = 50
+
+func (r *ADSyncReport) add(list *[]string, entry string) {
+	if len(*list) < adReportCap {
+		*list = append(*list, entry)
+	}
+}
+
 // ActiveDirectoryConfig stores settings to connect to an on-premises Microsoft Active Directory (AD DS) server via LDAP/LDAPS.
 type ActiveDirectoryConfig struct {
-	Enabled              bool   `json:"enabled"`
-	ServerURL            string `json:"server_url"`             // e.g. ldap://192.168.1.100:389 or ldaps://ad.company.local:636
-	Domain               string `json:"domain"`                 // e.g. company.local
-	BaseDN               string `json:"base_dn"`                // e.g. DC=company,DC=local or OU=Employees,DC=company,DC=local
-	BindDN               string `json:"bind_dn"`                // e.g. CN=Administrator,CN=Users,DC=company,DC=local or admin@company.local
-	BindPassword         string `json:"bind_password"`          // Service account password
-	UseTLS               bool   `json:"use_tls"`                // Upgrade plain connection to StartTLS
-	InsecureSkipTLS      bool   `json:"insecure_skip_tls"`      // Trust self-signed certificates from internal AD
-	UserFilter           string `json:"user_filter"`            // e.g. (&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))
-	UsernameAttr         string `json:"username_attr"`          // default: sAMAccountName
-	EmailAttr            string `json:"email_attr"`             // default: mail
-	DisplayNameAttr      string `json:"display_name_attr"`      // default: displayName
-	DefaultRole          string `json:"default_role"`           // default: user
-	LastSyncAt           string `json:"last_sync_at,omitempty"`
-	LastSyncStatus       string `json:"last_sync_status,omitempty"`
-	LastSyncMessage      string `json:"last_sync_message,omitempty"`
-	LastSyncCount        int    `json:"last_sync_count,omitempty"`
-	DiscoveredUsersCount int    `json:"discovered_users_count,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	ServerURL       string `json:"server_url"`        // e.g. ldap://192.168.1.100:389 or ldaps://ad.company.local:636
+	Domain          string `json:"domain"`            // e.g. company.local
+	BaseDN          string `json:"base_dn"`           // e.g. DC=company,DC=local or OU=Employees,DC=company,DC=local
+	BindDN          string `json:"bind_dn"`           // e.g. CN=Administrator,CN=Users,DC=company,DC=local or admin@company.local
+	BindPassword    string `json:"bind_password"`     // Service account password
+	UseTLS          bool   `json:"use_tls"`           // Upgrade plain connection to StartTLS
+	InsecureSkipTLS bool   `json:"insecure_skip_tls"` // Trust self-signed certificates from internal AD
+	UserFilter      string `json:"user_filter"`       // e.g. (&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))
+	UsernameAttr    string `json:"username_attr"`     // default: sAMAccountName
+	EmailAttr       string `json:"email_attr"`        // default: mail
+	DisplayNameAttr string `json:"display_name_attr"` // default: displayName
+	DefaultRole     string `json:"default_role"`      // default: user
+
+	// Role mapping (AD group CN -> workspace role). Empty means everyone gets DefaultRole.
+	RoleMappings []ADRoleMapping `json:"role_mappings,omitempty"`
+
+	// Team placement. A user can belong to only one team, so exactly one source is used.
+	TeamSource      string `json:"team_source,omitempty"`       // auto | department | group
+	TeamGroupPrefix string `json:"team_group_prefix,omitempty"` // only groups whose name starts with this prefix become teams
+	DefaultTeamID   string `json:"default_team_id,omitempty"`   // team for users without an AD team (falls back to the SCIM default team)
+
+	// Defaults applied to teams and users that the sync creates.
+	DefaultVirtualKeyID    string  `json:"default_virtual_key_id,omitempty"`
+	DefaultBusinessUnitID  string  `json:"default_business_unit_id,omitempty"`
+	DefaultCustomerID      string  `json:"default_customer_id,omitempty"`
+	DefaultBudget          float64 `json:"default_budget,omitempty"`
+	DefaultRateLimit       int     `json:"default_rate_limit,omitempty"`
+	DefaultAllowedSections string  `json:"default_allowed_sections,omitempty"`
+
+	// Lifecycle.
+	DeactivateRemoved   bool `json:"deactivate_removed,omitempty"`    // disable users that left AD or were disabled in AD
+	SyncIntervalMinutes int  `json:"sync_interval_minutes,omitempty"` // 0 = manual only
+
+	// Sign-in with the domain password.
+	AuthViaAD                 bool `json:"auth_via_ad,omitempty"`                   // verify AD users' password by LDAP bind
+	DisableLocalPasswordForAD bool `json:"disable_local_password_for_ad,omitempty"` // when true, the emailed temporary password stops working for AD users
+
+	LastSyncAt           string        `json:"last_sync_at,omitempty"`
+	LastSyncStatus       string        `json:"last_sync_status,omitempty"`
+	LastSyncMessage      string        `json:"last_sync_message,omitempty"`
+	LastSyncCount        int           `json:"last_sync_count,omitempty"`
+	DiscoveredUsersCount int           `json:"discovered_users_count,omitempty"`
+	LastSyncTrigger      string        `json:"last_sync_trigger,omitempty"` // manual | scheduled
+	LastSyncReport       *ADSyncReport `json:"last_sync_report,omitempty"`
 }
 
 const adPasswordRedacted = "********"
+
+const adMinSyncIntervalMinutes = 5
 
 func (cfg *ActiveDirectoryConfig) applyDefaults() {
 	if cfg.ServerURL == "" {
@@ -62,6 +121,58 @@ func (cfg *ActiveDirectoryConfig) applyDefaults() {
 	if cfg.DefaultRole == "" {
 		cfg.DefaultRole = "user"
 	}
+	switch strings.ToLower(strings.TrimSpace(cfg.TeamSource)) {
+	case adTeamSourceDepartment:
+		cfg.TeamSource = adTeamSourceDepartment
+	case adTeamSourceGroup:
+		cfg.TeamSource = adTeamSourceGroup
+	default:
+		cfg.TeamSource = adTeamSourceAuto
+	}
+	cfg.TeamGroupPrefix = strings.TrimSpace(cfg.TeamGroupPrefix)
+	cfg.DefaultTeamID = strings.TrimSpace(cfg.DefaultTeamID)
+	cfg.DefaultVirtualKeyID = strings.TrimSpace(cfg.DefaultVirtualKeyID)
+	cfg.DefaultBusinessUnitID = strings.TrimSpace(cfg.DefaultBusinessUnitID)
+	cfg.DefaultCustomerID = strings.TrimSpace(cfg.DefaultCustomerID)
+	cfg.DefaultAllowedSections = strings.TrimSpace(cfg.DefaultAllowedSections)
+	if cfg.DefaultBudget < 0 {
+		cfg.DefaultBudget = 0
+	}
+	if cfg.DefaultRateLimit < 0 {
+		cfg.DefaultRateLimit = 0
+	}
+	if cfg.SyncIntervalMinutes < 0 {
+		cfg.SyncIntervalMinutes = 0
+	}
+	if cfg.SyncIntervalMinutes > 0 && cfg.SyncIntervalMinutes < adMinSyncIntervalMinutes {
+		cfg.SyncIntervalMinutes = adMinSyncIntervalMinutes
+	}
+	mappings := make([]ADRoleMapping, 0, len(cfg.RoleMappings))
+	for _, m := range cfg.RoleMappings {
+		group, role := strings.TrimSpace(m.Group), strings.TrimSpace(m.Role)
+		if group != "" && role != "" {
+			mappings = append(mappings, ADRoleMapping{Group: group, Role: role})
+		}
+	}
+	cfg.RoleMappings = mappings
+}
+
+// adLDAPConn is the part of *ldap.Conn that the directory features use. It exists so tests can
+// replace the network connection.
+type adLDAPConn interface {
+	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
+	SearchWithPaging(*ldap.SearchRequest, uint32) (*ldap.SearchResult, error)
+	Bind(username, password string) error
+	Close() error
+}
+
+// adConnect opens an authenticated connection to the directory. Tests replace it.
+var adConnect = func(cfg *ActiveDirectoryConfig) (adLDAPConn, error) {
+	conn, err := connectLDAP(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 // connectLDAP establishes a connection and binds to Microsoft Active Directory.
@@ -130,6 +241,55 @@ func connectLDAP(cfg *ActiveDirectoryConfig) (*ldap.Conn, error) {
 	return conn, nil
 }
 
+// adUserAttributes are the attributes read for every directory user.
+func adUserAttributes(cfg *ActiveDirectoryConfig) []string {
+	return []string{cfg.UsernameAttr, cfg.EmailAttr, cfg.DisplayNameAttr, "userPrincipalName", "cn", "department", "memberOf"}
+}
+
+const adPageSize = 500
+
+// adSearchAllUsers reads every matching user with a paged search. A plain search with a size limit
+// fails as soon as the directory holds more users than the server's page limit (1000 on Active
+// Directory), so the sync must page. Any error aborts: a partial list must never drive deactivation.
+func adSearchAllUsers(conn adLDAPConn, cfg *ActiveDirectoryConfig) ([]*ldap.Entry, error) {
+	req := ldap.NewSearchRequest(
+		strings.TrimSpace(cfg.BaseDN),
+		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 60, false,
+		cfg.UserFilter,
+		adUserAttributes(cfg),
+		nil,
+	)
+	sr, err := conn.SearchWithPaging(req, adPageSize)
+	if err != nil {
+		return nil, err
+	}
+	if sr == nil {
+		return nil, nil
+	}
+	return sr.Entries, nil
+}
+
+// adSearchSample reads at most limit users for Test Connection. A server answers "size limit
+// exceeded" (code 4) when more users match than were asked for. That is a success here: the
+// entries read so far are the sample.
+func adSearchSample(conn adLDAPConn, cfg *ActiveDirectoryConfig, limit int) ([]*ldap.Entry, error) {
+	req := ldap.NewSearchRequest(
+		strings.TrimSpace(cfg.BaseDN),
+		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, limit, 10, false,
+		cfg.UserFilter,
+		adUserAttributes(cfg),
+		nil,
+	)
+	sr, err := conn.Search(req)
+	if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+		return nil, err
+	}
+	if sr == nil {
+		return nil, nil
+	}
+	return sr.Entries, nil
+}
+
 // getActiveDirectoryConfig handles GET /api/scim/ad/config
 func (h *WorkspaceHandler) getActiveDirectoryConfig(ctx *fasthttp.RequestCtx) {
 	store := h.requireStore(ctx)
@@ -182,20 +342,22 @@ func (h *WorkspaceHandler) updateActiveDirectoryConfig(ctx *fasthttp.RequestCtx)
 	}
 	incoming.applyDefaults()
 
-	// Restore preserved password if placeholder was sent
-	if incoming.BindPassword == adPasswordRedacted || incoming.BindPassword == "" {
-		if row, err := store.GetWorkspaceSetting(ctx, WorkspaceSettingActiveDirectory); err == nil && row != nil && row.Data != "" {
-			var prev ActiveDirectoryConfig
-			if json.Unmarshal([]byte(row.Data), &prev) == nil {
+	// The sync status fields belong to the server. A client that saves its (possibly stale) copy of
+	// the settings must not overwrite them, and a running sync must not be undone by a save.
+	if row, err := store.GetWorkspaceSetting(ctx, WorkspaceSettingActiveDirectory); err == nil && row != nil && row.Data != "" {
+		var prev ActiveDirectoryConfig
+		if json.Unmarshal([]byte(row.Data), &prev) == nil {
+			// Restore preserved password if placeholder was sent
+			if incoming.BindPassword == adPasswordRedacted || incoming.BindPassword == "" {
 				incoming.BindPassword = prev.BindPassword
-				if incoming.LastSyncAt == "" {
-					incoming.LastSyncAt = prev.LastSyncAt
-					incoming.LastSyncStatus = prev.LastSyncStatus
-					incoming.LastSyncMessage = prev.LastSyncMessage
-					incoming.LastSyncCount = prev.LastSyncCount
-					incoming.DiscoveredUsersCount = prev.DiscoveredUsersCount
-				}
 			}
+			incoming.LastSyncAt = prev.LastSyncAt
+			incoming.LastSyncStatus = prev.LastSyncStatus
+			incoming.LastSyncMessage = prev.LastSyncMessage
+			incoming.LastSyncCount = prev.LastSyncCount
+			incoming.DiscoveredUsersCount = prev.DiscoveredUsersCount
+			incoming.LastSyncTrigger = prev.LastSyncTrigger
+			incoming.LastSyncReport = prev.LastSyncReport
 		}
 	}
 
@@ -239,7 +401,7 @@ func (h *WorkspaceHandler) testActiveDirectoryConnection(ctx *fasthttp.RequestCt
 		}
 	}
 
-	conn, err := connectLDAP(&cfg)
+	conn, err := adConnect(&cfg)
 	if err != nil {
 		SendJSON(ctx, map[string]any{
 			"success": false,
@@ -258,16 +420,8 @@ func (h *WorkspaceHandler) testActiveDirectoryConnection(ctx *fasthttp.RequestCt
 		return
 	}
 
-	// Test user search query with limit 5
-	searchReq := ldap.NewSearchRequest(
-		baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 5, 10, false,
-		cfg.UserFilter,
-		[]string{cfg.UsernameAttr, cfg.EmailAttr, cfg.DisplayNameAttr, "userPrincipalName", "cn", "department", "memberOf"},
-		nil,
-	)
-
-	sr, err := conn.Search(searchReq)
+	// Read a small sample. Reaching the sample limit is not an error.
+	entries, err := adSearchSample(conn, &cfg, 5)
 	if err != nil {
 		SendJSON(ctx, map[string]any{
 			"success": false,
@@ -276,8 +430,8 @@ func (h *WorkspaceHandler) testActiveDirectoryConnection(ctx *fasthttp.RequestCt
 		return
 	}
 
-	sampleUsers := make([]string, 0, len(sr.Entries))
-	for _, entry := range sr.Entries {
+	sampleUsers := make([]string, 0, len(entries))
+	for _, entry := range entries {
 		name := entry.GetAttributeValue(cfg.UsernameAttr)
 		if name == "" {
 			name = entry.GetAttributeValue("userPrincipalName")
@@ -290,9 +444,8 @@ func (h *WorkspaceHandler) testActiveDirectoryConnection(ctx *fasthttp.RequestCt
 			if email != "" {
 				name += " (" + email + ")"
 			}
-			adTeams := extractADTeams(entry)
-			if len(adTeams) > 0 {
-				name += " [Team: " + strings.Join(adTeams, ", ") + "]"
+			if team := adPickTeam(&cfg, entry); team != "" {
+				name += " [Team: " + team + "]"
 			}
 			sampleUsers = append(sampleUsers, name)
 		}
@@ -300,8 +453,8 @@ func (h *WorkspaceHandler) testActiveDirectoryConnection(ctx *fasthttp.RequestCt
 
 	SendJSON(ctx, map[string]any{
 		"success":          true,
-		"message":          fmt.Sprintf("Active Directory connection & search succeeded! Found %d sample users in Base DN.", len(sr.Entries)),
-		"discovered_count": len(sr.Entries),
+		"message":          fmt.Sprintf("Active Directory connection & search succeeded! Found %d sample users in Base DN.", len(entries)),
+		"discovered_count": len(entries),
 		"sample_users":     sampleUsers,
 	})
 }
@@ -360,102 +513,140 @@ func extractADTeams(entry *ldap.Entry) []string {
 	}
 
 	// 2. memberOf attributes (group DNs, e.g. CN=Engineering,OU=Groups,DC=company,DC=local)
-	memberOfValues := entry.GetAttributeValues("memberOf")
-	for _, rawDN := range memberOfValues {
-		rawDN = strings.TrimSpace(rawDN)
-		if rawDN == "" {
+	for _, groupName := range adMemberOfGroups(entry) {
+		if isSystemADGroup(groupName) {
 			continue
 		}
-		firstPart := strings.TrimSpace(strings.Split(rawDN, ",")[0])
-		if strings.HasPrefix(strings.ToLower(firstPart), "cn=") {
-			groupName := strings.TrimSpace(firstPart[3:])
-			if groupName == "" || isSystemADGroup(groupName) {
-				continue
-			}
-			lower := strings.ToLower(groupName)
-			if !seen[lower] {
-				teams = append(teams, groupName)
-				seen[lower] = true
-			}
+		lower := strings.ToLower(groupName)
+		if !seen[lower] {
+			teams = append(teams, groupName)
+			seen[lower] = true
 		}
 	}
 
 	return teams
 }
 
-// adAssignUserToTeam ensures that the team exists (creates it if missing) and adds the user as a member.
-// Returns true if a brand new team was created in the database. The error reports a failed
-// Prompt Repository sync; a rejected team membership (a user can only join one team) is not one.
-func (h *WorkspaceHandler) adAssignUserToTeam(ctx *fasthttp.RequestCtx, teamName string, userID string) (bool, error) {
-	teamName = strings.TrimSpace(teamName)
-	if teamName == "" || userID == "" {
-		return false, nil
-	}
-	if h.store == nil || h.store.ConfigStore == nil {
-		return false, nil
-	}
-
-	teamCreated := false
-	var syncErr error
-	team, _ := h.store.ConfigStore.GetTeamByName(ctx, teamName, "")
-	if team == nil {
-		now := time.Now().UTC()
-		sourceID := "ad:" + strings.ToLower(teamName)
-		team = &tables.TableTeam{
-			ID:        uuid.NewString(),
-			Name:      teamName,
-			SourceID:  &sourceID,
-			CreatedAt: now,
-			UpdatedAt: now,
+// adMemberOfGroups returns the CN of every group in the entry's memberOf attribute, in directory order.
+func adMemberOfGroups(entry *ldap.Entry) []string {
+	var groups []string
+	for _, rawDN := range entry.GetAttributeValues("memberOf") {
+		rawDN = strings.TrimSpace(rawDN)
+		if rawDN == "" {
+			continue
 		}
-		if err := h.store.ConfigStore.CreateTeam(ctx, team); err != nil {
-			logger.Warn("Active Directory sync: failed to create team '%s': %v", teamName, err)
-			return false, nil
-		}
-		teamCreated = true
-		if h.promptLifecycle != nil {
-			if err := h.promptLifecycle.OnTeamCreated(ctx, team); err != nil {
-				syncErr = fmt.Errorf("create Prompt Repository folder for team '%s': %w", teamName, err)
-			}
-		}
-		logger.Info("Active Directory sync: created new team '%s' (id=%s) from AD group/department", teamName, team.ID)
-	}
-
-	ws := h.scimWorkspaceStore()
-	if ws == nil {
-		return teamCreated, syncErr
-	}
-
-	// Avoid duplicate team member insert
-	if members, err := ws.ListTeamMembers(ctx, team.ID); err == nil {
-		for _, m := range members {
-			if m.UserID == userID {
-				return teamCreated, syncErr
+		firstPart := strings.TrimSpace(strings.Split(rawDN, ",")[0])
+		if strings.HasPrefix(strings.ToLower(firstPart), "cn=") {
+			if groupName := strings.TrimSpace(firstPart[3:]); groupName != "" {
+				groups = append(groups, groupName)
 			}
 		}
 	}
+	return groups
+}
 
-	if err := ws.AddTeamMember(ctx, team.ID, userID); err == nil {
-		if refresher, ok := h.governanceManager.(interface{ RefreshUserTeams(context.Context, string) }); ok {
-			refresher.RefreshUserTeams(ctx, userID)
-		}
-		if h.promptLifecycle != nil {
-			if hookErr := h.promptLifecycle.OnTeamMemberAdded(ctx, team.ID, userID); hookErr != nil {
-				syncErr = errors.Join(syncErr, fmt.Errorf("sync Prompt Repository for team '%s': %w", teamName, hookErr))
-			}
-		}
-		logger.Info("Active Directory sync: added user %s to team '%s'", userID, teamName)
-	} else {
-		logger.Warn("Active Directory sync: failed to add user %s to team '%s': %v", userID, teamName, err)
+// adPickTeam chooses the ONE team a user belongs to. The team store lets a user join only one team,
+// so creating a team for every department and group only leaves empty teams behind. The choice is
+// deterministic: groups are sorted, never taken in directory order.
+func adPickTeam(cfg *ActiveDirectoryConfig, entry *ldap.Entry) string {
+	dept := strings.TrimSpace(entry.GetAttributeValue("department"))
+	if cfg.TeamSource == adTeamSourceDepartment {
+		return dept
 	}
 
-	return teamCreated, syncErr
+	var groups []string
+	prefix := strings.ToLower(cfg.TeamGroupPrefix)
+	for _, g := range adMemberOfGroups(entry) {
+		if isSystemADGroup(g) {
+			continue
+		}
+		if prefix != "" && !strings.HasPrefix(strings.ToLower(g), prefix) {
+			continue
+		}
+		groups = append(groups, g)
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		li, lj := strings.ToLower(groups[i]), strings.ToLower(groups[j])
+		if li != lj {
+			return li < lj
+		}
+		return groups[i] < groups[j]
+	})
+
+	if cfg.TeamSource == adTeamSourceGroup {
+		if len(groups) > 0 {
+			return groups[0]
+		}
+		return ""
+	}
+	if dept != "" {
+		return dept
+	}
+	if len(groups) > 0 {
+		return groups[0]
+	}
+	return ""
+}
+
+// adMappedRole returns the role of the first role mapping whose group the user belongs to.
+func adMappedRole(cfg *ActiveDirectoryConfig, entry *ldap.Entry) (string, bool) {
+	if len(cfg.RoleMappings) == 0 {
+		return "", false
+	}
+	member := make(map[string]bool)
+	for _, g := range adMemberOfGroups(entry) {
+		member[strings.ToLower(g)] = true
+	}
+	for _, m := range cfg.RoleMappings {
+		if member[strings.ToLower(strings.TrimSpace(m.Group))] {
+			return m.Role, true
+		}
+	}
+	return "", false
+}
+
+// adEntryIdentity derives the username and email of a directory entry.
+func adEntryIdentity(cfg *ActiveDirectoryConfig, entry *ldap.Entry) (username, email string) {
+	username = strings.TrimSpace(entry.GetAttributeValue(cfg.UsernameAttr))
+	if username == "" {
+		if upn := entry.GetAttributeValue("userPrincipalName"); upn != "" {
+			username = strings.Split(upn, "@")[0]
+		}
+	}
+	if username == "" {
+		username = strings.TrimSpace(entry.GetAttributeValue("cn"))
+	}
+	username = strings.ToLower(strings.TrimSpace(username))
+	if username == "" {
+		return "", ""
+	}
+
+	email = strings.TrimSpace(strings.ToLower(entry.GetAttributeValue(cfg.EmailAttr)))
+	if email == "" {
+		upn := strings.TrimSpace(entry.GetAttributeValue("userPrincipalName"))
+		if strings.Contains(upn, "@") {
+			email = strings.ToLower(upn)
+		}
+	}
+	if email == "" && cfg.Domain != "" {
+		email = username + "@" + strings.TrimPrefix(cfg.Domain, "@")
+	}
+	return username, email
+}
+
+// adIsADManaged reports whether a user was provisioned from (or linked to) Active Directory.
+func adIsADManaged(u *tables.TableUser) bool {
+	return u != nil && strings.HasPrefix(strings.ToLower(u.ExternalID), "ad:")
+}
+
+// adIsADTeam reports whether the sync created the team.
+func adIsADTeam(team *tables.TableTeam) bool {
+	return team != nil && team.SourceID != nil && strings.HasPrefix(strings.ToLower(*team.SourceID), "ad:")
 }
 
 // syncActiveDirectoryUsers handles POST /api/scim/ad/sync
 func (h *WorkspaceHandler) syncActiveDirectoryUsers(ctx *fasthttp.RequestCtx) {
-	store := h.requireStore(ctx)
-	if store == nil {
+	if h.requireStore(ctx) == nil {
 		return
 	}
 
@@ -464,58 +655,17 @@ func (h *WorkspaceHandler) syncActiveDirectoryUsers(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	row, err := store.GetWorkspaceSetting(ctx, WorkspaceSettingActiveDirectory)
-	if err != nil || row == nil || row.Data == "" {
-		SendError(ctx, fasthttp.StatusBadRequest, "Active Directory is not configured yet. Please configure server details first.")
-		return
-	}
-
-	var cfg ActiveDirectoryConfig
-	if err := json.Unmarshal([]byte(row.Data), &cfg); err != nil {
-		SendError(ctx, fasthttp.StatusInternalServerError, "failed to parse Active Directory configuration")
-		return
-	}
-	cfg.applyDefaults()
-
-	if !cfg.Enabled {
-		SendError(ctx, fasthttp.StatusBadRequest, "Active Directory sync is currently disabled. Please enable it in settings.")
-		return
-	}
-
-	baseDN := strings.TrimSpace(cfg.BaseDN)
-	if baseDN == "" {
-		SendError(ctx, fasthttp.StatusBadRequest, "Base DN is required for Active Directory user sync (e.g. DC=company,DC=local)")
-		return
-	}
-
-	conn, err := connectLDAP(&cfg)
+	counts, err := h.runADSync(ctx, "manual")
 	if err != nil {
-		h.recordADSyncResult(ctx, &cfg, "failed", err.Error(), 0, 0)
-		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
+		var syncErr *adSyncError
+		if errors.As(err, &syncErr) {
+			SendError(ctx, syncErr.status, syncErr.msg)
+			return
+		}
+		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return
 	}
-	defer conn.Close()
-
-	// Search up to 1000 users in Active Directory
-	searchReq := ldap.NewSearchRequest(
-		baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1000, 30, false,
-		cfg.UserFilter,
-		[]string{cfg.UsernameAttr, cfg.EmailAttr, cfg.DisplayNameAttr, "userPrincipalName", "cn", "department", "memberOf"},
-		nil,
-	)
-
-	sr, err := conn.Search(searchReq)
-	if err != nil {
-		msg := fmt.Sprintf("Active Directory user search failed: %v", err)
-		h.recordADSyncResult(ctx, &cfg, "failed", msg, 0, 0)
-		SendError(ctx, fasthttp.StatusInternalServerError, msg)
-		return
-	}
-
-	counts := h.adSyncEntries(ctx, &cfg, sr.Entries)
-	status, statusMsg := counts.summary()
-	h.recordADSyncResult(ctx, &cfg, status, statusMsg, counts.created, counts.discovered)
+	_, statusMsg := counts.summary()
 
 	SendJSON(ctx, map[string]any{
 		"success":             true,
@@ -523,10 +673,71 @@ func (h *WorkspaceHandler) syncActiveDirectoryUsers(ctx *fasthttp.RequestCtx) {
 		"discovered_count":    counts.discovered,
 		"created_count":       counts.created,
 		"existing_count":      counts.existing,
+		"updated_count":       counts.updated,
+		"deactivated_count":   counts.deactivated,
+		"skipped_count":       counts.skipped,
 		"teams_created_count": counts.teamsCreated,
 		"quota_reached":       counts.quotaReached,
 		"setup_failed_count":  counts.setupFailed,
 	})
+}
+
+// adSyncError carries the HTTP status a failed sync maps to.
+type adSyncError struct {
+	status int
+	msg    string
+}
+
+func (e *adSyncError) Error() string { return e.msg }
+
+// runADSync runs one full synchronisation. It is shared by the manual button and the scheduler.
+func (h *WorkspaceHandler) runADSync(ctx *fasthttp.RequestCtx, trigger string) (*adSyncCounts, error) {
+	ws := h.scimWorkspaceStore()
+	if ws == nil || h.store == nil || h.store.ConfigStore == nil {
+		return nil, &adSyncError{fasthttp.StatusServiceUnavailable, "workspace store is not available"}
+	}
+
+	if !adSyncRunning.CompareAndSwap(false, true) {
+		return nil, &adSyncError{fasthttp.StatusConflict, "an Active Directory sync is already running. Try again when it finishes."}
+	}
+	defer adSyncRunning.Store(false)
+
+	row, err := ws.GetWorkspaceSetting(ctx, WorkspaceSettingActiveDirectory)
+	if err != nil || row == nil || row.Data == "" {
+		return nil, &adSyncError{fasthttp.StatusBadRequest, "Active Directory is not configured yet. Please configure server details first."}
+	}
+
+	var cfg ActiveDirectoryConfig
+	if err := json.Unmarshal([]byte(row.Data), &cfg); err != nil {
+		return nil, &adSyncError{fasthttp.StatusInternalServerError, "failed to parse Active Directory configuration"}
+	}
+	cfg.applyDefaults()
+
+	if !cfg.Enabled {
+		return nil, &adSyncError{fasthttp.StatusBadRequest, "Active Directory sync is currently disabled. Please enable it in settings."}
+	}
+	if strings.TrimSpace(cfg.BaseDN) == "" {
+		return nil, &adSyncError{fasthttp.StatusBadRequest, "Base DN is required for Active Directory user sync (e.g. DC=company,DC=local)"}
+	}
+
+	conn, err := adConnect(&cfg)
+	if err != nil {
+		h.recordADSyncResult(ctx, "failed", err.Error(), trigger, nil)
+		return nil, &adSyncError{fasthttp.StatusBadRequest, err.Error()}
+	}
+	defer conn.Close()
+
+	entries, err := adSearchAllUsers(conn, &cfg)
+	if err != nil {
+		msg := fmt.Sprintf("Active Directory user search failed: %v", err)
+		h.recordADSyncResult(ctx, "failed", msg, trigger, nil)
+		return nil, &adSyncError{fasthttp.StatusInternalServerError, msg}
+	}
+
+	counts := h.adSyncEntries(ctx, &cfg, entries)
+	status, statusMsg := counts.summary()
+	h.recordADSyncResult(ctx, status, statusMsg, trigger, &counts)
+	return &counts, nil
 }
 
 // adSyncCounts is the outcome of one Active Directory sync.
@@ -534,10 +745,16 @@ type adSyncCounts struct {
 	discovered   int
 	created      int
 	existing     int
+	updated      int
+	deactivated  int
+	skipped      int
 	teamsCreated int
 	// setupFailed counts users whose Prompt Repository or default-team setup did not complete.
 	setupFailed  int
 	quotaReached bool
+	report       ADSyncReport
+	// vkChecked remembers teams whose default virtual key link was already verified in this run.
+	vkChecked map[string]bool
 }
 
 // summary returns the status recorded for the sync and the message shown to the admin. "partial"
@@ -550,6 +767,15 @@ func (c adSyncCounts) summary() (status, message string) {
 		lead = "Active Directory sync finished with problems."
 	}
 	message = fmt.Sprintf("%s Discovered %d users: %d new users created, %d existing users.", lead, c.discovered, c.created, c.existing)
+	if c.updated > 0 {
+		message += fmt.Sprintf(" Updated %d existing user(s).", c.updated)
+	}
+	if c.deactivated > 0 {
+		message += fmt.Sprintf(" Deactivated %d user(s) no longer in Active Directory.", c.deactivated)
+	}
+	if c.skipped > 0 {
+		message += fmt.Sprintf(" Skipped %d reserved account(s).", c.skipped)
+	}
 	if c.teamsCreated > 0 {
 		message += fmt.Sprintf(" Created %d new team(s) from Active Directory groups/departments.", c.teamsCreated)
 	}
@@ -562,168 +788,36 @@ func (c adSyncCounts) summary() (status, message string) {
 	return status, message
 }
 
-// adSyncEntries creates a gateway user for each new directory entry and joins users to their AD
-// teams. A failed setup for one user is logged and counted, and the sync carries on with the rest.
-func (h *WorkspaceHandler) adSyncEntries(ctx *fasthttp.RequestCtx, cfg *ActiveDirectoryConfig, entries []*ldap.Entry) adSyncCounts {
-	counts := adSyncCounts{discovered: len(entries)}
-
-	// assignTeams reports whether the Prompt Repository sync failed for any of the user's teams.
-	assignTeams := func(teamNames []string, userID string) bool {
-		failed := false
-		for _, teamName := range teamNames {
-			created, err := h.adAssignUserToTeam(ctx, teamName, userID)
-			if created {
-				counts.teamsCreated++
-			}
-			if err != nil {
-				logger.Error("Active Directory sync: team setup failed for user %s: %v", userID, err)
-				failed = true
-			}
-		}
-		return failed
+func (h *WorkspaceHandler) recordADSyncResult(ctx *fasthttp.RequestCtx, status, message, trigger string, counts *adSyncCounts) {
+	ws := h.scimWorkspaceStore()
+	if ws == nil {
+		return
 	}
-
-	now := time.Now().UTC()
-	for _, entry := range entries {
-		username := strings.TrimSpace(entry.GetAttributeValue(cfg.UsernameAttr))
-		if username == "" {
-			upn := entry.GetAttributeValue("userPrincipalName")
-			if upn != "" {
-				username = strings.Split(upn, "@")[0]
-			}
+	// Re-read the settings so a save made while the sync ran is not overwritten.
+	var cfg ActiveDirectoryConfig
+	if row, err := ws.GetWorkspaceSetting(ctx, WorkspaceSettingActiveDirectory); err == nil && row != nil && row.Data != "" {
+		if json.Unmarshal([]byte(row.Data), &cfg) != nil {
+			return
 		}
-		if username == "" {
-			username = strings.TrimSpace(entry.GetAttributeValue("cn"))
-		}
-		if username == "" {
-			continue
-		}
-
-		// Normalize username
-		username = strings.ToLower(username)
-
-		email := strings.TrimSpace(strings.ToLower(entry.GetAttributeValue(cfg.EmailAttr)))
-		if email == "" {
-			upn := strings.TrimSpace(entry.GetAttributeValue("userPrincipalName"))
-			if strings.Contains(upn, "@") {
-				email = strings.ToLower(upn)
-			}
-		}
-		if email == "" && cfg.Domain != "" {
-			email = username + "@" + strings.TrimPrefix(cfg.Domain, "@")
-		}
-
-		adTeams := extractADTeams(entry)
-
-		// Check if user already exists by username
-		existing, getErr := h.store.ConfigStore.GetUserByUsername(ctx, username)
-		if getErr == nil && existing != nil {
-			counts.existing++
-			if assignTeams(adTeams, existing.ID) {
-				counts.setupFailed++
-			}
-			continue
-		}
-
-		// Also check if user already exists by email to avoid unique constraint conflict
-		if email != "" {
-			existingByEmail, emailErr := h.store.ConfigStore.GetUserByEmail(ctx, email)
-			if emailErr == nil && existingByEmail != nil {
-				counts.existing++
-				if assignTeams(adTeams, existingByEmail.ID) {
-					counts.setupFailed++
-				}
-				continue
-			}
-		}
-
-		// Verify license limit before creating new user
-		if h.store != nil && h.store.ConfigStore != nil {
-			usage, usageErr := loadProductUserUsage(ctx, h.store.ConfigStore)
-			if usageErr == nil {
-				if blockReason := usage.BlockReason(); blockReason != "" {
-					counts.quotaReached = true
-					logger.Warn("Active Directory sync stopped user creation: %s", blockReason)
-					break
-				}
-			}
-		}
-
-		// Generate a temporary password so the user can log in for the first time.
-		// MustChangePassword=true forces a reset on first login.
-		tempPass, _ := generateTemporaryPassword()
-		hashedPassword, hashErr := encrypt.Hash(tempPass)
-		if hashErr != nil {
-			hashedPassword = "ad-managed-account"
-			tempPass = ""
-		}
-
-		role := cfg.DefaultRole
-		if role == "" {
-			role = "user"
-		}
-
-		newUser := &tables.TableUser{
-			ID:                 uuid.NewString(),
-			Username:           username,
-			Email:              email,
-			Password:           hashedPassword,
-			Role:               role,
-			Status:             tables.UserStatusApproved,
-			ExternalID:         "ad:" + username,
-			MustChangePassword: true,
-			CreatedAt:          now,
-			UpdatedAt:          now,
-		}
-
-		if createErr := h.store.ConfigStore.CreateUser(ctx, newUser); createErr != nil {
-			logger.Warn("failed to persist Active Directory user %s: %v", username, createErr)
-			continue
-		}
-
-		setupFailed := false
-		if h.promptLifecycle != nil {
-			if err := h.promptLifecycle.OnUserCreated(ctx, newUser, true); err != nil {
-				logger.Error("Active Directory sync: user %s was created but Prompt Repository setup failed: %v", username, err)
-				setupFailed = true
-			}
-		}
-
-		// Send welcome email with temporary password (same as SCIM provisioning flow).
-		if tempPass != "" && newUser.Email != "" {
-			trySendProvisionedEmail(h.store.ConfigStore, ctx, newUser.Username, newUser.Email, tempPass)
-		}
-
-		// Assign to AD teams (creating team if it exists in AD) or fall back to default SCIM team
-		if len(adTeams) > 0 {
-			if assignTeams(adTeams, newUser.ID) {
-				setupFailed = true
-			}
-		} else if err := h.scimAssignDefaultTeam(ctx, newUser.ID); err != nil {
-			logger.Error("Active Directory sync: default team setup failed for user %s: %v", username, err)
-			setupFailed = true
-		}
-		if setupFailed {
-			counts.setupFailed++
-		}
-
-		counts.created++
 	}
-	return counts
-}
+	cfg.applyDefaults()
 
-func (h *WorkspaceHandler) recordADSyncResult(ctx *fasthttp.RequestCtx, cfg *ActiveDirectoryConfig, status, message string, syncedCount, discoveredCount int) {
 	cfg.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
 	cfg.LastSyncStatus = status
 	cfg.LastSyncMessage = message
-	cfg.LastSyncCount = syncedCount
-	cfg.DiscoveredUsersCount = discoveredCount
+	cfg.LastSyncTrigger = trigger
+	if counts != nil {
+		cfg.LastSyncCount = counts.created
+		cfg.DiscoveredUsersCount = counts.discovered
+		report := counts.report
+		cfg.LastSyncReport = &report
+	} else {
+		cfg.LastSyncCount = 0
+		cfg.DiscoveredUsersCount = 0
+		cfg.LastSyncReport = &ADSyncReport{Errors: []string{message}}
+	}
 
-	raw, err := json.Marshal(cfg)
-	if err == nil {
-		store := h.requireStore(ctx)
-		if store != nil {
-			_ = store.UpsertWorkspaceSetting(ctx, WorkspaceSettingActiveDirectory, string(raw))
-		}
+	if raw, err := json.Marshal(cfg); err == nil {
+		_ = ws.UpsertWorkspaceSetting(ctx, WorkspaceSettingActiveDirectory, string(raw))
 	}
 }

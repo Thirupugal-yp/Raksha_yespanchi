@@ -34,6 +34,7 @@ func NewWorkspaceHandler(store *lib.Config, governanceManager ...GovernanceManag
 		if h.workspace != nil {
 			StartAuditLogRetentionCleanup(h.workspace)
 		}
+		h.startADAutoSync()
 	}
 	if len(governanceManager) > 0 {
 		h.governanceManager = governanceManager[0]

@@ -30,6 +30,8 @@ export interface Team {
 	customer_id?: string;
 	business_unit_id?: string;
 	rate_limit_id?: string;
+	// Origin of the team: "ad:<name>" = Active Directory sync, any other value = SCIM, empty = created by hand
+	source_id?: string;
 	// Team-wide: applies to all team budgets and the team rate limit
 	calendar_aligned?: boolean;
 	// Populated relationships

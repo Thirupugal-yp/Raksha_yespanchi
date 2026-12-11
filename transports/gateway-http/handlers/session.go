@@ -514,6 +514,7 @@ func (h *SessionHandler) login(ctx *fasthttp.RequestCtx) {
 	notifyEmail := ""
 	sessionAllowedSections := ""
 	authenticated := false
+	adVerifiedLogin := false // the directory confirmed the password
 	var activeDBUser *tables.TableUser
 
 	// Built-in admin ALWAYS wins over any shadowed DB user with the same username
@@ -572,7 +573,19 @@ func (h *SessionHandler) login(ctx *fasthttp.RequestCtx) {
 					return
 				}
 			}
-			compare, cmpErr := encrypt.CompareHash(dbUser.Password, payload.Password)
+			// Users synced from Active Directory can sign in with their domain password when the
+			// administrator turned that on. The directory has no say for every other account.
+			var compare bool
+			var cmpErr error
+			switch adLoginAttempt(ctx, h.configStore, dbUser, payload.Password) {
+			case adLoginAccepted:
+				compare = true
+				adVerifiedLogin = true
+			case adLoginRejected:
+				compare = false
+			default:
+				compare, cmpErr = encrypt.CompareHash(dbUser.Password, payload.Password)
+			}
 			if cmpErr != nil || !compare {
 				h.recordAuthAudit(ctx, "login", "failure", payload.Username, "/api/session/login", start)
 				if blocked, retryAfter := recordLoginIPFailure(h.configStore, ctx); blocked {
@@ -697,7 +710,13 @@ func (h *SessionHandler) login(ctx *fasthttp.RequestCtx) {
 
 	mustChangePasswordLogin := false
 	if activeDBUser != nil && activeDBUser.MustChangePassword {
-		mustChangePasswordLogin = true
+		if adVerifiedLogin {
+			// The password is managed in Active Directory, so there is no temporary password to replace.
+			activeDBUser.MustChangePassword = false
+			_ = h.configStore.UpdateUser(ctx, activeDBUser)
+		} else {
+			mustChangePasswordLogin = true
+		}
 	}
 
 	resp := map[string]any{

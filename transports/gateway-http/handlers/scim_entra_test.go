@@ -26,6 +26,8 @@ type scimTestWorkspaceStore struct {
 	settings map[string]string
 	teams    map[string]*tables.TableTeam
 	members  map[string]map[string]bool // teamID -> set of userIDs
+	audits   []*tables.TableAuditLog
+	vkTeams  map[string][]string // virtual key ID -> team IDs
 }
 
 func newSCIMTestStore(t *testing.T) *scimTestWorkspaceStore {
