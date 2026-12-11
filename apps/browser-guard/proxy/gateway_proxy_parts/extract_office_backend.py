@@ -2767,15 +2767,31 @@ def extract_batchexecute_prompt(content: str) -> str:
     decoded = urllib.parse.unquote(content)
     req_str = decoded
     if "f.req=" in decoded:
+        # Decode the form value exactly ONCE. Percent-decoding the whole body first and then
+        # splitting on "&" truncated every prompt that contains & % + # ; ("Q&A", "R&D",
+        # "AT&T", "C++", "50% off") -> no prompt extracted -> silent Gemini Prompt-Log miss.
+        _precise = ""
         try:
-            parsed = urllib.parse.parse_qs(decoded, keep_blank_values=False)
-            req_str = parsed.get("f.req", [""])[0]
+            _raw_val = content[content.find("f.req=") + 6:]
+            if _raw_val[:3].upper() == "%5B":  # raw wire body: value still url-encoded
+                _precise = urllib.parse.parse_qs(content, keep_blank_values=False).get("f.req", [""])[0]
+            elif _raw_val.startswith("["):  # caller already decoded the value; stop at the JSON end
+                _obj_end = json.JSONDecoder().raw_decode(_raw_val)[1]
+                _precise = _raw_val[:_obj_end]
         except Exception:
-            idx = decoded.find("f.req=")
-            req_str = decoded[idx + 6:]
-            if "&" in req_str:
-                req_str = req_str.split("&", 1)[0]
-            req_str = urllib.parse.unquote(req_str)
+            _precise = ""
+        if _precise:
+            req_str = _precise
+        else:
+            try:
+                parsed = urllib.parse.parse_qs(decoded, keep_blank_values=False)
+                req_str = parsed.get("f.req", [""])[0]
+            except Exception:
+                idx = decoded.find("f.req=")
+                req_str = decoded[idx + 6:]
+                if "&" in req_str:
+                    req_str = req_str.split("&", 1)[0]
+                req_str = urllib.parse.unquote(req_str)
 
     if not req_str:
         return ""

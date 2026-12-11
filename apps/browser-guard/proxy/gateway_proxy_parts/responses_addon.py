@@ -1170,7 +1170,21 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
     length_h = (flow.request.headers.get("content-length") or "").strip()
     if length_h.isdigit() and int(length_h) <= 64 and "multipart" not in ct_early:
         if not _path_looks_like_upload(path) and not _path_has_chat_marker(path):
-            return True
+            # A one-word Send ("hi", "1", "?", "ok") is only ~20-60 bytes on the wire, so on a
+            # Target host a tiny text body can BE the prompt (new AI sites often use a path with
+            # no chat marker). Buffering <=64 bytes is free; streaming it was a silent
+            # Prompt-Log miss. Telemetry/ignore paths were already streamed above.
+            _tiny_text_on_target = False
+            try:
+                if int(length_h) > 0 and (
+                    not ct_early
+                    or any(k in ct_early for k in ("json", "x-www-form-urlencoded", "text/plain", "text/"))
+                ):
+                    _tiny_text_on_target = bool(detect_target(host)[0])
+            except Exception:
+                _tiny_text_on_target = False
+            if not _tiny_text_on_target:
+                return True
     if _path_looks_like_upload(path) or _path_has_chat_marker(path):
         return False
     if is_batchexecute_chat_submit(path, "") or is_event_send_chat_submit(path, "") or is_rest_sse_ask_submit(path, ""):
@@ -1267,6 +1281,41 @@ def evaluate_prompt_coalesced(*args, **kwargs):  # noqa: F811 — marks "this re
     except Exception as _e:
         print(f"[Gateway Proxy WARNING] warn notification skipped: {_e}")
     return dec
+
+
+# Target-host Sends that NO normal path evaluated (silent miss) — kept in memory for the
+# log line, the regression gate and tests. Bounded; never holds more than the last 200.
+_PREDICT_SKIPS: list = []
+_PREDICT_SKIP_LOG_AT: dict = {}
+
+
+def _record_predict_skip(
+    transport: str, domain: str, path: str, prompt: str, reason: str, rescued: bool = False,
+) -> None:
+    """Record + (rate-limited) log one missed Send. Logs length only, never the text."""
+    try:
+        entry = {
+            "ts": __import__("time").time(),
+            "transport": transport,
+            "domain": domain or "",
+            "path": (path or "").split("?", 1)[0][:120],
+            "prompt_len": len((prompt or "").strip()),
+            "reason": reason,
+            "rescued": bool(rescued),
+        }
+        _PREDICT_SKIPS.append(entry)
+        del _PREDICT_SKIPS[:-200]
+        key = (transport, entry["domain"], reason, entry["path"])
+        if entry["ts"] - _PREDICT_SKIP_LOG_AT.get(key, 0.0) < 20.0:
+            return
+        _PREDICT_SKIP_LOG_AT[key] = entry["ts"]
+        print(
+            f"[Gateway Proxy] PREDICT SKIP {'(rescued) ' if rescued else ''}| {transport} {entry['domain']} "
+            f"path={entry['path']!r} reason={reason} prompt_len={entry['prompt_len']}",
+            flush=True,
+        )
+    except Exception:
+        pass
 
 
 def _log_skipped_chat_send(flow: http.HTTPFlow) -> None:
@@ -3621,6 +3670,14 @@ class BrowserAIInterceptor:
             pass
         try:
             self._request_impl(flow)
+        except Exception as _req_exc:
+            # A hook error must never surface as a proxy error or skip the safety nets
+            # below: log it, fail open for this request, and let the nets still run.
+            print(
+                f"[Gateway Proxy WARNING] request hook error (fail-open, safety nets still run) | "
+                f"{type(_req_exc).__name__}: {_req_exc}",
+                flush=True,
+            )
         finally:
             # Safety net: anything on a Target domain that no existing path evaluated
             # (unknown API shape, mail send, custom JSON) is scanned as a whole body.
@@ -3628,10 +3685,112 @@ class BrowserAIInterceptor:
                 self._full_body_scan_fallback(flow)
             except Exception as _fbs_exc:
                 print(f"[Gateway Proxy WARNING] full-body scan skipped | {_fbs_exc}", flush=True)
+            # Prompt-predict net: a finished Send that still was not evaluated is predicted now.
+            try:
+                self._rescue_predict_http(flow)
+            except Exception as _rp_exc:
+                print(f"[Gateway Proxy WARNING] predict rescue skipped | {_rp_exc}", flush=True)
             try:
                 _log_skipped_chat_send(flow)
             except Exception:
                 pass
+
+    def _rescue_predict_http(self, flow: http.HTTPFlow) -> None:
+        """Predict a finished chat Send on a Target host that no normal path evaluated.
+
+        Same exclusions as the full-body scan gate (telemetry, drafts, typeahead, uploads,
+        control handshakes, Gemini history batchexecute). Only fires on a CONFIDENT Send
+        shape, or a strong structural user-text match, so telemetry never floods Prompt Logs.
+        """
+        gated = self._fbs_gate(flow)
+        if gated is None:
+            return
+        domain, platform, raw, ctype, text = gated
+        host = flow.request.pretty_host or ""
+        path = flow.request.path or ""
+        prompt = (extract_prompt_universal(raw, ctype, host=host, url=flow.request.url) or "").strip()
+        if not prompt or prompt.startswith("[FILE UPLOAD"):
+            return
+        confident = _is_confident_chat_send(path, text, raw)
+        if not confident:
+            try:
+                strong = (_structural_user_text(text, ctype, min_score=STRUCT_STRONG_SCORE) or "").strip()
+            except Exception:
+                strong = ""
+            if not strong or strong != prompt or is_composer_typing_draft(domain, prompt):
+                return
+        if not _should_intercept_extracted_prompt(prompt, path, text, domain, host=host, raw_bytes=raw):
+            return
+        _record_predict_skip("HTTP", domain, path, prompt, "not_evaluated_by_normal_path", rescued=True)
+        self._apply_http_prompt(flow, domain, platform, prompt, get_client_ip(flow), text)
+
+    def _rescue_predict_ws(self, flow: http.HTTPFlow) -> None:
+        """WebSocket twin of _rescue_predict_http (Copilot SignalR, chat hubs, any Target)."""
+        if getattr(_send_eval_state, "evaluated", False):
+            return
+        ws = getattr(flow, "websocket", None)
+        if not ws or not ws.messages:
+            return
+        msg = ws.messages[-1]
+        if not msg.from_client or getattr(msg, "dropped", False):
+            return
+        host = flow.request.pretty_host
+        if is_noise_host(host) or detect_site_block(host)[0]:
+            return
+        ws_path = flow.request.path or ""
+        if is_typeahead_channel(host, ws_path):
+            return
+        is_target, domain, platform = detect_target(host)
+        if not is_target or not domain or get_target_host_role(domain) == "file":
+            return
+        content = websocket_frame_text(msg)
+        if not content or not content.strip() or _is_transport_ping(content):
+            return
+        if "gateway-reply" in ws_path.lower() or _is_gateway_inject_frame(content):
+            return
+        if "batchexecute" in ws_path.lower() and not is_batchexecute_chat_submit(ws_path, content):
+            return
+        if is_event_sync_noise_content(content):
+            return
+        ws_bytes = content.encode("utf-8", errors="ignore")
+        prompt = (extract_prompt_universal(ws_bytes, "application/json", host=host, url=flow.request.url) or "").strip()
+        if not prompt or prompt in ("{}", "[]", "ping", "pong"):
+            return
+        # Confident finished Send only — keystroke/draft frames are handled (debounced) by the main path.
+        if not (_is_confident_chat_send(ws_path, content, ws_bytes) or is_event_send_chat_submit(ws_path, content)):
+            return
+        if not _should_intercept_extracted_prompt(prompt, ws_path, content, domain, host=host, raw_bytes=ws_bytes):
+            return
+        if _file_policy_applies_on_send(ws_path, content, ws_bytes, domain=domain, host=host):
+            return  # file Sends are owned by the file policy
+        if is_unsubmitted_chat_body(ws_path, content):
+            return
+        # Anything the main path evaluated is already marked duplicate — only true misses remain.
+        if is_duplicate_event(domain, prompt, ttl=DEDUPE_TTL, mark=False):
+            return
+        _record_predict_skip("WS", domain, ws_path, prompt, "not_evaluated_by_normal_path", rescued=True)
+        _log_full_prompt("PROMPT", flow.request.url or domain, prompt, f"via={platform} rescue=ws")
+        allowed, rule_triggered, action, redacted_prompt, reply_text = evaluate_prompt_coalesced(
+            platform=platform,
+            domain=domain,
+            prompt=prompt,
+            client_ip=get_client_ip(flow),
+            url=flow.request.url,
+            method="WS",
+        )
+        mark_duplicate_event(domain, prompt)
+        clear_composer_state(domain)
+        if not allowed:
+            _drop_websocket_outbound(msg)
+            inject_websocket_reply(
+                flow, host,
+                (reply_text or "").strip()
+                or ("Blocked by YP-Raksha Security Policy" + (f" ({rule_triggered})" if rule_triggered else "") + "."),
+            )
+        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
+            self._rewrite_ws_or_fail_closed(
+                flow, msg, host, domain, action, rule_triggered, content, prompt, redacted_prompt, reply_text,
+            )
 
     # ── Full-body scan fallback ───────────────────────────────────────────────
     _FBS_MAX_BYTES = 256 * 1024
@@ -4960,6 +5119,23 @@ class BrowserAIInterceptor:
     # ── WebSocket Message Interception ─────────
 
     def websocket_message(self, flow: http.HTTPFlow) -> None:
+        """Run the WS guard; a hook error never escapes, and a finished Send that no path
+        evaluated is predicted by the rescue net (no silent Prompt-Log misses)."""
+        _send_eval_state.evaluated = False
+        try:
+            self._websocket_message_impl(flow)
+        except Exception as _ws_exc:
+            print(
+                f"[Gateway Proxy WARNING] websocket hook error (fail-open, rescue still runs) | "
+                f"{type(_ws_exc).__name__}: {_ws_exc}",
+                flush=True,
+            )
+        try:
+            self._rescue_predict_ws(flow)
+        except Exception as _wr_exc:
+            print(f"[Gateway Proxy WARNING] ws predict rescue skipped | {_wr_exc}", flush=True)
+
+    def _websocket_message_impl(self, flow: http.HTTPFlow) -> None:
         if not flow.websocket or not flow.websocket.messages:
             return
 

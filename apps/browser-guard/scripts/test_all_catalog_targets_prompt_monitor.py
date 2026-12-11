@@ -87,6 +87,7 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 STUB_URL = f"http://127.0.0.1:{srv.server_address[1]}"
 os.environ["GATEWAY_BACKEND_URL"] = STUB_URL
+os.environ["SERVER_DOMAIN"] = STUB_URL  # repo .env SERVER_DOMAIN wins otherwise (would hit real backend)
 os.environ.pop("GATEWAY_GUARD_LOCAL_BASE", None)
 # The proxy prefers gateway_guard_config.json (cwd) over env — point it at the stub so
 # nothing in this test ever talks to the real backend.
