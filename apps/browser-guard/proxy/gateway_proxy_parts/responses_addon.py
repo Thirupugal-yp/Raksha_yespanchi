@@ -1525,7 +1525,7 @@ def _handle_claude_code_messages(flow) -> None:
     flow.response = http.Response.make(
         400,
         _json.dumps(
-            {"type": "error", "error": {"type": "invalid_request_error", "message": f"YP-Raksha: {msg}"}}
+            {"type": "error", "error": {"type": "invalid_request_error", "message": msg}}
         ).encode("utf-8"),
         {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
     )
@@ -1908,7 +1908,7 @@ def _gm_block_response(flow, msg: str) -> None:
 
     flow.response = http.Response.make(
         403,
-        _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": f"YP-Raksha: {msg}"}}).encode("utf-8"),
+        _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": msg}}).encode("utf-8"),
         {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
     )
 

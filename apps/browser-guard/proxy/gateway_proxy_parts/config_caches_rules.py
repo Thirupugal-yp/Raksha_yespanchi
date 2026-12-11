@@ -3405,6 +3405,23 @@ def _merge_guard_decisions(
     return allowed, rule, action, forward, reply
 
 
+def rule_block_message(rule_name: str) -> str:
+    """The admin-written block message of a Guard Rule ('' when the rule has none).
+
+    Block replies must show exactly this text — nothing prepended or appended.
+    """
+    name = (rule_name or "").strip().lower()
+    if not name:
+        return ""
+    try:
+        for r in list(_cached_rules or []):
+            if str(r.get("name") or "").strip().lower() == name:
+                return str(r.get("warning_message") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _security_reply_text(rule_triggered: str, warning_message: str = "") -> str:
     w = (warning_message or "").strip()
     if w:

@@ -1705,7 +1705,15 @@ def enforce_file_send_policy(
             block_msg = base_upload_msg
         else:
             violating_fnames = [f for f in dropped_names if _is_real_user_upload_name(f)]
-            if violating_fnames:
+            # The Guard Rule's own block message, exactly — a generic sentence only when the rule has none.
+            try:
+                from config_caches_rules import rule_block_message as _rule_block_message
+                _rule_msg = _rule_block_message(blocking_rule)
+            except Exception:
+                _rule_msg = ""
+            if _rule_msg:
+                block_msg = _rule_msg
+            elif violating_fnames:
                 f_str = ", ".join(f"'{fn}'" for fn in violating_fnames)
                 block_msg = f"Prompt and file(s) {f_str} contain restricted content ({blocking_rule}). Request blocked by security policy."
             else:

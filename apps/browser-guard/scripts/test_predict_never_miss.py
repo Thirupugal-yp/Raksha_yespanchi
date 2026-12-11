@@ -396,6 +396,29 @@ for host, path, body in (
     check(f"quiet {host}{path}", exc is None and len(EVALUATED) == n0, f"exc={exc!r} evaluated={EVALUATED[n0:]}")
 Interceptor._request_impl = orig_impl
 
+# ── 6. Block reply = EXACTLY the Guard Rule's message ─────────────────────────
+print("\n6) Block message is exactly the Guard Rule message (nothing added)")
+ns["_show_desktop_notification"] = lambda *a, **k: None  # no real OS popup from a test
+RULE_MSG = "Project codename is confidential - remove it and resend."
+for host, mk in (("gemini.google.com", _gemini), ("copilot.microsoft.com", _copilot), ("chatgpt.com", _chatgpt),
+                 ("claude.ai", _claude), (NEW_DOM, g_msgs), (NEW_DOM, g_prompt), ("chat.deepseek.com", _deepseek)):
+    path, body, ctype = mk("tell me about project falcon")
+    req = tutils.treq(host=host, port=443, scheme=b"https", authority=host.encode(), method=b"POST",
+                      path=path.encode(), content=body)
+    req.headers["content-type"] = ctype
+    fl = tflow.tflow(req=req)
+    # Block UI is de-duplicated per (host, message): a unique message per case keeps each one visible.
+    RULE_MSG = f"Project codename is confidential - remove it and resend. [{secrets.token_hex(3)}]"
+    try:
+        ns["make_blocked_response"](fl, "Codename", host, reply_text=RULE_MSG)
+        out = (fl.response.content or b"").decode("utf-8", "replace") if fl.response is not None else ""
+        out_plain = out.replace("\\n", "\n")
+        check(f"block reply on {host} contains the rule message", RULE_MSG in out_plain or RULE_MSG in urllib.parse.unquote(out_plain), out[:160])
+        extra = [w for w in ("Security Policy", "violates organization", "YP-Raksha Security", "\u26d4") if w in out_plain or w in out]
+        check(f"block reply on {host} has nothing added", not extra, f"extra={extra} body={out[:200]!r}")
+    except Exception as e:
+        check(f"block reply on {host} no exception", False, repr(e))
+
 shutil.rmtree(TMP_HOME, ignore_errors=True)
 srv.shutdown()
 print(f"\n TOTAL: {passed + failed} | PASSED: {passed} | FAILED: {failed}")

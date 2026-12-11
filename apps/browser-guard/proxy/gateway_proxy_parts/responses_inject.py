@@ -1224,12 +1224,11 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
     if not raw_reason or "evaluation failed" in raw_reason.lower():
         raw_reason = "Restricted Content"
 
-    # Always ensure clear security block branding so users know it's blocked by Guard and not an AI reply!
-    if not any(k in raw_reason.lower() for k in ("blocked by", "security policy", "restricted")):
-        rule_info = f" ({rule_triggered})" if rule_triggered and rule_triggered.lower() != raw_reason.lower() else ""
-        msg = f"⛔ Blocked by YP-Raksha Security Policy\n\nYour message violates organization security policy{rule_info}: {raw_reason}."
-    else:
-        msg = f"⛔ Blocked by YP-Raksha Security Policy\n\n{raw_reason}"
+    # The chat shows EXACTLY the Guard Rule's block message — no branding, prefix or suffix.
+    # Only a rule with no message of its own gets the short default naming the rule.
+    msg = (reply_text or "").strip()
+    if not msg or "evaluation failed" in msg.lower():
+        msg = _security_reply_text(rule_triggered, "")
     if not _browser_popup_suppressed(host):
         # ONE popup per Send — same title/body as desktop apps (canonical format).
         try:
