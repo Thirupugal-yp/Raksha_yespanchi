@@ -11,6 +11,13 @@ USER_DATA="$HOME/Library/Application Support/Gateway/Guard"
 PLIST="$HOME/Library/LaunchAgents/com.yespanchi.raksha.plist"
 LEGACY_PLIST="$HOME/Library/LaunchAgents/com.gateway.guard.plist"
 
+# Host / port are NEVER hardcoded: they come from gateway_guard_config.json, which
+# configure_env.py / sync_config_from_env.py generate from the root .env
+# (PAC_HTTP_HOST / PAC_HTTP_PORT). Plain sed — no python3 / Xcode CLT needed.
+_cfg_val() {  # $1 = json file, $2 = key
+  sed -n -E "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"?([^\",}[:space:]]+)\"?.*/\1/p" "$1" 2>/dev/null | head -n 1 || true
+}
+
 resolve_guard_base() {
   local cfg host port
   for cfg in \
@@ -21,22 +28,28 @@ resolve_guard_base() {
     "$DIR/YP_Raksha.app/Contents/Resources/gateway_guard_config.json"
   do
     if [[ -f "$cfg" ]]; then
-      host="$(python3 -c "import json,sys; j=json.load(open(sys.argv[1])); print((j.get('pac_http_host') or j.get('listen_host') or '127.0.0.1').strip())" "$cfg" 2>/dev/null || true)"
-      port="$(python3 -c "import json,sys; j=json.load(open(sys.argv[1])); print(str(j.get('pac_http_port') or '').strip())" "$cfg" 2>/dev/null || true)"
-      if [[ -n "${port:-}" ]]; then
-        echo "http://${host:-127.0.0.1}:${port}"
+      host="$(_cfg_val "$cfg" pac_http_host)"
+      [[ -n "$host" ]] || host="$(_cfg_val "$cfg" listen_host)"
+      port="$(_cfg_val "$cfg" pac_http_port)"
+      if [[ -n "$host" && -n "$port" ]]; then
+        echo "http://${host}:${port}"
         return 0
       fi
     fi
   done
-  echo "http://127.0.0.1:${PAC_HTTP_PORT_FALLBACK:-18196}"
+  return 1
 }
 
-GUARD_BASE="$(resolve_guard_base)"
+# Turn Off must still work without a config (best effort): then only the extension signal is skipped.
+GUARD_BASE="$(resolve_guard_base || true)"
 
 # Tell extension: intentional OFF (not "searching")
-curl -fsS --max-time 2 "${GUARD_BASE}/extension/agent-off" >/dev/null 2>&1 || true
-sleep 0.3
+if [[ -n "${GUARD_BASE:-}" ]]; then
+  curl -fsS --max-time 2 "${GUARD_BASE}/extension/agent-off" >/dev/null 2>&1 || true
+  sleep 0.3
+else
+  echo "NOTE: no pac_http_host / pac_http_port in gateway_guard_config.json — skipping extension agent-off signal."
+fi
 
 # Clear system Auto Proxy on all network services (Windows Turn Off clears WinINET)
 if command -v networksetup >/dev/null 2>&1; then
@@ -92,5 +105,5 @@ do
 done
 
 osascript -e 'display dialog "YP Raksha Guard is OFF.\nBrowsers connect directly (no proxy).\n\nExtension should show OFF.\nTurn On: double-click Turn_On_YP_Raksha.command" with title "YP Raksha" buttons {"OK"} default button 1 with icon note' >/dev/null 2>&1 || true
-echo "YP Raksha is OFF. Extension status → OFF. Health: ${GUARD_BASE}/"
+echo "YP Raksha is OFF. Extension status → OFF.${GUARD_BASE:+ Health: ${GUARD_BASE}/}"
 exit 0

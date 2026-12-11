@@ -40,6 +40,13 @@ find_bin() {
   return 1
 }
 
+# Host / port are NEVER hardcoded: they come from gateway_guard_config.json, which
+# configure_env.py / sync_config_from_env.py generate from the root .env
+# (PAC_HTTP_HOST / PAC_HTTP_PORT). Plain sed — no python3 / Xcode CLT needed.
+_cfg_val() {  # $1 = json file, $2 = key
+  sed -n -E "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"?([^\",}[:space:]]+)\"?.*/\1/p" "$1" 2>/dev/null | head -n 1 || true
+}
+
 resolve_pac_url() {
   local cfg host port
   for cfg in \
@@ -50,16 +57,16 @@ resolve_pac_url() {
     "$DIR/YP_Raksha.app/Contents/Resources/gateway_guard_config.json"
   do
     if [[ -f "$cfg" ]]; then
-      host="$(python3 -c "import json,sys; j=json.load(open(sys.argv[1])); print((j.get('pac_http_host') or j.get('listen_host') or '127.0.0.1').strip())" "$cfg" 2>/dev/null || true)"
-      port="$(python3 -c "import json,sys; j=json.load(open(sys.argv[1])); print(str(j.get('pac_http_port') or '').strip())" "$cfg" 2>/dev/null || true)"
-      if [[ -n "${port:-}" ]]; then
-        echo "http://${host:-127.0.0.1}:${port}/proxy.pac"
+      host="$(_cfg_val "$cfg" pac_http_host)"
+      [[ -n "$host" ]] || host="$(_cfg_val "$cfg" listen_host)"
+      port="$(_cfg_val "$cfg" pac_http_port)"
+      if [[ -n "$host" && -n "$port" ]]; then
+        echo "http://${host}:${port}/proxy.pac"
         return 0
       fi
     fi
   done
-  # Last-resort fallback — prefer values from gateway_guard_config.json above
-  echo "http://127.0.0.1:${PAC_HTTP_PORT_FALLBACK:-18196}/proxy.pac"
+  return 1
 }
 
 APP="$(find_app || true)"
@@ -77,6 +84,14 @@ if [[ -z "${BIN:-}" ]]; then
 fi
 chmod +x "$BIN" 2>/dev/null || true
 
+# Resolve the PAC URL from the .env-generated config BEFORE changing anything.
+PAC_URL="$(resolve_pac_url || true)"
+if [[ -z "${PAC_URL:-}" ]]; then
+  osascript -e 'display dialog "gateway_guard_config.json has no pac_http_host / pac_http_port.\nRun configure_env.py (company .env) and reinstall YP Raksha." with title "YP Raksha" buttons {"OK"} default button 1 with icon stop' >/dev/null 2>&1 || true
+  echo "ERROR: pac_http_host / pac_http_port missing in gateway_guard_config.json (generated from .env)"
+  exit 1
+fi
+
 mkdir -p "$USER_DATA" "$PLIST_DIR"
 
 # Ensure LaunchAgent exists (Windows: schtasks /Enable)
@@ -93,11 +108,9 @@ cat > "$PLIST" <<PLISTEOF
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <!-- Same as Install_YP_Raksha.command: always restart -->
   <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key>
-    <false/>
-  </dict>
+  <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
   <key>StandardOutPath</key>
@@ -120,7 +133,6 @@ launchctl kickstart -k "gui/${uid}/com.yespanchi.raksha" 2>/dev/null || true
 open "$APP" 2>/dev/null || true
 
 # Best-effort PAC arm (agent also arms PAC when healthy)
-PAC_URL="$(resolve_pac_url)"
 if command -v networksetup >/dev/null 2>&1; then
   while IFS= read -r svc; do
     [[ -z "$svc" || "$svc" == *"*"* ]] && continue

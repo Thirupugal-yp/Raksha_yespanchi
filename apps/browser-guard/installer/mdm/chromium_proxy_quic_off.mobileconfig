@@ -27,7 +27,7 @@
       <key>ProxyMode</key>
       <string>pac_script</string>
       <key>ProxyPacUrl</key>
-      <string>http://127.0.0.1:18196/proxy.pac</string>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
       <key>QuicAllowed</key>
       <false/>
       <key>DnsOverHttpsMode</key>
@@ -49,7 +49,7 @@
       <key>ProxyMode</key>
       <string>pac_script</string>
       <key>ProxyPacUrl</key>
-      <string>http://127.0.0.1:18196/proxy.pac</string>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
       <key>QuicAllowed</key>
       <false/>
       <key>DnsOverHttpsMode</key>
@@ -71,7 +71,7 @@
       <key>ProxyMode</key>
       <string>pac_script</string>
       <key>ProxyPacUrl</key>
-      <string>http://127.0.0.1:18196/proxy.pac</string>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
       <key>QuicAllowed</key>
       <false/>
       <key>DnsOverHttpsMode</key>
@@ -93,7 +93,7 @@
       <key>ProxyMode</key>
       <string>pac_script</string>
       <key>ProxyPacUrl</key>
-      <string>http://127.0.0.1:18196/proxy.pac</string>
+      <string>http://127.0.0.1:18195/proxy.pac</string>
       <key>QuicAllowed</key>
       <false/>
       <key>DnsOverHttpsMode</key>

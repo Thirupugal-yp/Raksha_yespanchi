@@ -22,8 +22,24 @@ SAFARI_APP="/Applications/YP-Raksha Safari.app"
 DATA="$HOME/Library/Application Support/Gateway/Guard"
 PLIST="$HOME/Library/LaunchAgents/com.yespanchi.raksha.plist"
 CAENV="$HOME/Library/LaunchAgents/com.yespanchi.raksha.caenv.plist"
-HEALTH_URL="http://127.0.0.1:18195"
 SYSTEM_KC="/Library/Keychains/System.keychain"
+
+# Guard host:port is never hardcoded: it comes from gateway_guard_config.json,
+# which configure_env.py / sync_config_from_env.py generate from the root .env
+# (PAC_HTTP_HOST / PAC_HTTP_PORT).
+_cfg_val() {  # $1 = json file, $2 = key
+  sed -n -E "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"?([^\",}[:space:]]+)\"?.*/\1/p" "$1" 2>/dev/null | head -n 1 || true
+}
+HEALTH_URL=""
+for _c in "$DATA/gateway_guard_config.json" \
+          "$APP/Contents/Resources/gateway_guard_config.json" \
+          "$HOME/Applications/YP_Raksha.app/Contents/Resources/gateway_guard_config.json" \
+          "$(cd "$(dirname "$0")" && pwd)/gateway_guard_config.json"; do
+  [[ -f "$_c" ]] || continue
+  _h="$(_cfg_val "$_c" pac_http_host)"; [[ -n "$_h" ]] || _h="$(_cfg_val "$_c" listen_host)"
+  _p="$(_cfg_val "$_c" pac_http_port)"
+  if [[ -n "$_h" && -n "$_p" ]]; then HEALTH_URL="http://${_h}:${_p}"; break; fi
+done
 
 PASS=0; WARN=0; FAIL=0
 RESULTS=()
@@ -52,7 +68,7 @@ if [[ $EXPECT_GONE -eq 1 ]]; then
     [[ -z "$svc" || "$svc" == *"*"* ]] && continue
     if networksetup -getautoproxyurl "$svc" 2>/dev/null | grep -q "Enabled: Yes"; then
       url=$(networksetup -getautoproxyurl "$svc" 2>/dev/null | sed -n 's/^URL: //p')
-      [[ "$url" == *127.0.0.1:1819* ]] && { emit FAIL "system Auto Proxy still points at Guard" "$svc $url"; bad=1; }
+      [[ "$url" =~ ^https?://(127\.0\.0\.1|localhost|\[::1\]):[0-9]+/proxy\.pac ]] && { emit FAIL "system Auto Proxy still points at Guard" "$svc $url"; bad=1; }
     fi
   done < <(networksetup -listallnetworkservices 2>/dev/null | tail -n +2)
   [[ $bad -eq 0 ]] && emit PASS "system Auto Proxy is clear"
@@ -110,8 +126,15 @@ else
 fi
 
 section "3. Health"
-H=$(curl -s -m 4 "$HEALTH_URL/" 2>/dev/null || true)
-if [[ -z "$H" ]]; then
+if [[ -z "$HEALTH_URL" ]]; then
+  H=""
+  emit FAIL "Guard host/port unknown" "no pac_http_host/pac_http_port in gateway_guard_config.json - run configure_env.py (.env) and reinstall"
+else
+  H=$(curl -s -m 4 "$HEALTH_URL/" 2>/dev/null || true)
+fi
+if [[ -z "$HEALTH_URL" ]]; then
+  :
+elif [[ -z "$H" ]]; then
   emit FAIL "health endpoint not reachable" "$HEALTH_URL"
 else
   echo "$H" | grep -q 'class="ok">ok' && emit PASS "Guard status ok" || {
@@ -136,12 +159,14 @@ while IFS= read -r svc; do
   if echo "$out" | grep -q "Enabled: Yes"; then
     active=$((active+1))
     url=$(echo "$out" | sed -n 's/^URL: //p')
-    if [[ "$url" == *127.0.0.1:18195/proxy.pac* ]]; then emit PASS "PAC set on '$svc'"; else emit WARN "'$svc' uses another PAC" "$url"; bad=$((bad+1)); fi
+    if [[ -n "$HEALTH_URL" && "$url" == "$HEALTH_URL/proxy.pac"* ]]; then emit PASS "PAC set on '$svc'"; else emit WARN "'$svc' uses another PAC" "$url"; bad=$((bad+1)); fi
   fi
 done < <(networksetup -listallnetworkservices 2>/dev/null | tail -n +2)
 [[ $active -eq 0 ]] && emit FAIL "no network service has the Guard PAC enabled"
-code=$(curl -s -m 4 -o /dev/null -w '%{http_code}' "$HEALTH_URL/proxy.pac" 2>/dev/null || echo 000)
-[[ "$code" == "200" ]] && emit PASS "PAC file is served" || emit FAIL "PAC file not served" "HTTP $code"
+if [[ -n "$HEALTH_URL" ]]; then
+  code=$(curl -s -m 4 -o /dev/null -w '%{http_code}' "$HEALTH_URL/proxy.pac" 2>/dev/null || echo 000)
+  [[ "$code" == "200" ]] && emit PASS "PAC file is served" || emit FAIL "PAC file not served" "HTTP $code"
+fi
 
 section "5. HTTPS certificate"
 CA="$DATA/mitmproxy-ca-cert.pem"

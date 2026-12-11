@@ -26,7 +26,7 @@ for %%C in (
     "%~dp0gateway_guard_config.json"
 ) do (
     if not defined GUARD_BASE if exist "%%~C" (
-        for /f "usebackq delims=" %%P in (`powershell -NoProfile -WindowStyle Hidden -Command "$j=Get-Content -Raw '%%~C' | ConvertFrom-Json; $h=[string]$j.pac_http_host; if(-not $h){$h=[string]$j.listen_host}; if(-not $h){$h='127.0.0.1'}; $p=[string]$j.pac_http_port; if($p){Write-Output ('http://'+$h.Trim() + ':' + $p.Trim())}"`) do set "GUARD_BASE=%%P"
+        for /f "usebackq delims=" %%P in (`powershell -NoProfile -WindowStyle Hidden -Command "$j=Get-Content -Raw '%%~C' | ConvertFrom-Json; $h=[string]$j.pac_http_host; if(-not $h){$h=[string]$j.listen_host}; $p=[string]$j.pac_http_port; if($p){Write-Output ('http://'+$h.Trim() + ':' + $p.Trim())}"`) do set "GUARD_BASE=%%P"
     )
 )
 
@@ -94,7 +94,7 @@ reg delete "HKCU\Environment" /v NODE_EXTRA_CA_CERTS /f >nul 2>&1
 reg delete "HKCU\Environment" /v REQUESTS_CA_BUNDLE /f >nul 2>&1
 reg delete "HKCU\Environment" /v SSL_CERT_FILE /f >nul 2>&1
 reg delete "HKCU\Environment" /v CURL_CA_BUNDLE /f >nul 2>&1
-rem Dead HTTP_PROXY to 127.0.0.1:18103 breaks Cursor/Claude/all apps (proxyconnect ECONNREFUSED).
+rem Dead HTTP_PROXY (the local MitM listener) breaks Cursor/Claude/all apps (proxyconnect ECONNREFUSED).
 reg delete "HKCU\Environment" /v HTTP_PROXY /f >nul 2>&1
 reg delete "HKCU\Environment" /v HTTPS_PROXY /f >nul 2>&1
 reg delete "HKCU\Environment" /v ALL_PROXY /f >nul 2>&1

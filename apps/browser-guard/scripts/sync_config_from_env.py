@@ -264,6 +264,21 @@ def update_json_config(
         return False
 
 
+def protected_local_ports(repo_root: str, server_domain: str, proxy_addr: str, pac_http_port: str) -> set[str]:
+    """Loopback ports that are NOT the Guard PAC port (MitM, backend, UI, mitm web). Read from .env."""
+    ports: set[str] = set()
+    for env_key in ("APP_PORT", "UI_PORT", "PROXY_PORT", "MITM_WEB_PORT"):
+        raw = read_env_var(repo_root, env_key, "").strip()
+        if raw.isdigit():
+            ports.add(raw)
+    for addr in (proxy_addr, read_env_var(repo_root, "GATEWAY_PROXY_ADDR", ""), server_domain):
+        m = re.search(r":(\d{2,5})(?:/|$)", (addr or "").strip())
+        if m:
+            ports.add(m.group(1))
+    ports.discard(str(pac_http_port))
+    return ports
+
+
 def update_doc_file(
     path: str,
     server_domain: str,
@@ -330,33 +345,25 @@ def update_doc_file(
         if pac_http_port:
             pac_host = (os.environ.get("PAC_HTTP_HOST") or "").strip()
             if not pac_host:
+                pac_host = read_env_var(repo_root, "PAC_HTTP_HOST", "").strip()
+            if pac_host in ("", "0.0.0.0", "*"):
                 pac_host = "127.0.0.1"
-            # Never rewrite MitM / app ports that share 127.0.0.1
-            protected = set()
-            for env_key in ("GATEWAY_PROXY_ADDR", "PROXY_PORT", "MITM_WEB_PORT", "APP_PORT"):
-                raw = (os.environ.get(env_key) or "").strip()
-                if ":" in raw:
-                    raw = raw.rsplit(":", 1)[-1]
-                if raw.isdigit() and raw != pac_http_port:
-                    protected.add(raw)
+            protected = protected_local_ports(repo_root, server_domain, proxy_addr, pac_http_port)
 
             def _rewrite_local_http(m: re.Match) -> str:
-                suffix = m.group(1) or ""
+                # Any loopback URL whose port is NOT a MitM / app / UI port is the Guard PAC port:
+                # rewrite it, whatever stale value (18085 / 18195 / 18196 ...) the doc carried.
+                if m.group(1) in protected:
+                    return m.group(0)
+                suffix = m.group(2) or ""
                 return f"http://{pac_host}:{pac_http_port}{suffix}"
 
-            # Known prior PAC defaults + current port (non-capturing port alt)
-            pac_alt = f"(?:18085|18195|{re.escape(pac_http_port)})"
-            _ = protected  # reserved for future MitM-safe rewrites
-            new = re.sub(
-                rf"http://127\.0\.0\.1:{pac_alt}(/status|/extension/status|/proxy\.pac)?/?",
-                _rewrite_local_http,
-                new,
-            )
-            new = re.sub(
-                rf"http://{re.escape(pac_host)}:{pac_alt}(/status|/extension/status|/proxy\.pac)?/?",
-                _rewrite_local_http,
-                new,
-            )
+            guard_url_re = r"(/status|/extension/status|/proxy\.pac)?/?"
+            new = re.sub(rf"http://127\.0\.0\.1:(\d{{2,5}}){guard_url_re}", _rewrite_local_http, new)
+            if pac_host != "127.0.0.1":
+                new = re.sub(
+                    rf"http://{re.escape(pac_host)}:(\d{{2,5}}){guard_url_re}", _rewrite_local_http, new
+                )
             new = re.sub(
                 r'(Health(?: check)?:?\s*)https?://[^/\s\n"\']+(/[^\s\n"\']*)?',
                 lambda m: f"{m.group(1)}http://{pac_host}:{pac_http_port}{m.group(2) or '/'}",
@@ -364,13 +371,15 @@ def update_doc_file(
                 flags=re.I,
             )
             new = re.sub(
-                r"(Open\s+)https?://127\.0\.0\.1:\d{2,5}/?",
-                rf"\g<1>http://{pac_host}:{pac_http_port}/",
+                r"(Open\s+)https?://127\.0\.0\.1:(\d{2,5})/?",
+                lambda m: m.group(0)
+                if m.group(2) in protected
+                else f"{m.group(1)}http://{pac_host}:{pac_http_port}/",
                 new,
             )
             new = re.sub(
-                r"\b127\.0\.0\.1:18195\b",
-                f"{pac_host}:{pac_http_port}",
+                r"\b127\.0\.0\.1:(\d{2,5})\b",
+                lambda m: m.group(0) if m.group(1) in protected else f"{pac_host}:{pac_http_port}",
                 new,
             )
 
@@ -382,6 +391,30 @@ def update_doc_file(
         return True
     except Exception as e:
         print(f"[sync_config_from_env] Failed docs {rel(path, repo_root)}: {e}", file=sys.stderr)
+        return False
+
+
+def update_mobileconfig(path: str, pac_host: str, pac_http_port: str, repo_root: str) -> bool:
+    """Chromium managed-proxy profile: ProxyPacUrl must follow PAC_HTTP_HOST / PAC_HTTP_PORT from .env."""
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read()
+        want = f"http://{pac_host}:{pac_http_port}/proxy.pac"
+        new = re.sub(
+            r"(<key>ProxyPacUrl</key>\s*<string>)[^<]*(</string>)",
+            lambda m: m.group(1) + want + m.group(2),
+            content,
+        )
+        if new == content:
+            return False
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new)
+        print(f"[sync_config_from_env] Updated {rel(path, repo_root)} -> {want}")
+        return True
+    except Exception as e:
+        print(f"[sync_config_from_env] Failed mobileconfig {rel(path, repo_root)}: {e}", file=sys.stderr)
         return False
 
 
@@ -527,6 +560,8 @@ def main() -> int:
                 os.path.join(base, "Contents", "Frameworks", "gateway_guard_config.json")
             )
 
+    # NOTE: .command / .bat scripts are intentionally NOT listed: they read host/port from
+    # gateway_guard_config.json at run time, so they must never be rewritten with literals.
     doc_files = [
         os.path.join(bg, "release", "windows", "EMPLOYEE_README.txt"),
         os.path.join(bg, "release", "mac", "EMPLOYEE_README_MAC.txt"),
@@ -545,12 +580,6 @@ def main() -> int:
         os.path.join(bg, "HYBRID_DEPLOY.txt"),
         os.path.join(bg, "installer", "Gateway_Guard.iss"),
         os.path.join(bg, "release", "Update_Gateway_Guard.ps1"),
-        os.path.join(bg, "release", "mac", "Update_Gateway_Guard_macOS.command"),
-        os.path.join(bg, "release", "Update_Gateway_Guard_macOS.command"),
-        os.path.join(bg, "installer", "Install_Gateway_Guard.command"),
-        os.path.join(bg, "release", "mac", "Install_Gateway_Guard.command"),
-        os.path.join(bg, "release", "Install_Gateway_Guard.command"),
-        os.path.join(bg, "installer", "staging-mac", "Install_Gateway_Guard.command"),
         os.path.join(bg, "release", "windows", "INSTALL_WINDOWS.txt"),
         os.path.join(bg, "release", "mac", "INSTALL_MACOS.txt"),
         os.path.join(bg, "release", "mac-intel", "INSTALL_MACOS.txt"),
@@ -572,15 +601,26 @@ def main() -> int:
         os.path.join(bg, "release", "mac", "UNINSTALL_MACOS.txt"),
         os.path.join(bg, "release", "mac-intel", "UNINSTALL_MACOS.txt"),
         os.path.join(bg, "release", "UNINSTALL_MACOS.txt"),
-        os.path.join(bg, "installer", "Install_YP_Raksha.command"),
-        os.path.join(bg, "installer", "Update_YP_Raksha_macOS.command"),
-        os.path.join(bg, "release", "mac", "Install_YP_Raksha.command"),
-        os.path.join(bg, "release", "mac", "Update_YP_Raksha_macOS.command"),
-        os.path.join(bg, "release", "mac-intel", "Install_YP_Raksha.command"),
-        os.path.join(bg, "release", "mac-intel", "Update_YP_Raksha_macOS.command"),
-        os.path.join(bg, "release", "Install_YP_Raksha.command"),
-        os.path.join(bg, "release", "Update_YP_Raksha_macOS.command"),
     ]
+
+    # Every *.txt / *.md next to the packaged scripts is a user-facing doc: keep it on .env values
+    # too, so no hand-maintained list can miss a copy (staging, mac-intel, extension, ...).
+    import glob as _glob
+
+    for _d in (
+        os.path.join(bg, "installer"),
+        os.path.join(bg, "installer", "staging"),
+        os.path.join(bg, "installer", "staging-mac"),
+        os.path.join(bg, "release"),
+        os.path.join(bg, "release", "mac"),
+        os.path.join(bg, "release", "mac-intel"),
+        os.path.join(bg, "release", "windows"),
+        os.path.join(bg, "release", "extension"),
+    ):
+        for _pat in ("*.txt", "*.md"):
+            for _p in sorted(_glob.glob(os.path.join(_d, _pat))):
+                if _p not in doc_files:
+                    doc_files.append(_p)
 
     # Extension endpoint.js — always from .env (never leave a stale machine host).
     from urllib.parse import urlsplit
@@ -725,6 +765,17 @@ def main() -> int:
 
     for doc in doc_files:
         if update_doc_file(doc, server_domain, proxy_addr, pac_http_port, repo_root):
+            updated += 1
+
+    # MDM / configuration profiles that carry the PAC URL (Chromium QUIC-off + managed proxy).
+    mdm_profiles = [
+        os.path.join(bg, "installer", "mdm", "chromium_proxy_quic_off.mobileconfig"),
+    ]
+    for base in ("release/mac", "release/mac-intel", "release/mac-universal", "installer/staging-mac", "release"):
+        mdm_profiles.append(os.path.join(bg, *base.split("/"), "mdm", "chromium_proxy_quic_off.mobileconfig"))
+        mdm_profiles.append(os.path.join(bg, *base.split("/"), "chromium_proxy_quic_off.mobileconfig"))
+    for prof in mdm_profiles:
+        if update_mobileconfig(prof, pac_host, pac_http_port, repo_root):
             updated += 1
     # Always create canonical + Safari source endpoints; refresh bundle copies when present.
     always_write = {

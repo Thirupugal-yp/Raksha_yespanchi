@@ -391,9 +391,11 @@ def update_batch_helpers(repo_root: Path, env_vars: dict[str, str]) -> int:
             continue
         try:
             content = bat_path.read_text(encoding="utf-8", errors="ignore")
-            # Update PAC_URL definition
+            # Turn_On reads PAC host/port from gateway_guard_config.json at run time
+            # (`do set "PAC_URL=%%P"`), so nothing is baked in. Only legacy bats that still
+            # carry a literal PAC URL are rewritten from .env here.
             new_content = re.sub(
-                r'set\s+"PAC_URL=[^"]+"',
+                r'set\s+"PAC_URL=(?!%%P")[^"]+"',
                 f'set "PAC_URL={pac_url}"',
                 content,
             )
@@ -547,6 +549,115 @@ def verify_env_propagated(repo_root: Path, env_vars: dict[str, str]) -> list[str
                 )
             else:
                 port_owners[mitm_port] = "GATEWAY_PROXY_ADDR"
+
+    errors.extend(verify_no_hardcoded_endpoints(repo_root, env_vars, server_domain, proxy_addr, pac_host, pac_port))
+    return errors
+
+
+_LOOPBACK_PORT_RE = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):(\d{2,5})\b", re.I)
+_COMMENT_PREFIXES = ("#", "rem ", "rem\t", "::", "//", ";")
+
+
+def verify_no_hardcoded_endpoints(
+    repo_root: Path,
+    env_vars: dict[str, str],
+    server_domain: str,
+    proxy_addr: str,
+    pac_host: str,
+    pac_port: str,
+) -> list[str]:
+    """Fail when a script / doc / profile carries a host:port that is not driven by .env.
+
+    * Executable scripts (.command / .bat / .sh / .vbs / .ps1): NO literal loopback host:port at all
+      (they must read gateway_guard_config.json, which is generated from .env).
+    * Docs (.txt / .md): any loopback port must be one of the .env ports.
+    * Chromium .mobileconfig: ProxyPacUrl must equal http://PAC_HTTP_HOST:PAC_HTTP_PORT/proxy.pac.
+    """
+    errors: list[str] = []
+    bg = repo_root / "apps" / "browser-guard"
+
+    allowed: set[str] = {pac_port}
+    for key in ("APP_PORT", "UI_PORT", "PROXY_PORT", "MITM_WEB_PORT"):
+        v = (env_vars.get(key) or "").strip()
+        if v.isdigit():
+            allowed.add(v)
+    for addr in (proxy_addr, server_domain):
+        m = re.search(r":(\d{2,5})(?:/|$)", addr or "")
+        if m:
+            allowed.add(m.group(1))
+
+    script_globs = [
+        (repo_root, ("Turn_On_YP_Raksha.bat", "Turn_Off_YP_Raksha.bat")),
+        (bg / "installer", None),
+        (bg / "scripts", None),
+        (bg / "release" / "windows", None),
+        (bg / "release" / "mac", None),
+        (bg / "release" / "mac-intel", None),
+    ]
+    script_exts = {".command", ".bat", ".sh", ".vbs", ".ps1"}
+    seen: set[Path] = set()
+    for base, names in script_globs:
+        if not base.is_dir():
+            continue
+        candidates = [base / n for n in names] if names else sorted(base.glob("*"))
+        for p in candidates:
+            if p in seen or not p.is_file() or p.suffix.lower() not in script_exts:
+                continue
+            seen.add(p)
+            try:
+                lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except Exception:
+                continue
+            for i, line in enumerate(lines, 1):
+                st = line.strip().lower()
+                if st.startswith(_COMMENT_PREFIXES):
+                    continue
+                m = _LOOPBACK_PORT_RE.search(line)
+                if m:
+                    errors.append(
+                        f"{p.relative_to(repo_root)}:{i}: hardcoded loopback port {m.group(1)} — "
+                        "read it from gateway_guard_config.json (generated from .env)"
+                    )
+
+    doc_dirs = [
+        bg / "installer",
+        bg / "installer" / "staging",
+        bg / "installer" / "staging-mac",
+        bg / "release",
+        bg / "release" / "mac",
+        bg / "release" / "mac-intel",
+        bg / "release" / "windows",
+        bg / "release" / "extension",
+    ]
+    for d in doc_dirs:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.txt")) + sorted(d.glob("*.md")):
+            try:
+                text = p.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            for m in _LOOPBACK_PORT_RE.finditer(text):
+                if m.group(1) not in allowed:
+                    errors.append(
+                        f"{p.relative_to(repo_root)}: stale/hardcoded port {m.group(1)} "
+                        f"(.env ports: {', '.join(sorted(allowed))}) — run: python configure_env.py --sync-only"
+                    )
+                    break
+
+    want_pac = f"http://{pac_host}:{pac_port}/proxy.pac"
+    profiles = [bg / "installer" / "mdm" / "chromium_proxy_quic_off.mobileconfig"]
+    for sub in ("mac", "mac-intel", "mac-universal"):
+        profiles.append(bg / "release" / sub / "mdm" / "chromium_proxy_quic_off.mobileconfig")
+        profiles.append(bg / "release" / sub / "chromium_proxy_quic_off.mobileconfig")
+    for p in profiles:
+        if not p.is_file():
+            continue
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r"<key>ProxyPacUrl</key>\s*<string>([^<]*)</string>", text):
+            if m.group(1).strip() != want_pac:
+                errors.append(f"{p.relative_to(repo_root)}: ProxyPacUrl {m.group(1)!r} != {want_pac}")
+                break
     return errors
 
 

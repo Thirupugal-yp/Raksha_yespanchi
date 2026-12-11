@@ -350,5 +350,16 @@ done
 rm -f "$USER_DATA/update_in_progress.flag" 2>/dev/null || true
 
 # No mid/end dialogs — one package run updates everything silently (Windows EXE parity)
-echo "Done. Updated silently. Health: http://127.0.0.1:18195/"
+# Health URL comes from the .env-generated config (never hardcoded).
+_cfg_val() {  # $1 = json file, $2 = key
+  sed -n -E "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"?([^\",}[:space:]]+)\"?.*/\1/p" "$1" 2>/dev/null | head -n 1 || true
+}
+_HEALTH=""
+for _c in "$USER_DATA/gateway_guard_config.json" "$DIR/gateway_guard_config.json"; do
+  [[ -f "$_c" ]] || continue
+  _h="$(_cfg_val "$_c" pac_http_host)"; [[ -n "$_h" ]] || _h="$(_cfg_val "$_c" listen_host)"
+  _p="$(_cfg_val "$_c" pac_http_port)"
+  if [[ -n "$_h" && -n "$_p" ]]; then _HEALTH="http://${_h}:${_p}/"; break; fi
+done
+echo "Done. Updated silently.${_HEALTH:+ Health: ${_HEALTH}}"
 echo "Extension folder: $USER_DATA/extension"

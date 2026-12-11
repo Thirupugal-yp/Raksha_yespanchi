@@ -206,7 +206,14 @@ if ! codesign -vv --deep "$ROOT/release/mac/${APP_NAME}.app" 2>&1; then
 fi
 # Safari app lives under release/mac/ (single Mac folder layout)
 
-cat > "$ROOT/release/mac/Safari_Extension_README.txt" <<'EOF'
+# Guard base URL comes from extension/endpoint.js, which sync_config_from_env.py writes from .env
+# (PAC_HTTP_HOST / PAC_HTTP_PORT) — never hardcode a port here.
+GUARD_BASE="$(sed -n 's/.*GATEWAY_GUARD_BASE = "\(.*\)".*/\1/p' "$ROOT/extension/endpoint.js" 2>/dev/null | head -n 1)"
+if [[ -z "$GUARD_BASE" ]]; then
+  echo "ERROR: GATEWAY_GUARD_BASE missing in extension/endpoint.js — run: python configure_env.py --sync-only"
+  exit 1
+fi
+cat > "$ROOT/release/mac/Safari_Extension_README.txt" <<EOF
 YP-Raksha — Safari Extension (macOS)
 ====================================
 
@@ -218,8 +225,8 @@ YP-Raksha — Safari Extension (macOS)
 6. Turn OFF iCloud Private Relay (System Settings → Apple ID → iCloud → Private Relay).
 7. Fully quit Safari (Cmd+Q) and reopen. Visit a monitored AI site.
 
-Handshake: extension talks to Guard at http://127.0.0.1:18196/
-Health:    http://127.0.0.1:18196/extension/status  → connected
+Handshake: extension talks to Guard at ${GUARD_BASE}/
+Health:    ${GUARD_BASE}/extension/status  → connected
 EOF
 cp -f "$ROOT/release/mac/Safari_Extension_README.txt" "$ROOT/installer/Safari_Extension_README.txt"
 cp -f "$ROOT/release/mac/Safari_Extension_README.txt" "$ROOT/release/extension/Safari_Extension_README.txt" 2>/dev/null || mkdir -p "$ROOT/release/extension" && cp -f "$ROOT/release/mac/Safari_Extension_README.txt" "$ROOT/release/extension/Safari_Extension_README.txt"

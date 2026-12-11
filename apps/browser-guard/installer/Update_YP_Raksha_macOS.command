@@ -30,7 +30,14 @@ if [[ -n "$PKG" ]]; then
   # Non-interactive installer — no Installer.app UI prompts mid-way when possible
   if installer -pkg "$PKG" -target / 2>/dev/null; then
     echo "Done. Package applied silently."
-    echo "Health: http://127.0.0.1:18195/"
+    # Health URL from the .env-generated config (never hardcoded).
+    _cfg_val() { sed -n -E "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"?([^\",}[:space:]]+)\"?.*/\1/p" "$1" 2>/dev/null | head -n 1 || true; }
+    for _c in "$HOME/Library/Application Support/Gateway/Guard/gateway_guard_config.json" "$DIR/gateway_guard_config.json"; do
+      [[ -f "$_c" ]] || continue
+      _h="$(_cfg_val "$_c" pac_http_host)"; [[ -n "$_h" ]] || _h="$(_cfg_val "$_c" listen_host)"
+      _p="$(_cfg_val "$_c" pac_http_port)"
+      if [[ -n "$_h" && -n "$_p" ]]; then echo "Health: http://${_h}:${_p}/"; break; fi
+    done
     exit 0
   fi
   echo "NOTE: installer(1) needs admin — falling back to Install_YP_Raksha.command"

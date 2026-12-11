@@ -27,7 +27,7 @@ for %%C in (
     "%~dp0gateway_guard_config.json"
 ) do (
     if not defined PAC_URL if exist "%%~C" (
-        for /f "usebackq delims=" %%P in (`powershell -NoProfile -WindowStyle Hidden -Command "$j=Get-Content -Raw '%%~C' | ConvertFrom-Json; $h=[string]$j.pac_http_host; if(-not $h){$h=[string]$j.listen_host}; if(-not $h){$h='127.0.0.1'}; $p=[string]$j.pac_http_port; if($p){Write-Output ('http://'+$h.Trim() + ':' + $p.Trim() + '/proxy.pac')}"`) do set "PAC_URL=http://127.0.0.1:18195/proxy.pac"
+        for /f "usebackq delims=" %%P in (`powershell -NoProfile -WindowStyle Hidden -Command "$j=Get-Content -Raw '%%~C' | ConvertFrom-Json; $h=[string]$j.pac_http_host; if(-not $h){$h=[string]$j.listen_host}; $p=[string]$j.pac_http_port; if($p){Write-Output ('http://'+$h.Trim() + ':' + $p.Trim() + '/proxy.pac')}"`) do set "PAC_URL=%%P"
     )
 )
 if not defined PAC_URL (
