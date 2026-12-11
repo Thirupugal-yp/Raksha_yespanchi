@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import sys
 import time
 import urllib.parse
 try:
@@ -3672,7 +3673,208 @@ def _structural_user_text(body: str, content_type: str = "", min_score: int = 0)
 STRUCT_STRONG_SCORE = 395
 
 
-def extract_prompt_universal(body_bytes: bytes, content_type: str = "", host: str = "", url: str = "") -> str | None:
+# ── Typed-text correlation ────────────────────────────────────────────────────────────────────
+# The browser extension reads the text the user typed at Send (DOM, format independent) and records
+# it for 60 s in recent_extension_evals.json. For ANY site, even one whose wire format no parser knows,
+# the request that carries that text IS the prompt: find the typed text inside the body (plain, JSON /
+# form / multipart / base64 encoded) and use it. Cheap by design: nothing happens unless the extension
+# recorded typed text for this host in the last 60 s, and the file is re-parsed only when it changes.
+_CORR_TTL_SEC = 60.0
+_CORR_MAX_BODY = 2_000_000
+_CORR_MAX_LEAVES = 4000
+_CORR_MIN_LEN = 4
+_CORR_ZW_RE = re.compile(r"[\u200B-\u200F\uFEFF\u202A-\u202E\u2060-\u206F]")
+_CORR_B64_RE = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
+_corr_file_cache: dict = {}
+_CORR_SKIP_CT = ("image/", "audio/", "video/", "octet-stream", "pdf", "zip", "officedocument", "msword")
+
+
+def _corr_norm(t: str) -> str:
+    return " ".join(_CORR_ZW_RE.sub("", t or "").replace("\u00A0", " ").split()).lower()
+
+
+def _corr_is_filename(t: str) -> bool:
+    return bool(t) and len(t) <= 260 and "\n" not in t and " " not in t.strip() and bool(re.search(r"\.[A-Za-z0-9]{2,5}$", t.strip()))
+
+
+def _corr_clean_host(h: str) -> str:
+    h = (h or "").lower().strip(".")
+    return h[4:] if h.startswith("www.") else h
+
+
+def _corr_eval_files() -> list:
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    elif sys.platform == "darwin":
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return [
+        os.path.join(base, "Gateway", "Guard", "recent_extension_evals.json"),
+        os.path.join(base, "YP", "Raksha", "recent_extension_evals.json"),
+    ]
+
+
+def _recent_extension_typed(host: str) -> list:
+    """Typed-text previews the extension recorded for this host in the last 60 s (newest first)."""
+    now = time.time()
+    ch = _corr_clean_host(host)
+    if not ch:
+        return []
+    entries: list = []
+    for cp in _corr_eval_files():
+        try:
+            st = os.stat(cp)
+        except Exception:
+            continue
+        key = (st.st_mtime_ns, st.st_size)
+        cached = _corr_file_cache.get(cp)
+        if cached and cached[0] == key:
+            data = cached[1]
+        else:
+            try:
+                with open(cp, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                data = []
+            _corr_file_cache[cp] = (key, data if isinstance(data, list) else [])
+            data = _corr_file_cache[cp][1]
+        entries.extend(data)
+    try:  # same-process memory (agent_extension) covers disk write races; never trigger an import here
+        _ae = sys.modules.get("agent_extension")
+        if _ae is not None:
+            with _ae._RECENT_EXTENSION_EVALS_LOCK:
+                entries.extend(list(_ae._RECENT_EXTENSION_EVALS or []))
+    except Exception:
+        pass
+    seen: set = set()
+    out: list = []
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        try:
+            if now - float(e.get("time") or 0) > _CORR_TTL_SEC:
+                continue
+        except Exception:
+            continue
+        ih = _corr_clean_host(e.get("host") or "")
+        if not ih or not (ch == ih or ch.endswith("." + ih) or ih.endswith("." + ch)):
+            continue
+        prev = " ".join(_CORR_ZW_RE.sub("", str(e.get("preview") or "")).replace("\u00A0", " ").split())
+        n = _corr_norm(prev)
+        if len(n) < _CORR_MIN_LEN or n in seen or _corr_is_filename(prev):
+            continue
+        seen.add(n)
+        out.append((float(e.get("time") or 0), prev))
+    out.sort(key=lambda x: x[0], reverse=True)  # newest typed text first
+    return [p for _t, p in out[:6]]
+
+
+def _corr_walk_strings(node, out: list, depth: int = 0) -> None:
+    if depth > 8 or len(out) >= _CORR_MAX_LEAVES:
+        return
+    if isinstance(node, str):
+        out.append(node)
+        t = node.strip()
+        if t[:1] in "{[" and len(t) < 1_000_000:
+            try:
+                _corr_walk_strings(json.loads(t), out, depth + 1)
+            except Exception:
+                pass
+        elif len(t) >= 24 and _CORR_B64_RE.fullmatch(t):
+            try:
+                import base64 as _b64
+
+                raw = _b64.b64decode(t + "=" * (-len(t) % 4), altchars=b"-_" if ("-" in t or "_" in t) else None)
+                dec = raw.decode("utf-8")
+                if dec and sum(c.isprintable() or c in "\r\n\t" for c in dec) >= 0.95 * len(dec):
+                    _corr_walk_strings(dec, out, depth + 1)
+            except Exception:
+                pass
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            if isinstance(v, (str, dict, list)):
+                _corr_walk_strings(v, out, depth + 1)
+    elif isinstance(node, list):
+        for v in node:
+            if isinstance(v, (str, dict, list)):
+                _corr_walk_strings(v, out, depth + 1)
+
+
+def _corr_body_leaves(text: str) -> list:
+    """Every string a body carries, decoded out of JSON / form / multipart / base64 wrappers."""
+    out: list = []
+    st = text.lstrip()
+    if st[:1] in "{[":
+        try:
+            _corr_walk_strings(json.loads(st), out)
+        except Exception:
+            pass
+    if "webkitformboundary" in text[:500].lower() or "content-disposition: form-data" in text[:2000].lower():
+        for part in re.split(r"\r?\n--[-A-Za-z0-9_]{8,}", "\n" + text):
+            he = part.find("\r\n\r\n")
+            if he < 0:
+                he = part.find("\n\n")
+            if he < 0 or "filename=" in part[:he].lower():
+                continue
+            _corr_walk_strings(part[he:].strip(), out)
+    if "=" in text and "&" in text or "%" in text:
+        try:
+            for _k, v in urllib.parse.parse_qsl(text.strip(), keep_blank_values=False):
+                _corr_walk_strings(v, out)
+        except Exception:
+            pass
+    if "%" in text:
+        try:
+            out.append(urllib.parse.unquote_plus(text))
+        except Exception:
+            pass
+    return out
+
+
+def _correlate_typed_text(body_bytes: bytes, content_type: str = "", host: str = "", got: str | None = None) -> str | None:
+    """Return the typed text (as carried by this request) when the extension typed it moments ago."""
+    try:
+        if not body_bytes or len(body_bytes) > _CORR_MAX_BODY or not host:
+            return None
+        ct = (content_type or "").lower()
+        if any(m in ct for m in _CORR_SKIP_CT):
+            return None
+        typed = _recent_extension_typed(host)
+        if not typed:
+            return None
+        if got:  # extraction already carries the newest typed text: nothing to correct
+            gn = _corr_norm(str(got))
+            if _corr_norm(typed[0])[:60] in gn:
+                return None
+        text = body_bytes.decode("utf-8", errors="ignore")
+        if not text.strip():
+            return None
+        leaves = _corr_body_leaves(text)
+        for prev in typed:
+            key = _corr_norm(prev)[:80]
+            words = prev.split()
+            if not key or not words:
+                continue
+            pat = re.compile(r"\s+".join(re.escape(w) for w in words), re.I)
+            truncated = len(prev) >= 148
+            for leaf in leaves:
+                if key in _corr_norm(leaf):
+                    m = pat.search(leaf)
+                    if not m:
+                        return prev
+                    if not truncated:
+                        return leaf[m.start():m.end()].strip()
+                    return leaf[m.start():m.start() + 100_000].strip()
+            # Last resort: the raw body (protobuf / odd framing) carries the text verbatim.
+            if key in _corr_norm(text):
+                return prev
+    except Exception:
+        return None
+    return None
+
+
+def _extract_prompt_universal_core(body_bytes: bytes, content_type: str = "", host: str = "", url: str = "") -> str | None:
     try:
         body = body_bytes.decode("utf-8", errors="ignore") if body_bytes else ""
     except Exception:
@@ -3691,6 +3893,19 @@ def extract_prompt_universal(body_bytes: bytes, content_type: str = "", host: st
         number = _latest_typed_number_in_body(body)
         if number and (not got or not str(got).strip().isdigit()):
             return number
+    except Exception:
+        pass
+    return got
+
+
+def extract_prompt_universal(body_bytes: bytes, content_type: str = "", host: str = "", url: str = "") -> str | None:
+    got = _extract_prompt_universal_core(body_bytes, content_type, host, url)
+    # Typed-text correlation: if the extension typed text for this host moments ago and this body
+    # carries it, that text is the prompt - whatever the site's wire format or field names are.
+    try:
+        corr = _correlate_typed_text(body_bytes, content_type, host, got)
+        if corr:
+            return corr
     except Exception:
         pass
     return got
