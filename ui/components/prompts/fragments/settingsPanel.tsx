@@ -297,6 +297,38 @@ export function SettingsPanel() {
 		[setProvider, isMemberOnly, setAllowedProviders, allowedVirtualKeys, virtualKeyId, onModelChange, setAllowedModels, onModelParamsChange],
 	);
 
+	// After the Virtual Key set changes, keep only the picks that are still inside the keys' scope.
+	// Nothing is ever added: the user chooses providers and models themselves.
+	const pruneSelectionToKeys = useCallback(
+		(keys: VirtualKey[]) => {
+			const { providers: keyProviders, wildcardProviders, modelScopes } = providersFromVirtualKeys(keys);
+			const providerOk = (name: string) =>
+				name === "*" ? wildcardProviders : wildcardProviders || keyProviders.some((item) => item.toLowerCase() === name.toLowerCase());
+			const modelOk = (scope: string) => {
+				if (scope === "*") return modelScopes.includes("*");
+				const pair = splitModelScope(scope, provider);
+				return modelScopeAllows(modelScopes, pair.provider, pair.model);
+			};
+			setAllowedProviders((prev) => {
+				if (!prev) return prev;
+				const next = prev.filter(providerOk);
+				return next.length > 0 ? next : null;
+			});
+			setAllowedModels((prev) => {
+				if (!prev) return prev;
+				const next = prev.filter(modelOk);
+				return next.length > 0 ? next : null;
+			});
+			if (provider && !providerOk(provider)) {
+				setProvider("");
+				onModelChange("");
+			} else if (provider && model && !modelScopeAllows(modelScopes, provider, model)) {
+				onModelChange("");
+			}
+		},
+		[provider, model, setAllowedProviders, setAllowedModels, setProvider, onModelChange],
+	);
+
 	const onVirtualKeyChange = useCallback(
 		(id: string) => {
 			setVirtualKeyId(id);
@@ -309,26 +341,10 @@ export function SettingsPanel() {
 			if (!targetVk) return;
 			if (!isMemberOnly) setAllowedVirtualKeys([targetVk.id]);
 		setMcpIncludeTools(null);
-			// Automatically select the connected provider and model for this VK
-			const { providers: allowed, wildcardProviders, concreteModels, modelScopes } = providersFromVirtualKeys([targetVk]);
-			const targetProviders = wildcardProviders ? ["*"] : allowed;
-			const orderedProviders = [...new Set(targetProviders)].sort((a, b) => a.localeCompare(b));
-			if (!isMemberOnly) setAllowedProviders(orderedProviders);
-			if (orderedProviders.length > 0 && orderedProviders[0] !== "*") {
-				onProviderChange(orderedProviders[0]);
-			} else if (!wildcardProviders && provider) {
-				onProviderChange("");
-			}
-			const selectedProvider = orderedProviders.includes(provider) ? provider : orderedProviders.find((item) => item !== "*") || provider;
-			const matchingScope = modelScopes.find((scope) => {
-				const pair = splitModelScope(scope, selectedProvider);
-				return pair.model && pair.model !== "*" && (pair.provider === "*" || !selectedProvider || pair.provider.toLowerCase() === selectedProvider.toLowerCase());
-			});
-			if (matchingScope) onModelChange(splitModelScope(matchingScope, selectedProvider).model);
-			else if (concreteModels.length > 0) onModelChange(concreteModels[0]);
-			if (!isMemberOnly) setAllowedModels(modelScopes);
+			// A Virtual Key only narrows the options; it never selects a provider or model for the user.
+			if (!isMemberOnly) pruneSelectionToKeys([targetVk]);
 		},
-		[setVirtualKeyId, virtualKeysData, setAllowedVirtualKeys, isMemberOnly, onModelChange, provider, onProviderChange, setAllowedModels, setAllowedProviders],
+		[setVirtualKeyId, virtualKeysData, setAllowedVirtualKeys, isMemberOnly, pruneSelectionToKeys, setMcpIncludeTools],
 	);
 
 	const skillOptions = useMemo(() => {
@@ -399,19 +415,16 @@ export function SettingsPanel() {
 		if (allowedProviders && allowedProviders.length > 0) {
 			const validList = allowedProviders.filter((p) => p !== "*" && validNames.has(p.toLowerCase()));
 			if (validList.length !== allowedProviders.length) {
-				const next = validList.length > 0 ? validList : configuredProviders[0] ? [configuredProviders[0].name] : [];
-				setAllowedProviders(next);
-				if (next.length === 0) {
-					if (provider) onProviderChange("");
-				} else if (!next.some((p) => p.toLowerCase() === (provider || "").toLowerCase())) {
-					onProviderChange(next[0]);
+				setAllowedProviders(validList.length > 0 ? validList : null);
+				if (provider && !validList.some((p) => p.toLowerCase() === provider.toLowerCase())) {
+					onProviderChange("");
 				}
 				return;
 			}
 		}
 
 		if (provider && !validNames.has(provider.toLowerCase())) {
-			onProviderChange(configuredProviders[0]?.name || "");
+			onProviderChange("");
 		}
 	}, [isMemberOnly, hasLoadedAllKeys, configuredProviders, allowedProviders, setAllowedProviders, provider, onProviderChange]);
 
@@ -560,7 +573,7 @@ export function SettingsPanel() {
 		return list.filter((p) => allowedSet.has(p.value.toLowerCase()));
 	}, [configuredProviders, isMemberOnly, allowedProviders, activeVkList, providerVirtualKeys, provider]);
 
-	// Auto-select / drop invalid providers when options change (deleted providers never stay selected).
+	// Drop a provider that is no longer offered (never picks one for the user) (deleted providers never stay selected).
 	useEffect(() => {
 		if (providerOptions.length === 0) {
 			if (provider) onProviderChange("");
@@ -568,29 +581,9 @@ export function SettingsPanel() {
 		}
 		const stillValid = Boolean(provider) && providerOptions.some((p) => p.value.toLowerCase() === provider.toLowerCase());
 		if (provider && !stillValid) {
-			onProviderChange(providerOptions[0].value);
-			return;
+			onProviderChange("");
 		}
-		if (!provider && (isMemberOnly || isVkSelected)) {
-			onProviderChange(providerOptions[0].value);
-		}
-	}, [isMemberOnly, isVkSelected, providerOptions, provider, onProviderChange]);
-
-	// Auto-select connected live provider whenever a Virtual Key is active (User or Admin login)
-	useEffect(() => {
-		if (!isVkSelected || activeVkList.length === 0) {
-			return;
-		}
-		const { providers: allowed, wildcardProviders } = providersFromVirtualKeys(activeVkList);
-		const liveAllowed = allowed.filter((name) =>
-			configuredProviders.some((p) => p.name.toLowerCase() === name.toLowerCase()),
-		);
-		if (!wildcardProviders && liveAllowed.length > 0) {
-			if (!provider || !liveAllowed.some((p) => p.toLowerCase() === (provider || "").toLowerCase())) {
-				onProviderChange(liveAllowed[0]);
-			}
-		}
-	}, [isVkSelected, activeVkList, provider, onProviderChange, configuredProviders]);
+	}, [providerOptions, provider, onProviderChange]);
 
 	// When an admin opens an unconfigured prompt for a scoped audience, seed it
 	// from every active VK inherited by that user/team/customer. Saved empty arrays
@@ -609,28 +602,6 @@ export function SettingsPanel() {
 		setAllowedVirtualKeys(keyIds);
 		setVirtualKeyId(keyIds[0]);
 
-		const { providers: keyProviders, wildcardProviders, concreteModels, modelScopes } = providersFromVirtualKeys(keys);
-		const allowed = wildcardProviders
-			? configuredProviders.map((item) => item.name)
-			: keyProviders;
-		const orderedProviders = [...new Set(allowed)].sort((a, b) => a.localeCompare(b));
-		setAllowedProviders(orderedProviders);
-		const selectedProvider = orderedProviders.includes(provider) ? provider : orderedProviders[0] || "";
-		setProvider(selectedProvider);
-		const selectedModels = modelScopes;
-		setAllowedModels(selectedModels);
-		const savedModel = selectedPrompt.latest_version?.model || "";
-		const firstConcreteScope = selectedModels.find((scope) => {
-			if (!scope || scope === "*" || scope.endsWith("/*")) return false;
-			const slash = scope.indexOf("/");
-			if (slash < 0) return true;
-			const scopeProvider = scope.slice(0, slash);
-			return scopeProvider === "*" || !selectedProvider || scopeProvider.toLowerCase() === selectedProvider.toLowerCase();
-		});
-		const fallbackModel = firstConcreteScope?.includes("/") ? firstConcreteScope.slice(firstConcreteScope.indexOf("/") + 1) : firstConcreteScope;
-		onModelChange(savedModel && (selectedModels.includes("*") || modelScopeAllows(selectedModels, selectedProvider, savedModel))
-			? savedModel
-			: (fallbackModel || savedModel));
 		setMcpIncludeTools(null);
 	}, [
 		isMemberOnly,
@@ -641,13 +612,8 @@ export function SettingsPanel() {
 		focusUserId,
 		focusUserKeysLoading,
 		targetAssignedVirtualKeys,
-		configuredProviders,
-		provider,
 		setAllowedVirtualKeys,
-		setAllowedProviders,
-		setProvider,
-		setAllowedModels,
-		onModelChange,
+		setVirtualKeyId,
 		setMcpIncludeTools,
 	]);
 
@@ -685,20 +651,22 @@ export function SettingsPanel() {
 	const hasKeyFilter = Boolean((filterKeys && filterKeys.length > 0) || (filterVks && filterVks.length > 0));
 
 	const effectiveProviderQuery = useMemo(() => {
-		const activeProviders = (allowedProviders && allowedProviders.length > 0)
-			? allowedProviders
-			: (provider ? [provider] : []);
+		const activeProviders = isMemberOnly
+			? (provider ? [provider] : [])
+			: (allowedProviders && allowedProviders.length > 0)
+				? allowedProviders
+				: (provider ? [provider] : []);
 		if (activeProviders.length === 0) return undefined;
 		if (activeProviders.includes("*")) {
 			return configuredProviders.map((p) => p.name).join(",");
 		}
 		return activeProviders.join(",");
-	}, [allowedProviders, provider, configuredProviders]);
+	}, [allowedProviders, provider, configuredProviders, isMemberOnly]);
 
 	const shouldSkipModels = useMemo(() => {
-		const hasProv = (allowedProviders && allowedProviders.length > 0) || Boolean(provider);
+		const hasProv = isMemberOnly ? Boolean(provider) : (allowedProviders && allowedProviders.length > 0) || Boolean(provider);
 		return !hasProv;
-	}, [allowedProviders, provider]);
+	}, [allowedProviders, provider, isMemberOnly]);
 
 	// Models come only from /models via provider + real API key and/or VK — never hardcoded defaults.
 	const { data: modelsData } = useGetModelsQuery(
@@ -713,13 +681,16 @@ export function SettingsPanel() {
 	);
 
 	const hasProviderSelected = useMemo(() => {
+		if (isMemberOnly) return Boolean(provider);
 		return (allowedProviders && allowedProviders.length > 0) || Boolean(provider);
-	}, [allowedProviders, provider]);
+	}, [allowedProviders, provider, isMemberOnly]);
 
 	const modelOptions = useMemo(() => {
 		if (isMemberOnly && allowedProviders !== null && allowedProviders.length === 0) return [];
 		if (!hasProviderSelected) return [];
-		const activeProviders = (allowedProviders && allowedProviders.length > 0 ? allowedProviders : provider ? [provider] : []);
+		const activeProviders = isMemberOnly
+			? (provider ? [provider] : [])
+			: (allowedProviders && allowedProviders.length > 0 ? allowedProviders : provider ? [provider] : []);
 		const selectedProviderSet = new Set(
 			activeProviders.map((p) => p.toLowerCase())
 		);
@@ -807,7 +778,7 @@ export function SettingsPanel() {
 	}, [hasProviderSelected, modelsData, model, provider, isMemberOnly, allowedModels, allowedProviders, activeVkList]);
 
 	const selectedModelValues = useMemo(() => {
-		if (allowedModels !== null) {
+		if (allowedModels !== null && !isMemberOnly) {
 			if (allowedModels.length === 0) return [];
 			if (allowedModels.includes("*")) return modelOptions.map((option) => option.value);
 			return modelOptions.filter((option) => {
@@ -821,33 +792,16 @@ export function SettingsPanel() {
 			const pair = splitModelScope(option.value, provider);
 			return pair.model.toLowerCase() === model.toLowerCase() && pair.provider.toLowerCase() === provider.toLowerCase();
 		}).map((option) => option.value);
-	}, [allowedModels, modelOptions, provider, model]);
+	}, [allowedModels, modelOptions, provider, model, isMemberOnly]);
 
-	// Auto-select valid model whenever models change or when selected model is invalid for current provider/VK
+	// Clear a model that is no longer offered for the current provider/VK (never picks one for the user)
 	useEffect(() => {
-		if (modelOptions.length > 0) {
-			if (allowedModels !== null && allowedModels.length === 0) {
-				return;
-			}
-			const currentScope = provider ? `${provider.toLowerCase()}/${model}` : model;
-			const isAllowed = allowedModels === null || allowedModels.includes("*") || modelScopeAllows(allowedModels, provider, model);
-			const currentModelValid = model && model !== "*" && isAllowed && modelOptions.some((o) => o.value.toLowerCase() === currentScope.toLowerCase());
-			if (!currentModelValid) {
-				const allowedOption = modelOptions.find((option) => {
-					const pair = splitModelScope(option.value, provider);
-					return allowedModels === null || allowedModels.includes("*") || modelScopeAllows(allowedModels, pair.provider, pair.model);
-				});
-				if (allowedOption) {
-					const target = splitModelScope(allowedOption.value, provider);
-					if (target.provider && target.provider !== "*") setProvider(target.provider);
-					onModelChange(target.model);
-					if (!isMemberOnly && allowedModels === null) {
-						setAllowedModels([allowedOption.value]);
-					}
-				}
-			}
-		}
-	}, [modelOptions, model, provider, allowedModels, onModelChange, isMemberOnly, setAllowedModels, setProvider]);
+		if (modelOptions.length === 0 || !model) return;
+		const currentScope = provider ? `${provider.toLowerCase()}/${model}` : model;
+		const inOptions = modelOptions.some((o) => o.value.toLowerCase() === currentScope.toLowerCase());
+		const isAllowed = allowedModels === null || allowedModels.includes("*") || modelScopeAllows(allowedModels, provider, model);
+		if (!inOptions || !isAllowed) onModelChange("");
+	}, [modelOptions, model, provider, allowedModels, onModelChange]);
 
 	const mcpToolOptions = useMemo(() => {
 		const clientsToUse = activeMCPClients;
@@ -964,19 +918,7 @@ export function SettingsPanel() {
 								const activeKey = selectedKeys.find((vk) => vk.id === virtualKeyId) || selectedKeys[0];
 								if (!activeKey) return;
 								setVirtualKeyId(activeKey.id);
-								const { providers: keyProviders, wildcardProviders, concreteModels, modelScopes } = providersFromVirtualKeys(selectedKeys);
-								const nextProviders = wildcardProviders ? configuredProviders.map((item) => item.name) : keyProviders;
-								const uniqueProviders = [...new Set(nextProviders)].sort((a, b) => a.localeCompare(b));
-								setAllowedProviders(uniqueProviders);
-								const selectedProvider = uniqueProviders.includes(provider) ? provider : uniqueProviders[0] || "";
-								setProvider(selectedProvider);
-										const uniqueModels = modelScopes;
-								setAllowedModels(uniqueModels);
-										const nextModelScope = uniqueModels.find((item) => {
-											const pair = splitModelScope(item, selectedProvider);
-											return pair.model && pair.model !== "*" && (pair.provider === "*" || !selectedProvider || pair.provider.toLowerCase() === selectedProvider.toLowerCase());
-										});
-										onModelChange(nextModelScope ? splitModelScope(nextModelScope, selectedProvider).model : model || "");
+								pruneSelectionToKeys(selectedKeys);
 						  }
 				}
 				provider={provider}
@@ -1084,11 +1026,21 @@ export function SettingsPanel() {
 										compactTrigger
 										options={providerOptions}
 										value={
-											allowedProviders && allowedProviders.length > 0
+											!isMemberOnly && allowedProviders && allowedProviders.length > 0
 												? allowedProviders
 												: (provider ? [provider] : [])
 										}
 										onValueChange={(next) => {
+											if (isMemberOnly) {
+												// Members use one provider at a time: the newly ticked one wins.
+												const picked = next.find((value) => value !== "*" && value !== provider);
+												if (next.length === 0) {
+													onProviderChange("");
+												} else if (picked) {
+													onProviderChange(picked);
+												}
+												return;
+											}
 											if (!isMemberOnly) {
 												setAllowedProviders(next);
 											}
@@ -1103,7 +1055,7 @@ export function SettingsPanel() {
 										}}
 										placeholder="Select provider"
 										searchPlaceholder="Search providers..."
-										selectAllValue="*"
+										selectAllValue={isMemberOnly ? undefined : "*"}
 										selectAllLabel="Select all"
 										disabled={!canUpdate || providerOptions.length === 0}
 										data-testid="settings-provider-select"
@@ -1120,6 +1072,19 @@ export function SettingsPanel() {
 										options={modelOptions}
 						value={selectedModelValues}
 										onValueChange={(next) => {
+											if (isMemberOnly) {
+												// Members use one model at a time: the newly ticked one wins.
+												const currentValue = provider && model ? `${provider.toLowerCase()}/${model}` : model;
+												const picked = next.find((value) => value !== "*" && value.toLowerCase() !== currentValue.toLowerCase());
+												if (next.length === 0) {
+													onModelChange("");
+												} else if (picked) {
+													const target = splitModelScope(picked, provider);
+													if (target.provider && target.provider !== "*") setProvider(target.provider);
+													onModelChange(target.model);
+												}
+												return;
+											}
 											if (next.length === 0) {
 												onModelChange("");
 												if (!isMemberOnly) setAllowedModels([]);
@@ -1139,7 +1104,7 @@ export function SettingsPanel() {
 										}}
 										placeholder={!hasProviderSelected ? "Select a provider first" : "Select model"}
 										searchPlaceholder="Search models..."
-										selectAllValue="*"
+										selectAllValue={isMemberOnly ? undefined : "*"}
 										selectAllLabel="Select all"
 										disabled={!hasProviderSelected || !canUpdate || modelOptions.length === 0}
 										data-testid="settings-model-select"

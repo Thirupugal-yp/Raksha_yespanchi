@@ -1095,19 +1095,24 @@ def _win_purge_stale_mitmproxy_cas(keep_thumb: str = "") -> None:
     shows NET::ERR_CERT_AUTHORITY_INVALID while MitM uses the new CA.
     """
     # certutil -delstore by common name removes matching Subject CNs.
+    # certutil removes ONE matching certificate per call: repeat until none is left, otherwise several old CAs
+    # accumulate in the Root store (the Windows twin of the "many certificates" problem).
     for name in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
-        try:
-            subprocess.run(
-                ["certutil.exe", "-user", "-delstore", "Root", name],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                check=False,
-                timeout=20,
-            )
-        except Exception:
-            pass
+        for _ in range(12):
+            try:
+                done = subprocess.run(
+                    ["certutil.exe", "-user", "-delstore", "Root", name],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    check=False,
+                    timeout=20,
+                )
+            except Exception:
+                break
+            if done.returncode != 0:
+                break
     # If keep_thumb is already present we will re-add after purge; callers reinstall.
     _ = keep_thumb
 
@@ -1704,18 +1709,21 @@ def remove_ca_certificate(allow_admin: bool = True) -> None:
         if IS_WIN:
             # Common friendly names mitmproxy uses; ignore failures.
             for name in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
-                try:
-                    subprocess.run(
-                        ["certutil.exe", "-user", "-delstore", "Root", name],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                        check=False,
-                        timeout=20,
-                    )
-                except Exception:
-                    pass
+                for _ in range(12):  # one certificate per call: repeat until none is left
+                    try:
+                        done = subprocess.run(
+                            ["certutil.exe", "-user", "-delstore", "Root", name],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                            check=False,
+                            timeout=20,
+                        )
+                    except Exception:
+                        break
+                    if done.returncode != 0:
+                        break
         elif IS_MAC:
             # Purge login + System keychain (Windows -delstore Root parity). System keychain = ONE admin prompt
             # for all certificates (never one per certificate); no GUI session -> the prompt fails fast.
