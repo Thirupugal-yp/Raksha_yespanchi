@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib
@@ -2117,20 +2118,38 @@ def retain_cached_uploads_for_send(
     except Exception:
         declared = int(expected_n or 0)
 
-    real = [e for e in cached_list if len(e.get("raw_bytes") or b"") >= 32]
+    def _substantial(e: dict) -> bool:
+        # A tiny file ("pin 613002", a 10-byte .txt) is a REAL attachment: judge it by its
+        # bytes OR its real name, never by the old 32-byte floor (that dropped every small
+        # sibling whenever one bigger file was in the same Send -> only 1/N files checked).
+        return (
+            len(e.get("raw_bytes") or b"") >= 32
+            or _is_real_user_upload_name((e.get("file_name") or "").strip())
+        )
+
+    real = [e for e in cached_list if _substantial(e)]
     pool = real if real else list(cached_list)
+    # The Send names MORE files than we have substantial rows -> top up with the newest
+    # remaining non-empty small uploads instead of silently skipping them.
+    if declared > len(pool):
+        _rest = [
+            e for e in cached_list
+            if e not in pool and len(e.get("raw_bytes") or b"") >= 1
+        ]
+        _rest.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
+        pool = list(pool) + _rest[: declared - len(pool)]
 
     if declared == 1:
         return sorted(
             pool,
-            key=lambda x: (len(x.get("raw_bytes") or b"") >= 32, float(x.get("ts") or 0)),
+            key=lambda x: (_substantial(x), float(x.get("ts") or 0)),
             reverse=True,
         )[:1]
 
     if declared > 1:
         ordered = sorted(
             pool,
-            key=lambda x: (len(x.get("raw_bytes") or b"") >= 32, float(x.get("ts") or 0)),
+            key=lambda x: (_substantial(x), float(x.get("ts") or 0)),
             reverse=True,
         )
         # Prefer contiguous newest burst, then hard-cap to declared.
@@ -2572,6 +2591,10 @@ def is_confident_file_upload(
 
     # Any file body on an upload URL is a file, whatever the extension or type.
     if detect_target(host_l)[0] and _path_looks_like_upload(path_l) and len(data) >= 32:
+        return True
+
+    # Signed cloud-blob / AI-CDN PUT is the user's file at ANY size (tiny .txt included).
+    if reason.startswith("cloud blob storage upload") and len(data) >= 1:
         return True
 
     # Any host: JSON body that already carries extractable file/voice bytes.
@@ -3202,6 +3225,30 @@ def upload_domain_aliases(domain: str) -> list[str]:
     except Exception:
         pass
 
+    # Target APPS (Apps Monitor ON, Browser Monitor OFF): the chat host (chatgpt.com) and its
+    # CDN/API siblings (files.oaiusercontent.com, …) share one platform in the apps map but are
+    # NOT Target Websites, so the families above never joined them. The bytes were cached under
+    # the CDN host and the Send looked under the chat host -> "cache miss" -> bogus
+    # "Security checking failed … content not captured" block on every desktop-app file Send.
+    try:
+        with _cache_lock:
+            _aplats = dict(_cached_apps_platform)
+        _ap = ""
+        for _h, _p in _aplats.items():
+            _hn = _normalize_domain(_h)
+            if _hn and (d == _hn or d.endswith("." + _hn) or _hn.endswith("." + d)):
+                _ap = (_p or "").strip().lower()
+                if _ap:
+                    break
+        if _ap:
+            for _h, _p in _aplats.items():
+                if (_p or "").strip().lower() == _ap:
+                    _hn = _normalize_domain(_h)
+                    if _hn:
+                        fam_set.add(_hn)
+    except Exception:
+        pass
+
     # Families come only from Target Websites cache (_cached_families) — no built-in sibling hardcode.
     fam_set.add(d)
     return sorted(fam_set)
@@ -3519,7 +3566,7 @@ def _judge_upload_now(entry: dict) -> None:
         time.sleep(1.2)  # let create-file / retro-bind give the real name first
         raw = entry.get("raw_bytes") or b""
         raw = bytes(raw) if isinstance(raw, (bytes, bytearray)) else b""
-        if len(raw) < 32:
+        if len(raw) < 1:
             return
         try:
             _repair_names_by_size([entry])
@@ -3599,11 +3646,12 @@ def cache_upload_file(
     # settings.json is a common real upload name — only drop hydrate/retain of IDE copies.
     if _fname_l == "settings.json" and _reason in ("desktop_local_hydrate", "retained_safe_file"):
         return
+    _is_blob_put = _reason.startswith("cloud blob storage upload")
     try:
         handshake_text = (raw_bytes or b"").decode("utf-8", errors="ignore")
     except Exception:
         handshake_text = ""
-    if remember_file_create_handshake(handshake_text, domain, raw_bytes or b"", ""):
+    if not _is_blob_put and remember_file_create_handshake(handshake_text, domain, raw_bytes or b"", ""):
         return
     payload, ctype, name = extract_upload_file_payload(raw_bytes or b"", content_type, file_name)
     # Keep body if extract fails (View after block).
@@ -3624,7 +3672,8 @@ def cache_upload_file(
             fn_l = cand_name.lower()
             is_json_file = fn_l.endswith((".json", ".jsonl", ".geojson", ".ndjson", ".manifest", ".har"))
             is_telemetry = any(x in fallback[:1024].lower() for x in (b"turn_analytics", b"intended_use_case", b"client_event", b"ces/v1", b"logger", b"telemetry", b"analytics"))
-            if is_json_file and not is_telemetry:
+            if _is_blob_put or (is_json_file and not is_telemetry):
+                # Signed blob PUT = the user's own file (a .json attachment included).
                 payload = fallback
             else:
                 return
@@ -3801,6 +3850,22 @@ def cache_upload_file(
                     merged["rule_action"] = entry.get("rule_action") or merged.get("rule_action")
                 merged["ts"] = now_ts
                 merged["cache_uid"] = f"{now_ts:.6f}|{fname_key}|{len(merged.get('raw_bytes') or b'')}"
+                # Remember how many extra uploads with IDENTICAL bytes were folded into this
+                # row (two/three copies of one file under different names). The Send names
+                # every file; without this the siblings had no bytes -> "not checked" /
+                # Verification Failed even though their content was already extracted.
+                try:
+                    _old_raw = old.get("raw_bytes") or b""
+                    _same_id = bool(file_id and (old.get("file_id") or "") == file_id)
+                    _dup = int(old.get("dup_n") or 0)
+                    if (
+                        stored and _old_raw and len(_old_raw) == len(stored)
+                        and bytes(_old_raw) == bytes(stored) and not _same_id
+                    ):
+                        _dup += 1
+                    merged["dup_n"] = _dup
+                except Exception:
+                    pass
                 q[existing_idx] = merged
             else:
                 q.append(entry)
@@ -5225,10 +5290,101 @@ def _resolve_local_file_for_upload(name: str, domain: str = "") -> str:
         except Exception:
             continue
     if not matches:
+        # The attach picker can read from ANYWHERE (project folders, Pictures, iCloud Drive,
+        # external volumes, deep sub-folders). Only the 3 common roots above were searched, so
+        # every other file got "bytes not captured" -> bogus Verification Failed block loop.
+        try:
+            found = _search_local_file_anywhere(base, home)
+        except Exception as _srch_exc:
+            print(f"[Gateway Proxy WARNING] local file search failed | {base} | {_srch_exc}", flush=True)
+            found = []
+        for fp in found:
+            try:
+                matches.append((os.path.getmtime(fp), fp))
+            except Exception:
+                matches.append((0.0, fp))
+    if not matches:
         return ""
     # Prefer newest mtime so a short name like 3.pdf is the file just attached.
     matches.sort(key=lambda x: x[0], reverse=True)
     return matches[0][1]
+
+
+_LOCAL_SEARCH_SKIP_DIRS = frozenset({
+    "library", "node_modules", "site-packages", "__pycache__", "venv", ".venv", "applications",
+    "appdata", "$recycle.bin", "system volume information", "windows", "program files",
+    "program files (x86)", "programdata", "trash",
+})
+_LOCAL_SEARCH_CACHE: dict = {}
+
+
+def _search_local_file_anywhere(base: str, home: str, budget_s: float = 4.0) -> list:
+    """Locate an attached file by exact basename anywhere user-readable (bounded, cached)."""
+    key = (base or "").lower()
+    now = time.time()
+    hit = _LOCAL_SEARCH_CACHE.get(key)
+    if hit and now - hit[0] < 60.0 and all(os.path.isfile(p) for p in hit[1]):
+        return list(hit[1])
+    found: list = []
+    t_end = now + max(0.5, budget_s)
+
+    def _ok(path: str) -> bool:
+        return (
+            os.path.isfile(path)
+            and os.path.basename(path) == base
+            and not _is_desktop_ide_config_noise(base, path)
+        )
+
+    # 1) macOS Spotlight: instant across the whole disk when indexed.
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+
+            out = subprocess.run(
+                ["/usr/bin/mdfind", "-onlyin", home, "-name", base],
+                capture_output=True, text=True, timeout=min(3.0, budget_s),
+            ).stdout
+            for line in (out or "").splitlines():
+                line = line.strip()
+                if line and _ok(line) and "/Library/" not in line and line not in found:
+                    found.append(line)
+        except Exception:
+            pass
+    # 2) Bounded directory walk (every OS; also when Spotlight is off / not indexed yet).
+    if not found:
+        roots = [home]
+        if sys.platform == "darwin":
+            try:
+                roots += [
+                    os.path.join("/Volumes", v) for v in os.listdir("/Volumes")
+                    if os.path.isdir(os.path.join("/Volumes", v)) and not os.path.islink(os.path.join("/Volumes", v))
+                ]
+            except Exception:
+                pass
+        max_depth = 7
+        for root in roots:
+            base_depth = root.rstrip(os.sep).count(os.sep)
+            for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+                if time.time() > t_end:
+                    break
+                depth = dirpath.count(os.sep) - base_depth
+                if depth >= max_depth:
+                    dirnames[:] = []
+                else:
+                    dirnames[:] = [
+                        d for d in dirnames
+                        if not d.startswith(".")
+                        and d.lower() not in _LOCAL_SEARCH_SKIP_DIRS
+                        and not d.lower().endswith((".photoslibrary", ".app"))
+                    ]
+                if base in filenames:
+                    cand = os.path.join(dirpath, base)
+                    if _ok(cand):
+                        found.append(cand)
+            if time.time() > t_end:
+                break
+    _LOCAL_SEARCH_CACHE[key] = (time.time(), list(found))
+    return found
 
 
 def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
@@ -5291,7 +5447,7 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
         except Exception as exc:
             print(f"[Gateway Proxy] local hydrate read failed | {name} | {exc}")
             continue
-        if len(raw) < 32:
+        if len(raw) < 1:
             continue
         ct = ""
         try:
@@ -5362,10 +5518,10 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
                 if _is_desktop_ide_config_noise(name):
                     continue
                 # ChatGPT often caches as "attachment" — still bind real bytes on Send.
-                if not isinstance(raw, (bytes, bytearray)) or len(raw) < 32:
+                if not isinstance(raw, (bytes, bytearray)) or len(raw) < 1:
                     if not name or _is_fake_upload_name(name):
                         continue
-                has_bytes = isinstance(raw, (bytes, bytearray)) and len(raw) >= 32
+                has_bytes = isinstance(raw, (bytes, bytearray)) and len(raw) >= 1
                 if not has_bytes and not is_confident_file_upload(
                     fname="" if _is_fake_upload_name(name) else name,
                     content_type=(entry.get("content_type") or ""),

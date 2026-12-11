@@ -14,6 +14,17 @@ import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
 
+_CODING_AGENT_API_HOSTS = (
+    "cloudcode-pa.googleapis.com",
+    "cursor.sh", "cursorapi.com",
+)
+
+
+def _is_coding_agent_api_host(host: str) -> bool:
+    h = (host or "").lower().strip(".").split(":", 1)[0]
+    return bool(h) and any(h == d or h.endswith("." + d) or h.endswith("-" + d) for d in _CODING_AGENT_API_HOSTS)
+
+
 _FILE_LOG_COALESCE: dict = {}
 _FILE_LOG_COALESCE_LOCK = threading.Lock()
 _FILE_LOG_COALESCE_SEC = 0.25
@@ -519,6 +530,16 @@ def enforce_file_send_policy(
         or bool((file_name_hint or "").strip())
         or event_send_carries_binary_attach(raw_text)
     )
+    # Coding-agent APIs (Antigravity cloudcode-pa, Cursor): every background agent step
+    # resends the agent's system prompt + workspace context, which NAMES files
+    # (transcript.json, SKILL.md, hooks.json, AGENTS.md, image1.png …). Those are never
+    # user uploads. Only real inline bytes count — otherwise each step fail-closed
+    # "content not captured" and the File Policy popup looped with no file attached.
+    if wire_attach and _is_coding_agent_api_host(host or domain):
+        try:
+            wire_attach = bool(extract_all_inline_attachment_bytes(raw_text or ""))
+        except Exception:
+            wire_attach = False
     has_attach = wire_attach
     cached_list = take_all_cached_uploads_for_send(
         domain,
@@ -1020,6 +1041,34 @@ def enforce_file_send_policy(
         )
         return True, vf_msg, "", 1, False
 
+    # Partial cache: some attachments were captured (or a safe sibling was RETAINED after an
+    # earlier blocked Send) but this Send names MORE files than the cache holds. The missing
+    # ones used to become empty name-only stubs -> "bytes not captured" -> Verification Failed
+    # block. Hydrate exactly the missing names from the user's disk (desktop-app flow: the app
+    # never routes the bytes through the MitM).
+    if cached_list and has_attach:
+        try:
+            _decl = [
+                n for n in extract_all_attachment_filenames_from_send(raw_text or "")
+                if _is_real_user_upload_name(n)
+            ]
+            _have = {(e.get("file_name") or "").strip().lower() for e in cached_list}
+            _missing = [n for n in _decl if n.lower() not in _have]
+            _need = max(0, len(_decl) - len(cached_list))
+            if _missing and _need > 0:
+                from uploads_detect import hydrate_upload_cache_from_local_files as _hyd2
+
+                if _hyd2(domain or host or "", _missing):
+                    _more = take_all_cached_uploads_for_send(domain, raw_text or "", allow_latest=True)
+                    _seen_u = {str(e.get("cache_uid") or id(e)) for e in cached_list}
+                    for _e in _more or []:
+                        _u = str(_e.get("cache_uid") or id(_e))
+                        if _u not in _seen_u:
+                            cached_list.append(_e)
+                            _seen_u.add(_u)
+        except Exception as _hyd_exc:
+            print(f"[Gateway Proxy WARNING] partial-cache hydrate failed: {_hyd_exc}", flush=True)
+
     # Dedup by cache_uid ONLY — many ChatGPT/Claude images share name "attachment".
     deduped: list[dict] = []
     seen_uids: set[str] = set()
@@ -1138,6 +1187,33 @@ def enforce_file_send_policy(
         if _is_real_user_upload_name(n)
     ]
     if send_real_names:
+        # Same real name cached more than the Send lists it = a STALE copy (a safe file held
+        # after an earlier blocked Send, or an old attach). The user may have edited the file and
+        # re-uploaded it under the same name: the NEWEST bytes must be the ones scanned, never the
+        # stale clean copy (that let an edited "report.csv" with a secret slip past the check).
+        try:
+            _want: dict[str, int] = {}
+            for _n in send_real_names:
+                _want[_n.lower()] = _want.get(_n.lower(), 0) + 1
+            _seen_cnt: dict[str, int] = {}
+            _keep_uids: set[int] = set()
+            for _e in sorted(cached_list, key=lambda x: float(x.get("ts") or 0), reverse=True):
+                _k = (_e.get("file_name") or "").strip().lower()
+                if _k in _want:
+                    if _seen_cnt.get(_k, 0) >= _want[_k]:
+                        continue
+                    _seen_cnt[_k] = _seen_cnt.get(_k, 0) + 1
+                _keep_uids.add(id(_e))
+            _dropped = [e for e in cached_list if id(e) not in _keep_uids]
+            if _dropped:
+                print(
+                    f"[Gateway Proxy] FILE SEND stale same-name copies ignored | {domain} | "
+                    + ", ".join((e.get('file_name') or '?') for e in _dropped)[:200],
+                    flush=True,
+                )
+                cached_list = [e for e in cached_list if id(e) in _keep_uids]
+        except Exception as _stale_exc:
+            print(f"[Gateway Proxy WARNING] stale same-name filter failed: {_stale_exc}", flush=True)
         # Multi-file alignment: match cached entries to send_real_names without dropping duplicate
         # filenames or sibling uploads from the same burst.
         avail_names = list(send_real_names)
@@ -1180,6 +1256,30 @@ def enforce_file_send_policy(
                 avail_names = avail_names[: max(0, expected_n - len(matched))]
             else:
                 avail_names = avail_names[:1]
+        # Identical-content copies were folded into ONE cache row (dup_n): give each remaining
+        # declared name its own scan row carrying the same bytes instead of an empty stub.
+        try:
+            for n in list(avail_names):
+                src = next(
+                    (
+                        e for e in matched
+                        if (e.get("raw_bytes") or b"")
+                        and int(e.get("dup_n") or 0) > int(e.get("_dup_used") or 0)
+                    ),
+                    None,
+                )
+                if src is None:
+                    break
+                src["_dup_used"] = int(src.get("_dup_used") or 0) + 1
+                clone = dict(src)
+                clone["file_name"] = n
+                clone["dup_n"] = 0
+                clone["_dup_used"] = 0
+                clone["cache_uid"] = f"{src.get('cache_uid') or id(src)}|dup{src['_dup_used']}"
+                matched.append(clone)
+                avail_names.remove(n)
+        except Exception as _dup_exc:
+            print(f"[Gateway Proxy WARNING] duplicate-content clone failed: {_dup_exc}", flush=True)
         for n in avail_names:
             matched.append({
                 "file_name": n,

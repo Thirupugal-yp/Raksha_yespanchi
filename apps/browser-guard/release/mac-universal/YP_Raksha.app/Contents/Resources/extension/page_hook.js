@@ -2059,8 +2059,6 @@
     var low = String(url || "").toLowerCase();
     if (!low) return false;
     if (low.indexOf("blob.core.windows.net") >= 0) return true;
-    if (low.indexOf("amazonaws.com") >= 0) return true;
-    if (low.indexOf("storage.googleapis.com") >= 0) return true;
     if (low.indexOf("/backend-api/files") >= 0) return true;
     if (low.indexOf("/media/upload") >= 0) return true;
     if (low.indexOf("/convert_document") >= 0) return true;
@@ -5226,17 +5224,10 @@
 
     var noisePatterns = [
 
-      "sentry", "datadog", "w3.org", "schema.org", "example.com", "placeholder", "test.com", "domain.com",
+      // Generic / RFC-reserved placeholders only — no vendor or site-specific domains.
+      "placeholder", "example.com", "example.org", "example.net",
 
-      "noreply@", "no-reply@", "donotreply@", "notifications@", "mailer-daemon@", "postmaster@", "system@",
-
-      "support@anthropic.com", "privacy@anthropic.com", "security@anthropic.com", "press@anthropic.com", "sales@anthropic.com", "billing@anthropic.com",
-
-      "support@openai.com", "privacy@openai.com", "security@openai.com", "help@openai.com", "noreply@tm.openai.com",
-
-      "support@google.com", "privacy@google.com", "security@google.com", "cloud-support@google.com", "workspace@google.com", "gserviceaccount.com",
-
-      "support@microsoft.com", "privacy@microsoft.com", "google-analytics.com", "doubleclick.net", "intercom.io", "segment.io"
+      "noreply@", "no-reply@", "donotreply@", "notifications@", "mailer-daemon@", "postmaster@", "system@"
 
     ];
 
@@ -16188,30 +16179,11 @@
       } catch (_) {}
     }, true);
   } catch (_) {}
-  // Grok/X pages: their connect-src never allows these ad/pixel hosts (t.co, stackadapt,
-  // onelink). Seed them so the FIRST call is also answered without the native request —
-  // otherwise Chrome lists that first CSP violation under YP-Raksha > Errors.
-  var _GROK_CSP_TRACKER_SUFFIXES = [
-    "t.co", "ads-twitter.com", "stackadapt.com", "onelink.me", "adjust.com", "branch.io"
-  ];
-  function _isGrokCspPage() {
-    try {
-      var ph = String(location.hostname || "").toLowerCase();
-      return /(^|\.)(grok\.com|x\.ai|x\.com|twitter\.com)$/.test(ph);
-    } catch (_) { return false; }
-  }
-  function _isSeededGrokTrackerHost(h) {
-    if (!h || !_isGrokCspPage()) return false;
-    for (var i = 0; i < _GROK_CSP_TRACKER_SUFFIXES.length; i++) {
-      var sfx = _GROK_CSP_TRACKER_SUFFIXES[i];
-      if (h === sfx || (h.length > sfx.length && h.slice(-(sfx.length + 1)) === "." + sfx)) return true;
-    }
-    return false;
-  }
+  // No per-site tracker host list: CSP-blocked hosts are learned at runtime from the
+  // browser's own securitypolicyviolation events (see above).
   function isCspBlockedFetch(input) {
     var h = _cspHostOf(input);
     if (!h) return false;
-    if (_isSeededGrokTrackerHost(h)) return true;
     return !!(_cspBlockedHosts[h] && Date.now() - _cspBlockedHosts[h] < _CSP_BLOCK_TTL_MS);
   }
 

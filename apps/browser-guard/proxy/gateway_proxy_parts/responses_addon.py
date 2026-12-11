@@ -1137,6 +1137,22 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
         or host.endswith("onecdn.static.microsoft")
     ):
         return True
+    # Signed cloud-blob / AI-CDN upload (Azure BlockBlob PUT to files.oaiusercontent.com,
+    # claudeusercontent.com, …) IS the user's attachment bytes, whatever its size. Streaming it
+    # (the <=64-byte "tiny ping" rule below, or the generic stream default) meant the file was
+    # never cached, so the Send found no bytes and fail-closed "content not captured" on a
+    # perfectly clean file — the endless "Blocked: File Policy" popup loop.
+    try:
+        _hdrs_b = flow.request.headers
+        if (
+            _hdrs_b.get("x-ms-blob-type")
+            or _hdrs_b.get("x-ms-blob-content-type")
+            or host == "oaiusercontent.com" or host.endswith(".oaiusercontent.com")
+            or host == "claudeusercontent.com" or host.endswith(".claudeusercontent.com")
+        ):
+            return False
+    except Exception:
+        pass
     # Telemetry / metrics / keepalive — never buffer (big speed win on Target pages).
     if any(
         tok in full_path
@@ -4546,7 +4562,10 @@ class BrowserAIInterceptor:
                 return
             self._apply_http_prompt(flow, domain, platform, voice_transcript, client_ip, raw_text)
             return
-        if is_upload and is_json_api_metadata_body(raw_bytes, host):
+        # A signed cloud-blob PUT (files.oaiusercontent.com …) is ALWAYS the user's file bytes —
+        # a .json/.jsonl attachment must never be mistaken for File-API metadata and dropped.
+        _is_blob_put = (upload_reason or "").lower().startswith("cloud blob storage upload")
+        if is_upload and not _is_blob_put and is_json_api_metadata_body(raw_bytes, host):
             # File-API metadata (file create / library search / library attach): learn the
             # name binding only — it is not a file to scan and not a user prompt to log.
             try:
@@ -4564,7 +4583,7 @@ class BrowserAIInterceptor:
             if should_block:
                 make_blocked_response(flow, b_reason, host, reply_text=b_warn)
                 return
-            if remember_file_create_handshake(raw_text, domain or "", raw_bytes, path):
+            if not _is_blob_put and remember_file_create_handshake(raw_text, domain or "", raw_bytes, path):
                 return
 
             file_ids = _extract_upload_flow_file_ids(flow, raw_text)

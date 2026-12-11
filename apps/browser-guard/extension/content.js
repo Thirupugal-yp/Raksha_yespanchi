@@ -1847,37 +1847,24 @@
   // Guard MitM used to fall back to the latest search session; older-tab clicks
   // then landed on the wrong row. Report the page query + destination before navigate.
   (function installSerpClickReporter() {
+    // No hardcoded search-engine host list: a page counts as a SERP when its URL
+    // carries a search query parameter (q, query, wd, ...). The "engine" is derived
+    // from the page host itself (e.g. www.bing.com -> "Bing", google.co.in -> "Google").
+    function hostBrand(host) {
+      try {
+        var root = getRootDomain(String(host || "").toLowerCase());
+        return (root.split(".")[0] || "");
+      } catch (_) { return ""; }
+    }
+
     function isSearchEngineHost(host) {
-      host = String(host || "").toLowerCase();
       if (!host) return false;
-      return (
-        host.indexOf("google.") >= 0 ||
-        host.indexOf("bing.com") >= 0 ||
-        host.indexOf("duckduckgo.com") >= 0 ||
-        host.indexOf("search.brave.com") >= 0 ||
-        host.indexOf("brave.com") >= 0 ||
-        host.indexOf("yahoo.com") >= 0 ||
-        host.indexOf("ecosia.org") >= 0 ||
-        host.indexOf("baidu.com") >= 0 ||
-        host.indexOf("yandex.") >= 0 ||
-        host.indexOf("ya.ru") >= 0 ||
-        host.indexOf("startpage.com") >= 0 ||
-        host.indexOf("msn.com") >= 0
-      );
+      return !!serpQueryFromLocation();
     }
 
     function engineLabel(host) {
-      host = String(host || "").toLowerCase();
-      if (host.indexOf("google.") >= 0) return "Google";
-      if (host.indexOf("bing.com") >= 0 || host.indexOf("msn.com") >= 0) return "Bing";
-      if (host.indexOf("duckduckgo.com") >= 0) return "DuckDuckGo";
-      if (host.indexOf("brave.com") >= 0) return "Brave Search";
-      if (host.indexOf("yahoo.com") >= 0) return "Yahoo";
-      if (host.indexOf("ecosia.org") >= 0) return "Ecosia";
-      if (host.indexOf("baidu.com") >= 0) return "Baidu";
-      if (host.indexOf("yandex.") >= 0 || host.indexOf("ya.ru") >= 0) return "Yandex";
-      if (host.indexOf("startpage.com") >= 0) return "Startpage";
-      return "";
+      var b = hostBrand(host);
+      return b ? b.charAt(0).toUpperCase() + b.slice(1) : "";
     }
 
     function serpQueryFromLocation() {
@@ -1912,28 +1899,16 @@
         var u = new URL(href, location.href);
         var host = (u.hostname || "").toLowerCase();
         var path = (u.pathname || "").toLowerCase();
-        if (host.indexOf("google.") >= 0 && (u.pathname === "/url" || u.pathname.indexOf("/url") === 0)) {
-          var dest = u.searchParams.get("url") || u.searchParams.get("q") || u.searchParams.get("qurl") || "";
-          if (/^https?:\/\//i.test(dest)) return dest;
-        }
-        if (host.indexOf("bing.com") >= 0 || host.indexOf("msn.com") >= 0) {
-          var bu = u.searchParams.get("u") || u.searchParams.get("url") || u.searchParams.get("r") || "";
-          if (/^https?:\/\//i.test(bu)) return bu;
-        }
-        if (host.indexOf("duckduckgo.com") >= 0) {
-          var du = u.searchParams.get("uddg") || u.searchParams.get("u") || "";
-          if (/^https?:\/\//i.test(du)) return decodeURIComponent(du);
-        }
-        // Brave Search cloaked clicks: /go/v1, /redirect, /out, /click
-        if (host.indexOf("brave.com") >= 0) {
-          if (isEngineClickWrapperPath(path)) {
-            var br = u.searchParams.get("url") || u.searchParams.get("u") || u.searchParams.get("target") ||
-              u.searchParams.get("to") || u.searchParams.get("dest") || u.searchParams.get("qurl") || "";
-            if (br) {
-              try { br = decodeURIComponent(br); } catch (_) {}
-              if (br.indexOf("//") === 0) br = "https:" + br;
-              if (/^https?:\/\//i.test(br)) return br;
-            }
+        // Generic redirect-wrapper unwrap: only for links that stay on the SERP's own
+        // brand (e.g. /url?q=, /ck/a?u=, /l/?uddg=, /go/v1?url=) — never per-engine hosts.
+        if (hostBrand(host) && hostBrand(host) === hostBrand(location.hostname) && isEngineClickWrapperPath(path)) {
+          var keys = ["url", "u", "uddg", "q", "qurl", "r", "target", "to", "dest"];
+          for (var ki = 0; ki < keys.length; ki++) {
+            var wv = u.searchParams.get(keys[ki]) || "";
+            if (!wv) continue;
+            if (/^https?%3A/i.test(wv)) { try { wv = decodeURIComponent(wv); } catch (_) {} }
+            if (wv.indexOf("//") === 0) wv = "https:" + wv;
+            if (/^https?:\/\//i.test(wv)) return wv;
           }
         }
         return u.href;
@@ -1942,8 +1917,8 @@
       }
     }
 
-    // Brave /go/v1 often has no ?url= — pull real destination from the result card.
-    function resolveBraveGoDest(anchor, href) {
+    // Cloaked /go/... links often have no ?url= — pull real destination from the result card.
+    function resolveCloakedDest(anchor, href) {
       try {
         var u = new URL(href || (anchor && anchor.href) || "", location.href);
         var path = (u.pathname || "").toLowerCase();
@@ -1957,13 +1932,17 @@
         if (!anchor || !anchor.closest) return "";
         var card = anchor.closest("article, li, .snippet, [data-type], [class*='result'], [class*='snippet'], div");
         if (!card) return "";
-        var cite = card.querySelector("cite, .url, [class*='cite'], [class*='site-url'], a[href^='http']:not([href*='search.brave.com'])");
+        var cite = card.querySelector("cite, .url, [class*='cite'], [class*='site-url'], a[href^='http']:not([href*='" + String(location.hostname || "").replace(/[^a-z0-9.\-]/gi, "") + "'])");
         if (cite) {
           var raw = (cite.getAttribute("href") || cite.getAttribute("title") || cite.textContent || "").trim();
           raw = raw.split(/\s+/)[0].replace(/[.,;:]+$/, "");
           if (raw.indexOf("//") === 0) raw = "https:" + raw;
           if (raw && !/^https?:\/\//i.test(raw) && raw.indexOf(".") > 0) raw = "https://" + raw;
-          if (/^https?:\/\//i.test(raw) && raw.toLowerCase().indexOf("brave.com") < 0) return raw;
+          if (/^https?:\/\//i.test(raw)) {
+            var rawHost = "";
+            try { rawHost = new URL(raw).hostname; } catch (_) {}
+            if (rawHost && hostBrand(rawHost) !== hostBrand(location.hostname)) return raw;
+          }
         }
         var dataH = anchor.getAttribute("data-href") || anchor.getAttribute("data-url") ||
           card.getAttribute("data-href") || card.getAttribute("data-url") || "";
@@ -1983,7 +1962,7 @@
         if (!dh || !sh) return true;
         if (dh === sh) return true;
         // Stay-on-engine navigations (Images/News/settings) are not result clicks
-        if (isSearchEngineHost(dh) && isSearchEngineHost(sh)) return true;
+        if (hostBrand(dh) && hostBrand(dh) === hostBrand(sh)) return true;
         return false;
       } catch (_) {
         return true;
@@ -1995,7 +1974,7 @@
       if (!isSearchEngineHost(location.hostname)) return;
       var query = serpQueryFromLocation();
       var dest = unwrapResultUrl(href);
-      var fromDom = resolveBraveGoDest(anchor, href);
+      var fromDom = resolveCloakedDest(anchor, href);
       if (fromDom) dest = fromDom;
       if (!query || !dest || sameSearchHost(dest)) return;
       var key = query + "|" + dest;

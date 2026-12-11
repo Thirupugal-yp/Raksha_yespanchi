@@ -4266,7 +4266,13 @@ def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str
 
     # Cloud Blob / AI CDN upload (e.g. Azure BlockBlob, ChatGPT files.oaiusercontent.com, Claude CDN)
     ms_blob = ((headers.get("x-ms-blob-type") or headers.get("x-ms-blob-content-type")) or "").lower()
-    if (ms_blob or "/file-" in path_only or "oaiusercontent.com" in host or "claudeusercontent.com" in host) and body_len >= 32:
+    # A signed blob PUT / AI-CDN upload IS the file, however small (a 10-byte "pin 613002" .txt
+    # is a real attachment). The old >=32-byte floor dropped tiny files -> cache miss -> bogus
+    # "content not captured" Send block loop. Only the loose "/file-" path hint keeps a floor.
+    _blob_cdn = bool(
+        ms_blob or "oaiusercontent.com" in host or "claudeusercontent.com" in host
+    ) and method in ("PUT", "POST", "PATCH")
+    if (_blob_cdn and body_len >= 1) or ("/file-" in path_only and body_len >= 32):
         return True, f"Cloud Blob Storage Upload ({host})"
 
     # Google resumable: only real byte transfer / finalize — not session "start"/"query"

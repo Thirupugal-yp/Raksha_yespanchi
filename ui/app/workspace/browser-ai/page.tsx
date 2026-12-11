@@ -5012,7 +5012,7 @@ export default function BrowserAiPage() {
 										<SelectItem value="bing">Bing</SelectItem>
 										<SelectItem value="safari">Safari / Apple</SelectItem>
 										<SelectItem value="duck">DuckDuckGo</SelectItem>
-										<SelectItem value="brave">Brave Search</SelectItem>
+										<SelectItem value="brave">Brave</SelectItem>
 										<SelectItem value="yahoo">Yahoo</SelectItem>
 									</SelectContent>
 								</Select>
@@ -5177,7 +5177,7 @@ export default function BrowserAiPage() {
 																	</Badge>
 																) : e.includes("brave") ? (
 																	<Badge className="bg-orange-950/80 text-orange-300 border-orange-800/80 gap-1 font-medium text-xs">
-																		<Globe className="h-3 w-3 text-orange-400" /> Brave Search
+																		<Globe className="h-3 w-3 text-orange-400" /> Brave
 																	</Badge>
 																) : (
 																	<Badge className="bg-purple-950/80 text-purple-300 border-purple-800/80 gap-1 font-medium text-xs">
@@ -5188,7 +5188,21 @@ export default function BrowserAiPage() {
 														)}
 														{searchLogCols.show("browser") && (
 															<TableCell>
-																<Badge variant="outline" className="text-xs bg-black/20">
+																<Badge
+																	variant="outline"
+																	className={`text-xs ${
+																		(() => {
+																			const b = (log.browser || "").toLowerCase();
+																			if (b.includes("safari")) return "bg-pink-950/80 text-pink-300 border-pink-800/80";
+																			if (b.includes("brave")) return "bg-orange-950/80 text-orange-300 border-orange-800/80";
+																			if (b.includes("chrome")) return "bg-emerald-950/80 text-emerald-300 border-emerald-800/80";
+																			if (b.includes("edge")) return "bg-teal-950/80 text-teal-300 border-teal-800/80";
+																			if (b.includes("firefox")) return "bg-red-950/80 text-red-300 border-red-800/80";
+																			if (b.includes("opera")) return "bg-rose-950/80 text-rose-300 border-rose-800/80";
+																			return "bg-black/20";
+																		})()
+																	}`}
+																>
 																	{log.browser}
 																</Badge>
 															</TableCell>
