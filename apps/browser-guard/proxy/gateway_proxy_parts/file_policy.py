@@ -2075,6 +2075,35 @@ def enforce_file_send_policy(
             f"verdict={file_status} (is_blocked={file_is_blocked}) | multi={idx + 1}/{n_files}"
         )
 
+        # Extension often Allowed text-only before MitM finishes PDF extract. File Warn/Redact
+        # must still toast — do not rely on in-page UI that never saw the content hit.
+        if (row_hit and row_act in ("WARN", "ALERT")) or (
+            not file_is_blocked and "Warned (" in (file_status or "")
+        ):
+            try:
+                _notify_warn_redact(
+                    host or domain,
+                    "Warned",
+                    row_name or "policy",
+                    "",
+                    prompt=(caption_bit or "").strip() or (prompt_log or ""),
+                )
+            except Exception:
+                pass
+        elif (row_hit and row_act == "REDACT" and not file_is_blocked) or (
+            "Redacted" in (file_status or "") and not file_is_blocked
+        ):
+            try:
+                _notify_warn_redact(
+                    host or domain,
+                    "Redacted",
+                    row_name or redact_rule or "policy",
+                    "",
+                    prompt=(caption_bit or "").strip() or (prompt_log or ""),
+                )
+            except Exception:
+                pass
+
         def _post_row(
             *,
             _prompt_log=prompt_log,

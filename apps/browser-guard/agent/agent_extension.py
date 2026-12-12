@@ -7722,13 +7722,8 @@ def _extension_disabled_in_browser_prefs() -> bool:
     elif tcc_blocked:
         _prefs_readable = False
     if tcc_blocked and not saw_readable_prefs and not _prefs_tcc_warned:
+        # Silence fallback is automatic — do not log (user wants zero extension noise).
         _prefs_tcc_warned = True
-        # Once per process — not WARNING (predict/Block still work via MitM + silence fallback).
-        print(
-            "[Gateway Guard] macOS Full Disk Access not granted for Chrome Preferences; "
-            "extension Off uses silence fallback (MitM predict unchanged).",
-            flush=True,
-        )
     return found_disabled and not found_enabled
 
 

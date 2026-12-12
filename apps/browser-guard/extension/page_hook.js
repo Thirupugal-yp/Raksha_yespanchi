@@ -1536,11 +1536,29 @@
     section("✂ Redacted — remove, then Send again:", "#38bdf8", r);
     section(hard ? "⚠ Warning (held — not sent):" : "⚠ Warning (sent):", "#fbbf24", w);
     section("✂ Redacted (masked copy sent):", "#38bdf8", mk);
+    // Never list the same file under Allowed if it already appears as Warn/Block/Redact.
+    var _policyTaken = {};
+    function _markTaken(list) {
+      for (var ti = 0; ti < (list || []).length; ti++) {
+        var tn = typeof list[ti] === "string" ? list[ti] : (list[ti] && list[ti].name) || "";
+        if (tn) _policyTaken[_fileKey(tn)] = true;
+      }
+    }
+    _markTaken(b);
+    _markTaken(r);
+    _markTaken(w);
+    _markTaken(mk);
+    function _notPolicyTaken(item) {
+      var nm = typeof item === "string" ? item : (item && item.name) || "";
+      return nm && !_policyTaken[_fileKey(nm)];
+    }
     if (hard) {
-      var heldOk = allowed.slice();
+      var heldOk = allowed.filter(_notPolicyTaken);
       for (var si = 0; si < sent.length; si++) {
         var sn = typeof sent[si] === "string" ? sent[si] : (sent[si] && sent[si].name) || "";
-        if (sn) heldOk.push(typeof sent[si] === "string" ? { name: sn } : sent[si]);
+        if (!sn || _policyTaken[_fileKey(sn)]) continue;
+        heldOk.push(typeof sent[si] === "string" ? { name: sn } : sent[si]);
+        _policyTaken[_fileKey(sn)] = true;
       }
       section("✅ Allowed (held — not sent):", "#86efac", heldOk);
       var none = document.createElement("div");
@@ -1554,20 +1572,23 @@
         for (var oi = 0; oi < sent.length; oi++) {
           var sx = sent[oi];
           if (typeof sx === "string") {
+            if (!_notPolicyTaken(sx)) continue;
             var match = null;
             for (var ai = 0; ai < allowed.length; ai++) {
               var an = typeof allowed[ai] === "string" ? allowed[ai] : (allowed[ai] && allowed[ai].name) || "";
               if (an && _fileKey(an) === _fileKey(sx)) { match = allowed[ai]; break; }
             }
             okList.push(match && typeof match === "object" ? match : { name: sx });
-          } else if (sx && typeof sx === "object") {
+            _policyTaken[_fileKey(sx)] = true;
+          } else if (sx && typeof sx === "object" && _notPolicyTaken(sx)) {
             okList.push(sx);
+            if (sx.name) _policyTaken[_fileKey(sx.name)] = true;
           }
         }
       } else {
-        okList = allowed.slice();
+        okList = allowed.filter(_notPolicyTaken);
       }
-      section("✅ Allowed (sent):", "#86efac", okList);
+      if (okList.length) section("✅ Allowed (sent):", "#86efac", okList);
     }
     (document.body || document.documentElement).appendChild(card);
     if (_bubbleDismissTimer) clearTimeout(_bubbleDismissTimer);
@@ -10281,10 +10302,13 @@
     // Only after a real Send/Enter that is about to proceed — never on attach / +.
     if (!isSendUiActive()) return;
     if (!stagedFiles || !stagedFiles.length) return;
-    var sentEntries = stagedFiles.filter(function (sf) {
-      return sf && sf.name && !/^upload_attachment$/i.test(String(sf.name));
-    }).map(function (sf) {
-      return {
+    var warned = [];
+    var allowed = [];
+    for (var i = 0; i < stagedFiles.length; i++) {
+      var sf = stagedFiles[i];
+      if (!sf || !sf.name || /^upload_attachment$/i.test(String(sf.name))) continue;
+      var v = String(sf.verdict || (sf.is_blocked ? "blocked" : (sf.is_warned ? "warned" : ""))).toLowerCase();
+      var entry = {
         name: sf.name,
         rule: sf.verdict_rule || (isWarn ? ((decision && decision.rule) || "") : "") || "",
         extract_ms: sf.extract_ms,
@@ -10292,16 +10316,28 @@
         extract_pct: sf.extract_pct,
         staged: sf
       };
-    });
-    if (sentEntries.length > 0) {
-      showFileSendSummary({
-        blocked: [],
-        redacted: [],
-        warned: isWarn ? sentEntries : [],
-        allowed: isWarn ? [] : sentEntries,
-        sent: sentEntries
-      });
+      if (v === "blocked" || v === "redacted") continue;
+      if (v === "warned" || (isWarn && (v === "" || v === "allowed"))) {
+        // Decision-level Warn (or per-file warn): never also list under Allowed.
+        if (!entry.rule && decision && decision.rule) entry.rule = decision.rule;
+        warned.push(entry);
+      } else {
+        allowed.push(entry);
+      }
     }
+    if (isWarn && !warned.length && allowed.length) {
+      warned = allowed;
+      allowed = [];
+    }
+    if (!warned.length && !allowed.length) return;
+    showFileSendSummary({
+      blocked: [],
+      redacted: [],
+      warned: warned,
+      allowed: allowed,
+      // Only clean Allowed files go here — Warned must not reappear as "✅ Allowed (sent)".
+      sent: allowed
+    });
   }
 
   // After a Send is let through (Allowed / Warned / Redacted), the files that went out must leave the

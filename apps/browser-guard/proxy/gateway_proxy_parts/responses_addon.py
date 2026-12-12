@@ -2024,14 +2024,24 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "",
             return
 
         # Extension already showed in-page bubble for this exact prompt → no 2nd toast.
+        # Allowed / empty action means the extension MISSED the rule — MitM must still notify.
         if not desktop and prompt:
             try:
                 from config_caches_rules import get_extension_eval_record, detect_target
 
                 _is_t, _dom, _plat = detect_target(host or "")
                 _dom = _dom or (host or "")
-                if _dom and get_extension_eval_record(_dom, prompt) is not None:
-                    return
+                _rec = get_extension_eval_record(_dom, prompt) if _dom else None
+                if _rec is not None:
+                    _eact = str(_rec.get("action") or "").strip().lower()
+                    _owned = bool(_rec.get("is_blocked")) or _eact in (
+                        "warned", "warn", "alert",
+                        "blocked", "block",
+                        "redacted", "redact",
+                        "bot answered", "replied", "verification failed",
+                    )
+                    if _owned:
+                        return
             except Exception:
                 pass
 
