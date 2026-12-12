@@ -387,7 +387,11 @@ def sync_pac_loop(stop_event: threading.Event) -> None:
             # First load or real domain-list change only.
             apply_pac_with_bust(silent=False, force_new=(last != ""))
             last = pac
-            n = pac.count('",') if "aiHosts" in pac else 0
+            n = 0
+            if "var aiMap" in pac or "aiMap =" in pac:
+                n = sum(1 for line in pac.splitlines() if ': 1,' in line or ': 1}' in line)
+            elif "aiHosts" in pac:
+                n = pac.count('",')
             print(f"[Gateway Guard] PAC refreshed (~{n} domain entries).")
             # Domain-add must take effect now: re-apply desktop 443 blocks for the new Apps Monitor
             # hosts instead of waiting for the watcher's 60 s tick.

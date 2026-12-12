@@ -369,8 +369,9 @@ IGNORE_PATH_PATTERNS = [
     "/sentinel/", "/conversation/init", "/generate_autocompletions",
     "/conversation/prepare", "/f/conversation/prepare",
     "/backend-api/conversation/prepare", "/backend-api/f/conversation/prepare",
-    # Reply/stream poll — NOT a user Send. Mis-evaluating rewrites the stream → blank UI.
-    "/conversation/updates", "/unauth-mweb/conversation/updates",
+    # Guest/anonymous ChatGPT Send is POST /unauth-mweb/conversation/updates with form
+    # field prompt= (Incognito / logged-out). Do NOT ignore that path — Prompt Logs / Block
+    # would miss every guest Send. Poll-only updates (no prompt=) stay noise via is_noise().
     "/generate_autocompletions", "/conversation/implicit",
     "/connectors/", "/files/library",
     "/domainreliability/", "/service/update2",
@@ -434,6 +435,9 @@ CHAT_PATH_MARKERS = [
     "/api/openai/chat", "/perplexity_ask", "/rest/sse",
     "/api/copilot", "/chat", "/rest/thread", "/rest/entrypoint",
     "/computer/", "/rest/uploads",  # uploads still handled separately
+    # Guest ChatGPT (Incognito / unauth) — form POST with prompt=
+    "/unauth-mweb/conversation/updates", "/unauth-mweb/conversation",
+    "/conversation/updates",
     # Copilot / Bing Sydney
     "/sydney/", "/chatoverstream", "/getresponse", "/chathub", "/c/api/",
     "/api/v0/chat", "/api/v0/", "/backend-anon", "/turing/conversation",

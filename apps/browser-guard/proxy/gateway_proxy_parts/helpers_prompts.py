@@ -1696,6 +1696,14 @@ def is_noise(path: str, content: str = "") -> bool:
     if _path_has_ignore_pattern(path_lower) or "processsession" in path_lower:
         return True
 
+    # ChatGPT conversation/updates: guest Send carries form prompt=; poll/stream frames do not.
+    # Ignoring the path entirely dropped every Incognito/logged-out ChatGPT Prompt Log row.
+    # Empty body → not noise yet (MitM must buffer to read prompt=); body without prompt → poll.
+    if "/conversation/updates" in path_lower:
+        body_u = (content or "")
+        if body_u and "prompt=" not in body_u and '"prompt"' not in body_u and "'prompt'" not in body_u:
+            return True
+
     # Partial typing / autocomplete — not a submitted prompt
     if path_lower.endswith("/prepare") or "/prepare" in path_lower or "partial_query" in (content or ""):
         return True

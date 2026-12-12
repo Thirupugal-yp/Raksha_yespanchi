@@ -159,6 +159,45 @@ if ccr is not None:
             raw_bytes=json.dumps({"prompt": "SECRET_TOKEN_DEMO"}).encode(),
         ),
     )
+    # Guest / Incognito ChatGPT — form POST /unauth-mweb/conversation/updates?lightweight_authenticated=0
+    guest_form = (
+        "conversationState=%7B%7D&messageMetadata=%7B%7D&prompt=INCOG_GUEST_MARKER"
+        "&chatRequirementsToken=tok&oai-session-id=sess"
+    )
+    test(
+        "unauth-mweb updates path is not ignore-listed",
+        not ccr._path_has_ignore_pattern("/unauth-mweb/conversation/updates"),
+    )
+    test(
+        "updates poll without prompt= is noise",
+        hp.is_noise("/unauth-mweb/conversation/updates", "conversationState=%7B%7D&oai-session-id=sess"),
+    )
+    test(
+        "updates Send with prompt= is not noise",
+        not hp.is_noise("/unauth-mweb/conversation/updates", guest_form),
+    )
+    test(
+        "guest unauth-mweb Send keeps INCOG_GUEST_MARKER",
+        hp._should_intercept_extracted_prompt(
+            "INCOG_GUEST_MARKER",
+            "/unauth-mweb/conversation/updates?lightweight_authenticated=0",
+            guest_form,
+            "chatgpt.com",
+            host="chatgpt.com",
+            raw_bytes=guest_form.encode(),
+        ),
+    )
+    extracted = hp.extract_prompt_universal(
+        guest_form.encode(),
+        "application/x-www-form-urlencoded",
+        host="chatgpt.com",
+        url="https://chatgpt.com/unauth-mweb/conversation/updates",
+    )
+    test(
+        "form prompt= extracts INCOG_GUEST_MARKER",
+        (extracted or "").strip() == "INCOG_GUEST_MARKER",
+        repr(extracted),
+    )
 
 print("\n== 3. write_prompt_log skips PREDICT noise")
 if not callable(getattr(ada, "write_prompt_log", None)):
