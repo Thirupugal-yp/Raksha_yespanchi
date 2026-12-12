@@ -699,6 +699,7 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
                 monitor=str(data.get("monitor") or data.get("source") or "browser"),
                 send_log=bool(data.get("send_log")),
                 user_email=str(data.get("user_email") or data.get("ai_email") or ""),
+                extract_only=bool(data.get("extract_only")),
             )
         except Exception as _chk_exc:
             # An exception used to drop the connection (no verdict). Answer fail-closed instead.

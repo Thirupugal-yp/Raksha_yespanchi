@@ -924,17 +924,37 @@ def _is_desktop_app_traffic(host: str) -> bool:
         return False
 
 
-def _browser_popup_suppressed(host: str) -> bool:
-    """True when Guard must NOT show its own popup for this browser site.
+def _browser_popup_suppressed(host: str, prompt: str = "") -> bool:
+    """True when Guard must NOT show its own popup for this browser site Send.
 
-    Extension ON (Connected): the extension's in-page warning is the only warning.
-    Extension OFF: Guard shows the popup. Desktop apps are never suppressed here
-    (the extension does not run in them).
+    Never use global extension Connected — one Chrome profile with the extension must
+    not silence MitM toasts for other profiles. Suppress only when THIS Send was already
+    owned by an extension policy toast (Blocked/Warn/Redact eval record).
+    Desktop apps are never suppressed here (extension does not run in them).
     """
     try:
         if _is_desktop_app_traffic(host):
             return False
-        return bool(is_guard_extension_active())
+    except Exception:
+        pass
+    p = (prompt or "").strip()
+    if not p:
+        return False
+    try:
+        from config_caches_rules import get_extension_eval_record, detect_target
+
+        _is_t, _dom, _plat = detect_target(host or "")
+        _dom = _dom or (host or "")
+        _rec = get_extension_eval_record(_dom, p) if _dom else None
+        if _rec is None:
+            return False
+        _eact = str(_rec.get("action") or "").strip().lower()
+        return bool(_rec.get("is_blocked")) or _eact in (
+            "warned", "warn", "alert",
+            "blocked", "block",
+            "redacted", "redact",
+            "bot answered", "replied", "verification failed",
+        )
     except Exception:
         return False
 
@@ -1027,19 +1047,19 @@ def _guard_popup(title: str, message: str, is_block: bool, warn: bool = False, h
         return False
 
 
-def notify_if_no_inpage_ui(host: str, title: str, message: str) -> bool:
+def notify_if_no_inpage_ui(host: str, title: str, message: str, prompt: str = "") -> bool:
     """Show OS/Guard toast for policy hits when there is no in-page warning UI.
 
     - Desktop AI apps: show only when that app is frontmost.
-    - Browser + extension ON: skip (in-page warning only).
-    - Browser + extension OFF: show only when the Target tab is frontmost.
+    - Browser: skip only when extension already owned THIS Send (eval record), not global Connected.
+    - Otherwise: show only when the Target tab is frontmost.
     True if shown.
     """
     try:
         desktop = bool(_is_desktop_app_traffic(host))
     except Exception:
         desktop = False
-    if not desktop and _browser_popup_suppressed(host):
+    if not desktop and _browser_popup_suppressed(host, prompt or ""):
         return False
     # Focus gate: never toast for background MitM / unfocused Target.
     try:

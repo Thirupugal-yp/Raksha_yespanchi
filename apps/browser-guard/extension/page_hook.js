@@ -8170,6 +8170,8 @@
           host: location.hostname,
           url: location.href,
           eval_only: true,
+          // Attach/predict with files: Guard extracts; extension applies rules on the text.
+          extract_only: !!hasFilesSilent,
           user_email: detectedEmail || ""
         }, "*");
       }
@@ -8223,7 +8225,32 @@
         if (store && store[id]) delete store[id];
         if (silentSettled) return; // Promise already resolved VF — late path uses decision handler
         silentSettled = true;
-        resolve(res || { blocked: false });
+        var out = res || { blocked: false };
+        if (hasFilesSilent && out && (out.extract_only || out.action === "Extracted" || out.file_extract_meta)) {
+          try {
+            var retFiles = Array.isArray(out.files) ? out.files : [];
+            for (var si = 0; si < (files || []).length; si++) {
+              var sf0 = files[si];
+              if (!sf0 || !sf0.name) continue;
+              for (var rj = 0; rj < retFiles.length; rj++) {
+                if (!retFiles[rj] || _fileKey(retFiles[rj].name) !== _fileKey(sf0.name)) continue;
+                if (retFiles[rj].extracted_text) {
+                  sf0.text = retFiles[rj].extracted_text;
+                  sf0.extracted_text = retFiles[rj].extracted_text;
+                }
+                if (retFiles[rj].detected_real_type || retFiles[rj].sniffedType) {
+                  sf0.sniffedType = retFiles[rj].detected_real_type || retFiles[rj].sniffedType;
+                  sf0.type = sf0.sniffedType || sf0.type;
+                }
+                if (retFiles[rj].mitm_verdict) sf0.mitm_verdict = retFiles[rj].mitm_verdict;
+                if (retFiles[rj].mitm_rule) sf0.mitm_rule = retFiles[rj].mitm_rule;
+                break;
+              }
+            }
+            out = evaluateClientRules(prompt, files || []) || out;
+          } catch (_) {}
+        }
+        resolve(out);
       };
       _postSilentAsk();
     });
@@ -8292,17 +8319,18 @@
             _imgNoBytesUsed++;
             continue;
           }
+          // Claude / SPA: page may have no File bytes even though MitM already scanned
+          // the wire upload. Do NOT fail-closed here — ask Guard; it rescues via
+          // upload_verdicts.json (Blocked/Warned/Allowed). Still fail-closed if Guard
+          // has no MitM verdict either.
+          try { _f0._await_mitm_verdict = true; } catch (_) {}
           _noBytes.push(_n0);
         }
+        // Name-only files still go to Guard (MitM rescue). Never skip ask() for them.
         if (_noBytes.length) {
-          return Promise.resolve({
-            blocked: true,
-            action: "Verification Failed",
-            message: "Could not read the attached file(s) for security checking. Not allowed.",
-            rule: "File Verification Failed",
-            violating_files: _noBytes,
-            passthrough: false
-          });
+          try {
+            console.info("[YP-Raksha] File bytes missing in page — asking Guard/MitM verdict for: " + _noBytes.join(", "));
+          } catch (_) {}
         }
       }
     } catch (_) {}
@@ -8484,8 +8512,130 @@
           upload_images: images || [],
           host: location.hostname,
           url: location.href,
+          // Files: Guard extracts only (magic type + text). Extension runs rule checks.
+          extract_only: !!hasFiles,
           rule: clientDecision ? clientDecision.rule : ""
         }, "*");
+      }
+      function _mergeExtractIntoFiles(dec) {
+        var meta = (dec && dec.file_extract_meta && typeof dec.file_extract_meta === "object") ? dec.file_extract_meta : {};
+        var retFiles = (dec && Array.isArray(dec.files)) ? dec.files : [];
+        var list = files || [];
+        for (var mi = 0; mi < list.length; mi++) {
+          var mf = list[mi];
+          if (!mf || !mf.name) continue;
+          var mkey = _fileKey(mf.name);
+          var fromRet = null;
+          for (var ri = 0; ri < retFiles.length; ri++) {
+            if (retFiles[ri] && _fileKey(retFiles[ri].name) === mkey) { fromRet = retFiles[ri]; break; }
+          }
+          var fm = meta[mf.name] || (fromRet ? {
+            extract_ok: fromRet.extract_ok,
+            extract_ms: fromRet.extract_ms,
+            extract_pct: fromRet.extract_pct,
+            detected_type: fromRet.detected_real_type || fromRet.sniffedType || "",
+            mitm_verdict: fromRet.mitm_verdict || "",
+            mitm_rule: fromRet.mitm_rule || ""
+          } : null);
+          if (fromRet) {
+            if (fromRet.extracted_text) mf.text = fromRet.extracted_text;
+            if (fromRet.extracted_text) mf.extracted_text = fromRet.extracted_text;
+            if (fromRet.detected_real_type || fromRet.sniffedType) {
+              mf.sniffedType = fromRet.detected_real_type || fromRet.sniffedType;
+              mf.type = fromRet.detected_real_type || fromRet.type || mf.type;
+            }
+            if (fromRet.mitm_verdict) mf.mitm_verdict = fromRet.mitm_verdict;
+            if (fromRet.mitm_rule) mf.mitm_rule = fromRet.mitm_rule;
+            if (fromRet.extract_ok != null) mf.extract_ok = fromRet.extract_ok;
+            if (fromRet.extract_ms != null) mf.extract_ms = fromRet.extract_ms;
+            if (fromRet.extract_pct != null) mf.extract_pct = fromRet.extract_pct;
+          } else if (fm) {
+            if (fm.detected_type) { mf.sniffedType = fm.detected_type; mf.type = fm.detected_type; }
+            if (fm.mitm_verdict) mf.mitm_verdict = fm.mitm_verdict;
+            if (fm.mitm_rule) mf.mitm_rule = fm.mitm_rule;
+            if (fm.extract_ok != null) mf.extract_ok = fm.extract_ok;
+            if (fm.extract_ms != null) mf.extract_ms = fm.extract_ms;
+          }
+          try {
+            var st = _stagedByName(mf.name, mf.size || 0);
+            if (st) {
+              if (mf.text) st.text = mf.text;
+              if (mf.extracted_text) st.extracted_text = mf.extracted_text;
+              if (mf.sniffedType) st.sniffedType = mf.sniffedType;
+              if (mf.type) st.type = mf.type;
+              if (mf.extract_ok != null) st.extract_ok = mf.extract_ok;
+              if (mf.extract_ms != null) st.extract_ms = mf.extract_ms;
+              if (mf.extract_pct != null) st.extract_pct = mf.extract_pct;
+              if (mf.mitm_verdict) st.mitm_verdict = mf.mitm_verdict;
+              if (mf.mitm_rule) st.mitm_rule = mf.mitm_rule;
+            }
+          } catch (_) {}
+        }
+      }
+      function _rulesAfterExtract(dec) {
+        _mergeExtractIntoFiles(dec);
+        // Prefer magic/header type already merged onto files for evaluateClientRules.
+        var localDec = evaluateClientRules(prompt, files || []);
+        // If client has no extract text but MitM already judged the upload, honor that.
+        if ((!localDec || !localDec.blocked) && files && files.length) {
+          for (var vi = 0; vi < files.length; vi++) {
+            var vf = files[vi];
+            if (!vf) continue;
+            var mv = String(vf.mitm_verdict || "").toLowerCase();
+            var mr = String(vf.mitm_rule || "");
+            if (mv.indexOf("block") === 0) {
+              localDec = {
+                blocked: true,
+                action: "Blocked",
+                rule: mr || "Security Policy",
+                message: "File '" + (vf.name || "") + "' blocked by Guard Rule (" + (mr || "Security Policy") + ").",
+                violating_files: [vf.name]
+              };
+              break;
+            }
+            if (mv.indexOf("warn") === 0 || mv === "alert") {
+              localDec = {
+                blocked: false,
+                action: "Warned",
+                rule: mr || "Security Warning",
+                message: "Warning: file '" + (vf.name || "") + "' matched Guard Rule (" + (mr || "Security Warning") + ").",
+                violating_files: [vf.name]
+              };
+            }
+            if (mv.indexOf("redact") === 0) {
+              localDec = {
+                blocked: true,
+                action: "Redacted",
+                rule: mr || "Security Policy",
+                message: "Remove restricted file(s): " + (vf.name || ""),
+                violating_files: [vf.name]
+              };
+              break;
+            }
+          }
+        }
+        // Extract hard-fail with no MitM rescue → Verification Failed (fail-closed).
+        if ((!localDec || String((localDec && localDec.action) || "").toLowerCase() === "allowed") && files && files.length) {
+          var bad = [];
+          for (var bi = 0; bi < files.length; bi++) {
+            var bf = files[bi];
+            if (!bf || !bf.name) continue;
+            var hasText = !!(bf.text || bf.extracted_text);
+            var ok = bf.extract_ok === true || hasText;
+            var rescued = !!(bf.mitm_verdict);
+            if (!ok && !rescued && !bf.base64) bad.push(bf.name);
+          }
+          if (bad.length) {
+            localDec = {
+              blocked: true,
+              action: "Verification Failed",
+              rule: "File Verification Failed",
+              message: "Security checking failed for attached file(s). Not allowed.",
+              violating_files: bad
+            };
+          }
+        }
+        return localDec || { blocked: false, action: "Allowed" };
       }
       function _failClosedAsk() {
         if (hasFiles) {
@@ -8539,6 +8689,10 @@
         if (timer) clearTimeout(timer);
 
         var res = decision || clientDecision || { blocked: false };
+        // Extension owns rules: Guard extract_only response → local evaluateClientRules.
+        if (hasFiles && res && (res.extract_only || res.action === "Extracted" || res.file_extract_meta)) {
+          try { res = _rulesAfterExtract(res); } catch (_re) { res = _failClosedAsk(); }
+        }
 
         _lastAskSig = sig;
 

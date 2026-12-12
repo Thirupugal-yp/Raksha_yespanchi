@@ -148,6 +148,101 @@ def common_extension_dir() -> str:
     return os.path.join(data_dir(), "guard_extension")
 
 
+def _upload_verdicts_path() -> str:
+    """MitM writes per-upload verdicts here; extension ask() reads them when page bytes are missing."""
+    return os.path.join(data_dir(), "upload_verdicts.json")
+
+
+def _norm_upload_fname(name: str) -> str:
+    n = (name or "").strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return n
+
+
+def lookup_mitm_upload_verdict(
+    host: str,
+    file_name: str,
+    size: int | None = None,
+    *,
+    wait_s: float = 0.0,
+) -> dict | None:
+    """Use MitM's already-scanned upload verdict when the extension has no readable File bytes.
+
+    Claude / some SPAs upload via network before the page exposes bytes to the extension.
+    MitM still saw the PDF and wrote upload_verdicts.json — prefer that over false
+    Verification Failed so Prompt Logs match Gemini (Blocked/Warned/Allowed).
+    """
+    path = _upload_verdicts_path()
+    want = _norm_upload_fname(file_name)
+    if not want:
+        return None
+    clean_h = _normalize_host_domain(host)
+    if clean_h.startswith("www."):
+        clean_h = clean_h[4:]
+    size_n = int(size) if size is not None else None
+    deadline = time.time() + max(0.0, float(wait_s or 0.0))
+    ttl = 15 * 60.0
+
+    def _hosts_match(item_dom: str) -> bool:
+        d = _normalize_host_domain(item_dom)
+        if d.startswith("www."):
+            d = d[4:]
+        if not d or not clean_h:
+            return False
+        if d == clean_h or clean_h.endswith("." + d) or d.endswith("." + clean_h):
+            return True
+        # Gemini upload host vs site host, Claude API vs claude.ai, etc.
+        roots = ("google.com", "claude.ai", "openai.com", "chatgpt.com", "anthropic.com")
+        for root in roots:
+            if (clean_h == root or clean_h.endswith("." + root)) and (d == root or d.endswith("." + root)):
+                return True
+        return False
+
+    while True:
+        best = None
+        try:
+            if os.path.isfile(path):
+                with open(path, "r", encoding="utf-8") as fh:
+                    items = json.load(fh)
+                if not isinstance(items, list):
+                    items = []
+            else:
+                items = []
+        except Exception:
+            items = []
+        now = time.time()
+        for item in reversed(items):
+            if not isinstance(item, dict):
+                continue
+            try:
+                ts = float(item.get("ts") or 0)
+            except Exception:
+                ts = 0.0
+            if now - ts > ttl:
+                continue
+            if not _hosts_match(str(item.get("domain") or "")):
+                continue
+            iname = _norm_upload_fname(str(item.get("name") or ""))
+            if iname != want:
+                continue
+            try:
+                isize = int(item.get("size") or 0)
+            except Exception:
+                isize = 0
+            # Allow tiny size drift (multipart padding / trailing newline).
+            if size_n and isize and abs(isize - size_n) > 8:
+                continue
+            ver = str(item.get("verdict") or "").strip()
+            if ver.lower() in ("", "unchecked"):
+                continue
+            best = item
+            break
+        if best is not None:
+            return best
+        if time.time() >= deadline:
+            return None
+        time.sleep(0.12)
+
+
 def _normalize_host_domain(value: str) -> str:
     """Normalize a hostname, URL, or host:port while preserving IPv6 literals."""
     from urllib.parse import urlsplit
@@ -1649,7 +1744,8 @@ def _publish_extension_predict_logs(
                     f_act = act if act.lower() != "allowed" else "Blocked"
                 label = f"{fn}({i + 1}/{n})" if n > 1 else fn
                 cap = (prompt or "").strip()
-                body = f"{label} -- {cap}" if cap else label
+                # Per-file row: "prompt (filename)". No orphan prompt-only row when files exist.
+                body = f"{cap} ({label})" if cap else label
                 rows.append((body[:40_000], f_act, rule_s, fn, cap))
         elif (prompt or "").strip():
             rows.append(((prompt or "").strip()[:40_000], act, rule_s, "", (prompt or "").strip()))
@@ -4559,6 +4655,84 @@ def _check_prompt_raw(
             if _empty:
                 file_verdicts[_n] = "Blocked"
                 _extract_fail_names.append(_n)
+        # Claude / SPA path: extension had no page bytes, but MitM already judged the upload.
+        # Rescue those names from false Verification Failed so Prompt Logs match real policy.
+        if _extract_fail_names:
+            _still_fail: list[str] = []
+            _mitm_blocked: list[str] = []
+            _mitm_warned: list[str] = []
+            _mitm_redacted: list[str] = []
+            _mitm_rule = ""
+            for _n in list(_extract_fail_names):
+                _sz = None
+                for _f in files_list:
+                    if isinstance(_f, dict) and str(_f.get("name") or "").strip() == _n:
+                        try:
+                            _sz = int(_f.get("size") or 0) or None
+                        except Exception:
+                            _sz = None
+                        break
+                # Brief wait: Claude often finishes wire upload a fraction after Enter.
+                _hit = lookup_mitm_upload_verdict(clean_h, _n, _sz, wait_s=2.5)
+                if not _hit:
+                    _still_fail.append(_n)
+                    continue
+                _mv = str(_hit.get("verdict") or "").strip()
+                _mr = str(_hit.get("rule") or "").strip()
+                if _mr:
+                    _mitm_rule = _mr
+                print(
+                    f"[Gateway Guard] MitM upload verdict rescued extension miss | "
+                    f"{clean_h} | {_n} | {_mv}" + (f" ({_mr})" if _mr else ""),
+                    flush=True,
+                )
+                if _mv.lower().startswith("block"):
+                    file_verdicts[_n] = "Blocked"
+                    _mitm_blocked.append(_n)
+                elif _mv.lower().startswith("warn") or _mv.lower() == "alert":
+                    file_verdicts[_n] = "Warned"
+                    _mitm_warned.append(_n)
+                elif _mv.lower().startswith("redact"):
+                    file_verdicts[_n] = "Redacted"
+                    _mitm_redacted.append(_n)
+                else:
+                    # MitM Allowed after full extract — trust that over empty client bytes.
+                    file_verdicts[_n] = "Allowed"
+            _extract_fail_names = _still_fail
+            if _mitm_blocked:
+                blocked_out = True
+                act_out = "Blocked"
+                rule = _mitm_rule or rule or "Security Policy"
+                f_str = ", ".join(f"'{n}'" for n in _mitm_blocked)
+                block_message = (
+                    f"File(s) {f_str} blocked by Guard Rule ({rule})."
+                )
+                for _n in _mitm_blocked:
+                    if _n not in all_violating:
+                        all_violating.append(_n)
+            elif _mitm_redacted and not blocked_out:
+                act_out = "Redacted"
+                blocked_out = True  # file Redact = hard stop until removed
+                rule = _mitm_rule or rule or "Security Policy"
+                for _n in _mitm_redacted:
+                    if _n not in all_violating:
+                        all_violating.append(_n)
+                block_message = (
+                    f"Remove restricted file(s): {', '.join(_mitm_redacted)}"
+                )
+            elif _mitm_warned and not blocked_out and act_out not in ("Blocked", "Redacted"):
+                act_out = "Warned"
+                blocked_out = False
+                rule = _mitm_rule or rule or "Security Warning"
+                for _n in _mitm_warned:
+                    if _n not in all_violating:
+                        all_violating.append(_n)
+                if not block_message:
+                    f_str = ", ".join(f"'{n}'" for n in _mitm_warned)
+                    block_message = (
+                        f"Warning: file(s) {f_str} matched Guard Rule ({rule}). "
+                        "Review before sending."
+                    )
         if _extract_fail_names:
             blocked_out = True
             act_out = "Verification Failed"
@@ -4999,7 +5173,8 @@ def _check_prompt_raw(
             else:
                 fn = (str(f) or "").strip() or "attachment"
             f_label = f"{fn}({f_idx + 1}/{n_total_files})" if n_total_files > 1 else fn
-            f_prompt = f"{f_label} -- {user_caption}" if user_caption else f_label
+            # Prompt Logs: prompt (filename) per file — never a separate prompt-only sibling row.
+            f_prompt = f"{user_caption} ({f_label})" if user_caption else f_label
 
             f_bytes = b""
             f_ct = "application/octet-stream"
@@ -5753,6 +5928,162 @@ def _governance_event_kind(prompt: str) -> str:
     return ""
 
 
+def extract_files_only(
+    host: str,
+    files: list | None = None,
+    upload_images: list | None = None,
+) -> dict:
+    """Extension-owned rules mode: Guard extracts file text + magic type only (no rule decide).
+
+    Returns per-file extracted_text / extract_ok / extract_ms / detected_real_type.
+    When page bytes are missing, MitM upload_verdicts.json may still supply a wire verdict
+    hint (extension applies rules / toast from that).
+    """
+    files_list = [dict(f) for f in (files or []) if isinstance(f, dict)]
+    images_list = upload_images if isinstance(upload_images, list) else []
+    clean_h = _normalize_host_domain(host or "")
+    if clean_h.startswith("www."):
+        clean_h = clean_h[4:]
+    out_files: list[dict] = []
+    # Reuse the same decode + bulk extract path as _check_prompt_raw (short circuit after extract).
+    _extract_jobs = []
+    for _fi, f in enumerate(files_list):
+        fname = str(f.get("name") or "").strip() or f"file_{_fi + 1}"
+        ctype = str(f.get("type") or "application/octet-stream").strip()
+        fext = os.path.splitext(fname)[1].lower()
+        norm_fext = fext.lstrip(".").lower()
+        ftext = str(f.get("text") or "").strip()
+        fb64 = str(f.get("base64") or "").strip()
+        raw_b = b""
+        if fb64:
+            try:
+                _b64_src = fb64.split(",", 1)[1] if fb64.startswith("data:") and "," in fb64 else fb64
+                raw_b = base64.b64decode(_b64_src)
+            except Exception:
+                f["extract_failed"] = True
+                f["extract_ok"] = False
+                f["extracted_text"] = f"[UNSCANNED: {fname}] file data could not be decoded"
+        if not raw_b and ftext:
+            try:
+                raw_b = ftext.encode("utf-8", errors="ignore")
+            except Exception:
+                pass
+        if not raw_b and fext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".svg", ".tif", ".tiff") and images_list:
+            for img_cand in images_list:
+                if isinstance(img_cand, str) and img_cand:
+                    cand_b64 = img_cand.split(",")[-1] if "," in img_cand else img_cand
+                    try:
+                        cand_bytes = base64.b64decode(cand_b64)
+                        if len(cand_bytes) >= 8:
+                            raw_b = cand_bytes
+                            if not ctype or ctype == "application/octet-stream":
+                                ctype = f"image/{norm_fext or 'png'}"
+                            break
+                    except Exception:
+                        pass
+        f["received_bytes"] = len(raw_b or b"")
+        try:
+            f["detected_real_type"] = (
+                detect_real_file_type(raw_b or b"", ftext, fname, ctype) if (raw_b or ftext) else ""
+            )
+        except Exception:
+            f["detected_real_type"] = ""
+        # Prefer magic/header type over browser name MIME when present.
+        if f.get("detected_real_type"):
+            f["type"] = str(f["detected_real_type"])
+            f["sniffedType"] = str(f["detected_real_type"])
+        prior = str(f.get("extracted_text") or "").strip()
+        if prior and not raw_b:
+            out_files.append(f)
+            continue
+        if raw_b:
+            f["extracted_text"] = ""
+            _extract_jobs.append((_fi, fname, ctype, ftext, raw_b))
+        else:
+            # No page bytes: try MitM verdict as hint for the extension (not a rule engine here).
+            _sz = None
+            try:
+                _sz = int(f.get("size") or 0) or None
+            except Exception:
+                _sz = None
+            _hit = lookup_mitm_upload_verdict(clean_h, fname, _sz, wait_s=2.5)
+            if _hit:
+                f["mitm_verdict"] = str(_hit.get("verdict") or "")
+                f["mitm_rule"] = str(_hit.get("rule") or "")
+                f["extract_ok"] = True
+                f["extract_pct"] = 100
+                f["extracted_text"] = f.get("extracted_text") or ""
+            else:
+                f["extract_ok"] = False
+                f["extract_failed"] = True
+                f["extracted_text"] = f.get("extracted_text") or ""
+            out_files.append(f)
+
+    if _extract_jobs:
+        import concurrent.futures
+
+        def _job_extract(job):
+            _fi, fname, ctype, ftext, raw_b = job
+            text, ok, ms = extract_file_content_timed(raw_b, file_name=fname, content_type=ctype, raw_text=ftext)
+            return _fi, text, ok, ms
+
+        try:
+            from config_caches_rules import bulk_extract_workers as _bulk_workers
+            workers = _bulk_workers(len(_extract_jobs), floor=4, ceiling=32)
+        except Exception:
+            workers = min(8, max(2, len(_extract_jobs)))
+        print(
+            f"[Gateway Guard] Extract-only | files={len(_extract_jobs)} | workers={workers}",
+            flush=True,
+        )
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for _fi, text, ok, ms in pool.map(_job_extract, _extract_jobs):
+                f = files_list[_fi]
+                if not isinstance(f, dict):
+                    continue
+                fname_j = str(f.get("name") or "").strip() or "file"
+                if text:
+                    f["extracted_text"] = text
+                elif int(f.get("received_bytes") or 0) > 0:
+                    f["extracted_text"] = f"[UNSCANNED: {fname_j}] file type could not be read"
+                    ok = False
+                f["extract_ok"] = bool(ok)
+                f["extract_ms"] = int(ms or 0)
+                f["extract_pct"] = 100 if ok else 0
+                f["extract_chars"] = len(str(f.get("extracted_text") or ""))
+                if not ok:
+                    f["extract_failed"] = True
+                out_files.append(f)
+
+    # Preserve order for files that went through extract jobs + early outs.
+    by_name = {str(f.get("name") or "").strip().lower(): f for f in out_files if isinstance(f, dict)}
+    ordered = []
+    for f in files_list:
+        key = str(f.get("name") or "").strip().lower()
+        ordered.append(by_name.get(key, f))
+    return {
+        "blocked": False,
+        "action": "Extracted",
+        "rule": "",
+        "message": "",
+        "extract_only": True,
+        "passthrough": True,
+        "files": ordered,
+        "file_extract_meta": {
+            str(f.get("name") or ""): {
+                "extract_ok": bool(f.get("extract_ok")),
+                "extract_ms": int(f.get("extract_ms") or 0),
+                "extract_pct": int(f.get("extract_pct") or 0),
+                "detected_type": str(f.get("detected_real_type") or f.get("sniffedType") or ""),
+                "mitm_verdict": str(f.get("mitm_verdict") or ""),
+                "mitm_rule": str(f.get("mitm_rule") or ""),
+            }
+            for f in ordered
+            if isinstance(f, dict) and f.get("name")
+        },
+    }
+
+
 def check_prompt(
     host: str,
     url: str,
@@ -5768,8 +6099,11 @@ def check_prompt(
     monitor: str = "browser",
     send_log: bool = False,
     user_email: str = "",
+    extract_only: bool = False,
 ) -> dict:
     """Extension prompt check + Guard 'Block -> full mask & send' conversion."""
+    if extract_only:
+        return extract_files_only(host, files, upload_images)
     _bk = ((host or "").lower().replace("www.", "", 1), " ".join((original_prompt or prompt or "").split()))
     now = time.time()
     _gk = _governance_event_kind(prompt)
@@ -7274,7 +7608,13 @@ def mark_extension_disconnected(browser_key: str = "") -> None:
         pass  # never force Off on thread spawn failure (quit ≠ Off)
 
 
-def _write_extension_off_marker() -> None:
+def _write_extension_off_marker(sync_instances: bool = True) -> None:
+    """Write laptop-wide Off marker and push heartbeat immediately.
+
+    ``sync_instances`` marks Connected copies (browser still open) Off so
+    get_extension_status / MitM cannot heal back to Connected in the same second.
+    Pass False when the caller already flipped the instance row (avoids recursion).
+    """
     global _last_extension_ping
     try:
         if os.path.isfile(os.path.join(data_dir(), "extension_uninstalled.flag")):
@@ -7289,6 +7629,13 @@ def _write_extension_off_marker() -> None:
             f.write("off")
     except Exception:
         pass
+    if sync_instances:
+        try:
+            import agent_ext_instances as _inst
+
+            _inst.mark_open_connected_off()
+        except Exception:
+            pass
     try:
         from agent_identity import get_or_create_agent_id
         from agent_heartbeat import send_heartbeat
@@ -7513,11 +7860,21 @@ def _confirm_extension_off_after_disconnect(browser_key: str = "") -> None:
     with _extension_status_lock:
         if float(_last_extension_ping or 0.0) > ping_at_drop + 0.05:
             return
-    # Silence alone never Off — only Chrome/Safari prefs disable (manual Off).
+    # Prefs disable = exact Off. Prefs unreadable + silence while browser open = Off (~1s).
     try:
-        if _paired_browser_open() and _extension_disabled_in_browser_prefs():
+        if not _paired_browser_open():
+            return
+        if _extension_disabled_in_browser_prefs():
             _write_extension_off_marker()
             print("[Gateway Guard] Extension Off confirmed (prefs disable).", flush=True)
+            return
+        if prefs_unreadable(browser_key):
+            _write_extension_off_marker()
+            print(
+                "[Gateway Guard] Extension Off confirmed "
+                "(wait/silence, Preferences unreadable).",
+                flush=True,
+            )
     except Exception:
         pass
 
@@ -7731,7 +8088,7 @@ def prefs_unreadable(browser_key: str = "") -> bool:
     """True when the browser Preferences cannot be read (macOS TCC / locked file).
 
     Prefs are the only instant, exact "extension disabled" signal. When they are
-    unreadable, Off must be inferred from a long keepalive silence instead
+    unreadable, Off is inferred from ~2s keepalive silence instead
     (see agent_ext_instances.tick). Probes once so the answer is known even
     before any copy has paired. ``browser_key`` ("chrome"/"brave"…) limits the
     answer to that browser, so a readable Chrome never hides an unreadable Brave.
@@ -7975,21 +8332,37 @@ def get_extension_status() -> str:
             if content == "uninstalled":
                 return "uninstalled"
             if content in ("disconnected", "off", "disabled"):
-                # Heal stale Off from Chrome-quit races: per-copy snapshot may still
-                # be sticky Connected (browser closed ≠ Off). Prefer that over marker.
+                # Heal stale Off only when a copy is live-pinging again, or every
+                # paired browser has quit (quit ≠ Off → sticky Connected). Never
+                # heal from a silent Connected row while the browser is still open.
                 try:
                     import agent_ext_instances as _inst
 
-                    agg = _inst.aggregate_status()
-                    if agg == "connected":
-                        try:
-                            with open(seen_file, "w", encoding="utf-8") as wf:
-                                wf.write(str(int(time.time())))
-                        except Exception:
-                            pass
-                        return "connected"
-                    if agg == "uninstalled":
-                        return "uninstalled"
+                    rows = _inst.snapshot()
+                    if rows:
+                        if any(
+                            str(r.get("status") or "") == "connected" and r.get("live")
+                            for r in rows
+                        ):
+                            try:
+                                with open(seen_file, "w", encoding="utf-8") as wf:
+                                    wf.write(str(int(time.time())))
+                            except Exception:
+                                pass
+                            return "connected"
+                        if all(str(r.get("status") or "") == "uninstalled" for r in rows):
+                            return "uninstalled"
+                        if any(
+                            str(r.get("status") or "") == "connected"
+                            and not r.get("browser_open")
+                            for r in rows
+                        ) and not any(r.get("browser_open") for r in rows):
+                            try:
+                                with open(seen_file, "w", encoding="utf-8") as wf:
+                                    wf.write(str(int(time.time())))
+                            except Exception:
+                                pass
+                            return "connected"
                 except Exception:
                     pass
                 return "off"

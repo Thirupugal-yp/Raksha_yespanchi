@@ -1698,19 +1698,25 @@ def _live_extension_copy_status(data_dir_path: str):
     Stale ``connected`` while browser is open and silent is treated as Off (manual disable).
     """
     try:
-        # Prefer agent snapshot (browser_open-aware) when Guard Python is available.
+        # Prefer agent snapshot (browser_open / live-aware) when Guard Python is available.
         try:
             import agent_ext_instances as _inst
 
             rows = _inst.snapshot()
             if rows:
-                sts = [str((r or {}).get("status") or "").lower() for r in rows]
-                if "connected" in sts:
-                    return True
-                if "off" in sts:
+                # Own predict only while a copy is Connected AND recently pinging,
+                # or Connected with browser closed (sticky — no traffic anyway).
+                for r in rows:
+                    st = str((r or {}).get("status") or "").lower()
+                    if st != "connected":
+                        continue
+                    if r.get("live") or not r.get("browser_open"):
+                        return True
+                if any(str((r or {}).get("status") or "").lower() == "off" for r in rows):
                     return False
-                if all(s == "uninstalled" for s in sts):
+                if all(str((r or {}).get("status") or "").lower() == "uninstalled" for r in rows):
                     return False
+                # Connected rows exist but silent while browser open → MitM owns now.
                 return False
         except Exception:
             pass
@@ -1718,18 +1724,24 @@ def _live_extension_copy_status(data_dir_path: str):
             rows = json.load(f)
         if not isinstance(rows, dict) or not rows:
             return None
-        # Fallback without process scan: sticky connected in JSON wins; explicit off next.
-        any_connected = False
+        now = time.time()
+        any_live_connected = False
         any_off = False
         for r in rows.values():
             st = str((r or {}).get("status") or "").lower()
             if st == "off":
                 any_off = True
             elif st == "connected":
-                any_connected = True
-        if any_connected:
+                last = float((r or {}).get("last_seen") or 0)
+                # File fallback has no process scan — require a fresh ping (~6s).
+                if last and now - last < 6.0:
+                    any_live_connected = True
+        if any_live_connected:
             return True
         if any_off:
+            return False
+        # Stale connected-only JSON without fresh pings → treat as Off for MitM.
+        if any(str((r or {}).get("status") or "").lower() == "connected" for r in rows.values()):
             return False
         return None
     except Exception:
@@ -1740,11 +1752,12 @@ def is_guard_extension_active() -> bool:
     """True when extension owns browser prompt predict / in-page UX.
 
     Chrome/Safari close ≠ Off. Off only from manual disable; Uninstall from remove.
-    Extension ON → extension predicts; OFF → Guard MitM predicts.
+    Extension ON → extension predicts; OFF → Guard MitM predicts within ~1s.
     """
     global _last_ext_status, _last_ext_status_checked_at
     now = time.time()
-    if now - _last_ext_status_checked_at < 2.0:
+    # Short cache so Off → MitM predict flips in the same second as the website.
+    if now - _last_ext_status_checked_at < 0.25:
         return _last_ext_status == "connected"
     _last_ext_status_checked_at = now
 
@@ -1764,7 +1777,7 @@ def is_guard_extension_active() -> bool:
             if content in ("disconnected", "off", "disabled"):
                 live = _live_extension_copy_status(d)
                 if live is True:
-                    # Stale Off marker after browser quit — heal to Connected.
+                    # Live ping after Off marker → heal to Connected.
                     _last_ext_status = "connected"
                     return True
                 _last_ext_status = "off"

@@ -2578,7 +2578,9 @@ def _user_prompt_log_text(*, voice: bool = False, file_label: str = "", caption:
         name = "file"
     if total > 1:
         name = f"{name}({index}/{total})"
-    return f"{name} -- {cap}" if cap else name
+    # Prompt Logs: one row per file as "prompt (filename)". Never a separate prompt-only
+    # row when files exist (caller must skip caption-only when file_rows is non-empty).
+    return f"{cap} ({name})" if cap else name
 
 
 def _upload_is_voice(file_name: str = "", content_type: str = "", raw_bytes: bytes = b"") -> bool:

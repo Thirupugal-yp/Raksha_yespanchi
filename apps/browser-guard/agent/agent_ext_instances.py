@@ -28,13 +28,16 @@ _loaded = False
 
 # Prefs-Off confirm (wait-socket alone must NOT Off — MV3 suspend kills /extension/wait).
 OFF_CONFIRM_SEC = 1.0
-# NEVER auto-Off on silence. Off = employee prefs disable only; Remove = uninstall URL.
-# Kept as a live-badge window only (UI "recently pinged"), not an Off timer.
-SILENCE_OFF_SEC = 8.0  # unused for Off — do not mark Off from silence
-LIVE_CONNECTED_SEC = 6.0  # "live" badge only
-# Fallback Off ONLY when browser Preferences are unreadable (macOS without Full Disk
-# Access). Must exceed the MV3 `guard-keepalive` alarm period (30s) with margin.
-SILENCE_FALLBACK_SEC = 60.0
+# Live badge window (UI "recently pinged").
+LIVE_CONNECTED_SEC = 6.0
+# When Preferences are unreadable (macOS without Full Disk Access), Off is inferred
+# from keepalive silence while the browser stays open. Extension pings every ~1s while
+# the service worker is awake; after disable, pings stop immediately → Off in ~2s.
+# (MV3 suspend also stops pings briefly; next alarm/activity ping restores Connected,
+# and MitM correctly owns predict while the worker is asleep.)
+SILENCE_FAST_OFF_SEC = 2.0
+SILENCE_FALLBACK_SEC = SILENCE_FAST_OFF_SEC  # alias — keep old name for log strings
+SILENCE_OFF_SEC = SILENCE_FAST_OFF_SEC
 _KEEP_UNINSTALLED_SEC = 24 * 3600
 _KEEP_IDLE_SEC = 7 * 24 * 3600
 
@@ -325,7 +328,26 @@ def on_wait_closed(inst: str, browser: str, ext_id: str) -> None:
                     return
             except Exception:
                 pass
-        # No prefs Off → stay Connected forever (never invent Off from silence).
+        # Prefs unreadable (macOS no FDA): wait drop + ~1s no ping while browser
+        # still open → Off immediately so MitM predicts in the next second.
+        try:
+            from agent_extension import prefs_unreadable
+
+            if prefs_unreadable(b_key) and _browser_running(b_key):
+                with _lock:
+                    r = _instances.get(key)
+                    if r is None or r.get("status") == "uninstalled":
+                        return
+                    if float(r.get("last_seen") or 0) > ping_at_drop + 0.05:
+                        return
+                _mark(key, "off")
+                print(
+                    f"[Gateway Guard] Extension Off — wait closed + silence "
+                    f"(Preferences unreadable, browser still open).",
+                    flush=True,
+                )
+        except Exception:
+            pass
 
     threading.Thread(target=_confirm, daemon=True, name="ExtInstanceOffConfirm").start()
 
@@ -353,7 +375,7 @@ def _mark(key: str, status: str) -> bool:
         if status == "off" and not others_connected:
             from agent_extension import _write_extension_off_marker
 
-            _write_extension_off_marker()
+            _write_extension_off_marker(sync_instances=False)
             return True  # marker already pushed heartbeat
         if status == "connected":
             seen = os.path.join(data_dir(), "extension_last_seen.txt")
@@ -436,14 +458,14 @@ def _silence_off_candidates(now: float, wake_grace: bool) -> list[str]:
     Prefs are the only exact "disabled" signal. When macOS blocks that read (no Full
     Disk Access) a disabled extension would stay Connected forever. Fallback: a copy
     whose browser has been open the whole time and has sent NO keepalive for
-    ``SILENCE_FALLBACK_SEC`` is Off. A live MV3 worker pings every 1s and the
-    ``guard-keepalive`` alarm wakes a suspended one every 30s, so only a disabled
-    extension stays silent this long. Sleep/wake, browser quit, and relaunch never
-    count (wake grace, browser-open-since clock, note_wake).
+    ``SILENCE_FAST_OFF_SEC`` (~2s) is Off — disable stops the 1s ping stream at once.
+    Sleep/wake, browser quit, and relaunch never count (wake grace, browser-open-since
+    clock, note_wake).
     """
     global _last_silence_scan
-    if wake_grace or now - _last_silence_scan < 2.0:
+    if wake_grace or now - _last_silence_scan < 0.35:
         return []
+    need = SILENCE_FAST_OFF_SEC
     with _lock:
         silent = [
             (k, (r.get("browser") or "").strip().lower(), float(r.get("last_seen") or 0))
@@ -451,7 +473,7 @@ def _silence_off_candidates(now: float, wake_grace: bool) -> list[str]:
             if r.get("status") == "connected"
             and (r.get("browser") or "").strip().lower() in _CHROMIUM_BROWSERS
             and float(r.get("last_seen") or 0)
-            and now - float(r.get("last_seen") or 0) > SILENCE_FALLBACK_SEC / 3
+            and now - float(r.get("last_seen") or 0) > need * 0.6
         ]
     if not silent:
         _browser_up_since.clear()
@@ -475,9 +497,9 @@ def _silence_off_candidates(now: float, wake_grace: bool) -> list[str]:
         open_now.add(browser)
         # First time we see it open: if the last ping was only just missed the browser
         # was open then too (it pinged) → count from that ping; otherwise from now.
-        first = last if now - last < SILENCE_FALLBACK_SEC / 3 + 10 else now
+        first = last if now - last < need + 4 else now
         up_since = _browser_up_since.setdefault(browser, first)
-        if now - max(last, up_since) > SILENCE_FALLBACK_SEC:
+        if now - max(last, up_since) > need:
             out.append(key)
     for b in list(_browser_up_since):
         if b not in open_now:
@@ -485,20 +507,50 @@ def _silence_off_candidates(now: float, wake_grace: bool) -> list[str]:
     return out
 
 
+def mark_open_connected_off() -> bool:
+    """Flip every Connected copy whose browser is still open → Off (laptop-wide Off).
+
+    Used when the Off marker is written from prefs/silence so sticky instance rows
+    cannot heal the website / MitM back to Connected in the same second.
+    """
+    now = time.time()
+    changed_keys: list[str] = []
+    with _lock:
+        _load()
+        for key, rec in list(_instances.items()):
+            if (rec.get("status") or "") != "connected":
+                continue
+            browser = (rec.get("browser") or "").strip().lower()
+            if browser and not _browser_running(browser):
+                continue  # quit → sticky Connected
+            if not _set_status(rec, "off", now):
+                continue
+            changed_keys.append(key)
+        if changed_keys:
+            _save()
+    for key in changed_keys:
+        rec = _instances.get(key) or {"id": key, "status": "off"}
+        _log_change(key, rec)
+    if changed_keys:
+        _push_heartbeat_async()
+        return True
+    return False
+
+
 def tick(wake_grace: bool = False) -> None:
     """Called every ~0.5s: prune ghosts, and the prefs-unreadable silence fallback.
 
-    With readable prefs, Off is prefs-disable only (on_wait_closed / watcher) and
-    silence / wake / wait timing NEVER marks Off. When prefs are unreadable (macOS
-    without Full Disk Access) a long keepalive silence with the browser still open
-    marks Off. Uninstall = uninstall URL / pluginkit.
+    With readable prefs, Off is prefs-disable only (on_wait_closed / watcher).
+    When prefs are unreadable (macOS without Full Disk Access) a short keepalive
+    silence (~2s) with the browser still open marks Off so MitM predicts immediately.
+    Uninstall = uninstall URL / pluginkit.
     """
     now = time.time()
     try:
         for key in _silence_off_candidates(now, wake_grace):
             if _mark(key, "off"):
                 print(
-                    f"[Gateway Guard] Extension Off — no keepalive for >{int(SILENCE_FALLBACK_SEC)}s "
+                    f"[Gateway Guard] Extension Off — no keepalive for >{SILENCE_FAST_OFF_SEC:.0f}s "
                     "while its browser is open (Preferences unreadable).",
                     flush=True,
                 )
