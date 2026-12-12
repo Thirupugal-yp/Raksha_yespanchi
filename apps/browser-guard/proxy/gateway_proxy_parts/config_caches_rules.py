@@ -410,6 +410,18 @@ IGNORE_PATH_PATTERNS = [
     "/midgard/", "/appaction", "/app-action",
     # Antigravity / Gemini Code Assist bootstrap (not chat sends)
     "/v1internal:loadcodeassist", "/loadcodeassist",
+    # Session / device / ads / cookie handshakes (Doubao, DeepAI, ByteDance, …)
+    # Must never become Prompt Log rows or Pin false-blocks on page-open.
+    "/ttwid", "ttwid", "/webid", "webid", "/tobid", "tobid",
+    "/thrad-placement", "thrad-placement", "placement-proxy",
+    "/mssdk", "device_register", "fingerprint", "/passport",
+    "/sso/check", "risk_control", "antidirt", "/slardar", "/tea",
+    "/client_ab", "/abtest", "remote_config", "feature_gate",
+    "/cookie/check", "/set_cookie", "/get_cookie", "/boot/config",
+    "/app_config", "/report/client", "/client_log", "/applog",
+    "/web_id", "user_web_id", "/verify_device", "/check_device",
+    "create_pow", "pow_challenge", "/presence", "/online_status",
+    "/long_poll", "/longpoll", "/im/poll", "/notify/poll",
 ]
 
 # Only these path markers are treated as real submitted chat prompts

@@ -954,6 +954,19 @@
     return false;
   }
 
+  // The file's own full name, or its name without extension (>=4 chars), is written in the chip text.
+  function _chipTextHasExactName(txt, sf) {
+    var names = _stagedNameList(sf);
+    for (var i = 0; i < names.length; i++) {
+      var n = _normMatchText(String(names[i] || "").replace(/\\/g, "/").split("/").pop());
+      if (!n) continue;
+      if (txt.indexOf(n) >= 0) return true;
+      var stem = n.replace(/\.[a-z0-9]{1,8}$/i, "");
+      if (stem.length >= 4 && txt.indexOf(stem) >= 0) return true;
+    }
+    return false;
+  }
+
   /** Staged files whose chip is no longer in the composer (pure: does not change anything). */
   function _findGhostStagedByChips() {
     var staged = (stagedFiles || []).filter(function (f) { return f && f.name; });
@@ -977,6 +990,7 @@
     _chipUnitsEverSeenAt = now;
 
     var texts = units.map(_chipUnitText);
+    _ypTrace("chip-units", { staged: staged.map(function (x) { return x.name; }), units: texts.map(function (t) { return String(t).slice(0, 80); }) });
     var cands = staged.map(function (f) {
       var c = [];
       for (var ui = 0; ui < texts.length; ui++) if (_chipTextMatchesFile(texts[ui], f)) c.push(ui);
@@ -1004,6 +1018,15 @@
         var unit = cands[idx][ci];
         if (!claimed[unit]) { claimed[unit] = true; got = true; break; }
       }
+      if (!got) {
+        // One "unit" can hold SEVERAL chips (Gemini: one attachment wrapper whose text is
+        // "clean_notes ... sample_pdf"). A file whose own name is spelled out in a unit is attached
+        // even if a sibling already claimed that unit - otherwise the 2nd file of every multi-file
+        // attach was pruned as a "ghost" and silently left out of the Send check / card / log.
+        for (var si2 = 0; si2 < cands[idx].length && !got; si2++) {
+          if (_chipTextHasExactName(texts[cands[idx][si2]], f)) got = true;
+        }
+      }
       if (got) continue;
       if (young(f)) continue; // chip may not be rendered yet
       unmatched.push(f);
@@ -1011,16 +1034,39 @@
     var capacity = spare;
     for (var ui2 = 0; ui2 < unmatched.length; ui2++) {
       var uf = unmatched[ui2];
+      // Image thumbnails carry no readable name, and with several chips in ONE wrapper unit there is
+      // no "spare" unit either. While the image bytes are still staged (our ✕ handler removes them,
+      // and the all-chips-gone case above still prunes) the image is attached: keep it - Blocked or
+      // not. (Gemini 7-file attach: the Blocked jpg was pruned and vanished from the Send check.)
+      try {
+        if (uf._dataUrl && stagedImages && stagedImages.indexOf(uf._dataUrl) >= 0) continue;
+      } catch (_) {}
       if (isHard(uf)) {
         // Fail-closed: a spare unnamed chip could be this Blocked file.
         if (capacity > 0) { capacity--; continue; }
         ghosts.push(uf);
       } else {
         if (capacity > 0) { capacity--; continue; }
+        // An image whose bytes are still staged was never removed by the user (our ✕ handler
+        // drops its data URL). Gemini/ChatGPT thumbnails carry no readable name and may not match
+        // the chip selectors, so "no chip found" must not silently remove a verified image from
+        // the Send check and the Send card (it used to: PDF listed, image missing).
+        try {
+          if (uf._dataUrl && stagedImages && stagedImages.indexOf(uf._dataUrl) >= 0) continue;
+        } catch (_) {}
         ghosts.push(uf);
       }
     }
     return ghosts;
+  }
+
+  // Opt-in diagnostics: localStorage.setItem("yp_debug","1") then reload the page.
+  function _ypTrace(tag, data) {
+    try {
+      if (localStorage.getItem("yp_debug") !== "1") return;
+      var _d = ""; try { _d = JSON.stringify(data); } catch (_) { _d = String(data); }
+      console.info("[YP-Raksha] " + tag + " " + _d);
+    } catch (_) {}
   }
 
   function _pruneGhostStagedByChips(noCardRefresh) {
@@ -1029,6 +1075,7 @@
     try {
       var ghosts = _findGhostStagedByChips();
       if (!ghosts.length) return false;
+      _ypTrace("ghost-prune (chip)", ghosts.map(function (g) { return { n: g && g.name, du: !!(g && g._dataUrl), inImgs: !!(g && g._dataUrl && stagedImages.indexOf(g._dataUrl) >= 0), v: g && g.verdict, t: g && g.type, age: g && (Date.now() - (g.timestamp || 0)) }; }).concat([{ stagedImages: stagedImages.length }]));
       for (var gi = 0; gi < ghosts.length; gi++) {
         var g = ghosts[gi];
         var key = String(g.name).toLowerCase().trim();
@@ -2624,9 +2671,26 @@
     // Prefer live staged files for Prompt Logs — Gemini/DeepSeek chips are often invisible
     // to DOM query, so mergeStagedAndDomFiles alone can look empty after a bad reconcile.
     var filesNow = (effectiveFiles || []).slice();
+    _ypTrace("send", { effective: filesNow.map(function (x) { return x && x.name; }), staged: (stagedFiles || []).map(function (x) { return x && x.name; }), images: (stagedImages || []).length });
     if (!filesNow.length && stagedFiles && stagedFiles.length) {
       filesNow = stagedFiles.filter(function (f) { return f && f.name; }).slice();
     }
+    // An image that is still staged (bytes kept, never removed by the user) but whose thumbnail
+    // chip has no readable name can be missing from the DOM-merged list: add it, so it is part of
+    // this Send's check, card and Prompt Log (PDF was listed, the image beside it was not).
+    try {
+      for (var si = 0; si < (stagedFiles || []).length; si++) {
+        var sx = stagedFiles[si];
+        if (!sx || !sx.name || !sx._dataUrl) continue;
+        if (stagedImages.indexOf(sx._dataUrl) < 0) continue;
+        if (filesNow.indexOf(sx) >= 0) continue;
+        var already = false;
+        for (var fj = 0; fj < filesNow.length; fj++) {
+          if (filesNow[fj] && _fileKey(filesNow[fj].name) === _fileKey(sx.name)) { already = true; break; }
+        }
+        if (!already) filesNow.push(sx);
+      }
+    } catch (_) {}
     // Always run file guard — even with empty filesNow — so Block/Redact after toast dismiss still stops.
     var _gfs = guardFilesBeforeSend(e, text, filesNow, function () {
       try { reconcileStagedFilesWithDOM(); } catch (_) {}
@@ -13206,7 +13270,11 @@
       for (var p = 0; p < pillEls.length; p++) {
         var el = pillEls[p];
         if (el.closest && el.closest("user-query, model-response, [class*='conversation' i], [class*='history' i], [class*='chat-history' i], [class*='message' i], [class*='turn' i]")) continue;
+        // Composer menus / popovers (ChatGPT "+" menu: "…log in to use…") are not attachment chips.
+        // Their ellipsis text was read as a filename ("use…create") and wiped every staged file.
+        if (el.closest && el.closest("[role='menu'], [role='listbox'], [role='dialog'], [data-radix-popper-content-wrapper], [role='menuitem']")) continue;
         var txt = (el.textContent || "").toLowerCase().trim();
+        if (/\.{2,}|\u2026/.test(txt)) txt = "";
         var title = (el.getAttribute("title") || "").toLowerCase().trim();
         var aria = (el.getAttribute("aria-label") || "").toLowerCase().trim();
         if (txt && txt.length < 250) names.push(txt);
@@ -13272,6 +13340,7 @@
         if (hgFileish.length) {
           _attachmentPillsEverSeen = true;
           var hgBefore = stagedFiles.length;
+          var hgBeforeNames = stagedFiles.map(function (x) { return x && x.name; });
           stagedFiles = stagedFiles.filter(function (sf) {
             if (!sf || !sf.name) return false;
             var hv = String(sf.verdict || sf._prev_verdict || "").toLowerCase();
@@ -13286,6 +13355,7 @@
             return _softStagedStillAttached(sf);
           });
           if (stagedFiles.length !== hgBefore) {
+            _ypTrace("reconcile dropped (hard-guard host)", { before: hgBeforeNames, after: stagedFiles.map(function (x) { return x && x.name; }), pills: hgFileish });
             clearDecisionCaches();
             try { scheduleComposerSendLockSync(); } catch (_) {}
           }
@@ -13342,6 +13412,7 @@
       return pt.replace(/(?:\s*\(\d[\d-]*\)|_\d[\d-]*_)(?=\.[a-z0-9]{1,8}\b)/gi, "");
     }));
     var beforeN = stagedFiles.length;
+    var beforeNames = stagedFiles.map(function (x) { return x && x.name; });
     stagedFiles = stagedFiles.filter(function (sf) {
       if (!sf || !sf.name) return false;
       var hvKeep = String(sf.verdict || sf._prev_verdict || "").toLowerCase();
@@ -13375,6 +13446,7 @@
       return _softStagedStillAttached(sf);
     });
     if (stagedFiles.length !== beforeN) {
+      _ypTrace("reconcile dropped (pills)", { before: beforeNames, after: stagedFiles.map(function (x) { return x && x.name; }), pills: fileishPills });
       clearDecisionCaches();
       _excludedSendFiles = {};
       // File removed outside our ✕ handler (site UI): drop only its row from an open file card.

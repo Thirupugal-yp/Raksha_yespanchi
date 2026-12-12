@@ -1,0 +1,7071 @@
+{
+  "pass": 856,
+  "fail": 0,
+  "present": [
+    "chatgpt.com",
+    "chat.openai.com",
+    "platform.openai.com",
+    "sora.com",
+    "claude.ai",
+    "gemini.google.com",
+    "aistudio.google.com",
+    "notebooklm.google.com",
+    "labs.google",
+    "copilot.microsoft.com",
+    "copilot.cloud.microsoft",
+    "perplexity.ai",
+    "grok.com",
+    "meta.ai",
+    "chat.mistral.ai",
+    "chat.qwen.ai",
+    "chat.z.ai",
+    "kimi.com",
+    "doubao.com",
+    "yiyan.baidu.com",
+    "chatglm.cn",
+    "hunyuan.tencent.com",
+    "yuanbao.tencent.com",
+    "tongyi.aliyun.com",
+    "poe.com",
+    "character.ai",
+    "you.com",
+    "phind.com",
+    "pi.ai",
+    "groq.com",
+    "coral.cohere.com",
+    "lmarena.ai",
+    "openrouter.ai",
+    "venice.ai",
+    "duck.ai",
+    "felo.ai",
+    "genspark.ai",
+    "manus.im",
+    "monica.im",
+    "getmerlin.in",
+    "chatboxai.app",
+    "jan.ai",
+    "githubcopilot.com",
+    "replit.com",
+    "bolt.new",
+    "lovable.dev",
+    "v0.dev",
+    "v0.app",
+    "windsurf.com",
+    "codeium.com",
+    "tabnine.com",
+    "blackbox.ai",
+    "devin.ai",
+    "kiro.dev",
+    "trae.ai",
+    "bito.ai",
+    "qodo.ai",
+    "jasper.ai",
+    "copy.ai",
+    "writesonic.com",
+    "rytr.me",
+    "quillbot.com",
+    "grammarly.com",
+    "wordtune.com",
+    "sudowrite.com",
+    "novelai.net",
+    "otter.ai",
+    "fireflies.ai",
+    "gamma.app",
+    "beautiful.ai",
+    "textcortex.com",
+    "hyperwriteai.com",
+    "lex.page",
+    "midjourney.com",
+    "leonardo.ai",
+    "ideogram.ai",
+    "firefly.adobe.com",
+    "runwayml.com",
+    "pika.art",
+    "lumalabs.ai",
+    "klingai.com",
+    "heygen.com",
+    "synthesia.io",
+    "elevenlabs.io",
+    "suno.com",
+    "udio.com",
+    "krea.ai",
+    "civitai.com",
+    "dreamstudio.ai",
+    "clipdrop.co",
+    "invideo.io",
+    "descript.com",
+    "minimax.io",
+    "hailuoai.video",
+    "recraft.ai",
+    "openart.ai",
+    "nightcafe.studio",
+    "lexica.art",
+    "tensor.art",
+    "pixverse.ai",
+    "hedra.com",
+    "d-id.com",
+    "murf.ai",
+    "play.ht",
+    "chatpdf.com",
+    "humata.ai",
+    "askyourpdf.com",
+    "scispace.com",
+    "consensus.app",
+    "elicit.com",
+    "scite.ai",
+    "janitorai.com",
+    "replika.com",
+    "candy.ai",
+    "chat.deepseek.com",
+    "deepseek.com",
+    "deepai.org",
+    "huggingface.co",
+    "chat.lmsys.org",
+    "arena.lmsys.org",
+    "together.ai",
+    "fireworks.ai",
+    "replicate.com",
+    "fal.ai",
+    "stability.ai",
+    "console.anthropic.com",
+    "anthropic.com",
+    "ai.google.dev",
+    "makersuite.google.com",
+    "cursor.com",
+    "sourcegraph.com",
+    "cody.dev",
+    "continue.dev",
+    "aider.chat",
+    "chat.forefront.ai",
+    "forefront.ai",
+    "inflection.ai",
+    "nova.amazon.com",
+    "chat.deepinfra.com",
+    "openwebui.com",
+    "sillytavern.app",
+    "flowgpt.com",
+    "crushon.ai",
+    "spicychat.ai",
+    "chai-research.com",
+    "heypi.com",
+    "edgeservices.bing.com",
+    "sydney.bing.com",
+    "chat.bing.com",
+    "iask.ai",
+    "komo.ai",
+    "search.brave.com",
+    "neeva.com",
+    "devv.ai",
+    "askcodi.com",
+    "codewhisperer.aws",
+    "mem.ai",
+    "reflect.app",
+    "taskade.com",
+    "tome.app",
+    "plusai.com",
+    "slidesai.io",
+    "pictory.ai",
+    "fliki.ai",
+    "steve.ai",
+    "kaiber.ai",
+    "haiper.ai",
+    "vidnoz.com",
+    "colossyan.com",
+    "elai.io",
+    "soundraw.io",
+    "aiva.ai",
+    "boomy.com",
+    "beatoven.ai",
+    "krisp.ai",
+    "notta.ai",
+    "tldv.io",
+    "fathom.video",
+    "grain.com",
+    "glean.com",
+    "writer.com",
+    "type.ai",
+    "anyword.com",
+    "peppertype.ai",
+    "longshot.ai",
+    "closerscopy.com",
+    "simplified.com",
+    "designs.ai",
+    "brandmark.io",
+    "looka.com",
+    "photosonic.com",
+    "stockimg.ai",
+    "magnific.ai",
+    "topazlabs.com",
+    "removal.ai",
+    "cleanup.pictures",
+    "photoroom.com",
+    "cutout.pro",
+    "vectorizer.ai",
+    "relume.io",
+    "durable.co",
+    "10web.io",
+    "chatbase.co",
+    "customgpt.ai",
+    "sitegpt.ai",
+    "docsbot.ai",
+    "pdf.ai",
+    "explainpaper.com",
+    "typeset.io",
+    "paperpal.com",
+    "jenni.ai",
+    "researchrabbit.ai",
+    "connectedpapers.com",
+    "semantic-scholar.org"
+  ],
+  "absent": [],
+  "rows": [
+    {
+      "domain": "chatgpt.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatgpt.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatgpt.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatgpt.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sora.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sora.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sora.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sora.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "claude.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "claude.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "claude.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "claude.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "labs.google",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "labs.google",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "labs.google",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "labs.google",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grok.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grok.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grok.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grok.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "meta.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "meta.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "meta.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "meta.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kimi.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kimi.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kimi.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kimi.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "doubao.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "doubao.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "doubao.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "doubao.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "poe.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "poe.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "poe.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "poe.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "character.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "character.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "character.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "character.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "you.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "you.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "you.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "you.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "phind.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "phind.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "phind.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "phind.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pi.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pi.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pi.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pi.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "groq.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "groq.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "groq.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "groq.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "venice.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "venice.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "venice.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "venice.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "duck.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "duck.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "duck.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "duck.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "felo.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "felo.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "felo.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "felo.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "manus.im",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "manus.im",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "manus.im",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "manus.im",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "monica.im",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "monica.im",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "monica.im",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "monica.im",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jan.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jan.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jan.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jan.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replit.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replit.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replit.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replit.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bolt.new",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bolt.new",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bolt.new",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bolt.new",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.app",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.app",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "v0.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codeium.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codeium.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codeium.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codeium.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devin.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devin.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devin.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devin.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "trae.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "trae.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "trae.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "trae.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bito.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bito.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bito.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "bito.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copy.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copy.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copy.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "copy.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "rytr.me",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "rytr.me",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "rytr.me",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "rytr.me",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "novelai.net",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "novelai.net",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "novelai.net",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "novelai.net",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "otter.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "otter.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "otter.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "otter.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gamma.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gamma.app",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gamma.app",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "gamma.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lex.page",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lex.page",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lex.page",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lex.page",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pika.art",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pika.art",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pika.art",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pika.art",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "klingai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "klingai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "klingai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "klingai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heygen.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heygen.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heygen.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heygen.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "suno.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "suno.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "suno.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "suno.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "udio.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "udio.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "udio.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "udio.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krea.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krea.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krea.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krea.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "civitai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "civitai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "civitai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "civitai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "invideo.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "invideo.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "invideo.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "invideo.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "descript.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "descript.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "descript.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "descript.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "minimax.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "minimax.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "minimax.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "minimax.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openart.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openart.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openart.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openart.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lexica.art",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lexica.art",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lexica.art",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "lexica.art",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tensor.art",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tensor.art",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tensor.art",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tensor.art",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hedra.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hedra.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hedra.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "hedra.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "d-id.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "d-id.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "d-id.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "d-id.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "murf.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "murf.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "murf.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "murf.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "play.ht",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "play.ht",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "play.ht",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "play.ht",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "humata.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "humata.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "humata.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "humata.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scispace.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scispace.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scispace.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scispace.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "consensus.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "consensus.app",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "consensus.app",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "consensus.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elicit.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elicit.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elicit.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elicit.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scite.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scite.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scite.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "scite.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replika.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replika.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replika.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replika.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "candy.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "candy.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "candy.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "candy.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepai.org",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepai.org",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepai.org",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "deepai.org",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "together.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "together.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "together.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "together.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replicate.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replicate.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replicate.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "replicate.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fal.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fal.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fal.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fal.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stability.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stability.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stability.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stability.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cursor.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cursor.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cursor.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cursor.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cody.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cody.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cody.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cody.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "continue.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "continue.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "continue.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "continue.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aider.chat",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aider.chat",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aider.chat",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aider.chat",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heypi.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heypi.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heypi.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "heypi.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "iask.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "iask.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "iask.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "iask.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "komo.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "komo.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "komo.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "komo.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "neeva.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "neeva.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "neeva.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "neeva.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devv.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devv.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devv.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "devv.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "mem.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "mem.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "mem.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "mem.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "reflect.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "reflect.app",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "reflect.app",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "reflect.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "taskade.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "taskade.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "taskade.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "taskade.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tome.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tome.app",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tome.app",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tome.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "plusai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "plusai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "plusai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "plusai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "steve.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "steve.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "steve.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "steve.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elai.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elai.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elai.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "elai.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "boomy.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "boomy.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "boomy.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "boomy.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notta.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notta.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notta.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "notta.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tldv.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tldv.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tldv.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "tldv.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fathom.video",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fathom.video",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fathom.video",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "fathom.video",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grain.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grain.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grain.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "grain.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "glean.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "glean.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "glean.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "glean.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writer.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writer.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writer.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "writer.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "type.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "type.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "type.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "type.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anyword.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anyword.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anyword.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "anyword.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "simplified.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "simplified.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "simplified.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "simplified.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "designs.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "designs.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "designs.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "designs.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "looka.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "looka.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "looka.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "looka.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "removal.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "removal.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "removal.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "removal.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "relume.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "relume.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "relume.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "relume.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "durable.co",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "durable.co",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "durable.co",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "durable.co",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "10web.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "10web.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "10web.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "10web.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "typeset.io",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "typeset.io",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "typeset.io",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "typeset.io",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "normal",
+      "expect": "Allowed",
+      "action": "Allowed",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "block",
+      "expect": "Blocked",
+      "action": "Blocked",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "warn",
+      "expect": "Warned",
+      "action": "Warned",
+      "ok": true,
+      "in_targets": true
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "redact",
+      "expect": "Redacted",
+      "action": "Redacted",
+      "ok": true,
+      "in_targets": true
+    }
+  ]
+}

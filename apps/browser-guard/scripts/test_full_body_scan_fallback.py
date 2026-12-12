@@ -216,6 +216,34 @@ big = jmail("project falcon " + "x" * (300 * 1024))
 f, _ = send(NEW_DOM, "/mail/dispatch", big)
 check("oversize body (>256KB)", untouched(f, big))
 
+# Page-open session / tracking IDs must never Pin-block or Prompt-Log via FBS.
+STATE["rules"].append({
+    "id": "r-pin", "name": "Pin", "pattern": r"(?:^|\\D)[1-9]\\d{5}(?:\\D|$)",
+    "action": "BLOCK", "active": True, "warning_message": "Pin blocked",
+})
+ns["get_guard_rules"](force_network=True)
+
+webid = json.dumps({"web_id": 497858, "user_id": 613992, "ts": 1700000000}).encode()
+f, log = send(NEW_DOM, "/webid", webid)
+check("webid path untouched (no FBS)", untouched(f, webid) and "FULL-BODY SCAN" not in log, log[:200])
+ttwid = json.dumps({"ttwid": "497858", "check": 1}).encode()
+f, log = send(NEW_DOM, "/ttwid/check/", ttwid)
+check("ttwid path untouched (no FBS)", untouched(f, ttwid) and "FULL-BODY SCAN" not in log, log[:200])
+tobid = json.dumps({"tobid": 882211, "sid": "aabbccddeeff00112233445566778899"}).encode()
+f, log = send(NEW_DOM, "/api/tobid", tobid)
+check("tobid path untouched (no FBS)", untouched(f, tobid) and "FULL-BODY SCAN" not in log, log[:200])
+place = json.dumps({"placement_id": 613992, "campaign": 497858}).encode()
+f, log = send(NEW_DOM, "/thrad-placement-proxy", place)
+check("placement-proxy untouched (no FBS)", untouched(f, place) and "FULL-BODY SCAN" not in log, log[:200])
+# Same ID-only body on a generic path: ID noise filter must skip (no Pin false-block).
+ids_only = json.dumps({"a": 497858, "b": 613992, "c": "deadbeefcafebabe"}).encode()
+f, log = send(NEW_DOM, "/api/session/sync", ids_only)
+check("id-only body untouched (no FBS)", untouched(f, ids_only) and "FULL-BODY SCAN" not in log, log[:200])
+# Real secret text on unknown path still blocks via FBS.
+body = jmail("please see project falcon roadmap")
+f, log = send(NEW_DOM, "/mail/dispatch2", body)
+check("unknown-shape secret still FBS BLOCK", blocked_or_masked(f, body) and "FULL-BODY SCAN" in log, log[:200])
+
 print("\n3) Recognised chat body still handled by the normal path")
 chat = json.dumps({"model": "x", "messages": [{"role": "user", "content": "tell me about project falcon"}]}).encode()
 f, log = send(NEW_DOM, "/api/chat/send", chat)

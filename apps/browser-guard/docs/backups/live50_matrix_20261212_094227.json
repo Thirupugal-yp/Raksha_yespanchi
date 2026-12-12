@@ -1,0 +1,1758 @@
+{
+  "hosts": [
+    "aistudio.google.com",
+    "bolt.new",
+    "character.ai",
+    "chat.deepseek.com",
+    "chat.mistral.ai",
+    "chat.openai.com",
+    "chat.qwen.ai",
+    "chat.z.ai",
+    "chatbotai.co",
+    "chatboxai.app",
+    "chatglm.cn",
+    "chatgpt.com",
+    "claude.ai",
+    "codeium.com",
+    "copilot.cloud.microsoft",
+    "copilot.microsoft.com",
+    "coral.cohere.com",
+    "deepai.org",
+    "doubao.com",
+    "duck.ai",
+    "felo.ai",
+    "gemini.google.com",
+    "genspark.ai",
+    "getmerlin.in",
+    "githubcopilot.com",
+    "grok.com",
+    "groq.com",
+    "hunyuan.tencent.com",
+    "jan.ai",
+    "kimi.com",
+    "labs.google",
+    "lmarena.ai",
+    "lovable.dev",
+    "manus.im",
+    "meta.ai",
+    "monica.im",
+    "notebooklm.google.com",
+    "openrouter.ai",
+    "perplexity.ai",
+    "phind.com",
+    "pi.ai",
+    "platform.openai.com",
+    "poe.com",
+    "replit.com",
+    "sora.com",
+    "tongyi.aliyun.com",
+    "v0.app",
+    "v0.dev",
+    "venice.ai",
+    "windsurf.com",
+    "yiyan.baidu.com",
+    "you.com",
+    "yuanbao.tencent.com"
+  ],
+  "summary": {
+    "PASS": 212
+  },
+  "rows": [
+    {
+      "host": "aistudio.google.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "aistudio.google.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "aistudio.google.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "aistudio.google.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "bolt.new",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "bolt.new",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "bolt.new",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "bolt.new",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "character.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "character.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "character.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "character.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chat.deepseek.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chat.deepseek.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chat.deepseek.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chat.deepseek.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chat.mistral.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chat.mistral.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chat.mistral.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chat.mistral.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chat.openai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chat.openai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chat.openai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chat.openai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chat.qwen.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chat.qwen.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chat.qwen.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chat.qwen.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chat.z.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chat.z.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chat.z.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chat.z.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chatbotai.co",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chatbotai.co",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chatbotai.co",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chatbotai.co",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chatboxai.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chatboxai.app",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chatboxai.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chatboxai.app",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chatglm.cn",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chatglm.cn",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chatglm.cn",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chatglm.cn",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "chatgpt.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "chatgpt.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "chatgpt.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "chatgpt.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "claude.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "claude.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "claude.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "claude.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "codeium.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "codeium.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "codeium.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "codeium.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "copilot.cloud.microsoft",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "copilot.cloud.microsoft",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "copilot.cloud.microsoft",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "copilot.cloud.microsoft",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "copilot.microsoft.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "copilot.microsoft.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "copilot.microsoft.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "copilot.microsoft.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "coral.cohere.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "coral.cohere.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "coral.cohere.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "coral.cohere.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "deepai.org",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "deepai.org",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "deepai.org",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "deepai.org",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "doubao.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "doubao.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "doubao.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "doubao.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "duck.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "duck.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "duck.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "duck.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "felo.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "felo.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "felo.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "felo.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "gemini.google.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "gemini.google.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "gemini.google.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "gemini.google.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "genspark.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "genspark.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "genspark.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "genspark.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "getmerlin.in",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "getmerlin.in",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "getmerlin.in",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "getmerlin.in",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "githubcopilot.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "githubcopilot.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "githubcopilot.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "githubcopilot.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "grok.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "grok.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "grok.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "grok.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "groq.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "groq.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "groq.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "groq.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "hunyuan.tencent.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "hunyuan.tencent.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "hunyuan.tencent.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "hunyuan.tencent.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "jan.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "jan.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "jan.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "jan.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "kimi.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "kimi.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "kimi.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "kimi.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "labs.google",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "labs.google",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "labs.google",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "labs.google",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "lmarena.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "lmarena.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "lmarena.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "lmarena.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "lovable.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "lovable.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "lovable.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "lovable.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "manus.im",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "manus.im",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "manus.im",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "manus.im",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "meta.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "meta.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "meta.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "meta.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "monica.im",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "monica.im",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "monica.im",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "monica.im",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "notebooklm.google.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "notebooklm.google.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "notebooklm.google.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "notebooklm.google.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "openrouter.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "openrouter.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "openrouter.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "openrouter.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "perplexity.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "perplexity.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "perplexity.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "perplexity.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "phind.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "phind.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "phind.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "phind.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "pi.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "pi.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "pi.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "pi.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "platform.openai.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "platform.openai.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "platform.openai.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "platform.openai.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "poe.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "poe.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "poe.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "poe.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "replit.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "replit.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "replit.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "replit.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "sora.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "sora.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "sora.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "sora.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "tongyi.aliyun.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "tongyi.aliyun.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "tongyi.aliyun.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "tongyi.aliyun.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "v0.app",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "v0.app",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "v0.app",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "v0.app",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "v0.dev",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "v0.dev",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "v0.dev",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "v0.dev",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "venice.ai",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "venice.ai",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "venice.ai",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "venice.ai",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "windsurf.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "windsurf.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "windsurf.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "windsurf.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "yiyan.baidu.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "yiyan.baidu.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "yiyan.baidu.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "yiyan.baidu.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "you.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "you.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "you.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "you.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    },
+    {
+      "host": "yuanbao.tencent.com",
+      "case": "normal",
+      "expect": "Allowed",
+      "got": "Allowed",
+      "status": "PASS",
+      "rule": ""
+    },
+    {
+      "host": "yuanbao.tencent.com",
+      "case": "block",
+      "expect": "Blocked",
+      "got": "Blocked",
+      "status": "PASS",
+      "rule": "Pin"
+    },
+    {
+      "host": "yuanbao.tencent.com",
+      "case": "redact",
+      "expect": "Redacted",
+      "got": "Redacted",
+      "status": "PASS",
+      "rule": "Mobile number"
+    },
+    {
+      "host": "yuanbao.tencent.com",
+      "case": "warn",
+      "expect": "Warned",
+      "got": "Warned",
+      "status": "PASS",
+      "rule": "Live50 Warn Confidential"
+    }
+  ]
+}

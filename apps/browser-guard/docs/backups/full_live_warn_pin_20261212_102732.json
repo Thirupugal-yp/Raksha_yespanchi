@@ -1,0 +1,6856 @@
+{
+  "pass": 428,
+  "fail": 214,
+  "fails": [
+    {
+      "domain": "chatgpt.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sora.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "claude.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "labs.google",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "grok.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "meta.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "kimi.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "doubao.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "poe.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "character.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "you.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "phind.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pi.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "groq.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "venice.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "duck.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "felo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "manus.im",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "monica.im",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "jan.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "replit.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "bolt.new",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "v0.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "v0.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "codeium.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "devin.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "trae.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "bito.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "copy.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "rytr.me",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "novelai.net",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "otter.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "gamma.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lex.page",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pika.art",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "klingai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "heygen.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "suno.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "udio.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "krea.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "civitai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "invideo.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "descript.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "minimax.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "openart.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lexica.art",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tensor.art",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hedra.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "d-id.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "murf.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "play.ht",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "humata.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "scispace.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "consensus.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "elicit.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "scite.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "replika.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "candy.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "deepai.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "together.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "replicate.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fal.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "stability.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cursor.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cody.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "continue.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "aider.chat",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "heypi.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "iask.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "komo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "neeva.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "devv.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "mem.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "reflect.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "taskade.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tome.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "plusai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "steve.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "elai.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "boomy.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "notta.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tldv.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fathom.video",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "grain.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "glean.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "writer.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "type.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "anyword.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "simplified.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "designs.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "looka.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "removal.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "relume.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "durable.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "10web.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "typeset.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    }
+  ],
+  "rows": [
+    {
+      "domain": "chatgpt.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chatgpt.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatgpt.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.openai.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "platform.openai.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "sora.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "sora.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sora.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "claude.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "claude.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "claude.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "gemini.google.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "aistudio.google.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "notebooklm.google.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "labs.google",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "labs.google",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "labs.google",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "copilot.microsoft.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "copilot.cloud.microsoft",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "perplexity.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "grok.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "grok.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "grok.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "meta.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "meta.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "meta.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.mistral.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.qwen.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.z.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "kimi.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "kimi.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "kimi.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "doubao.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "doubao.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "doubao.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "yiyan.baidu.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatglm.cn",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hunyuan.tencent.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "yuanbao.tencent.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tongyi.aliyun.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "poe.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "poe.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "poe.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "character.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "character.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "character.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "you.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "you.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "you.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "phind.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "phind.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "phind.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "pi.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "pi.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pi.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "groq.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "groq.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "groq.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "coral.cohere.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lmarena.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "openrouter.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "venice.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "venice.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "venice.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "duck.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "duck.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "duck.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "felo.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "felo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "felo.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "genspark.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "manus.im",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "manus.im",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "manus.im",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "monica.im",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "monica.im",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "monica.im",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "getmerlin.in",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatboxai.app",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "jan.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "jan.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "jan.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "githubcopilot.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "replit.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "replit.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "replit.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "bolt.new",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "bolt.new",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "bolt.new",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lovable.dev",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "v0.dev",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "v0.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "v0.dev",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "v0.app",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "v0.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "v0.app",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "windsurf.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "codeium.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "codeium.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "codeium.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tabnine.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "blackbox.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "devin.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "devin.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "devin.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "kiro.dev",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "trae.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "trae.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "trae.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "bito.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "bito.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "bito.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "qodo.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "jasper.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "copy.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "copy.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "copy.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "writesonic.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "rytr.me",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "rytr.me",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "rytr.me",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "quillbot.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "grammarly.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "wordtune.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sudowrite.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "novelai.net",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "novelai.net",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "novelai.net",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "otter.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "otter.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "otter.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fireflies.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "gamma.app",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "gamma.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "gamma.app",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "beautiful.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "textcortex.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hyperwriteai.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "lex.page",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "lex.page",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lex.page",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "midjourney.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "leonardo.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "ideogram.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "firefly.adobe.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "runwayml.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "pika.art",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "pika.art",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pika.art",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lumalabs.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "klingai.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "klingai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "klingai.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "heygen.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "heygen.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "heygen.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "synthesia.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "elevenlabs.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "suno.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "suno.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "suno.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "udio.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "udio.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "udio.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "krea.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "krea.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "krea.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "civitai.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "civitai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "civitai.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "dreamstudio.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "clipdrop.co",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "invideo.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "invideo.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "invideo.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "descript.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "descript.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "descript.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "minimax.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "minimax.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "minimax.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hailuoai.video",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "recraft.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "openart.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "openart.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "openart.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "nightcafe.studio",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "lexica.art",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "lexica.art",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "lexica.art",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "tensor.art",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "tensor.art",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tensor.art",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pixverse.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "hedra.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "hedra.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "hedra.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "d-id.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "d-id.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "d-id.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "murf.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "murf.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "murf.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "play.ht",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "play.ht",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "play.ht",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatpdf.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "humata.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "humata.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "humata.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "askyourpdf.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "scispace.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "scispace.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "scispace.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "consensus.app",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "consensus.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "consensus.app",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "elicit.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "elicit.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "elicit.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "scite.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "scite.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "scite.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "janitorai.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "replika.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "replika.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "replika.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "candy.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "candy.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "candy.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepseek.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "deepseek.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "deepai.org",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "deepai.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "deepai.org",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "huggingface.co",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.lmsys.org",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "arena.lmsys.org",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "together.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "together.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "together.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fireworks.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "replicate.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "replicate.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "replicate.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "fal.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "fal.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fal.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "stability.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "stability.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "stability.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "console.anthropic.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "anthropic.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "ai.google.dev",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "makersuite.google.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "cursor.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "cursor.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cursor.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sourcegraph.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "cody.dev",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "cody.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cody.dev",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "continue.dev",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "continue.dev",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "continue.dev",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "aider.chat",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "aider.chat",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "aider.chat",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.forefront.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "forefront.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "inflection.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "nova.amazon.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.deepinfra.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "openwebui.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sillytavern.app",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "flowgpt.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "crushon.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "spicychat.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chai-research.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "heypi.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "heypi.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "heypi.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "edgeservices.bing.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sydney.bing.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chat.bing.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "iask.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "iask.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "iask.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "komo.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "komo.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "komo.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "search.brave.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "neeva.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "neeva.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "neeva.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "devv.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "devv.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "devv.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "askcodi.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "codewhisperer.aws",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "mem.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "mem.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "mem.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "reflect.app",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "reflect.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "reflect.app",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "taskade.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "taskade.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "taskade.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "tome.app",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "tome.app",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tome.app",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "plusai.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "plusai.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "plusai.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "slidesai.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pictory.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fliki.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "steve.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "steve.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "steve.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "kaiber.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "haiper.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "vidnoz.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "colossyan.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "elai.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "elai.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "elai.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "soundraw.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "aiva.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "boomy.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "boomy.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "boomy.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "beatoven.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "krisp.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "notta.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "notta.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "notta.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "tldv.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "tldv.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "tldv.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "fathom.video",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "fathom.video",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "fathom.video",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "grain.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "grain.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "grain.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "glean.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "glean.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "glean.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "writer.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "writer.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "writer.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "type.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "type.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "type.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "anyword.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "anyword.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "anyword.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "peppertype.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "longshot.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "closerscopy.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "simplified.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "simplified.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "simplified.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "designs.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "designs.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "designs.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "brandmark.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "looka.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "looka.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "looka.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "photosonic.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "stockimg.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "magnific.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "topazlabs.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "removal.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "removal.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "removal.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cleanup.pictures",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "photoroom.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "cutout.pro",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "vectorizer.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "relume.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "relume.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "relume.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "durable.co",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "durable.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "durable.co",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "10web.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "10web.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "10web.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "chatbase.co",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "customgpt.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "sitegpt.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "docsbot.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "pdf.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "explainpaper.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "typeset.io",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "typeset.io",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "typeset.io",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "paperpal.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "jenni.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "researchrabbit.ai",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "connectedpapers.com",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "warn_falcon",
+      "ok": true,
+      "action": "Warned",
+      "rule": "Live50 Warn Project Falcon",
+      "http": 200
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "warn_confidential",
+      "ok": false,
+      "action": "Blocked",
+      "rule": "Live50 Block Salary",
+      "http": 200
+    },
+    {
+      "domain": "semantic-scholar.org",
+      "case": "block_pin",
+      "ok": true,
+      "action": "Blocked",
+      "rule": "Pin",
+      "http": 200
+    }
+  ]
+}

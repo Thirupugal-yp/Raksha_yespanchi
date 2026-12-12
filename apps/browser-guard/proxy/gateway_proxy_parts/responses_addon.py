@@ -1314,17 +1314,18 @@ _orig_evaluate_prompt_coalesced = evaluate_prompt_coalesced  # noqa: F821 — de
 def evaluate_prompt_coalesced(*args, **kwargs):  # noqa: F811 — marks "this request was evaluated"
     _send_eval_state.evaluated = True
     dec = _orig_evaluate_prompt_coalesced(*args, **kwargs)
-    # WARN keeps the typed text unchanged, and every call site only toasts when the text was
-    # rewritten (redacted_prompt != prompt) — so a plain Warn used to forward silently on every
-    # JSON / form / WebSocket Target. Toast it here, once, for all of them (popup is de-duplicated
-    # per Send and suppressed when the extension's in-page warning owns the UI).
+    # WARN leaves text unchanged; REDACT may rewrite later. Toast both here so MitM-owned
+    # hits are never silent. Deduped via HUD stamp / extension eval record.
     try:
         allowed, rule, action, _fwd, reply = dec[0], dec[1], dec[2], dec[3], dec[4]
-        if allowed and str(action or "").lower() in ("warned", "warn", "alert"):
+        act = str(action or "").lower()
+        if allowed and act in ("warned", "warn", "alert", "redacted", "redact"):
             dom = kwargs.get("domain") or (args[1] if len(args) > 1 else "") or ""
-            _notify_warn_redact(dom, "Warned", rule or "", reply or "")
+            prompt = kwargs.get("prompt") or (args[2] if len(args) > 2 else "") or ""
+            kind = "Warned" if act.startswith("warn") or act == "alert" else "Redacted"
+            _notify_warn_redact(dom, kind, rule or "", reply or "", prompt=prompt)
     except Exception as _e:
-        print(f"[Gateway Proxy WARNING] warn notification skipped: {_e}")
+        print(f"[Gateway Proxy WARNING] warn/redact notification skipped: {_e}")
     return dec
 
 
@@ -1980,12 +1981,16 @@ def _ws_file_block_as_reply(msg, content: str, domain: str, block_msg: str) -> b
 BLOCK_REPLY_FALLBACK = "Blocked by YP-Raksha Security Policy. Your message was not sent."
 
 
-def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "") -> None:
+def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "", prompt: str = "") -> None:
     """Proxy-owned toast for Warn / Redact / Block→mask (browser + desktop apps).
 
     Hard Block notifies in make_blocked_response. Desktop apps no longer use keypad
     Prompt predict — MitM must toast here on rule match while full-redacting the wire.
     Titles/bodies always use guard_popup_parts (same as desktop agent HUD).
+
+    Browser Warn + Redact must always toast when MitM owns the hit. Skip only when the
+    extension already predicted the same prompt (in-page bubble owns UX) or a Guard HUD
+    is already on screen.
     """
     try:
         from guard_platform import guard_popup_parts
@@ -2006,21 +2011,42 @@ def _notify_warn_redact(host: str, action: str, rule: str, reply_text: str = "")
                 title, msg = guard_popup_parts("block", host, rule, "Your message was not sent.")
             elif is_block_masked_reply(reply_text):
                 title, msg = guard_popup_parts("block_masked", host, rule)
-            elif desktop:
+            else:
+                # Browser + desktop: Redact always shows a warning toast (never silent).
                 title, msg = guard_popup_parts(
                     "redact", host, rule, (reply_text or "").strip()
                 )
-            else:
-                return  # Browser Redact is silent — masked text simply goes out.
-            notify_if_no_inpage_ui(host, title, msg)
-            return
-        if act.startswith("warn") or act == "alert":
+        elif act.startswith("warn") or act == "alert":
             title, msg = guard_popup_parts(
                 "warn", host, rule, (reply_text or "").strip()
             )
         else:
             return
-        notify_if_no_inpage_ui(host, title, msg)
+
+        # Extension already showed in-page bubble for this exact prompt → no 2nd toast.
+        if not desktop and prompt:
+            try:
+                from config_caches_rules import get_extension_eval_record, detect_target
+
+                _is_t, _dom, _plat = detect_target(host or "")
+                _dom = _dom or (host or "")
+                if _dom and get_extension_eval_record(_dom, prompt) is not None:
+                    return
+            except Exception:
+                pass
+
+        # MitM Warn/Redact must toast even when extension is Connected but missed the Send.
+        # Keep focus + one-HUD-per-Send gates from notify_if_no_inpage_ui.
+        try:
+            from guard_platform import should_show_guard_notice
+
+            if not should_show_guard_notice(host or ""):
+                return
+        except Exception:
+            return
+        if _guard_hud_recent():
+            return
+        _show_desktop_notification(title, msg, host)
     except Exception:
         pass
 
@@ -2029,8 +2055,7 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
     """Gemini's own UI only spins on a 403 — tell the user why with a desktop popup.
 
     Called on EVERY send (new decision, cached retry and re-send of a blocked prompt).
-    Block / Block→full-mask / Warn always notify (Ask panel and web). Plain Redact on
-    the web tab stays silent; Ask panel still notifies for Redact.
+    Block / Block→full-mask / Warn / Redact always notify (Ask panel and web).
     """
     try:
         from guard_platform import guard_popup_parts
@@ -2045,15 +2070,25 @@ def _gemini_popup(decision: tuple, prompt: str, ask_panel: bool = False) -> None
             # Block→mask: always warn (Ask + web + desktop) — never silent.
             title, msg = guard_popup_parts("block_masked", host, rule)
         elif act.startswith("redact"):
-            if not ask_panel:
-                return  # Gemini web (browser): plain Redact is silent.
             title, msg = guard_popup_parts("redact", host, rule)
         elif act.startswith("warn") or act == "alert":
             title, msg = guard_popup_parts("warn", host, rule, reply or "")
         else:
             return
-        if _browser_popup_suppressed(host):
-            return  # extension ON: in-page warning only
+        # Extension already predicted this prompt → in-page owns UX.
+        if prompt:
+            try:
+                from config_caches_rules import get_extension_eval_record
+
+                if (
+                    get_extension_eval_record("gemini.google.com", prompt) is not None
+                    or get_extension_eval_record(host, prompt) is not None
+                ):
+                    return
+            except Exception:
+                pass
+        if _guard_hud_recent():
+            return
         _show_desktop_notification(title, msg, host)
     except Exception:
         pass
@@ -2413,7 +2448,10 @@ class BrowserAIInterceptor:
             else:
                 print(f"[Gateway Proxy] BLOCKED prompt to {domain} -> Rule: {rule_triggered}")
             make_blocked_response(flow, rule_triggered, host, reply_text=reply_text)
-        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
+        elif action == "Warned":
+            # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
+            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
+        elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
             self._rewrite_or_fail_closed(
                 flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text
             )
@@ -2488,7 +2526,7 @@ class BrowserAIInterceptor:
         if action != "Redacted":
             if (action or "").lower() in ("warned", "warn", "alert"):
                 try:
-                    _notify_warn_redact(host or domain, action, rule_triggered, reply_text)
+                    _notify_warn_redact(host or domain, action, rule_triggered, reply_text, prompt=full_prompt)
                 except Exception:
                     pass
             return True  # Allowed / Warned: forward (warn toast above)
@@ -2553,7 +2591,7 @@ class BrowserAIInterceptor:
             return True
         req.content = new_body
         try:
-            _notify_warn_redact(host or domain, action, rule_triggered, reply_text)
+            _notify_warn_redact(host or domain, action, rule_triggered, reply_text, prompt=full_prompt)
         except Exception:
             pass
         print(
@@ -2575,7 +2613,7 @@ class BrowserAIInterceptor:
         reply_text: str = "",
     ) -> None:
         """Apply Warn/Redact body rewrite. REDACT must never forward the original text."""
-        _notify_warn_redact(host, action, rule_triggered, reply_text)
+        _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         ok = False
         try:
             ok = bool(inject_warned_into_request(flow, raw_text, prompt, redacted_prompt))
@@ -2626,7 +2664,7 @@ class BrowserAIInterceptor:
         reply_text: str = "",
     ) -> None:
         """WebSocket Warn/Redact rewrite. REDACT never lets original text through."""
-        _notify_warn_redact(host, action, rule_triggered, reply_text)
+        _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         p_strip = (prompt or "").strip()
         r_strip = (redacted_prompt or "").strip()
 
@@ -2741,7 +2779,10 @@ class BrowserAIInterceptor:
         if not allowed:
             print(f"[Gateway Proxy] BLOCKED duplicate prompt to {domain} -> Rule: {rule_triggered}")
             make_blocked_response(flow, rule_triggered, host, reply_text=reply_text)
-        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
+        elif action == "Warned":
+            # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
+            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
+        elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
             self._rewrite_or_fail_closed(
                 flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text
             )
@@ -3832,18 +3873,35 @@ class BrowserAIInterceptor:
                 (reply_text or "").strip()
                 or ("Blocked by YP-Raksha Security Policy" + (f" ({rule_triggered})" if rule_triggered else "") + "."),
             )
-        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
+        elif action == "Warned":
+            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
+        elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
             self._rewrite_ws_or_fail_closed(
                 flow, msg, host, domain, action, rule_triggered, content, prompt, redacted_prompt, reply_text,
             )
 
     # ── Full-body scan fallback ───────────────────────────────────────────────
     _FBS_MAX_BYTES = 256 * 1024
+    # Paths that never carry a user Send. Substring match on lowercased path.
+    # Keep chat/submit markers out of this list.
     _FBS_SKIP_PATH_MARKERS = (
         "jserror", "cspreport", "telemetry", "analytics", "/rum", "metrics",
         "event_logging", "safebrowsing", "mark_viewed", "/beacon", "/collect",
         "/track", "heartbeat", "keepalive", "/ping", "autosave", "/draft",
         "typeahead", "/suggest",
+        # Session / device / ads / cookie handshakes (Doubao, DeepAI, ByteDance, …)
+        "ttwid", "/webid", "webid/", "/tobid", "tobid", "thrad-placement",
+        "placement-proxy", "device_register", "device_id", "/mssdk",
+        "fingerprint", "/passport/", "/sso/check", "risk_control", "antidirt",
+        "/slardar", "/tea/", "/client_ab", "/abtest", "remote_config",
+        "feature_gate", "feature_flag", "/cookie/check", "/set_cookie",
+        "/get_cookie", "/boot/config", "/app_config", "/report/client",
+        "/client_log", "/applog", "user_web_id", "/web_id", "web_push",
+        "/cdn-cgi/", "challenge-platform", "/jsd/oneshot", "/captcha",
+        "/verify_device", "/check_device", "create_pow", "pow_challenge",
+        "/sentry", "/bugsnag", "/datadog", "/browser-intake",
+        "/presence", "/online_status", "/long_poll", "/longpoll",
+        "/im/poll", "/notify/poll", "/unread", "/mark_read",
     )
 
     @staticmethod
@@ -3869,7 +3927,49 @@ class BrowserAIInterceptor:
                 return False
         except Exception:
             pass
+        # Bare numeric / hex session IDs must never enter FBS scan text.
+        # Typed PINs still hit the normal chat extract path on real Sends.
+        if s.isdigit():
+            return False
+        if re.fullmatch(r"[0-9a-fA-F]{8,64}", s):
+            return False
         return True
+
+    @classmethod
+    def _fbs_scan_is_id_noise(cls, scan_text: str) -> bool:
+        """True when the body is only IDs/tokens — never a user prompt to scan."""
+        parts = [p.strip() for p in (scan_text or "").splitlines() if p.strip()]
+        if not parts:
+            return True
+        for p in parts:
+            if cls._fbs_leaf_looks_userish(p):
+                return False
+        return True
+
+    @staticmethod
+    def _fbs_leaf_looks_userish(s: str) -> bool:
+        """Heuristic: natural / sensitive user text vs opaque tracking leaves."""
+        t = (s or "").strip()
+        if not t or t.isdigit():
+            return False
+        if re.fullmatch(r"[0-9a-fA-F]{8,64}", t):
+            return False
+        # Email / URL-ish
+        if ("@" in t and "." in t) or t.startswith("http://") or t.startswith("https://"):
+            return True
+        # Multi-word natural language (Latin / CJK / Indic)
+        if re.search(r"\s", t) and re.search(r"[A-Za-z\u4e00-\u9fff\u0900-\u097F]", t):
+            return True
+        # CJK without spaces
+        if re.search(r"[\u4e00-\u9fff]{2,}", t):
+            return True
+        # Words with vowels (project, falcon, confidential, …)
+        if re.search(r"[A-Za-z]{3,}", t) and re.search(r"[aeiouAEIOU]", t):
+            return True
+        # Alphanumeric secrets that include letters (EMP-12345, sk-…, pan-like)
+        if re.search(r"[A-Za-z]", t) and re.search(r"\d", t) and len(t) >= 5:
+            return True
+        return False
 
     @classmethod
     def _fbs_collect(cls, node, out: list, depth: int = 0) -> None:
@@ -4017,6 +4117,10 @@ class BrowserAIInterceptor:
             scan_text = "\n".join(v for _k, v in pairs if self._fbs_leaf_ok(v))
         if not scan_text.strip():
             return
+        # Page-open session/tracking bodies are often pure IDs (webid/ttwid/…).
+        # Never treat those as prompts — real Sends carry userish text or chat extract.
+        if self._fbs_scan_is_id_noise(scan_text):
+            return
 
         dec = self._fbs_decide(scan_text, domain)
         allowed, rule, action = dec[0], dec[1], str(dec[2] or "")
@@ -4046,7 +4150,7 @@ class BrowserAIInterceptor:
             return
 
         if action_l == "warned":
-            _notify_warn_redact(host, "Warned", rule, dec[4])
+            _notify_warn_redact(host, "Warned", rule, dec[4], prompt=scan_text)
             return  # warn is fail-open, body forwarded unchanged
 
         # Redacted (incl. BLOCK->mask): rewrite only the string pieces that match.
@@ -4103,7 +4207,7 @@ class BrowserAIInterceptor:
         if ok:
             try:
                 flow.request.content = new_text.encode("utf-8")
-                _notify_warn_redact(host, "Redacted", rule, dec[4])
+                _notify_warn_redact(host, "Redacted", rule, dec[4], prompt=scan_text)
                 print(f"[Gateway Proxy] FULL-BODY REDACT rewrite OK | {domain} -> Rule: {rule} | pieces={changed}", flush=True)
                 return
             except Exception as exc:
@@ -4896,7 +5000,10 @@ class BrowserAIInterceptor:
             else:
                 print(f"[Gateway Proxy] BLOCKED prompt to {domain} -> Rule: {rule_triggered}")
             make_blocked_response(flow, rule_triggered, host, reply_text=reply_text)
-        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
+        elif action == "Warned":
+            # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
+            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
+        elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
             self._rewrite_or_fail_closed(
                 flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text
             )
@@ -5345,7 +5452,9 @@ class BrowserAIInterceptor:
                         if not allowed:
                             _drop_websocket_outbound(msg)
                             inject_websocket_reply(flow, host, (reply_text or "").strip())
-                        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != ws_prompt:
+                        elif action == "Warned":
+                            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
+                        elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
                             self._rewrite_ws_or_fail_closed(
                                 flow, msg, host, domain, action, rule_triggered,
                                 content, ws_prompt, redacted_prompt, reply_text,
@@ -5363,7 +5472,9 @@ class BrowserAIInterceptor:
                         if not allowed:
                             _drop_websocket_outbound(msg)
                             inject_websocket_reply(flow, host, (reply_text or "").strip())
-                        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != ws_prompt:
+                        elif action == "Warned":
+                            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
+                        elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
                             self._rewrite_ws_or_fail_closed(
                                 flow, msg, host, domain, action, rule_triggered,
                                 content, ws_prompt, redacted_prompt, reply_text,
@@ -5405,7 +5516,12 @@ class BrowserAIInterceptor:
                     _drop_websocket_outbound(msg)
                     if not _is_pplx:
                         inject_websocket_reply(flow, host, (reply_text or "").strip())
-                elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != ws_prompt:
+                elif action == "Warned":
+                    if _is_pplx:
+                        _drop_websocket_outbound(msg)
+                    else:
+                        _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
+                elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
                     if _is_pplx:
                         # Drop duplicate ask entirely — first socket already forwarded redacted text.
                         _drop_websocket_outbound(msg)
@@ -5437,7 +5553,9 @@ class BrowserAIInterceptor:
                     + "."
                 )
                 inject_websocket_reply(flow, host, _ws_block)
-            elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != ws_prompt:
+            elif action == "Warned":
+                _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
+            elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
                 self._rewrite_ws_or_fail_closed(
                     flow, msg, host, domain, action, rule_triggered,
                     content, ws_prompt, redacted_prompt, reply_text,
@@ -5545,7 +5663,12 @@ class BrowserAIInterceptor:
                         + "."
                     )
                     inject_websocket_reply(flow, host, _bm)
-            elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
+            elif action == "Warned":
+                if _is_pplx2:
+                    _drop_websocket_outbound(msg)
+                else:
+                    _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
+            elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
                 if _is_pplx2:
                     _drop_websocket_outbound(msg)
                 else:
@@ -5583,7 +5706,10 @@ class BrowserAIInterceptor:
             # Drop outbound turn (site AI never sees it), inject reply for ANY target site.
             _drop_websocket_outbound(msg)
             inject_websocket_reply(flow, host, block_msg)
-        elif action in ("Warned", "Redacted") and redacted_prompt and redacted_prompt != prompt:
+        elif action == "Warned":
+            print(f"[Gateway Proxy] WARNED WebSocket prompt to {domain} -> Rule: {rule_triggered}")
+            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
+        elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
             print(f"[Gateway Proxy] {action.upper()} WebSocket prompt to {domain} -> Rule: {rule_triggered}")
             self._rewrite_ws_or_fail_closed(
                 flow, msg, host, domain, action, rule_triggered,
