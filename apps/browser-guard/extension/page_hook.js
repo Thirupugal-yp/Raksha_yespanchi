@@ -1414,7 +1414,12 @@
     var r = (groups.redacted || []).filter(_stillStaged);
     var w = (groups.warned || []).filter(_stillStaged);
     var mk = groups.masked || [];
-    var sent = groups.sent || [];
+    // Same staging filter as warned/allowed — bare name strings (no .staged) still pass.
+    var sent = (groups.sent || []).filter(function (item) {
+      if (item == null) return false;
+      if (typeof item === "string") return !!item;
+      return _stillStaged(item);
+    });
     var allowed = (groups.allowed || []).filter(_stillStaged);
     if (!b.length && !r.length && !w.length && !mk.length && !allowed.length && !sent.length) {
       dismissAlertCard();
@@ -1433,6 +1438,11 @@
     if (old) old.remove();
     var hard = b.length > 0 || r.length > 0;
     var warnOnly = !hard && w.length > 0;
+    // Warn-only Send: one Warning section. Never also paint Allowed for the same files
+    // (legacy callers passed warned+sent duplicates → dual rows on Gemini/ChatGPT Enter).
+    if (warnOnly && !allowed.length) {
+      sent = [];
+    }
     // Legacy masked-send toast path (file Redact is now hard-stop; mk stays empty on Send).
     var maskedOnly = !hard && mk.length > 0;
     var redactHardOnly = !b.length && r.length > 0;
