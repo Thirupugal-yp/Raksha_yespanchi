@@ -3814,8 +3814,9 @@ def _is_api_route_or_event_crumb(text: str) -> bool:
         re.I,
     ):
         return True
-    # SCREAMING_SNAKE event enums (PAGE_VIEW, MEDIA_GENERATION, …)
-    if re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", t) and len(t) >= 6:
+    # SCREAMING_SNAKE event enums (PAGE_VIEW, MEDIA_GENERATION, …).
+    # Letter-only segments — digits mean user text (LIVECHK_1047_BRAVE, EMP_12345), not analytics.
+    if re.fullmatch(r"[A-Z][A-Z]*(?:_[A-Z]+)+", t) and len(t) >= 6:
         return True
     # Remaining heuristics are single-token route crumbs (no whitespace).
     if " " in t or "\n" in t:

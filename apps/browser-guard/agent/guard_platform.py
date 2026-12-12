@@ -2824,6 +2824,8 @@ _MAC_CHROMIUM_POLICY_DOMAINS = (
     "com.brave.Browser.beta",
     "com.operasoftware.Opera",
     "com.operasoftware.OperaGX",
+    "com.vivaldi.Vivaldi",
+    "company.thebrowser.Browser",  # Arc
     "org.chromium.Chromium",
 )
 
@@ -2938,13 +2940,15 @@ def _install_mac_chromium_config_profile(enable: bool, pac_url: str) -> bool:
             pass
         return True
 
-    # Build a multi-payload mobileconfig for Chrome / Edge / Brave / Opera.
+    # Build a multi-payload mobileconfig for Chrome / Edge / Brave / Opera / Vivaldi / Arc.
     payloads = []
     for domain in (
         "com.google.Chrome",
         "com.microsoft.Edge",
         "com.brave.Browser",
         "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi",
+        "company.thebrowser.Browser",
     ):
         payloads.append(
             f"""    <dict>

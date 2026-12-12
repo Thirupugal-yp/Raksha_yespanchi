@@ -1494,9 +1494,17 @@ def _should_intercept_extracted_prompt(
     text = prompt.strip()
     if len(text) < 1:
         return False
-    # Route/event crumbs (dm/<id>, PAGE_VIEW, projects/*) — never Prompt-predict on any Target.
+    # Bootstrap crumbs (set/ping/…) — only drop when this is NOT a clear chat Send.
+    # User Sends like "ok" / "hi" / "LIVECHK_1047_BRAVE" must always reach Prompt Logs.
+    _chat_early = (
+        is_chat_path(path, host, raw_text)
+        or _path_has_chat_marker(path)
+        or _is_clear_chat_submit(path, host or "", raw_text, raw_bytes)
+    )
+    # Route/event crumbs (dm/<id>, PAGE_VIEW, projects/*) — never Prompt-predict on telemetry.
+    # On a confident chat Send, typed SCREAMING_SNAKE / ids stay in Prompt Logs.
     try:
-        if _is_api_route_or_event_crumb(text):
+        if _is_api_route_or_event_crumb(text) and not _chat_early:
             return False
     except Exception:
         pass
@@ -1511,13 +1519,6 @@ def _should_intercept_extracted_prompt(
     path_l = (path or "").lower().split("?", 1)[0]
     if any(auth_sub in path_l for auth_sub in ("/login", "/logout", "/auth", "/challenge", "/cdn-cgi", "/turnstile", "/sso", "/saml", "/oauth")):
         return False
-    # Bootstrap crumbs (set/ping/…) — only drop when this is NOT a clear chat Send.
-    # User Sends like "ok" / "hi" / "how are you" must always reach Prompt Logs.
-    _chat_early = (
-        is_chat_path(path, host, raw_text)
-        or _path_has_chat_marker(path)
-        or _is_clear_chat_submit(path, host or "", raw_text, raw_bytes)
-    )
     if (text.lower() in _CONTROL_PLANE_PROMPT_TOKENS or _is_transport_ping(text)) and not _chat_early:
         return False
 
@@ -1570,7 +1571,10 @@ def _should_intercept_extracted_prompt(
     if is_noise(path, raw_text):
         return False
     # File Send: keep user prompts only (never document body dumps).
-    if _send_carries_attachment(raw_text) or (domain and _domain_has_pending_upload_cache(domain)):
+    # Bundled runtime defines _domain_has_pending_upload_cache in uploads_detect; guard missing name.
+    _pending_upload = globals().get("_domain_has_pending_upload_cache")
+    _has_pending = bool(domain and callable(_pending_upload) and _pending_upload(domain))
+    if _send_carries_attachment(raw_text) or _has_pending:
         if _looks_like_document_body_dump(text):
             return False
 
@@ -1596,16 +1600,30 @@ def _should_intercept_extracted_prompt(
     if confident:
         # File body stays off this row. A long typed Send (numbers, symbols, paste) still predicts.
         if (
-            (_send_carries_attachment(raw_text) or (domain and _domain_has_pending_upload_cache(domain)))
+            (_send_carries_attachment(raw_text) or _has_pending)
             and _looks_like_document_body_dump(text)
         ):
-            return False
-        # Exact user Send — do not drop number/symbol/short/long text via wire heuristics.
-        if _is_clear_protocol_junk(text) or _is_google_wire_blob(text) or _is_opaque_wire_blob(text):
             return False
         # ChatGPT attach JSON often exposes "document.pdf" as content — that is the
         # filename, not a typed prompt. File row is logged via post_upload_intercept.
         if _looks_like_filename_only(text):
+            return False
+        # Clear chat Send (any browser → any Target AI site): keep typed text including
+        # SCREAMING_SNAKE / tokens. Do NOT call _is_clear_protocol_junk / wire blob here —
+        # those treat PAGE_VIEW-style crumbs as junk and would drop real typed tokens.
+        if _chat_early:
+            low_head = text[:80].lower()
+            if (
+                "webkitformboundary" in low_head
+                or text.startswith("------")
+                or "content-disposition: form-data" in text[:500].lower()
+                or text.startswith("gAAAA")
+                or '"p":"gAAAA' in text
+            ):
+                return False
+            return True
+        # Exact user Send — do not drop number/symbol/short/long text via wire heuristics.
+        if _is_clear_protocol_junk(text) or _is_google_wire_blob(text) or _is_opaque_wire_blob(text):
             return False
         # Duplicate peek is still a real Send — caller reuses remembered decision.
         # Never return False here or the prompt silently vanishes from Prompt Logs.

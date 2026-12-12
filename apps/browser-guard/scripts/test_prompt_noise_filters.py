@@ -95,6 +95,70 @@ if ccr is not None:
     )
 for r in ("hiii", "how are u", "613002", "ok"):
     test(f"real send still kept {r!r}", hp.looks_like_user_prompt(r))
+if ccr is not None:
+    # Digits in SCREAMING_SNAKE = typed user text, not PAGE_VIEW-style analytics enums.
+    test(
+        "LIVECHK_1047_BRAVE is not an API crumb",
+        not ccr._is_api_route_or_event_crumb("LIVECHK_1047_BRAVE"),
+    )
+    test(
+        "PAGE_VIEW still an API crumb",
+        ccr._is_api_route_or_event_crumb("PAGE_VIEW"),
+    )
+    chat_body = json.dumps({
+        "action": "next",
+        "messages": [{
+            "id": "x",
+            "author": {"role": "user"},
+            "content": {"content_type": "text", "parts": ["LIVECHK_1047_BRAVE"]},
+        }],
+        "parent_message_id": "aaa",
+        "model": "gpt-4o-mini",
+    })
+    test(
+        "ChatGPT conversation keeps LIVECHK_1047_BRAVE",
+        hp._should_intercept_extracted_prompt(
+            "LIVECHK_1047_BRAVE",
+            "/backend-api/f/conversation",
+            chat_body,
+            "chatgpt.com",
+            host="chatgpt.com",
+            raw_bytes=chat_body.encode(),
+        ),
+    )
+    # Letter-only SCREAMING_SNAKE typed on a real chat Send must also stay (all browsers / AI sites).
+    snake_body = json.dumps({
+        "action": "next",
+        "messages": [{
+            "id": "x",
+            "author": {"role": "user"},
+            "content": {"content_type": "text", "parts": ["LIVECHK_ALL_BROWSERS"]},
+        }],
+        "parent_message_id": "aaa",
+        "model": "gpt-4o-mini",
+    })
+    test(
+        "Chat Send keeps letter-only LIVECHK_ALL_BROWSERS",
+        hp._should_intercept_extracted_prompt(
+            "LIVECHK_ALL_BROWSERS",
+            "/backend-api/f/conversation",
+            snake_body,
+            "chatgpt.com",
+            host="chatgpt.com",
+            raw_bytes=snake_body.encode(),
+        ),
+    )
+    test(
+        "Claude chat path keeps SECRET_TOKEN_DEMO",
+        hp._should_intercept_extracted_prompt(
+            "SECRET_TOKEN_DEMO",
+            "/api/organizations/x/chat_conversations/y/completion",
+            json.dumps({"prompt": "SECRET_TOKEN_DEMO"}),
+            "claude.ai",
+            host="claude.ai",
+            raw_bytes=json.dumps({"prompt": "SECRET_TOKEN_DEMO"}).encode(),
+        ),
+    )
 
 print("\n== 3. write_prompt_log skips PREDICT noise")
 if not callable(getattr(ada, "write_prompt_log", None)):
