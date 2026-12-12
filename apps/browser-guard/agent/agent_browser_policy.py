@@ -152,17 +152,27 @@ def set_browser_quic(enable_quic: bool) -> None:
         print("[Gateway Guard WARNING] Could not disable browser HTTP/3 (QUIC). Some sites may bypass the proxy.")
 
 
-def set_browser_pac_policy(enable: bool, pac_url: str | None = None) -> None:
+_browser_pac_policy_logged = False
+
+
+def set_browser_pac_policy(enable: bool, pac_url: str | None = None, silent: bool = False) -> None:
     """Force browsers onto the same Guard PAC (Windows Chromium policies + Firefox profiles on all OS)."""
     from agent_pac_server import pac_http_url
 
+    global _browser_pac_policy_logged
     if pac_url is None:
         pac_url = pac_http_url()
     applied = _apply_chromium_browser_policies(enable=enable, pac_url=pac_url)
-    set_firefox_proxy_policy(enable=enable, pac_url=pac_url)
+    set_firefox_proxy_policy(enable=enable, pac_url=pac_url, silent=silent)
     if IS_MAC:
-        write_chrome_mac_proxy_policy(enable=enable, pac_url=pac_url)
+        write_chrome_mac_proxy_policy(enable=enable, pac_url=pac_url, silent=silent)
+    if silent:
+        return
     if enable:
+        # Heartbeat / PAC restore re-enter often — announce once per process.
+        if _browser_pac_policy_logged:
+            return
+        _browser_pac_policy_logged = True
         if IS_WIN:
             if applied:
                 print(
@@ -178,6 +188,7 @@ def set_browser_pac_policy(enable: bool, pac_url: str | None = None) -> None:
                 "Fully quit & reopen each browser once. Safari: Private Relay OFF."
             )
     else:
+        _browser_pac_policy_logged = False
         print("[Gateway Guard] Browser PAC policies cleared.")
 
 
@@ -289,7 +300,7 @@ def _write_firefox_policies_json(enable: bool, pac_url: str) -> None:
             pass
 
 
-def set_firefox_proxy_policy(enable: bool, pac_url: str | None = None) -> None:
+def set_firefox_proxy_policy(enable: bool, pac_url: str | None = None, silent: bool = False) -> None:
     """Point Firefox at Guard PAC (+ Windows enterprise roots for MITM CA)."""
     from agent_pac_server import pac_http_url
 
@@ -316,7 +327,10 @@ def set_firefox_proxy_policy(enable: bool, pac_url: str | None = None) -> None:
             # Standard users cannot write the Policies hive; user.js enterprise_roots covers trust.
             pass
         except Exception as e:
-            print(f"[Gateway Guard WARNING] Firefox registry policy: {e}")
+            if not silent:
+                print(f"[Gateway Guard WARNING] Firefox registry policy: {e}")
+    if silent:
+        return
     if enable:
         if ok:
             print(f"[Gateway Guard] Firefox PAC applied to {ok} profile(s). Fully quit & reopen Firefox.")
@@ -336,7 +350,7 @@ def set_system_proxy_pac_and_browsers(enable: bool, pac_url: str | None = None, 
     if pac_url is None:
         pac_url = pac_http_url()
     ok = set_system_proxy_pac(enable=enable, pac_url=pac_url, silent=silent)
-    set_browser_pac_policy(enable=enable, pac_url=pac_url)
+    set_browser_pac_policy(enable=enable, pac_url=pac_url, silent=silent)
     # Extension is decoupled: standalone installation from 3_Browser_Extensions
     if IS_WIN:
         _notify_wininet()

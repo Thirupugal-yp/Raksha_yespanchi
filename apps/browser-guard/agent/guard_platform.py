@@ -3050,7 +3050,10 @@ def _install_mac_chromium_config_profile(enable: bool, pac_url: str) -> bool:
     return False
 
 
-def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
+_mac_proxy_policy_logged = False
+
+
+def write_chrome_mac_proxy_policy(enable: bool, pac_url: str, silent: bool = False) -> None:
     """macOS Chromium: Managed Preferences + config profile (PAC + QUIC/DoH off).
 
     App Support JSON folders are ignored by Chrome — kept as a harmless best-effort
@@ -3058,6 +3061,7 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
     """
     if not IS_MAC:
         return
+    global _mac_proxy_policy_logged
     import json
 
     note = os.path.join(data_dir(), "mac_browser_note.txt")
@@ -3077,14 +3081,18 @@ def write_chrome_mac_proxy_policy(enable: bool, pac_url: str) -> None:
     # 1) Real policy path — Managed Preferences plists + configuration profile.
     try:
         n = _write_mac_managed_preference_plists(enable=enable, pac_url=pac_url)
-        if enable and n:
+        # Heartbeat re-applies policies often — log once per process, never as WARNING spam.
+        if enable and n and not silent and not _mac_proxy_policy_logged:
+            _mac_proxy_policy_logged = True
             print(f"[Gateway Guard] Mac Managed Preferences written for {n} Chromium domain(s).")
     except Exception as e:
-        print(f"[Gateway Guard WARNING] Mac Managed Preferences failed: {e}")
+        if not silent:
+            print(f"[Gateway Guard WARNING] Mac Managed Preferences failed: {e}")
     try:
         _install_mac_chromium_config_profile(enable=enable, pac_url=pac_url)
     except Exception as e:
-        print(f"[Gateway Guard WARNING] Mac Chromium profile install failed: {e}")
+        if not silent:
+            print(f"[Gateway Guard WARNING] Mac Chromium profile install failed: {e}")
 
     # 2) Legacy JSON folders (usually ignored / EPERM) — try once per root.
     policy = _mac_chromium_policy_dict(pac_url)

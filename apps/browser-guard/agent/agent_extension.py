@@ -7723,10 +7723,10 @@ def _extension_disabled_in_browser_prefs() -> bool:
         _prefs_readable = False
     if tcc_blocked and not saw_readable_prefs and not _prefs_tcc_warned:
         _prefs_tcc_warned = True
+        # Once per process — not WARNING (predict/Block still work via MitM + silence fallback).
         print(
-            "[Gateway Guard WARNING] macOS blocked Chrome Preferences read "
-            "(Full Disk Access). Off detect uses extension silence fallback — "
-            "grant Full Disk Access to YP Raksha for instant Off like Windows EXE.",
+            "[Gateway Guard] macOS Full Disk Access not granted for Chrome Preferences; "
+            "extension Off uses silence fallback (MitM predict unchanged).",
             flush=True,
         )
     return found_disabled and not found_enabled

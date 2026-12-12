@@ -227,14 +227,21 @@ def run_health_check(proxy_port: int | None = None) -> dict:
         "details": details,
         "updated_at": time_iso(),
     }
+    prev = None
     with agent_state._HEALTH_LOCK:
+        prev = agent_state._LAST_HEALTH
         agent_state._LAST_HEALTH = report
     try:
         with open(health_path(), "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
     except Exception as e:
         print(f"[Gateway Guard WARNING] Could not write health.json: {e}")
-    print(f"[Gateway Guard] Health={status} checks={checks}")
+    # Steady-state Health=ok every few seconds was log noise — print on change only
+    # (or when not ok, so problems stay visible).
+    prev_status = (prev or {}).get("status") if isinstance(prev, dict) else None
+    prev_checks = (prev or {}).get("checks") if isinstance(prev, dict) else None
+    if status != "ok" or status != prev_status or checks != prev_checks:
+        print(f"[Gateway Guard] Health={status} checks={checks}")
     return report
 
 
