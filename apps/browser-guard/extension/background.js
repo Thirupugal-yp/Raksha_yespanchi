@@ -846,10 +846,22 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       if (!sender || sender.id !== chrome.runtime.id) return false;
       var gfPath = String(msg.path || "");
       var gfMethod = String(msg.method || "GET").toUpperCase();
-      if (!/^\/extension\/(check|file-progress|authorize_session|search-click|companion-hosts)$/.test(gfPath) ||
+      if (!/^\/extension\/(check|file-progress|authorize_session|search-click|companion-hosts|site-session)$/.test(gfPath) ||
           (gfMethod !== "GET" && gfMethod !== "POST")) {
         try { sendResponse({ error: "forbidden" }); } catch (_) {}
         return false;
+      }
+      if (gfPath === "/extension/site-session") {
+        // Host comes from the sending frame's real URL, never from the page payload.
+        try {
+          var ssBody = JSON.parse(String(msg.body || "{}"));
+          var ssUrl = (sender && (sender.url || (sender.tab && sender.tab.url))) || "";
+          ssBody.host = String(new URL(ssUrl).hostname || "").toLowerCase();
+          msg.body = JSON.stringify(ssBody);
+        } catch (_) {
+          try { sendResponse({ error: "forbidden" }); } catch (_e) {}
+          return false;
+        }
       }
       if (gfPath === "/extension/companion-hosts") {
         // Page host comes from the sending frame's real URL, never from the page.
@@ -883,6 +895,8 @@ if (chrome.runtime && chrome.runtime.onMessage) {
           gfOpts.body = typeof msg.body === "string" ? msg.body : "";
         }
         if (gfCtrl) gfOpts.signal = gfCtrl.signal;
+        // site-session close must finish even as the tab is dying.
+        if (gfPath === "/extension/site-session") gfOpts.keepalive = true;
         fetch(gfBase + gfPath, gfOpts).then(function (r) {
           return r.text().then(function (text) {
             if (gfTimer) clearTimeout(gfTimer);

@@ -529,6 +529,32 @@ class _PACRequestHandler(http.server.BaseHTTPRequestHandler):
             self._json(200, {"status": "ok", "added": added})
             return
 
+        if path in ("/extension/site-session", "/extension/site_session", "/extension/clear-site-cache"):
+            # Target tab open/close → drop leftover prompt + file caches when last tab closes.
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except Exception:
+                length = 0
+            raw = self.rfile.read(min(length, 8_000)) if length > 0 else b""
+            try:
+                data = json.loads(raw.decode("utf-8", errors="ignore") or "{}")
+            except Exception:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            from agent_site_cache import note_app_closed, note_site_close, note_site_open
+
+            host = str(data.get("host") or data.get("domain") or "").strip()
+            tab = str(data.get("tab") or data.get("tab_token") or "").strip()
+            action = str(data.get("action") or "close").strip().lower()
+            if action in ("open", "opened", "enter"):
+                self._json(200, note_site_open(host, tab))
+            elif action in ("app_close", "app-closed", "app_closed"):
+                self._json(200, note_app_closed(host))
+            else:
+                self._json(200, note_site_close(host, tab, force=bool(data.get("force"))))
+            return
+
         if path in ("/extension/sync_storage", "/extension/storage"):
             try:
                 length = int(self.headers.get("Content-Length") or "0")

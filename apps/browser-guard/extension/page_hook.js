@@ -3895,8 +3895,23 @@
 
       lastDecisionCache = { text: "", time: 0, decision: null };
 
+      try { clearAllStagedFiles(); } catch (_) {}
+      try { clearDecisionCaches(); } catch (_) {}
+
       try { applyScreenshotProtection(); } catch (_) {}
 
+    }
+
+    if (ev.data.type === "clear_session_caches") {
+      try { purgeAiComposerDraftStorage(); } catch (_) {}
+      try { clearAllStagedFiles(); } catch (_) {}
+      try { clearDecisionCaches(); } catch (_) {}
+      try {
+        _lastHandledPromptText = "";
+        _lastBlockedPromptText = "";
+        _aiUserTypedThisPage = false;
+      } catch (_) {}
+      return;
     }
 
     if (ev.data.type === "show_bubble") {
@@ -9588,9 +9603,19 @@
         });
         window.addEventListener("popstate", function () { setTimeout(onRoute, 0); });
       } catch (_) {}
-      // Leaving the page: drop unsent drafts so the next open starts empty.
+      // Leaving the page / closing the tab: wipe drafts + staged files + decision
+      // caches so the next open never inherits previous prompts/files.
       try {
-        window.addEventListener("pagehide", function () { purgeAiComposerDraftStorage(); });
+        window.addEventListener("pagehide", function () {
+          try { purgeAiComposerDraftStorage(); } catch (_) {}
+          try { clearAllStagedFiles(); } catch (_) {}
+          try { clearDecisionCaches(); } catch (_) {}
+          try {
+            _lastHandledPromptText = "";
+            _lastBlockedPromptText = "";
+            _aiUserTypedThisPage = false;
+          } catch (_) {}
+        });
       } catch (_) {}
       // Back/forward cache (and "reopen closed tab") restores the old page WITHOUT a reload, so the
       // arm message never re-runs: the previous typed text and Guard's cached decision came back.

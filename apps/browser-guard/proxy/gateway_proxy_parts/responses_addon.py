@@ -3737,6 +3737,13 @@ class BrowserAIInterceptor:
         """Run the guard; if a chat-shaped POST on a Target domain was never
         evaluated, say why in the log (no silent Prompt-Log misses)."""
         _send_eval_state.evaluated = False
+        # Site/app closed → drop leftover prompt/file caches before this request.
+        try:
+            from uploads_detect import drain_site_cache_clear_requests
+
+            drain_site_cache_clear_requests()
+        except Exception:
+            pass
         try:
             bind_client_conn(flow)
             _bind_gemini_surface(flow)

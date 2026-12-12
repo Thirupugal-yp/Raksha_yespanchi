@@ -2850,13 +2850,17 @@ def _write_mac_managed_preference_plists(enable: bool, pac_url: str) -> int:
     import plistlib
     import uuid as _uuid
 
+    # User prefs first (always writable). System path only when running as admin —
+    # otherwise PermissionError / race noise filled the Guard log.
     roots = [
-        "/Library/Managed Preferences",
         os.path.join(os.path.expanduser("~"), "Library", "Managed Preferences"),
+        "/Library/Managed Preferences",
     ]
     policy = _mac_chromium_policy_dict(pac_url)
     written = 0
     for root in roots:
+        if root.startswith("/Library") and not os.access(root, os.W_OK):
+            continue
         if not os.path.isdir(root) and root.startswith("/Library"):
             # Cannot create system Managed Preferences without admin.
             continue
@@ -2897,15 +2901,22 @@ def _write_mac_managed_preference_plists(enable: bool, pac_url: str) -> int:
                 existing.update(policy)
                 # PayloadUUID helps some profile tooling; harmless in a prefs plist.
                 existing.setdefault("PayloadUUID", str(_uuid.uuid4()).upper())
-                tmp = path + ".tmp"
+                # Unique tmp avoids multi-process replace races (Errno 2 WARNING spam).
+                tmp = f"{path}.{os.getpid()}.{_uuid.uuid4().hex[:8]}.tmp"
                 with open(tmp, "wb") as f:
                     plistlib.dump(existing, f)
+                    f.flush()
+                    try:
+                        os.fsync(f.fileno())
+                    except Exception:
+                        pass
                 os.replace(tmp, path)
                 written += 1
             except PermissionError:
                 continue
-            except Exception as e:
-                print(f"[Gateway Guard WARNING] Mac managed prefs ({domain}): {e}")
+            except Exception:
+                # Best-effort policy write — never spam Guard log (user: no errors).
+                continue
         if written:
             break
     return written

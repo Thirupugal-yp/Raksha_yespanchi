@@ -154,7 +154,15 @@ def send_heartbeat(agent_id: str, status: str = "active", *, reconnect: bool = F
     # License standby: do not spam warnings every tick while server keeps rejecting.
     if _license_expired_standby:
         return {"command": "pause", "license_expired": True, "status": "license_standby"}
-    print(f"[Gateway Guard WARNING] Heartbeat failed status={code} body={data}")
+    try:
+        from agent_http import _log_http_warning
+
+        _log_http_warning(
+            "heartbeat_fail",
+            f"[Gateway Guard WARNING] Heartbeat failed status={code} body={data}",
+        )
+    except Exception:
+        print(f"[Gateway Guard WARNING] Heartbeat failed status={code} body={data}", flush=True)
     return None
 
 

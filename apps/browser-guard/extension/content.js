@@ -1277,6 +1277,39 @@
   ];
 
   var armedHere = false;
+  // Stable per-tab id so Guard only clears prompt/file caches when the LAST Target tab closes.
+  var siteTabToken = "";
+  try {
+    siteTabToken = sessionStorage.getItem("yp_raksha_tab") || "";
+    if (!siteTabToken) {
+      siteTabToken = "t_" + Math.random().toString(36).slice(2) + "_" + Date.now().toString(36);
+      sessionStorage.setItem("yp_raksha_tab", siteTabToken);
+    }
+  } catch (_) {
+    siteTabToken = "t_" + Math.random().toString(36).slice(2) + "_" + Date.now().toString(36);
+  }
+
+  function notifySiteSession(action, force) {
+    if (!isExtensionValid()) return;
+    var host = String(location.hostname || "").toLowerCase();
+    if (!host) return;
+    var body = JSON.stringify({
+      action: action || "close",
+      host: host,
+      tab: siteTabToken,
+      force: !!force
+    });
+    withBase(function () {
+      if (!base) return;
+      guardFetch("/extension/site-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Browser-Guard-Extension": "1" },
+        body: body,
+        keepalive: true,
+        timeoutMs: 2500
+      }).catch(function () {});
+    });
+  }
   var pageBlocked = false;
 
   function policyMessage(res) {
@@ -1323,6 +1356,7 @@
   function disarmPage() {
     if (!armedHere) return;
     armedHere = false;
+    try { notifySiteSession("close"); } catch (_) {}
     window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "disarm" }, "*");
   }
 
@@ -1370,8 +1404,24 @@
       postPolicyToPage();
       // Wakes a sleeping background worker so its live link to the EXE is running.
       requestBackgroundSync();
+      try { notifySiteSession("open"); } catch (_) {}
     });
   }
+
+  // Tab/site closed or navigated away → wipe page caches + tell Guard (last tab clears MitM).
+  try {
+    window.addEventListener("pagehide", function () {
+      if (!armedHere) return;
+      try {
+        window.postMessage({
+          source: "gateway-guard",
+          nonce: guardNonce,
+          type: "clear_session_caches"
+        }, "*");
+      } catch (_) {}
+      try { notifySiteSession("close"); } catch (_) {}
+    });
+  } catch (_) {}
 
   var lastSyncRequestAt = 0;
   function requestBackgroundSync() {

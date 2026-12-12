@@ -2009,6 +2009,35 @@ def get_remembered_guard_decision(domain: str, prompt: str, ttl: float = REPEAT_
     return decision
 
 
+def clear_domain_prompt_caches(domain: str) -> None:
+    """Drop remembered prompt decisions for a host when its site/app closes."""
+    host = _normalize_domain(domain or "")
+    if not host:
+        return
+    aliases = {host}
+    try:
+        from uploads_detect import upload_domain_aliases
+
+        aliases |= set(upload_domain_aliases(host) or [])
+    except Exception:
+        pass
+    prefixes = tuple(f"{a}|" for a in aliases if a)
+    if not prefixes:
+        return
+    with _dedupe_lock:
+        dead = [k for k in _recent_decisions if any(str(k).startswith(p) for p in prefixes)]
+        for k in dead:
+            _recent_decisions.pop(k, None)
+    try:
+        rp = globals().get("_recent_prompts")
+        if isinstance(rp, dict):
+            with _dedupe_lock:
+                for k in [k for k in list(rp.keys()) if any(str(k).startswith(p) for p in prefixes)]:
+                    rp.pop(k, None)
+    except Exception:
+        pass
+
+
 _consumed_eval_ids: set[str] = set()
 _consumed_eval_sigs: set[str] = set()
 _consumed_evals_lock = threading.Lock()

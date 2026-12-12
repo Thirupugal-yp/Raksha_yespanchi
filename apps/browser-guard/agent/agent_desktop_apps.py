@@ -1598,6 +1598,59 @@ def _proxy_path_loop(stop_event: threading.Event) -> None:
     clear_desktop_proxy_path()
 
 
+def _running_desktop_hosts() -> set[str]:
+    """Hosts for AI desktop apps that are running right now (Win + Mac)."""
+    hosts: set[str] = set()
+    try:
+        if IS_WIN:
+            for exe in (_running_desktop_exes() or {}):
+                pair = _DESKTOP_APPS.get(exe) or _DESKTOP_APPS.get(str(exe).lower())
+                if pair and pair[0]:
+                    hosts.add(str(pair[0]).strip().lower())
+        elif IS_MAC:
+            import subprocess
+
+            out = subprocess.run(
+                ["ps", "-axo", "comm="],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            names = {(ln or "").strip().lower() for ln in (out.stdout or "").splitlines() if ln.strip()}
+            for app_name, pair in (_DESKTOP_MAC_APPS or {}).items():
+                key = str(app_name or "").strip().lower()
+                if key and any(key in n or n.endswith(key) for n in names):
+                    if pair and pair[0]:
+                        hosts.add(str(pair[0]).strip().lower())
+            for _bid, pair in (_DESKTOP_MAC_BUNDLES or {}).items():
+                if pair and pair[0]:
+                    # Bundle presence is checked via app name map above; skip extras.
+                    pass
+    except Exception:
+        return hosts
+    return hosts
+
+
+def _desktop_app_cache_loop(stop_event: threading.Event) -> None:
+    """When a desktop AI app exits, wipe its leftover prompt/file caches."""
+    prev: set[str] = set()
+    while not stop_event.is_set():
+        try:
+            cur = _running_desktop_hosts()
+            for host in sorted(prev - cur):
+                try:
+                    from agent_site_cache import note_app_closed
+
+                    note_app_closed(host)
+                except Exception:
+                    pass
+            prev = cur
+        except Exception:
+            pass
+        stop_event.wait(3.0)
+
+
 def start_desktop_ai_guard(stop_event: threading.Event) -> None:
     """Keep desktop AI apps on the Guard proxy. Prediction happens only in the proxy."""
     global _stop_event
@@ -1607,6 +1660,9 @@ def start_desktop_ai_guard(stop_event: threading.Event) -> None:
         return
     _stop_event = stop_event
     threading.Thread(target=_proxy_path_loop, args=(stop_event,), name="desktop-ai-proxy-path", daemon=True).start()
+    threading.Thread(
+        target=_desktop_app_cache_loop, args=(stop_event,), name="desktop-ai-cache-clear", daemon=True
+    ).start()
 
 
 def stop_desktop_ai_guard() -> None:

@@ -5094,8 +5094,66 @@ def take_all_cached_uploads_for_send(
     return _dedupe_cached_uploads_by_bytes(found)
 
 
+def _host_key(domain: str) -> str:
+    """Normalize host for cache keys (works standalone or in the merged MitM module)."""
+    try:
+        return _normalize_domain(domain or "")  # noqa: F821 — provided when parts merge
+    except Exception:
+        h = (domain or "").strip().lower()
+        if h.startswith("www."):
+            h = h[4:]
+        return h
+
+
+def clear_desktop_upload_seeds_for_domain(domain: str) -> None:
+    """Drop desktop-staged file seeds for this host (site/app closed)."""
+    host = _host_key(domain)
+    if not host:
+        return
+    try:
+        aliases = set(upload_domain_aliases(host) or []) | {host}
+    except Exception:
+        aliases = {host}
+    fp = _desktop_upload_seed_path()
+    if not fp or not os.path.isfile(fp):
+        return
+    now = time.time()
+    with _DESKTOP_UPLOAD_SEED_LOCK:
+        try:
+            with open(fp, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            rows = list(raw.get("entries") or []) if isinstance(raw, dict) else []
+        except Exception:
+            rows = []
+        kept = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            if (now - float(r.get("ts") or 0)) > _DESKTOP_UPLOAD_SEED_TTL:
+                continue
+            sh = _host_key(str(r.get("host") or ""))
+            drop = False
+            if sh and sh in aliases:
+                drop = True
+            elif sh:
+                try:
+                    drop = any(_seed_host_matches(sh, a) for a in aliases)
+                except Exception:
+                    drop = False
+            if drop:
+                continue
+            kept.append(r)
+        try:
+            tmp = fp + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"entries": kept}, fh)
+            os.replace(tmp, fp)
+        except Exception:
+            pass
+
+
 def clear_domain_upload_caches(domain: str) -> None:
-    """Clear all pending upload caches and queues for domain after a finished Send."""
+    """Clear all pending upload caches and queues for domain after a finished Send / site close."""
     aliases = upload_domain_aliases(domain)
     with _UPLOAD_FILE_CACHE_LOCK:
         for alias in aliases:
@@ -5114,6 +5172,68 @@ def clear_domain_upload_caches(domain: str) -> None:
         clear_upload_verdicts(domain)
     except Exception:
         pass
+    try:
+        clear_desktop_upload_seeds_for_domain(domain)
+    except Exception:
+        pass
+
+
+def drain_site_cache_clear_requests() -> list[str]:
+    """Apply agent-queued site/app close clears (in-memory MitM caches).
+
+    Agent writes ``clear_site_caches.json``; MitM drains it on the next request so
+    previous prompts/files never survive a closed Target tab/app.
+    """
+    try:
+        from guard_platform import data_dir
+
+        path = os.path.join(data_dir(), "clear_site_caches.json")
+    except Exception:
+        return []
+    if not path or not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        rows = list(raw.get("hosts") or []) if isinstance(raw, dict) else []
+    except Exception:
+        rows = []
+    if not rows:
+        return []
+    # Claim the file immediately so a parallel request does not double-clear.
+    try:
+        os.remove(path)
+    except Exception:
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"hosts": []}, fh)
+        except Exception:
+            pass
+    cleared: list[str] = []
+    now = time.time()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        if (now - float(r.get("ts") or 0)) > 120.0:
+            continue
+        host = _host_key(str(r.get("host") or ""))
+        if not host or host in cleared:
+            continue
+        try:
+            clear_domain_upload_caches(host)
+        except Exception:
+            pass
+        try:
+            clear_domain_prompt_caches(host)  # noqa: F821 — merged MitM module
+        except Exception:
+            try:
+                from config_caches_rules import clear_domain_prompt_caches as _cdpc
+
+                _cdpc(host)
+            except Exception:
+                pass
+        cleared.append(host)
+    return cleared
 
 
 # Desktop apps (esp. Copilot) upload via OneDrive/Graph that often bypass MitM.

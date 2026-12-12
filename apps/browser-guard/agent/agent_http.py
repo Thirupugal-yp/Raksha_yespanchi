@@ -94,6 +94,24 @@ def _is_transient_http_error(exc: BaseException) -> bool:
     )
 
 
+# Transient backend blips must not flood gateway_guard.log (Errno 61 spam).
+_http_warn_lock = __import__("threading").Lock()
+_http_warn_last: dict[str, float] = {}
+_HTTP_WARN_GAP_SEC = 60.0
+
+
+def _log_http_warning(kind: str, message: str) -> None:
+    """At most one WARNING per kind per minute — Guard log stays clean."""
+    now = time.time()
+    key = (kind or "http")[:120]
+    with _http_warn_lock:
+        prev = float(_http_warn_last.get(key) or 0.0)
+        if now - prev < _HTTP_WARN_GAP_SEC:
+            return
+        _http_warn_last[key] = now
+    print(message, flush=True)
+
+
 def _is_empty_log_row(url: str, payload: dict | None) -> bool:
     """A Prompt Log write with no prompt text, no file and no image (never a useful row)."""
     if not isinstance(payload, dict) or not url.rstrip("/").endswith("/api/browser-ai/intercept"):
@@ -147,10 +165,16 @@ def _http_json(
             if attempt < attempts and _is_transient_http_error(e):
                 time.sleep(0.15 * attempt)
                 continue
-            print(f"[Gateway Guard WARNING] HTTP {method} {url} failed: {e}")
+            _log_http_warning(
+                f"{method}:{url}",
+                f"[Gateway Guard WARNING] HTTP {method} {url} failed: {e}",
+            )
             return 0, None
     if last_err is not None:
-        print(f"[Gateway Guard WARNING] HTTP {method} {url} failed: {last_err}")
+        _log_http_warning(
+            f"{method}:{url}",
+            f"[Gateway Guard WARNING] HTTP {method} {url} failed: {last_err}",
+        )
     return 0, None
 
 
@@ -186,8 +210,14 @@ def _http_get_text(
                 time.sleep(0.15 * attempt)
                 continue
             if not quiet:
-                print(f"[Gateway Guard WARNING] HTTP get failed {url}: {e}")
+                _log_http_warning(
+                    f"GET:{url}",
+                    f"[Gateway Guard WARNING] HTTP get failed {url}: {e}",
+                )
             return None
     if last_err is not None and not quiet:
-        print(f"[Gateway Guard WARNING] HTTP get failed {url}: {last_err}")
+        _log_http_warning(
+            f"GET:{url}",
+            f"[Gateway Guard WARNING] HTTP get failed {url}: {last_err}",
+        )
     return None
