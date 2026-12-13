@@ -209,8 +209,9 @@ resign_bundle() {
 resign_bundle "$APP_REL"
 
 echo ""
-echo "2) Sync config from .env / existing config"
-"$PYTHON" scripts/sync_config_from_env.py || true
+echo "2) Sync + verify config from repo .env (fail closed — no stale hardcodes)"
+"$PYTHON" scripts/sync_config_from_env.py
+"$PYTHON" scripts/verify_guard_env_sync.py
 
 echo ""
 echo "3) Build Safari Web Extension (Xcode converter)"

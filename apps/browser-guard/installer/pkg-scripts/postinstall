@@ -218,26 +218,67 @@ PLISTEOF
     cp -f "$CERT" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
     # Do NOT write into the signed .app bundle (breaks codesign seal). CA lives in USER_DATA.
     chown "$CONSOLE_USER" "$USER_DATA/mitmproxy-ca-cert.pem" 2>/dev/null || true
-    # Root can write System.keychain trust without prompting the employee.
-    # Do not swallow add-trust failure — verify+thumb below still hard-fail the pkg.
-    _ADD_RC=0
-    security add-trusted-cert -d -r trustRoot -p ssl -p basic \
-      -k /Library/Keychains/System.keychain "$CERT" >/tmp/yp_raksha_ca_add.log 2>&1 || _ADD_RC=$?
-    if [[ "$_ADD_RC" -ne 0 ]]; then
-      echo "postinstall: add-trusted-cert rc=${_ADD_RC} (will still require verify+thumb)"
-      # Retry once (stale CN sometimes needs delete+add)
-      security add-trusted-cert -d -r trustRoot -p ssl -p basic \
-        -k /Library/Keychains/System.keychain "$CERT" >/tmp/yp_raksha_ca_add2.log 2>&1 || true
-    fi
+
     _THUMB=""
     if command -v openssl >/dev/null 2>&1; then
       _THUMB="$(openssl x509 -in "$CERT" -outform DER 2>/dev/null | openssl dgst -sha1 -hex 2>/dev/null | awk '{print toupper($NF)}' | tr -d ':')"
     fi
-    _THUMB_OK=0
-    if [[ -n "$_THUMB" ]]; then
-      if security find-certificate -a -Z /Library/Keychains/System.keychain 2>/dev/null | grep -qi "$_THUMB"; then
-        _THUMB_OK=1
+    _thumb_in_system() {
+      [[ -n "$1" ]] || return 1
+      security find-certificate -a -Z /Library/Keychains/System.keychain 2>/dev/null | grep -qi "$1"
+    }
+    _ca_already_trusted() {
+      security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1 || return 1
+      [[ -z "$_THUMB" ]] && return 0
+      _thumb_in_system "$_THUMB"
+    }
+
+    # Drop stale Guard CAs with plain delete only.
+    # NEVER use delete-certificate -t / remove-trusted-cert here: each one pops
+    # "Certificate Trust Settings" (that was the multi-password bug on reinstall).
+    _purge_stale_plain() {
+      [[ -n "$_THUMB" ]] || return 0
+      local _cn _h
+      for _cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
+        for _h in $(security find-certificate -a -c "$_cn" -Z /Library/Keychains/System.keychain 2>/dev/null | awk '/SHA-1 hash:/{print toupper($NF)}'); do
+          [[ "$_h" == "$_THUMB" ]] && continue
+          security delete-certificate -Z "$_h" /Library/Keychains/System.keychain >/dev/null 2>&1 || true
+        done
+      done
+      local _LOGIN_KC="$USER_HOME/Library/Keychains/login.keychain-db"
+      [[ -e "$_LOGIN_KC" ]] || _LOGIN_KC="$USER_HOME/Library/Keychains/login.keychain"
+      [[ -e "$_LOGIN_KC" ]] || return 0
+      for _cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
+        for _h in $(sudo -u "$CONSOLE_USER" security find-certificate -a -c "$_cn" -Z "$_LOGIN_KC" 2>/dev/null | awk '/SHA-1 hash:/{print toupper($NF)}'); do
+          # Always plain-delete login copies (no -t). Keep current thumb only if System trust missing.
+          if [[ "$_h" == "$_THUMB" ]] && ! _thumb_in_system "$_THUMB"; then
+            continue
+          fi
+          sudo -u "$CONSOLE_USER" security delete-certificate -Z "$_h" "$_LOGIN_KC" >/dev/null 2>&1 || true
+        done
+      done
+    }
+
+    if _ca_already_trusted; then
+      echo "postinstall: SSL CA already trusted — skip add-trusted-cert (no Certificate Trust dialog)"
+      _purge_stale_plain
+    else
+      # Purge stale first (plain delete), then ONE trust-settings write.
+      # Do NOT retry add-trusted-cert: retry = second password dialog; PackageKit often
+      # cannot re-prompt ("authorization was denied since no user interaction was possible").
+      _purge_stale_plain
+      _ADD_RC=0
+      security add-trusted-cert -d -r trustRoot -p ssl -p basic \
+        -k /Library/Keychains/System.keychain "$CERT" >/tmp/yp_raksha_ca_add.log 2>&1 || _ADD_RC=$?
+      if [[ "$_ADD_RC" -ne 0 ]]; then
+        echo "postinstall: add-trusted-cert rc=${_ADD_RC} (see /tmp/yp_raksha_ca_add.log)"
+        cat /tmp/yp_raksha_ca_add.log 2>/dev/null || true
       fi
+    fi
+
+    _THUMB_OK=0
+    if [[ -n "$_THUMB" ]] && _thumb_in_system "$_THUMB"; then
+      _THUMB_OK=1
     fi
     if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1 && { [[ -z "$_THUMB" ]] || [[ "$_THUMB_OK" -eq 1 ]]; }; then
       if [[ -n "$_THUMB" ]]; then
@@ -247,29 +288,6 @@ PLISTEOF
       fi
       chown "$CONSOLE_USER" "$USER_DATA/ca_install_status.txt" 2>/dev/null || true
       echo "postinstall: SSL CA trusted in System keychain"
-      # Keep exactly ONE Guard CA: delete every older Guard / mitmproxy CA from the System keychain (root, no
-      # prompt) and the duplicate copy of the current one from the user's login keychain.
-      if [[ -n "$_THUMB" ]]; then
-        for _cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
-          for _h in $(security find-certificate -a -c "$_cn" -Z /Library/Keychains/System.keychain 2>/dev/null | awk '/SHA-1 hash:/{print toupper($NF)}'); do
-            [[ "$_h" == "$_THUMB" ]] && continue
-            { security delete-certificate -Z "$_h" -t /Library/Keychains/System.keychain || security delete-certificate -Z "$_h" /Library/Keychains/System.keychain; } >/dev/null 2>&1 || true
-          done
-        done
-        _TS="$(mktemp /tmp/yp_ts.XXXXXX)"
-        security trust-settings-export -d "$_TS" >/dev/null 2>&1 || true
-        if grep -qi "$_THUMB" "$_TS" 2>/dev/null; then _ADMIN_TRUST=1; else _ADMIN_TRUST=0; fi
-        rm -f "$_TS"
-        _LOGIN_KC="$USER_HOME/Library/Keychains/login.keychain-db"
-        [[ -e "$_LOGIN_KC" ]] || _LOGIN_KC="$USER_HOME/Library/Keychains/login.keychain"
-        if [[ "$_ADMIN_TRUST" -eq 1 && -e "$_LOGIN_KC" ]]; then
-          for _cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
-            for _h in $(sudo -u "$CONSOLE_USER" security find-certificate -a -c "$_cn" -Z "$_LOGIN_KC" 2>/dev/null | awk '/SHA-1 hash:/{print toupper($NF)}'); do
-              { sudo -u "$CONSOLE_USER" security delete-certificate -Z "$_h" -t "$_LOGIN_KC" || sudo -u "$CONSOLE_USER" security delete-certificate -Z "$_h" "$_LOGIN_KC"; } >/dev/null 2>&1 || true
-            done
-          done
-        fi
-      fi
       # Node/Claude Code need session CA env (System keychain alone is not enough).
       for _n in NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE CURL_CA_BUNDLE; do
         sudo -u "$CONSOLE_USER" launchctl setenv "$_n" "$CERT" 2>/dev/null || true

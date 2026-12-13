@@ -42,6 +42,11 @@ if errorlevel 1 (
   echo ERROR: set SERVER_DOMAIN in repo .env then: python apps/browser-guard/scripts/sync_config_from_env.py
   exit /b 1
 )
+python scripts\verify_guard_env_sync.py
+if errorlevel 1 (
+  echo ERROR: Guard artifacts out of sync with .env — fix .env then re-run sync
+  exit /b 1
+)
 python scripts\pack_all_extensions.py
 if errorlevel 1 (
   echo ERROR: browser extension packaging failed.

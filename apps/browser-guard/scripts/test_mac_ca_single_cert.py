@@ -87,7 +87,8 @@ check("exactly ONE admin prompt for all stale certs", len(o) == 1, f"{len(o)} pr
 script = o[0][2] if o else ""
 check("every stale hash is in that one prompt", all(h in script for h in STALE_SYSTEM))
 check("current CA is NOT deleted", KEEP not in script)
-check("admin trust settings removed too", "remove-trusted-cert -d" in script)
+check("plain delete only (no -t / remove-trusted — avoids Certificate Trust dialogs)",
+      "remove-trusted-cert" not in script and " -t " not in script and "delete-certificate -Z" in script)
 
 print("uninstall (keep nothing)")
 c = scenario(STALE_SYSTEM + [KEEP], [KEEP], "", allow_admin=True)
@@ -106,7 +107,8 @@ check("nothing to do -> no prompt", not osa(c))
 print("script escaping")
 cmds = gp._mac_system_cleanup_commands(STALE_SYSTEM)
 joined = "; ".join(cmds)
-check("embedded PEM cert + quotes survive escaping", "BEGIN CERTIFICATE" in joined and '"$f"' in joined)
+check("every stale hash deleted plain", all(h in joined for h in STALE_SYSTEM))
+check("no trust-settings mutation in cleanup", "remove-trusted-cert" not in joined and " -t " not in joined)
 
 gp.subprocess.run, gp.os.geteuid = orig_run, orig_euid
 print(f"\n TOTAL: {passed + failed} | PASSED: {passed} | FAILED: {failed}")

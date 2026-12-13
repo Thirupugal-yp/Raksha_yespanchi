@@ -29,7 +29,49 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1] if (ROOT.parents[1] / ".env").is_file() else ROOT
 EXT_SRC = ROOT / "extension"
+
+
+def _load_dotenv() -> None:
+    env_path = REPO / ".env"
+    if not env_path.is_file():
+        return
+    for line in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        k, v = k.strip(), v.strip().strip("'\"")
+        if k and k not in os.environ:
+            os.environ[k] = v
+
+
+def _server_host_for_endpoint() -> str:
+    """GATEWAY_SERVER_HOST must come from .env — no hardcoded :6000."""
+    from urllib.parse import urlparse
+
+    url = (
+        os.environ.get("SERVER_DOMAIN")
+        or os.environ.get("GATEWAY_BACKEND_URL")
+        or ""
+    ).strip()
+    if not url:
+        raise SystemExit(
+            "ERROR: set SERVER_DOMAIN or GATEWAY_BACKEND_URL in repo .env "
+            "(no hardcoded backend host fallback)"
+        )
+    u = urlparse(url if "://" in url else f"http://{url}")
+    host = u.hostname or ""
+    if not host:
+        raise SystemExit(f"ERROR: cannot parse backend host from {url!r}")
+    if u.port:
+        return f"{host}:{u.port}"
+    if u.scheme == "https":
+        return f"{host}:443"
+    if u.scheme == "http":
+        return f"{host}:80"
+    return host
 
 TARGETS = [
     "chatgpt.com",
@@ -237,6 +279,9 @@ def main() -> int:
         print("SKIP: playwright not installed (pip install playwright && playwright install chromium)")
         return 77
 
+    _load_dotenv()
+    server_host = _server_host_for_endpoint()
+
     targets = [h for h in args.hosts.split(",") if h] or TARGETS
     mock = Mock(list(targets))
     guard_srv, guard_port = serve(make_handler(mock))
@@ -245,7 +290,8 @@ def main() -> int:
     ext_dir = tmp / "extension"
     shutil.copytree(EXT_SRC, ext_dir)
     (ext_dir / "endpoint.js").write_text(
-        f'var GATEWAY_GUARD_BASE = "http://127.0.0.1:{guard_port}";\nvar GATEWAY_SERVER_HOST = "127.0.0.1:6000";\n',
+        f'var GATEWAY_GUARD_BASE = "http://127.0.0.1:{guard_port}";\n'
+        f'var GATEWAY_SERVER_HOST = "{server_host}";\n',
         encoding="utf-8",
     )
     # Mock port + 1/+2 are probed too; nothing else may answer there.

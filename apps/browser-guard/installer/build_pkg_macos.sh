@@ -11,6 +11,23 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
+# Fail closed: never ship stale PAC/backend baked into endpoint.js / config.
+PYTHON="${PYTHON:-}"
+if [[ -z "$PYTHON" ]]; then
+  if [[ -x "$ROOT/.venv-guard/bin/python" ]]; then
+    PYTHON="$ROOT/.venv-guard/bin/python"
+  else
+    PYTHON="$(command -v python3 || command -v python || true)"
+  fi
+fi
+if [[ -z "$PYTHON" ]]; then
+  echo "ERROR: python3 required for sync/verify before .pkg build"
+  exit 1
+fi
+echo "Preflight: sync + verify Guard artifacts vs .env"
+"$PYTHON" scripts/sync_config_from_env.py
+"$PYTHON" scripts/verify_guard_env_sync.py
+
 VERSION="$(tr -d '[:space:]\ufeff' < release/VERSION.txt 2>/dev/null || true)"
 VERSION="${VERSION//$'\xef\xbb\xbf'/}"
 if [[ -z "${VERSION}" ]]; then

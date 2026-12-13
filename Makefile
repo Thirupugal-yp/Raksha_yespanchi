@@ -78,7 +78,7 @@ define EXPOSE_ENV
 	fi
 endef
 
-.PHONY: all help dev dev-pulse build-ui build build-cli run run-cli install-air install-pulse clean test test-cli install-ui setup-workspace work-init work-clean docs docker-image docker-run cleanup-enterprise mod-tidy test-integrations-py test-integrations-ts install-playwright run-e2e run-e2e-ui run-e2e-headed run-e2e-api format ui install-newman run-provider-harness-test run-cli-harness-test test-semantic-cache test-semantic-cache-complete _test-semantic-cache-complete-inner helm-index sync-guard-config configure build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent help-guard
+.PHONY: all help dev dev-pulse build-ui build build-cli run run-cli install-air install-pulse clean test test-cli install-ui setup-workspace work-init work-clean docs docker-image docker-run cleanup-enterprise mod-tidy test-integrations-py test-integrations-ts install-playwright run-e2e run-e2e-ui run-e2e-headed run-e2e-api format ui install-newman run-provider-harness-test run-cli-harness-test test-semantic-cache test-semantic-cache-complete _test-semantic-cache-complete-inner helm-index sync-guard-config configure verify-guard-env check-no-env-hardcodes build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent help-guard
 
 all: help
 
@@ -125,6 +125,12 @@ configure: sync-guard-config ## After editing .env: sync all Guard configs/endpo
 	@$(ECHO) "$(GREEN)Configured from .env. For fleet publish use Browser AI → Setup → Configure, or:$(NC)"
 	@$(ECHO) "  make build-guard-mac   # on a Mac"
 	@$(ECHO) "  make build-guard-windows   # on Windows"
+
+check-no-env-hardcodes: ## Fail if Guard ports/URLs are hardcoded outside allowlist
+	@$(MAKE) -C $(GUARD_MK) check-no-env-hardcodes
+
+verify-guard-env: ## Fail if Guard artifacts disagree with .env
+	@$(MAKE) -C $(GUARD_MK) verify-guard-env
 
 build-guard-windows: ## One-click Windows Guard (sync + EXE + Setup + ZIP). Run on Windows.
 	@$(MAKE) -C $(GUARD_MK) build-guard-windows

@@ -180,8 +180,9 @@ def _fail_open_before_windows_rebuild() -> None:
     """Stop a running Guard and clear PAC policies before replacing the EXE.
 
     If YP_Raksha.exe is killed mid-rebuild while Chrome still has ProxyPacUrl
-    → http://127.0.0.1:18195/proxy.pac, every site (Claude included) shows
-    ERR_PROXY_CONNECTION_FAILED. Clear first so the machine stays online.
+    pointing at the local Guard PAC (PAC_HTTP_HOST:PAC_HTTP_PORT from .env),
+    every site (Claude included) shows ERR_PROXY_CONNECTION_FAILED.
+    Clear first so the machine stays online.
     """
     if platform.system().lower() != "windows":
         return

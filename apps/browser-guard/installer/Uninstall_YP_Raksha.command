@@ -134,7 +134,7 @@ cleanup_leftovers() {
       echo 'set +e'
       echo 'KC="/Library/Keychains/System.keychain"'
       for sha in "${ca_shas[@]:-}"; do
-        [[ -n "$sha" ]] && echo "{ security delete-certificate -Z $sha -t \"\$KC\" || security delete-certificate -Z $sha \"\$KC\"; } >/dev/null 2>&1 || true"
+        [[ -n "$sha" ]] && echo "security delete-certificate -Z $sha \"\$KC\" >/dev/null 2>&1 || true"
       done
       for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
         echo "while { security delete-certificate -c \"$cn\" -t \"\$KC\" || security delete-certificate -c \"$cn\" \"\$KC\"; } >/dev/null 2>&1; do :; done"

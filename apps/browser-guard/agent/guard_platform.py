@@ -1336,45 +1336,18 @@ def _mac_ca_hashes_in(keychain: str) -> list[str]:
     return out
 
 
-def _mac_system_ca_pems() -> dict:
-    """{sha1: PEM} for the Guard / mitmproxy CAs in the System keychain (needed to drop admin trust settings)."""
-    import base64
-    import hashlib
-    import re as _re
-
-    pems: dict = {}
-    for cn in _MAC_CA_COMMON_NAMES:
-        try:
-            done = subprocess.run(
-                ["security", "find-certificate", "-a", "-p", "-c", cn, _MAC_SYSTEM_KEYCHAIN],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False,
-            )
-            for m in _re.finditer(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", done.stdout or "", _re.S):
-                block = m.group(0)
-                der = base64.b64decode("".join(block.splitlines()[1:-1]))
-                pems[hashlib.sha1(der).hexdigest().upper()] = block + "\n"
-        except Exception:
-            pass
-    return pems
-
-
 def _mac_system_cleanup_commands(hashes: list) -> list:
-    """Shell commands (root) that remove CAs from the System keychain INCLUDING their admin trust settings."""
+    """Shell commands (root) that remove CAs from the System keychain.
+
+    Plain delete only — never ``remove-trusted-cert -d`` or ``delete-certificate -t``.
+    Those touch SecTrustSettings and pop a separate "Certificate Trust Settings"
+    password dialog per certificate (the multi-prompt bug on pkg reinstall).
+    Orphaned trust-settings rows for deleted hashes are harmless.
+    """
     cmds: list = []
-    pems = _mac_system_ca_pems() if hashes else {}
     for h in hashes:
-        pem = pems.get(h)
-        if pem:
-            # remove-trusted-cert needs the certificate as a file: write it to a temp file inside the same command.
-            cmds.append(
-                "f=$(mktemp /tmp/yp_ca.XXXXXX) && printf '%s' '" + pem.replace("'", "") + "' > \"$f\" && "
-                "security remove-trusted-cert -d \"$f\" >/dev/null 2>&1; rm -f \"$f\""
-            )
-        # -t (also drop admin trust settings) needs an authorization that "osascript ... with administrator privileges"
-        # cannot grant ("no user interaction was possible") and then deletes NOTHING -> always fall back to a plain delete.
         cmds.append(
-            f'{{ security delete-certificate -Z {h} -t "{_MAC_SYSTEM_KEYCHAIN}" || '
-            f'security delete-certificate -Z {h} "{_MAC_SYSTEM_KEYCHAIN}"; }} >/dev/null 2>&1'
+            f'security delete-certificate -Z {h} "{_MAC_SYSTEM_KEYCHAIN}" >/dev/null 2>&1 || true'
         )
     return cmds
 
@@ -1442,13 +1415,12 @@ def _mac_purge_stale_mitmproxy_cas(keep_thumb: str = "", *, allow_admin: bool = 
     login_hashes = _mac_ca_hashes_in(login)
 
     def _del_login(h: str) -> None:
+        # Plain delete only — ``-t`` triggers Certificate Trust Settings UI per cert.
         try:
-            for args in (["-Z", h, "-t", login], ["-Z", h, login]):
-                if subprocess.run(
-                    ["security", "delete-certificate", *args],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
-                ).returncode == 0:
-                    break
+            subprocess.run(
+                ["security", "delete-certificate", "-Z", h, login],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
+            )
         except Exception:
             pass
 

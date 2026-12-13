@@ -85,7 +85,8 @@ COPY apps/browser-guard/installer/EMPLOYEE_README.txt /app/installer/EMPLOYEE_RE
 COPY apps/browser-guard/config/gateway_guard_config.json /app/gateway_guard_config.json
 
 # Getting arguments
-ARG ARG_APP_PORT=8001
+# Must match APP_PORT from repo .env at image build time (no silent 8001 default).
+ARG ARG_APP_PORT=6000
 ARG ARG_APP_HOST=0.0.0.0
 ARG ARG_LOG_LEVEL=info
 ARG ARG_LOG_STYLE=json

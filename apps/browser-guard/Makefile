@@ -15,13 +15,15 @@ REPO_ROOT := $(abspath $(ROOT)/../..)
 PYTHON ?= python3
 UNAME_S := $(shell uname -s 2>/dev/null || echo unknown)
 
-.PHONY: help sync-guard-config configure build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent
+.PHONY: help sync-guard-config configure build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent verify-guard-env check-no-env-hardcodes
 
 help: ## Show Guard build targets
 	@echo "Gateway Guard build"
 	@echo ""
-	@echo "  make sync-guard-config       Sync configs/docs from repo .env"
+	@echo "  make sync-guard-config       Sync configs/docs from repo .env (+ verify)"
 	@echo "  make configure               Same as sync-guard-config (after editing .env)"
+	@echo "  make verify-guard-env        Fail if endpoint.js/config disagree with .env"
+	@echo "  make check-no-env-hardcodes  Fail if PAC/backend ports hardcoded in source"
 	@echo "  make build-guard-windows     Windows: sync + EXE + Setup + ZIP (run on Windows)"
 	@echo "  make build-guard-mac         macOS: sync + .app + Safari ext + ZIP (run on a Mac)"
 	@echo "  make build-guard-mac-pkg     macOS: .pkg (run after build-guard-mac)"
@@ -37,6 +39,13 @@ configure: sync-guard-config ## Alias: sync everything from .env after you edit 
 sync-guard-config: ## Sync Guard JSON/docs/ISS from repo .env
 	@echo "==> sync_config_from_env.py"
 	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/sync_config_from_env.py || python scripts/sync_config_from_env.py)
+	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/verify_guard_env_sync.py || python scripts/verify_guard_env_sync.py)
+
+verify-guard-env: ## Fail if endpoint.js / Guard JSON disagree with .env
+	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/verify_guard_env_sync.py || python scripts/verify_guard_env_sync.py)
+
+check-no-env-hardcodes: ## Fail if PAC/backend ports are hardcoded outside allowlist
+	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/check_no_env_hardcodes.py || python scripts/check_no_env_hardcodes.py)
 
 build-guard-windows: ## Full Windows installer pipeline
 	@ok=0; \
@@ -66,7 +75,8 @@ build-guard-mac-pkg: ## macOS product .pkg (needs release/Gateway_Guard.app)
 		echo "ERROR: build-guard-mac-pkg must run on a Mac."; \
 		exit 1; \
 	fi
-	@echo "==> build_pkg_macos.sh"
+	@echo "==> sync + verify .env artifacts, then build_pkg_macos.sh"
+	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/sync_config_from_env.py && $(PYTHON) scripts/verify_guard_env_sync.py || (python scripts/sync_config_from_env.py && python scripts/verify_guard_env_sync.py))
 	@cd "$(ROOT)" && ./installer/build_pkg_macos.sh
 
 build-guard-agent: ## PyInstaller agent only (current OS; syncs via build_agent.py)

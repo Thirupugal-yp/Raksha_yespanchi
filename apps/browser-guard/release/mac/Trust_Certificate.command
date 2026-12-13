@@ -119,7 +119,7 @@ _drop_login_ca_copies() {
   local kc h; kc="$(_login_kc)"
   _admin_trusts "$1" || return 0
   while IFS= read -r h; do
-    [[ -n "$h" ]] && { security delete-certificate -Z "$h" -t "$kc" || security delete-certificate -Z "$h" "$kc"; } >/dev/null 2>&1 || true
+    [[ -n "$h" ]] && security delete-certificate -Z "$h" "$kc" >/dev/null 2>&1 || true
   done < <(_guard_ca_hashes "$kc")
 }
 
@@ -138,25 +138,26 @@ if command -v openssl >/dev/null 2>&1; then
   KEEP="$(openssl x509 -in "$CERT" -outform DER 2>/dev/null | openssl dgst -sha1 -hex 2>/dev/null | awk '{print toupper($NF)}' | tr -d ':')"
 fi
 
-# Login keychain purge: no admin (fast, no prompt).
+# Login keychain purge: plain delete only (never -t — that pops Certificate Trust Settings per cert).
 for kc in "$HOME/Library/Keychains/login.keychain-db" "$HOME/Library/Keychains/login.keychain"; do
   [[ -e "$kc" ]] || continue
   for cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
     while IFS= read -r h; do
       [[ -z "$h" ]] && continue
       [[ -n "$KEEP" && "$h" == "$KEEP" ]] && continue
-      { security delete-certificate -Z "$h" -t "$kc" || security delete-certificate -Z "$h" "$kc"; } >/dev/null 2>&1 || true
+      security delete-certificate -Z "$h" "$kc" >/dev/null 2>&1 || true
     done < <(security find-certificate -a -c "$cn" -Z "$kc" 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' ')
   done
 done
 
-# System keychain: ONE admin elevation — purge stale + add current CA.
+# System keychain: ONE admin elevation — plain-delete stale + ONE add-trusted-cert.
+# Do not use delete -t / remove-trusted-cert (extra Certificate Trust Settings dialogs).
 SYS_PURGE=""
 for cn in mitmproxy "mitmproxy CA" "Gateway Guard" "YP Raksha"; do
   while IFS= read -r h; do
     [[ -z "$h" ]] && continue
     [[ -n "$KEEP" && "$h" == "$KEEP" ]] && continue
-    SYS_PURGE+="{ security delete-certificate -Z $h -t /Library/Keychains/System.keychain || security delete-certificate -Z $h /Library/Keychains/System.keychain; } >/dev/null 2>&1 || true; "
+    SYS_PURGE+="security delete-certificate -Z $h /Library/Keychains/System.keychain >/dev/null 2>&1 || true; "
   done < <(security find-certificate -a -c "$cn" -Z /Library/Keychains/System.keychain 2>/dev/null | awk -F': ' '/SHA-1 hash:/{print toupper($2)}' | tr -d ' ')
 done
 

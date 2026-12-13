@@ -256,7 +256,7 @@ _drop_login_ca_copies() {
   local kc h; kc="$(_login_kc)"
   _admin_trusts "$1" || return 0
   while IFS= read -r h; do
-    [[ -n "$h" ]] && { security delete-certificate -Z "$h" -t "$kc" || security delete-certificate -Z "$h" "$kc"; } >/dev/null 2>&1 || true
+    [[ -n "$h" ]] && security delete-certificate -Z "$h" "$kc" >/dev/null 2>&1 || true
   done < <(_guard_ca_hashes "$kc")
 }
   if security verify-cert -c "$CERT" -p ssl >/dev/null 2>&1 && _ca_is_single "$(_ca_thumb "$CERT")"; then

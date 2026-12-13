@@ -122,28 +122,47 @@ def _guard_headers() -> dict:
 
 
 def _backend() -> str:
-    return (
+    url = (
         os.environ.get("RAKSHA_BASE_URL")
         or os.environ.get("GATEWAY_BACKEND_URL")
         or os.environ.get("SERVER_DOMAIN")
-        or "http://127.0.0.1:6000"
-    ).rstrip("/")
+        or ""
+    ).strip().rstrip("/")
+    if not url:
+        raise SystemExit(
+            "ERROR: set SERVER_DOMAIN or GATEWAY_BACKEND_URL in repo .env "
+            "(no hardcoded backend fallback)"
+        )
+    return url
 
 
 def _pac_base() -> str:
-    port = int(os.environ.get("PAC_HTTP_PORT") or "18195")
+    port_s = (os.environ.get("PAC_HTTP_PORT") or "").strip()
+    host = (os.environ.get("PAC_HTTP_HOST") or "").strip() or "127.0.0.1"
+    if host in ("0.0.0.0", "*", "::"):
+        host = "127.0.0.1"
+    port = 0
+    if port_s:
+        port = int(port_s)
     for p in (
         Path.home() / "Library/Application Support/Gateway/Guard/failsafe_contact.json",
         BG / "agent" / "gateway_guard_config.json",
     ):
         if p.is_file():
             try:
-                cfg = json.loads(p.read_text())
-                if cfg.get("pac_http_port"):
+                cfg = json.loads(p.read_text(encoding="utf-8"))
+                if cfg.get("pac_http_port") and not port_s:
                     port = int(cfg["pac_http_port"])
+                h = (cfg.get("pac_http_host") or "").strip()
+                if h and host == "127.0.0.1" and not (os.environ.get("PAC_HTTP_HOST") or "").strip():
+                    host = "127.0.0.1" if h in ("0.0.0.0", "*", "::") else h
             except Exception:
                 pass
-    return f"http://127.0.0.1:{port}"
+    if not port:
+        raise SystemExit(
+            "ERROR: set PAC_HTTP_PORT in repo .env (no hardcoded PAC port fallback)"
+        )
+    return f"http://{host}:{port}"
 
 
 def _act(dec: dict) -> str:

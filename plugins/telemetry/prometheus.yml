@@ -2,11 +2,12 @@
 global:
   scrape_interval: 5s # Scrape every 5 seconds
 
-# Note: Target port must match APP_PORT in .env (Gateway default: 8001).
-# - Local / host scrape: host.docker.internal:8001
-# - Same Docker network: gateway_tech:8001 (or CONTAINER_NAME from .env)
+# IMPORTANT: Target port must match APP_PORT in repo .env (see .env.example APP_PORT=6000).
+# Prometheus YAML cannot read .env — update this target when APP_PORT changes.
+# - Local / host scrape: host.docker.internal:<APP_PORT>
+# - Same Docker network: <CONTAINER_NAME>:<APP_PORT>
 
 scrape_configs:
   - job_name: "gateway-api"
     static_configs:
-      - targets: ["host.docker.internal:8001"] # /metrics — APP_PORT from .env
+      - targets: ["host.docker.internal:6000"] # keep in sync with APP_PORT
