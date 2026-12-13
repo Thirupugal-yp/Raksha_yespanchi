@@ -37,7 +37,7 @@ PROXY = (os.environ.get("GATEWAY_PROXY_ADDR") or "").strip()
 if not PROXY:
     raise SystemExit("GATEWAY_PROXY_ADDR is not set in .env")
 TARGETS = ["chatgpt.com", "claude.ai", "perplexity.ai"]
-ALLOWLISTED_TARGET = "cursor.com"  # excluded from Guard; must stay DIRECT even if listed
+ALLOWLISTED_TARGET = "teams.microsoft.com"  # excluded from Guard; must stay DIRECT even if listed
 
 os.environ.pop("GATEWAY_PAC_TARGETS_FAIL_CLOSED", None)
 
@@ -117,8 +117,8 @@ else:
         "www.chatgpt.com",
         "claude.ai",
         "api.perplexity.ai",
-        "cursor.com",
-        "api2.cursor.sh",
+        "teams.microsoft.com",
+        "sub.teams.microsoft.com",
         "anthropic.com",
         "api.anthropic.com",
         "example.org",
@@ -153,8 +153,8 @@ else:
             results["api.perplexity.ai"] == f"PROXY {PROXY}",
             results["api.perplexity.ai"],
         )
-        test("allowlisted cursor.com stays DIRECT even if targeted", results["cursor.com"] == "DIRECT")
-        test("allowlisted api2.cursor.sh stays DIRECT", results["api2.cursor.sh"] == "DIRECT")
+        test("allowlisted teams.microsoft.com stays DIRECT even if targeted", results["teams.microsoft.com"] == "DIRECT")
+        test("allowlisted teams subdomain stays DIRECT", results["sub.teams.microsoft.com"] == "DIRECT")
         test("anthropic.com stays DIRECT (allowlist)", results["anthropic.com"] == "DIRECT")
         test("api.anthropic.com (not targeted) falls through DIRECT", results["api.anthropic.com"] == "DIRECT")
         test("non-target site DIRECT", results["example.org"] == "DIRECT")

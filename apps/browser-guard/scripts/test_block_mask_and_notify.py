@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BLOCK rule action: prompt is FULLY masked (XXXX) and sent, a Guard notification fires, no error.
 
-Target Apps (ChatGPT, Claude, Gemini Ask/app, Antigravity, Copilot, VS Code, Cursor) are the
+Target Apps (ChatGPT, Claude, Gemini App/Ask, Copilot) are the
 only hardcoded catalog; Websites are admin-driven. Control comes from the Target Apps switches:
 
     Block app ON  (Monitor ON or OFF) -> the app is blocked (never forwarded)
@@ -48,9 +48,6 @@ APPS = [
     ("Gemini", "gemini.google.com", "Gemini", "/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate",
      lambda t: urllib.parse.urlencode({"f.req": json.dumps([[t, 0, None, []], None, ["", "", ""]])}).encode()),
     ("Copilot", "copilot.microsoft.com", "Copilot", "/c/api/chat", _openai),
-    ("Cursor", "cursor.com", "Cursor", "/api/chat", _openai),
-    ("VS Code", "vscode.dev", "vscode", "/api/chat", _openai),
-    ("Antigravity", "cloudcode-pa.googleapis.com", "Antigravity", "/v1internal:generateContent", _openai),
 ]
 
 STATE = {

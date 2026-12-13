@@ -107,7 +107,12 @@ if [[ -d "$APP" ]]; then
   if ls -ldO "$APP" 2>/dev/null | grep -q "uchg"; then
     emit PASS "delete-lock (uchg) active"
   else
-    emit WARN "delete-lock (uchg) not set" "set by Guard on start; re-check after it has been running a minute"
+    emit WARN "delete-lock (uchg) not set" "pkg postinstall / Guard start should set this; Trash must fail without uninstall key"
+  fi
+  if ls -led "$APP" 2>/dev/null | grep -qi "deny delete"; then
+    emit PASS "delete-lock (ACL deny) active"
+  else
+    emit WARN "delete-lock (ACL deny) not set" "applied by .pkg postinstall as root; reinstall .pkg if missing"
   fi
 else
   emit WARN "app not in /Applications" "Guard may be running from source / another location (developer Mac)"

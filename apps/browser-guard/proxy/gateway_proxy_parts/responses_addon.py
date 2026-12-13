@@ -5801,8 +5801,6 @@ _AI_DESKTOP_HOSTS = (
     "copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com",
     "sydney.bing.com", "edgeservices.bing.com", "substrate.office.com",
     "m365copilotapp.svc.cloud.microsoft",
-    "cursor.com", "cursor.sh", "cursorapi.com",
-    "cloudcode-pa.googleapis.com",
 )
 
 

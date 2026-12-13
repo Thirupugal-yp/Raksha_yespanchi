@@ -166,7 +166,7 @@ func TestFreshLogstoreMigrationsAndBrowserAISchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTargetApps failed: %v", err)
 	}
-	if len(apps) < 8 {
+	if len(apps) < 5 {
 		t.Fatalf("expected seeded builtin target apps, got %d", len(apps))
 	}
 	if err := mgr.CreateTargetApp(ctx, &BrowserTargetApp{

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Target Apps: hardcoded catalog + Block / Monitor behaviour through the REAL proxy addon.
 
-Target Apps (ChatGPT, Claude, Gemini Ask/app, Antigravity, Copilot, VS Code, Cursor) are the
-only hardcoded catalog; Websites are admin-driven. Control comes from the Target Apps switches:
+Target Apps (ChatGPT, Claude, Gemini App/Ask, Copilot) are the only hardcoded catalog;
+Websites are admin-driven. Control comes from the Target Apps switches:
 
     Block app ON  (Monitor ON or OFF) -> the app is blocked (never forwarded)
     Monitor ON, Block OFF             -> prompts are predicted: Block / Redact rules run, no error
@@ -48,9 +48,6 @@ APPS = [
     ("Gemini", "gemini.google.com", "Gemini", "/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate",
      lambda t: urllib.parse.urlencode({"f.req": json.dumps([[t, 0, None, []], None, ["", "", ""]])}).encode()),
     ("Copilot", "copilot.microsoft.com", "Copilot", "/c/api/chat", _openai),
-    ("Cursor", "cursor.com", "Cursor", "/api/chat", _openai),
-    ("VS Code", "vscode.dev", "vscode", "/api/chat", _openai),
-    ("Antigravity", "cloudcode-pa.googleapis.com", "Antigravity", "/v1internal:generateContent", _openai),
 ]
 
 STATE = {
@@ -180,20 +177,28 @@ def verdict(f, original: bytes) -> str:
     return "allow"
 
 
-print("\n1) Catalog: hardcoded Target Apps present, Perplexity gone")
+print("\n1) Catalog: hardcoded Target Apps present; Perplexity/Cursor/VS Code/Antigravity gone")
 for exe, host in (("chatgpt.exe", "chatgpt.com"), ("claude.exe", "claude.ai"), ("gemini.exe", "gemini.google.com"),
-                  ("copilot.exe", "copilot.microsoft.com"), ("cursor.exe", "cursor.com"),
-                  ("antigravity.exe", "cloudcode-pa.googleapis.com"), ("code.exe", "vscode.dev")):
+                  ("copilot.exe", "copilot.microsoft.com")):
     got = dac.DESKTOP_AI_WIN_EXES.get(exe)
     check(f"win {exe} -> {host}", bool(got) and got[0] == host, str(got))
 for name, host in (("ChatGPT", "chatgpt.com"), ("Claude", "claude.ai"), ("Gemini", "gemini.google.com"),
-                   ("Copilot", "copilot.microsoft.com"), ("Cursor", "cursor.com")):
+                   ("Copilot", "copilot.microsoft.com")):
     got = dac.DESKTOP_AI_MAC_APPS.get(name)
     check(f"mac {name} -> {host}", bool(got) and got[0] == host, str(got))
+for gone_exe in ("cursor.exe", "antigravity.exe", "code.exe", "perplexity.exe"):
+    check(f"win {gone_exe} removed", gone_exe not in dac.DESKTOP_AI_WIN_EXES)
+for gone_name in ("Cursor", "Antigravity", "Visual Studio Code", "Perplexity"):
+    check(f"mac {gone_name} removed", gone_name not in dac.DESKTOP_AI_MAC_APPS)
 blob = json.dumps([dac.DESKTOP_AI_WIN_EXES, dac.DESKTOP_AI_MAC_APPS, dac.DESKTOP_AI_MAC_BUNDLE_IDS,
                    [list(x) for x in dac.DESKTOP_AI_WIN_PATH_SEEDS], [list(x) for x in dac.DESKTOP_AI_WIN_WALK_ROOTS]]).lower()
 check("Perplexity removed from Target Apps catalog", "perplexity" not in blob)
+check("Cursor removed from Target Apps catalog", "cursor" not in blob)
+check("Antigravity removed from Target Apps catalog", "antigravity" not in blob)
+check("VS Code removed from Target Apps catalog", "vscode" not in blob and "visual studio code" not in blob)
 check("Perplexity not in desktop host list", "perplexity.ai" not in ns["_AI_DESKTOP_HOSTS"])
+check("Cursor not in desktop host list", "cursor.com" not in ns["_AI_DESKTOP_HOSTS"])
+check("Antigravity not in desktop host list", "cloudcode-pa.googleapis.com" not in ns["_AI_DESKTOP_HOSTS"])
 
 print("\n2) Block / Monitor matrix per app (desktop UA)")
 rows = [("Block ON, Monitor ON", True, True), ("Block ON, Monitor OFF", True, False)]

@@ -328,9 +328,21 @@ if [[ -n "$MDM_PROFILE" ]]; then
 fi
 
 # Lock app against Finder/rm delete before start — uninstall key required to remove.
-# Guard heartbeat also re-applies this lock if someone clears chflags manually.
+# Windows icacls deny-delete parity: ACL deny + uchg. Heartbeat re-applies if cleared.
 echo "Locking install against unauthorized delete..."
+_lock_user="$(id -un 2>/dev/null || echo "")"
+if [[ -n "$_lock_user" && "$_lock_user" != "root" ]]; then
+  chmod -RN "$DEST" 2>/dev/null || true
+  chmod -R +a "user:${_lock_user} deny delete,delete_child,writeattr,writeextattr,chown" "$DEST" 2>/dev/null || true
+fi
 chflags -R uchg "$DEST" 2>/dev/null || true
+if [[ -n "${SAFARI_DEST:-}" && -d "$SAFARI_DEST" ]]; then
+  if [[ -n "$_lock_user" && "$_lock_user" != "root" ]]; then
+    chmod -RN "$SAFARI_DEST" 2>/dev/null || true
+    chmod -R +a "user:${_lock_user} deny delete,delete_child,writeattr,writeextattr,chown" "$SAFARI_DEST" 2>/dev/null || true
+  fi
+  chflags -R uchg "$SAFARI_DEST" 2>/dev/null || true
+fi
 
 # Silent start: LaunchAgent KeepAlive only — no dialogs, no Safari/open mid-update
 echo "Starting YP Raksha silently at $DEST ..."

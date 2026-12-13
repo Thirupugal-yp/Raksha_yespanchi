@@ -154,3 +154,32 @@ begin
     Exec(ExpandConstant('{sys}\icacls.exe'), '"' + ExpandConstant('{app}') + '" /remove:d "' + GetUserNameString + '" /T /C /Q', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := '';
 end;
+
+procedure ApplyDeleteLock(const AppDir: String);
+var
+  ResultCode: Integer;
+  UserName: String;
+begin
+  { Mac pkg postinstall parity: lock install folder immediately so Explorer delete
+    fails without the company uninstall key. Guard heartbeat re-applies the same rule. }
+  if not DirExists(AppDir) then
+    exit;
+  UserName := GetUserNameString;
+  if UserName = '' then
+    exit;
+  { Drop prior deny first — icacls /deny appends a new ACE every call. }
+  Exec(ExpandConstant('{sys}\icacls.exe'), '"' + AppDir + '" /remove:d "' + UserName + '" /T /C /Q', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  { DE/DC = delete; WD/AD = create files/dirs (needed to empty a folder before delete). }
+  Exec(ExpandConstant('{sys}\icacls.exe'), '"' + AppDir + '" /deny "' + UserName + ':(OI)(CI)(DE,DC,WD,AD)" /T /C /Q', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    ApplyDeleteLock(ExpandConstant('{app}'));
+    { Legacy path from older Setup builds — lock if still present. }
+    if DirExists(ExpandConstant('{localappdata}\Programs\Gateway\Guard')) then
+      ApplyDeleteLock(ExpandConstant('{localappdata}\Programs\Gateway\Guard'));
+  end;
+end;

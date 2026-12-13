@@ -1,0 +1,18 @@
+#!/bin/bash
+# Runs BEFORE payload extract. Clear delete-locks so an update can replace
+# /Applications/YP_Raksha.app (chflags uchg / ACL deny would otherwise block the pkg).
+set -euo pipefail
+
+for APP in \
+  "/Applications/YP_Raksha.app" \
+  "/Applications/YP-Raksha Safari.app" \
+  "/Applications/Gateway_Guard.app" \
+  "/Applications/UnifAI_Guard.app"
+do
+  if [[ -d "$APP" ]]; then
+    chflags -R nouchg,noschg "$APP" 2>/dev/null || chflags -R nouchg "$APP" 2>/dev/null || true
+    chmod -RN "$APP" 2>/dev/null || true
+  fi
+done
+
+exit 0

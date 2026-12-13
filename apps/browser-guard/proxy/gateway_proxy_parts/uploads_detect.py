@@ -1363,10 +1363,13 @@ def _upload_name_already_cached(domain: str, name: str, *, except_uid: str = "")
     except Exception:
         aliases = [(domain or "").strip().lower()]
     aliases = [a for a in aliases if a]
+    surface = _current_monitor_surface(domain)
     with _UPLOAD_FILE_CACHE_LOCK:
         seen: set[str] = set()
         for alias in aliases:
-            for entry in list(_UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias), []) or []):
+            for entry in list(_UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias, surface), []) or []):
+                if not _entry_matches_surface(entry, surface):
+                    continue
                 uid = str(entry.get("cache_uid") or id(entry))
                 if uid in seen or (skip and uid == skip):
                     continue
@@ -1374,8 +1377,8 @@ def _upload_name_already_cached(domain: str, name: str, *, except_uid: str = "")
                 cur = (entry.get("file_name") or "").strip().lower()
                 if cur == want and _is_real_user_upload_name(entry.get("file_name") or ""):
                     return True
-            latest = _UPLOAD_FILE_CACHE.get(f"{alias}|latest")
-            if latest:
+            latest = _UPLOAD_FILE_CACHE.get(_upload_cache_key(alias, "latest", surface=surface))
+            if latest and _entry_matches_surface(latest, surface):
                 uid = str(latest.get("cache_uid") or id(latest))
                 if uid not in seen and not (skip and uid == skip):
                     cur = (latest.get("file_name") or "").strip().lower()
@@ -1384,9 +1387,17 @@ def _upload_name_already_cached(domain: str, name: str, *, except_uid: str = "")
     return False
 
 
+def _pending_name_key(domain: str) -> str:
+    """Pending-name map key scoped by monitor surface (desktop vs browser)."""
+    d = (domain or "").strip().lower()
+    if not d:
+        return ""
+    return _upload_surface_prefix(d)
+
+
 def remember_pending_upload_name_for_domain(domain: str, name: str) -> None:
     """Queue a real filename for this Target so the next nameless CDN cache can bind it."""
-    d = (domain or "").strip().lower()
+    d = _pending_name_key(domain)
     got = _sanitize_upload_filename(name or "")
     if not d or not got or not _is_real_user_upload_name(got):
         return
@@ -1403,19 +1414,23 @@ def remember_pending_upload_name_for_domain(domain: str, name: str) -> None:
 
 def peek_pending_upload_name_for_domain(domain: str) -> str:
     """Latest pending real name for domain (do not consume)."""
-    d = (domain or "").strip().lower()
+    d = _pending_name_key(domain)
     if not d:
         return ""
+    surface = _current_monitor_surface(domain)
     with _DOMAIN_PENDING_NAMES_LOCK:
         _purge_pending_names_locked()
         q = _DOMAIN_PENDING_NAMES.get(d) or []
         if not q:
-            # Try domain alias roots
-            for key, qq in _DOMAIN_PENDING_NAMES.items():
-                if key.endswith(d) or d.endswith(key):
-                    if qq:
-                        got = qq[-1]
-                        return got if _is_real_user_upload_name(got) else ""
+            # Same-surface aliases only (never cross app↔browser).
+            for alias in (upload_domain_aliases(domain) or []):
+                key = _upload_surface_prefix(alias, surface)
+                if key == d:
+                    continue
+                qq = _DOMAIN_PENDING_NAMES.get(key) or []
+                if qq:
+                    got = qq[-1]
+                    return got if _is_real_user_upload_name(got) else ""
             return ""
         got = q[-1]
     return got if _is_real_user_upload_name(got) else ""
@@ -1435,13 +1450,16 @@ def _pending_name_fits(name: str, raw: bytes = b"", content_type: str = "") -> b
 
 def _consume_pending_name(domain: str, name: str) -> None:
     """Remove this exact name from the domain's pending queue (not just the oldest one)."""
-    d = (domain or "").strip().lower()
+    d = _pending_name_key(domain)
     want = (name or "").strip().lower()
     if not d or not want:
         return
+    surface = _current_monitor_surface(domain)
+    alias_keys = {_upload_surface_prefix(a, surface) for a in (upload_domain_aliases(domain) or [])}
+    alias_keys.add(d)
     with _DOMAIN_PENDING_NAMES_LOCK:
         for key in list(_DOMAIN_PENDING_NAMES.keys()):
-            if key != d and not (key.endswith(d) or d.endswith(key)):
+            if key not in alias_keys:
                 continue
             qq = _DOMAIN_PENDING_NAMES.get(key) or []
             for i, v in enumerate(qq):
@@ -1524,9 +1542,12 @@ def take_pending_upload_name_for_domain(domain: str, raw: bytes = b"", content_t
 
     Skip names already shown on a cached file so File A's name cannot label File B.
     """
-    d = (domain or "").strip().lower()
+    raw_d = (domain or "").strip().lower()
+    d = _pending_name_key(domain)
     if not d:
         return ""
+    surface = _current_monitor_surface(domain)
+    alias_keys = [_upload_surface_prefix(a, surface) for a in (upload_domain_aliases(domain) or [])]
     got = ""
     with _DOMAIN_PENDING_NAMES_LOCK:
         _purge_pending_names_locked()
@@ -1548,8 +1569,8 @@ def take_pending_upload_name_for_domain(domain: str, raw: bytes = b"", content_t
         while True:
             val = _pop_from(d)
             if not val:
-                for key in list(_DOMAIN_PENDING_NAMES.keys()):
-                    if key != d and (key.endswith(d) or d.endswith(key)):
+                for key in alias_keys:
+                    if key != d:
                         val = _pop_from(key)
                         if val:
                             break
@@ -1561,7 +1582,7 @@ def take_pending_upload_name_for_domain(domain: str, raw: bytes = b"", content_t
     # Iterative fallback — avoid RecursionError if _upload_name_already_cached
     # keeps returning True for every pending name (max 10 attempts).
     _attempts = 0
-    while got and _upload_name_already_cached(d, got) and _attempts < 10:
+    while got and _upload_name_already_cached(raw_d, got) and _attempts < 10:
         _attempts += 1
         with _DOMAIN_PENDING_NAMES_LOCK:
             _purge_pending_names_locked()
@@ -1578,20 +1599,22 @@ def take_pending_upload_name_for_domain(domain: str, raw: bytes = b"", content_t
             got = ""
             break
         got = _next_val
-    return got if _is_real_user_upload_name(got) and not _upload_name_already_cached(d, got) else ""
+    return got if _is_real_user_upload_name(got) and not _upload_name_already_cached(raw_d, got) else ""
 
 
 def list_pending_upload_names_for_domain(domain: str) -> list[str]:
     """Copy of pending real names (do not consume) — used to label multi-file Sends."""
-    d = (domain or "").strip().lower()
+    d = _pending_name_key(domain)
     if not d:
         return []
+    surface = _current_monitor_surface(domain)
     out: list[str] = []
     with _DOMAIN_PENDING_NAMES_LOCK:
         _purge_pending_names_locked()
         keys = [d]
-        for key in _DOMAIN_PENDING_NAMES:
-            if key != d and (key.endswith(d) or d.endswith(key)):
+        for alias in (upload_domain_aliases(domain) or []):
+            key = _upload_surface_prefix(alias, surface)
+            if key not in keys:
                 keys.append(key)
         seen: set[str] = set()
         for key in keys:
@@ -1618,19 +1641,22 @@ def rename_recent_nameless_caches(domain: str, name: str, file_id: str = "") -> 
     if not aliases:
         return 0
     changed = 0
+    surface = _current_monitor_surface(domain)
     with _UPLOAD_FILE_CACHE_LOCK:
         _purge_upload_file_cache()
         candidates: list[dict] = []
         seen: set[str] = set()
         for alias in aliases:
-            for entry in list(_UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias), [])):
+            for entry in list(_UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias, surface), [])):
+                if not _entry_matches_surface(entry, surface):
+                    continue
                 uid = str(entry.get("cache_uid") or id(entry))
                 if uid in seen:
                     continue
                 seen.add(uid)
                 candidates.append(entry)
-            latest = _UPLOAD_FILE_CACHE.get(f"{alias}|latest")
-            if latest:
+            latest = _UPLOAD_FILE_CACHE.get(_upload_cache_key(alias, "latest", surface=surface))
+            if latest and _entry_matches_surface(latest, surface):
                 uid = str(latest.get("cache_uid") or id(latest))
                 if uid not in seen:
                     seen.add(uid)
@@ -1696,11 +1722,11 @@ def rename_recent_nameless_caches(domain: str, name: str, file_id: str = "") -> 
             if fid:
                 entry["file_id"] = fid
                 for alias in aliases:
-                    _UPLOAD_FILE_CACHE[f"{alias}|id|{fid}"] = entry
+                    _UPLOAD_FILE_CACHE[_upload_cache_key(alias, "id", fid)] = entry
                     if fid.startswith("file-"):
-                        _UPLOAD_FILE_CACHE[f"{alias}|id|{fid[5:]}"] = entry
+                        _UPLOAD_FILE_CACHE[_upload_cache_key(alias, "id", fid[5:])] = entry
                     else:
-                        _UPLOAD_FILE_CACHE[f"{alias}|id|file-{fid}"] = entry
+                        _UPLOAD_FILE_CACHE[_upload_cache_key(alias, "id", f"file-{fid}")] = entry
             if raw:
                 remember_upload_name_by_bytes(bytes(raw), entry["file_name"])
             if fid:
@@ -3213,8 +3239,51 @@ def _purge_upload_file_cache(now: float | None = None) -> None:
     _purge_upload_queues(now)
 
 
-def _upload_queue_key(alias: str) -> str:
-    return f"{alias}::__queue__"
+def _current_monitor_surface(domain: str = "") -> str:
+    """'app' or 'browser' — keeps desktop Copilot file state off browser Copilot sites."""
+    try:
+        from extract_office_backend import classify_client_monitor
+
+        m = str(classify_client_monitor(domain or "") or "").strip().lower()
+        if m == "app":
+            return "app"
+    except Exception:
+        pass
+    return "browser"
+
+
+def _upload_surface_prefix(alias: str, surface: str | None = None) -> str:
+    """Cache/queue key host prefix scoped by monitor surface (never shared across app/browser)."""
+    a = (alias or "").strip().lower()
+    s = (surface or _current_monitor_surface(a)).strip().lower()
+    if s not in ("app", "browser"):
+        s = "browser"
+    return f"{a}|{s}"
+
+
+def _upload_cache_key(alias: str, kind: str, *parts: str, surface: str | None = None) -> str:
+    """Build a surface-scoped upload cache key (latest / name / id)."""
+    pref = _upload_surface_prefix(alias, surface)
+    k = (kind or "").strip().lower()
+    if k == "latest":
+        return f"{pref}|latest"
+    if not parts:
+        return f"{pref}|{k}"
+    return f"{pref}|{k}|" + "|".join(str(p) for p in parts)
+
+
+def _upload_queue_key(alias: str, surface: str | None = None) -> str:
+    return f"{_upload_surface_prefix(alias, surface)}::__queue__"
+
+
+def _entry_matches_surface(entry: dict | None, surface: str) -> bool:
+    if not entry:
+        return False
+    m = str((entry or {}).get("monitor") or "").strip().lower()
+    if not m:
+        # Legacy rows (pre-surface keys): treat as browser-only so desktop never inherits them.
+        return surface == "browser"
+    return m == surface
 
 
 def _purge_upload_queues(now: float | None = None) -> None:
@@ -3232,14 +3301,15 @@ def _remove_cache_keys_for_entry(entry: dict, aliases: list[str]) -> None:
     fname = (entry.get("file_name") or "attachment").lower()
     fid = entry.get("file_id") or ""
     uid = entry.get("cache_uid")
+    surface = str(entry.get("monitor") or "").strip().lower() or _current_monitor_surface()
     for alias in aliases:
-        _UPLOAD_FILE_CACHE.pop(f"{alias}|latest", None)
-        _UPLOAD_FILE_CACHE.pop(f"{alias}|name|{fname}", None)
+        _UPLOAD_FILE_CACHE.pop(_upload_cache_key(alias, "latest", surface=surface), None)
+        _UPLOAD_FILE_CACHE.pop(_upload_cache_key(alias, "name", fname, surface=surface), None)
         if fid:
-            _UPLOAD_FILE_CACHE.pop(f"{alias}|id|{fid}", None)
-            _UPLOAD_FILE_CACHE.pop(f"{alias}|id|file-{fid}", None)
+            _UPLOAD_FILE_CACHE.pop(_upload_cache_key(alias, "id", fid, surface=surface), None)
+            _UPLOAD_FILE_CACHE.pop(_upload_cache_key(alias, "id", f"file-{fid}", surface=surface), None)
         if uid:
-            qkey = _upload_queue_key(alias)
+            qkey = _upload_queue_key(alias, surface)
             if qkey in _UPLOAD_FILE_QUEUES:
                 _UPLOAD_FILE_QUEUES[qkey] = [
                     e for e in _UPLOAD_FILE_QUEUES[qkey] if e.get("cache_uid") != uid
@@ -3850,19 +3920,21 @@ def cache_upload_file(
             pass
     fname_key = (entry["file_name"] or "").lower()
     entry["cache_uid"] = f"{entry['ts']:.6f}|{fname_key}|{len(stored)}"
+    surface = _current_monitor_surface(domain)
+    entry["monitor"] = surface
     keys: list[str] = []
     aliases = upload_domain_aliases(domain)
     for alias in aliases:
         if file_id:
-            keys.append(f"{alias}|id|{file_id}")
-        keys.append(f"{alias}|name|{fname_key}")
-        keys.append(f"{alias}|latest")
+            keys.append(_upload_cache_key(alias, "id", file_id, surface=surface))
+        keys.append(_upload_cache_key(alias, "name", fname_key, surface=surface))
+        keys.append(_upload_cache_key(alias, "latest", surface=surface))
     with _UPLOAD_FILE_CACHE_LOCK:
         _purge_upload_file_cache()
         for k in keys:
             _UPLOAD_FILE_CACHE[k] = entry
         for alias in aliases:
-            qkey = _upload_queue_key(alias)
+            qkey = _upload_queue_key(alias, surface)
             q = _UPLOAD_FILE_QUEUES.setdefault(qkey, [])
             # Deduplicate queue: check if this upload already exists in queue
             existing_idx = -1
@@ -4601,15 +4673,23 @@ def _domain_has_pending_upload_cache(domain: str) -> bool:
     if not aliases:
         d = _normalize_domain(domain or "")
         aliases = [d] if d else []
+    surface = _current_monitor_surface(domain)
     now = time.time()
     with _UPLOAD_FILE_CACHE_LOCK:
         _purge_upload_file_cache()
         for alias in aliases:
-            latest = _UPLOAD_FILE_CACHE.get(f"{alias}|latest")
-            if latest and (now - float(latest.get("ts") or 0)) <= _UPLOAD_LATEST_MATCH_TTL:
+            latest = _UPLOAD_FILE_CACHE.get(_upload_cache_key(alias, "latest", surface=surface))
+            if (
+                latest
+                and _entry_matches_surface(latest, surface)
+                and (now - float(latest.get("ts") or 0)) <= _UPLOAD_LATEST_MATCH_TTL
+            ):
                 return True
-            for entry in _UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias), []) or []:
-                if (now - float(entry.get("ts") or 0)) <= _UPLOAD_LATEST_MATCH_TTL:
+            for entry in _UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias, surface), []) or []:
+                if (
+                    _entry_matches_surface(entry, surface)
+                    and (now - float(entry.get("ts") or 0)) <= _UPLOAD_LATEST_MATCH_TTL
+                ):
                     return True
     return False
 
@@ -4808,6 +4888,13 @@ _FILE_SEND_BLOCKS: dict[str, dict] = {}
 _FILE_SEND_BLOCK_TTL = 30 * 60.0
 
 
+def _file_send_block_key(domain: str) -> str:
+    d = (domain or "").strip().lower()
+    if not d:
+        return ""
+    return f"{d}|{_current_monitor_surface(d)}"
+
+
 def remember_file_send_block(
     domain: str,
     *,
@@ -4815,12 +4902,16 @@ def remember_file_send_block(
     ids: list[str] | tuple[str, ...] = (),
     message: str = "",
 ) -> None:
-    """Remember a file-rule BLOCK so a second Copilot socket cannot retry the same Send."""
-    d = (domain or "").strip().lower()
-    if not d:
+    """Remember a file-rule BLOCK so a second Copilot socket cannot retry the same Send.
+
+    Keyed by domain + monitor surface so desktop Copilot blocks never replay on
+    browser Copilot tabs (shared sydney/substrate hosts).
+    """
+    key = _file_send_block_key(domain)
+    if not key:
         return
     with _FILE_SEND_BLOCK_LOCK:
-        prev = _FILE_SEND_BLOCKS.get(d) or {}
+        prev = _FILE_SEND_BLOCKS.get(key) or {}
         nset = set(prev.get("names") or [])
         iset = set(prev.get("ids") or [])
         for n in names:
@@ -4831,7 +4922,7 @@ def remember_file_send_block(
             ii = str(i or "").strip().lower()
             if ii:
                 iset.add(ii)
-        _FILE_SEND_BLOCKS[d] = {
+        _FILE_SEND_BLOCKS[key] = {
             "ts": time.time(),
             "names": nset,
             "ids": iset,
@@ -4841,29 +4932,29 @@ def remember_file_send_block(
 
 def forget_file_send_block_name(domain: str, name: str) -> None:
     """A fresh upload with this name is a new file: judge it on its own bytes."""
-    d = (domain or "").strip().lower()
+    key = _file_send_block_key(domain)
     n = (name or "").strip().lower()
-    if not d or not n:
+    if not key or not n:
         return
     with _FILE_SEND_BLOCK_LOCK:
-        rec = _FILE_SEND_BLOCKS.get(d)
+        rec = _FILE_SEND_BLOCKS.get(key)
         if rec and n in (rec.get("names") or set()):
             rec["names"] = {x for x in rec["names"] if x != n}
-            print(f"[Gateway Proxy] FILE BLOCK MEMORY cleared for new upload | {d} | {name}")
+            print(f"[Gateway Proxy] FILE BLOCK MEMORY cleared for new upload | {key} | {name}")
 
 
 def file_send_block_matches(domain: str, raw_text: str) -> str:
     """Block message if this Send retries files that just failed a Guard rule."""
-    d = (domain or "").strip().lower()
-    if not d:
+    key = _file_send_block_key(domain)
+    if not key:
         return ""
     now = time.time()
     with _FILE_SEND_BLOCK_LOCK:
-        rec = _FILE_SEND_BLOCKS.get(d)
+        rec = _FILE_SEND_BLOCKS.get(key)
         if not rec:
             return ""
         if now - float(rec.get("ts") or 0) > _FILE_SEND_BLOCK_TTL:
-            _FILE_SEND_BLOCKS.pop(d, None)
+            _FILE_SEND_BLOCKS.pop(key, None)
             return ""
         body = (raw_text or "").lower()
         if not body:
@@ -4945,10 +5036,13 @@ def take_all_cached_uploads_for_send(
 ) -> list[dict]:
     """Pop all matching cached uploads for this chat Send (one log row per file on Send)."""
     aliases = upload_domain_aliases(domain)
+    surface = _current_monitor_surface(domain)
     found: list[dict] = []
     seen_uids: set[str] = set()
 
     def add_entry(entry: dict) -> None:
+        if not _entry_matches_surface(entry, surface):
+            return
         uid = entry.get("cache_uid") or str(id(entry))
         if uid in seen_uids:
             return
@@ -4978,7 +5072,7 @@ def take_all_cached_uploads_for_send(
             alt_fid = fid[5:] if fid.startswith("file-") else f"file-{fid}"
             for alias in aliases:
                 matched_entry = None
-                for key in (f"{alias}|id|{fid}", f"{alias}|id|{alt_fid}"):
+                for key in (_upload_cache_key(alias, "id", fid), _upload_cache_key(alias, "id", alt_fid)):
                     if key in _UPLOAD_FILE_CACHE:
                         matched_entry = _UPLOAD_FILE_CACHE.pop(key)
                         break
@@ -5040,7 +5134,7 @@ def take_all_cached_uploads_for_send(
             ):
                 continue
             for alias in aliases:
-                key = f"{alias}|name|{name_l}"
+                key = _upload_cache_key(alias, "name", name_l)
                 if key in _UPLOAD_FILE_CACHE:
                     entry = _UPLOAD_FILE_CACHE.pop(key)
                     add_entry(entry)
@@ -5056,7 +5150,7 @@ def take_all_cached_uploads_for_send(
             ):
                 continue
             for alias in aliases:
-                key = f"{alias}|name|{name_l}"
+                key = _upload_cache_key(alias, "name", name_l)
                 if key in _UPLOAD_FILE_CACHE:
                     entry = _UPLOAD_FILE_CACHE.pop(key)
                     add_entry(entry)
@@ -5120,7 +5214,7 @@ def take_all_cached_uploads_for_send(
                         if e.get("cache_uid") not in seen_uids
                     ]
                 if not found:
-                    latest = _UPLOAD_FILE_CACHE.get(f"{alias}|latest")
+                    latest = _UPLOAD_FILE_CACHE.get(_upload_cache_key(alias, "latest"))
                     if latest and (now - float(latest.get("ts") or 0)) <= _UPLOAD_LATEST_MATCH_TTL:
                         add_entry(latest)
                         _remove_cache_keys_for_entry(latest, aliases)
@@ -5219,20 +5313,29 @@ def clear_desktop_upload_seeds_for_domain(domain: str) -> None:
 
 
 def clear_domain_upload_caches(domain: str) -> None:
-    """Clear all pending upload caches and queues for domain after a finished Send / site close."""
+    """Clear pending upload caches/queues for this domain+surface after Send / site close.
+
+    Surface-scoped: finishing a browser Copilot Send must not wipe desktop Copilot caches
+    (and the reverse), even though both share sydney/substrate companion hosts.
+    """
     aliases = upload_domain_aliases(domain)
+    surface = _current_monitor_surface(domain)
     with _UPLOAD_FILE_CACHE_LOCK:
         for alias in aliases:
-            _UPLOAD_FILE_QUEUES.pop(_upload_queue_key(alias), None)
-            _UPLOAD_FILE_CACHE.pop(f"{alias}|latest", None)
-            keys_to_del = [k for k in _UPLOAD_FILE_CACHE if k.startswith(f"{alias}|")]
+            pref = _upload_surface_prefix(alias, surface)
+            _UPLOAD_FILE_QUEUES.pop(_upload_queue_key(alias, surface), None)
+            _UPLOAD_FILE_CACHE.pop(_upload_cache_key(alias, "latest", surface=surface), None)
+            keys_to_del = [k for k in _UPLOAD_FILE_CACHE if k.startswith(pref + "|")]
             for k in keys_to_del:
                 _UPLOAD_FILE_CACHE.pop(k, None)
     with _DOMAIN_PENDING_NAMES_LOCK:
         for alias in aliases:
+            pkey = _upload_surface_prefix(alias, surface)
+            _DOMAIN_PENDING_NAMES.pop(pkey, None)
+            # Also drop legacy unscoped keys from older builds.
             _DOMAIN_PENDING_NAMES.pop(alias, None)
             for k in list(_DOMAIN_PENDING_TS.keys()):
-                if k[0] == alias:
+                if k[0] in (alias, pkey):
                     _DOMAIN_PENDING_TS.pop(k, None)
     try:
         clear_upload_verdicts(domain)
@@ -5832,7 +5935,7 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
                 name_l = name.lower()
                 with _UPLOAD_FILE_CACHE_LOCK:
                     for alias in aliases:
-                        ent = _UPLOAD_FILE_CACHE.get(f"{alias}|name|{name_l}")
+                        ent = _UPLOAD_FILE_CACHE.get(_upload_cache_key(alias, "name", name_l))
                         if ent and len(ent.get("raw_bytes") or b"") >= 32:
                             have = True
                             break
@@ -5909,6 +6012,7 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
     up to queue max (0 must NOT collapse to 1 — that dropped multi-select siblings).
     """
     aliases = upload_domain_aliases(domain)
+    surface = _current_monitor_surface(domain)
     now = time.time()
     out: list[dict] = []
     seen: set[str] = set()
@@ -5917,14 +6021,16 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
     with _UPLOAD_FILE_CACHE_LOCK:
         _purge_upload_file_cache()
         for alias in aliases:
-            candidates: list[dict] = list(_UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias), []))
-            latest = _UPLOAD_FILE_CACHE.get(f"{alias}|latest")
+            candidates: list[dict] = list(_UPLOAD_FILE_QUEUES.get(_upload_queue_key(alias, surface), []))
+            latest = _UPLOAD_FILE_CACHE.get(_upload_cache_key(alias, "latest", surface=surface))
             if latest:
                 candidates.append(latest)
             candidates.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
             for entry in candidates:
                 if len(out) >= max(cap, 1):
                     break
+                if not _entry_matches_surface(entry, surface):
+                    continue
                 uid = entry.get("cache_uid") or str(id(entry))
                 if uid in seen:
                     continue

@@ -82,11 +82,12 @@ PAYLOAD_APP="$PAYLOAD/Applications/YP_Raksha.app"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codesign_identity.sh"
 raksha_sign_app "$PAYLOAD_APP"
 
-# postinstall (launch Guard + Safari after install)
-cp -f installer/pkg-scripts/postinstall "$SCRIPTS/postinstall"
-# Ensure Unix LF + executable
-python3 -c "from pathlib import Path; p=Path(r'''$SCRIPTS/postinstall'''); p.write_bytes(p.read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n'))"
-chmod +x "$SCRIPTS/postinstall"
+# preinstall clears delete-locks so updates can replace the .app; postinstall re-locks after start
+for _scr in preinstall postinstall; do
+  cp -f "installer/pkg-scripts/$_scr" "$SCRIPTS/$_scr"
+  python3 -c "from pathlib import Path; p=Path(r'''$SCRIPTS/$_scr'''); p.write_bytes(p.read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n'))"
+  chmod +x "$SCRIPTS/$_scr"
+done
 
 # Health URL from env / synced config (never hardcode PAC port)
 PAC_HOST="${PAC_HTTP_HOST:-}"

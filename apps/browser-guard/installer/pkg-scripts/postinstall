@@ -32,6 +32,10 @@ if [[ ! -d "$APP" && -d "/Applications/Gateway_Guard.app" ]]; then
   APP="/Applications/Gateway_Guard.app"
 fi
 
+# Ensure we can write Resources (config) before the delete-lock is applied at the end.
+chflags -R nouchg,noschg "$APP" 2>/dev/null || chflags -R nouchg "$APP" 2>/dev/null || true
+chmod -RN "$APP" 2>/dev/null || true
+
 xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 if [[ -f "$APP/Contents/MacOS/YP_Raksha" ]]; then
   chmod +x "$APP/Contents/MacOS/YP_Raksha" 2>/dev/null || true
@@ -41,8 +45,25 @@ fi
 
 SAFARI_APP="/Applications/YP-Raksha Safari.app"
 if [[ -d "$SAFARI_APP" ]]; then
+  chflags -R nouchg,noschg "$SAFARI_APP" 2>/dev/null || chflags -R nouchg "$SAFARI_APP" 2>/dev/null || true
+  chmod -RN "$SAFARI_APP" 2>/dev/null || true
   xattr -dr com.apple.quarantine "$SAFARI_APP" 2>/dev/null || true
 fi
+
+# Windows icacls deny-delete parity: root ownership + ACL deny + uchg so Finder/rm
+# cannot trash the Guard without the uninstall-key path (admin clear + remove).
+_lock_app_against_delete() {
+  local a="$1" user="${2:-}"
+  [[ -d "$a" ]] || return 0
+  chown -R root:wheel "$a" 2>/dev/null || true
+  if [[ -n "$user" && "$user" != "root" ]]; then
+    chmod -RN "$a" 2>/dev/null || true
+    # deny delete / delete_child — same idea as Windows icacls (DE,DC)
+    chmod -R +a "user:${user} deny delete,delete_child,writeattr,writeextattr,chown" "$a" 2>/dev/null || true
+  fi
+  chflags -R uchg "$a" 2>/dev/null || true
+  echo "postinstall: delete-lock applied on $a"
+}
 
 # Browser AI → Setup → Build may ship a server-fresh config next to the .pkg; it wins over the compiled-in one.
 PKG_SRC="${PACKAGE_PATH:-${1:-}}"
@@ -293,7 +314,17 @@ PLISTEOF
      && [[ -n "$(find "$_TF" -mmin -3 2>/dev/null)" ]]; then
     rm -f "$_TF" 2>/dev/null || true
   fi
+
+  # Lock AFTER config/CA writes and LaunchAgent start — Trash/rm without uninstall key must fail.
+  _lock_app_against_delete "$APP" "$CONSOLE_USER"
+  if [[ -d "$SAFARI_APP" ]]; then
+    _lock_app_against_delete "$SAFARI_APP" "$CONSOLE_USER"
+  fi
 else
   open -g "$APP" 2>/dev/null || open "$APP" || true
+  _lock_app_against_delete "$APP" ""
+  if [[ -d "$SAFARI_APP" ]]; then
+    _lock_app_against_delete "$SAFARI_APP" ""
+  fi
 fi
 exit 0

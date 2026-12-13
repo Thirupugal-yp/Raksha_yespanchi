@@ -14,10 +14,9 @@ import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
 
-_CODING_AGENT_API_HOSTS = (
-    "cloudcode-pa.googleapis.com",
-    "cursor.sh", "cursorapi.com",
-)
+# Coding-agent API hosts formerly listed Cursor / Antigravity here; those Target Apps
+# were removed. Keep empty so attachment policy does not special-case retired IDEs.
+_CODING_AGENT_API_HOSTS = ()
 
 
 _FILES_HEADING_RE = re.compile(r"^\s*#{1,6}\s*files?\s+(?:mentioned|attached|referenced)\b", re.I | re.M)
@@ -704,11 +703,9 @@ def enforce_file_send_policy(
         or bool((file_name_hint or "").strip())
         or event_send_carries_binary_attach(raw_text)
     )
-    # Coding-agent APIs (Antigravity cloudcode-pa, Cursor): every background agent step
-    # resends the agent's system prompt + workspace context, which NAMES files
-    # (transcript.json, SKILL.md, hooks.json, AGENTS.md, image1.png …). Those are never
-    # user uploads. Only real inline bytes count — otherwise each step fail-closed
-    # "content not captured" and the File Policy popup looped with no file attached.
+    # Coding-agent APIs (legacy host list; currently empty after IDE Target Apps removal):
+    # background agent steps may resend workspace context that NAMES files. Those are
+    # never user uploads — only real inline bytes count.
     if wire_attach and _is_coding_agent_api_host(host or domain):
         try:
             wire_attach = bool(extract_all_inline_attachment_bytes(raw_text or ""))

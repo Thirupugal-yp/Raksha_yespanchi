@@ -86,10 +86,16 @@ func builtinTargetAppSeeds() []builtinTargetAppSeed {
 		{"gemini-ask", "Gemini App", "gemini.google.com", []string{"bard.google.com"}, "gemini", "Google Gemini desktop application"},
 		// Ask Gemini side panel inside Chrome — separate Monitor/Block (ask_monitor_enabled / block_ask).
 		{"gemini-ask-chrome", "Gemini Ask", "gemini.google.com", []string{"bard.google.com"}, "gemini", "Ask Gemini side panel in Chrome"},
-		{"perplexity-desktop", "Perplexity Desktop", "perplexity.ai", []string{"www.perplexity.ai"}, "perplexity", "Perplexity desktop application"},
-		{"antigravity", "Antigravity", "cloudcode-pa.googleapis.com", []string{"daily-cloudcode-pa.googleapis.com"}, "antigravity", "Google Antigravity IDE (safe monitor — no TLS break)"},
-		{"vscode", "VS Code", "vscode.dev", []string{"code.visualstudio.com"}, "vscode", "Visual Studio Code (safe monitor — no TLS break)"},
-		{"cursor", "Cursor", "cursor.com", []string{"cursor.sh", "cursorapi.com", "anysphere.co", "anysphere.com"}, "cursor", "Cursor AI IDE (safe monitor — no TLS break)"},
+	}
+}
+
+// Retired Target Apps catalog keys (soft-deleted on schema ensure so old seeds leave the UI).
+func retiredBuiltinTargetAppKeys() []string {
+	return []string{
+		"perplexity-desktop",
+		"antigravity",
+		"vscode",
+		"cursor",
 	}
 }
 
@@ -138,7 +144,23 @@ func (m *BrowserAIManager) ensureBrowserTargetAppSchema(ctx context.Context) {
 			}
 		}
 		m.seedBuiltinTargetApps(context.Background())
+		m.retireBuiltinTargetApps(context.Background())
 	})
+}
+
+func (m *BrowserAIManager) retireBuiltinTargetApps(ctx context.Context) {
+	db := m.GetDB()
+	if db == nil {
+		return
+	}
+	now := time.Now().UTC()
+	for _, key := range retiredBuiltinTargetAppKeys() {
+		if err := db.WithContext(ctx).Model(&BrowserTargetApp{}).
+			Where("app_key = ? AND builtin = ? AND deleted_at IS NULL", key, true).
+			Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error; err != nil {
+			log.Printf("[BrowserAI] retire builtin target app %s: %v", key, err)
+		}
+	}
 }
 
 func (m *BrowserAIManager) seedBuiltinTargetApps(ctx context.Context) {
@@ -194,6 +216,9 @@ func (m *BrowserAIManager) GetTargetApps(ctx context.Context, includeDeleted boo
 		return nil, fmt.Errorf("browser AI database is not connected")
 	}
 	m.ensureBrowserTargetAppSchema(ctx)
+	// Always re-run retire: schema ensure is once-per-process, but older gateways
+	// may have seeded apps we later removed from the builtin catalog.
+	m.retireBuiltinTargetApps(ctx)
 	q := db.WithContext(ctx).Model(&BrowserTargetApp{})
 	if !includeDeleted {
 		q = q.Where("deleted_at IS NULL")

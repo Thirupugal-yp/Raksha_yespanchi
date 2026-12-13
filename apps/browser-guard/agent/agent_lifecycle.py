@@ -597,41 +597,62 @@ def schedule_install_removal() -> None:
             for d in policy_dirs:
                 lines.append(f'rm -f "{d}/yp-raksha.json" "{d}/gateway_guard.json" 2>/dev/null || true')
             for a in apps:
-                lines.append(f'chflags -R nouchg "{a}" 2>/dev/null || true')
+                lines.append(f'chmod -RN "{a}" 2>/dev/null || true')
+                lines.append(f'chflags -R nouchg,noschg "{a}" 2>/dev/null || chflags -R nouchg "{a}" 2>/dev/null || true')
                 lines.append(f'rm -rf "{a}" 2>/dev/null || true')
             for path in (guard_data, legacy_gateway, mitm_dir, machine_guard):
                 lines.append(f'rm -rf "{path}" 2>/dev/null || true')
-            # Root-owned leftovers (pkg install under /Applications) — one admin prompt max.
+            # pkg installs are root-owned + delete-locked. User rm almost always fails for
+            # /Applications — ONE synchronous admin prompt must wipe apps + data + System CA.
+            # (Detached osascript often never shows a password dialog → leftovers. Fixed: run sync.)
             admin_helper = f"/tmp/yp_raksha_admin_rm_{os.getpid()}.sh"
-            lines.append('NEED_ADMIN=()')
+            # Snapshot paths that exist NOW into the script (stable; not re-probed after race).
+            admin_paths: list[str] = []
             for a in apps:
-                lines.append(f'if [ -e "{a}" ]; then NEED_ADMIN+=("{a}"); fi')
-            lines.append(f'if [ -e "{machine_guard}" ]; then NEED_ADMIN+=("{machine_guard}"); fi')
-            # System-keychain Guard CAs (+ trust settings): same single admin prompt as the root-owned app removal.
+                if os.path.exists(a):
+                    admin_paths.append(a)
+            for path in (guard_data, legacy_gateway, mitm_dir, machine_guard):
+                if os.path.exists(path) and path not in admin_paths:
+                    admin_paths.append(path)
             try:
                 from guard_platform import mac_ca_admin_commands
 
                 ca_admin_cmds = mac_ca_admin_commands()
             except Exception:
                 ca_admin_cmds = []
-            lines.append(f'NEED_CA={1 if ca_admin_cmds else 0}')
+            # Embed wipe paths inside the admin helper (not osascript argv).
+            # Paths with spaces ("YP-Raksha Safari.app", "Application Support") broke
+            # nested AppleScript quoting and left leftovers after a "successful" key uninstall.
+            import shlex
+
+            helper_body: list[str] = ["#!/bin/bash", "set +e", *ca_admin_cmds]
+            for pth in admin_paths:
+                helper_body.append(f"P={shlex.quote(pth)}")
+                helper_body.append('chmod -RN "$P" 2>/dev/null || true')
+                helper_body.append(
+                    '{ chflags -R nouchg,noschg "$P" 2>/dev/null || chflags -R nouchg "$P" 2>/dev/null; } || true'
+                )
+                helper_body.append('rm -rf "$P" 2>/dev/null || true')
+            helper_body.append("exit 0")
+
+            need_admin_escalate = bool(admin_paths) or bool(ca_admin_cmds)
+            if need_admin_escalate:
+                lines.append(f"cat > {shlex.quote(admin_helper)} <<'ADMIN_EOF'")
+                lines.extend(helper_body)
+                lines.append("ADMIN_EOF")
+                lines.append(f"chmod 700 {shlex.quote(admin_helper)}")
+                # AppleScript needs a quoted string: do shell script "/tmp/helper.sh"
+                # Only the helper path is passed — wipe targets are inside the script.
+                _as_path = admin_helper.replace("\\", "\\\\").replace('"', '\\"')
+                _as_cmd = f'do shell script "{_as_path}" with administrator privileges'
+                lines.append(
+                    "osascript -e "
+                    + shlex.quote(_as_cmd)
+                    + " >/tmp/yp_raksha_admin_rm.log 2>&1 || true"
+                )
+                lines.append(f"rm -f {shlex.quote(admin_helper)} 2>/dev/null || true")
             lines.extend(
                 [
-                    f'if [ ${{#NEED_ADMIN[@]}} -gt 0 ] || [ "$NEED_CA" = "1" ]; then',
-                    f'  cat > "{admin_helper}" <<\'ADMIN_EOF\'',
-                    "#!/bin/bash",
-                    *ca_admin_cmds,
-                    '[ "$#" -gt 0 ] && chflags -R nouchg "$@" 2>/dev/null',
-                    '[ "$#" -gt 0 ] && rm -rf "$@"',
-                    "exit 0",
-                    "ADMIN_EOF",
-                    f'  chmod 700 "{admin_helper}"',
-                    f'  HELPER_Q=$(printf %q "{admin_helper}")',
-                    '  ARGS_Q=""',
-                    '  for p in "${NEED_ADMIN[@]}"; do ARGS_Q="$ARGS_Q $(printf %q "$p")"; done',
-                    '  osascript -e "do shell script \\"$HELPER_Q$ARGS_Q\\" with administrator privileges" >/dev/null 2>&1 || true',
-                    f'  rm -f "{admin_helper}" 2>/dev/null || true',
-                    "fi",
                     'for cn in mitmproxy "Gateway Guard" "YP Raksha"; do',
                     '  security delete-certificate -c "$cn" 2>/dev/null || true',
                     "done",
@@ -648,14 +669,11 @@ def schedule_install_removal() -> None:
                     fh.write("\n".join(lines) + "\n")
                     fh.write(f'rm -f "{sh_path}" 2>/dev/null || true\n')
                 os.chmod(sh_path, 0o700)
-                subprocess.Popen(
-                    ["/bin/bash", sh_path],
-                    start_new_session=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                # SYNC: password dialog must appear during uninstall, not in a detached session.
+                print("[YP Raksha] Removing app + traces (Mac password once if asked)...")
+                subprocess.run(["/bin/bash", sh_path], check=False, timeout=300)
             except Exception as exc:
-                print(f"[YP Raksha WARNING] Could not write macOS uninstall script: {exc}")
+                print(f"[YP Raksha WARNING] Could not run macOS uninstall script: {exc}")
                 # Fallback: best-effort inline wipe (no admin elevate).
                 app_q = " ".join(f'"{a}"' for a in apps)
                 plist_q = " ".join(f'"{p}"' for p in plists)
@@ -665,7 +683,7 @@ def schedule_install_removal() -> None:
                     f'defaults delete com.gateway.guard 2>/dev/null) >/dev/null 2>&1 &'
                 )
                 subprocess.Popen(["/bin/bash", "-c", fallback], start_new_session=True)
-            print("[YP Raksha] Scheduled complete macOS uninstall cleanup (app + Safari + data + Keychain CA).")
+            print("[YP Raksha] Complete macOS uninstall cleanup finished (app + Safari + data + Keychain CA).")
             return
     except Exception as e:
         print(f"[YP Raksha WARNING] Could not schedule install removal: {e}")
@@ -718,6 +736,8 @@ def _mac_install_app_candidates() -> list[str]:
     candidates = [
         "/Applications/YP_Raksha.app",
         os.path.join(home, "Applications", "YP_Raksha.app"),
+        "/Applications/YP-Raksha Safari.app",
+        os.path.join(home, "Applications", "YP-Raksha Safari.app"),
         "/Applications/Gateway_Guard.app",
         os.path.join(home, "Applications", "Gateway_Guard.app"),
     ]
@@ -729,6 +749,40 @@ def _mac_install_app_candidates() -> list[str]:
             if app_bundle.endswith(".app") and app_bundle not in candidates:
                 candidates.append(app_bundle)
     return candidates
+
+
+def _mac_apply_delete_acl(app: str) -> None:
+    """Deny delete for the logged-in user (Windows icacls DE,DC parity). Best-effort."""
+    user = ""
+    try:
+        user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    except Exception:
+        user = ""
+    if not user or user == "root":
+        return
+    try:
+        subprocess.run(["chmod", "-RN", app], capture_output=True, timeout=30, check=False)
+        subprocess.run(
+            [
+                "chmod",
+                "-R",
+                "+a",
+                f"user:{user} deny delete,delete_child,writeattr,writeextattr,chown",
+                app,
+            ],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def _mac_clear_delete_acl(app: str) -> None:
+    try:
+        subprocess.run(["chmod", "-RN", app], capture_output=True, timeout=30, check=False)
+    except Exception:
+        pass
 
 
 def _win_install_dirs_to_protect() -> set[str]:
@@ -786,7 +840,7 @@ def lock_install_dir_against_deletion(*, quiet: bool = False) -> None:
     """Protect installation directory against unauthorized deletion.
 
     Windows: NTFS deny rules via icacls (blocks Explorer / PowerShell deletion).
-    macOS:   BSD immutable flag via chflags uchg (blocks rm -rf and Finder moves).
+    macOS:   ACL deny delete + chflags uchg (blocks Finder Trash and rm -rf).
 
     Uninstall / delete without the company uninstall key must fail. Heartbeat
     re-applies this lock if someone clears flags/ACLs manually.
@@ -819,10 +873,16 @@ def lock_install_dir_against_deletion(*, quiet: bool = False) -> None:
         try:
             for app in _mac_install_app_candidates():
                 if os.path.isdir(app):
-                    # Set user-immutable flag recursively — prevents rm -rf and Finder deletion
-                    subprocess.run(["chflags", "-R", "uchg", app], capture_output=True)
+                    _mac_apply_delete_acl(app)
+                    # User-immutable flag — Finder Trash / rm -rf fail until uninstall unlocks
+                    subprocess.run(
+                        ["chflags", "-R", "uchg", app],
+                        capture_output=True,
+                        timeout=60,
+                        check=False,
+                    )
                     if not quiet:
-                        print(f"[Gateway Guard] macOS immutable lock applied: {app}")
+                        print(f"[Gateway Guard] macOS delete-lock applied: {app}")
         except Exception:
             pass
 
@@ -867,7 +927,7 @@ def unlock_install_dir_for_uninstall() -> None:
     """Remove protection lock before authorized uninstallation.
 
     Windows: Remove NTFS deny rule via icacls.
-    macOS:   Remove BSD immutable flag via chflags nouchg.
+    macOS:   Clear ACL deny + chflags nouchg (admin helper finishes root-owned bundles).
     """
     if IS_WIN:
         try:
@@ -891,9 +951,21 @@ def unlock_install_dir_for_uninstall() -> None:
         try:
             for app in _mac_install_app_candidates():
                 if os.path.isdir(app):
-                    # Clear immutable flag so authorized rm -rf succeeds
-                    subprocess.run(["chflags", "-R", "nouchg", app], capture_output=True)
-                    print(f"[Gateway Guard] macOS immutable lock removed: {app}")
+                    _mac_clear_delete_acl(app)
+                    subprocess.run(
+                        ["chflags", "-R", "nouchg,noschg", app],
+                        capture_output=True,
+                        timeout=60,
+                        check=False,
+                    )
+                    # Older macOS may reject combined flags — fall back.
+                    subprocess.run(
+                        ["chflags", "-R", "nouchg", app],
+                        capture_output=True,
+                        timeout=60,
+                        check=False,
+                    )
+                    print(f"[Gateway Guard] macOS delete-lock removed: {app}")
         except Exception:
             pass
 

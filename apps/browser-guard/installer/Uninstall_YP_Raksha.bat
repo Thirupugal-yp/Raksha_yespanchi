@@ -80,6 +80,7 @@ rem Belt-and-suspenders: delete EXE + install/data dirs even if detached cleanup
 taskkill /F /T /IM YP_Raksha.exe >nul 2>&1
 taskkill /F /T /IM Gateway_Guard.exe >nul 2>&1
 ping -n 2 127.0.0.1 >nul
+rem Clear Setup/agent delete-lock (icacls deny) so rmdir succeeds after key uninstall.
 for %%D in (
     "%LOCALAPPDATA%\Programs\YP Raksha"
     "%LOCALAPPDATA%\Programs\YP\Raksha"
@@ -91,6 +92,7 @@ for %%D in (
     "%ProgramData%\Gateway\Guard"
 ) do (
     if exist "%%~D" (
+        icacls "%%~D" /remove:d "%USERNAME%" /T /C /Q >nul 2>&1
         del /f /q "%%~D\*.*" >nul 2>&1
         rmdir /s /q "%%~D" >nul 2>&1
         ping -n 2 127.0.0.1 >nul

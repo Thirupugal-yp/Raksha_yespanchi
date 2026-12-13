@@ -31,8 +31,7 @@ BROAD_PARENTS = {
     "youtube.com", "linkedin.com", "office.com", "live.com", "googleapis.com", "cloud.microsoft",
 }
 # Hosts the PAC keeps DIRECT on purpose (PAC_DIRECT_ALLOWLIST) must not appear in the
-# Target CSV must not list PAC-DIRECT IDE control-plane hosts as normal MitM Targets.
-# Cursor / Antigravity / VS Code use Apps Monitor identity separately (catalog), not this CSV.
+# Target CSV as normal MitM Targets.
 ALLOWED_DESKTOP_IDENTITY: set[str] = set()
 
 passed = failed = 0
