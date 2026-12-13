@@ -10,8 +10,9 @@ From repo root (`gateway_product/`), after `.env` has `SERVER_DOMAIN` (+ Guard s
 |---------|------|--------|
 | `make sync-guard-config` | any | Sync configs/docs from `.env` |
 | `make build-guard-windows` | **Windows** + Inno Setup 6 | `release/Gateway_Guard_Setup.exe`, ZIP, portable EXE |
-| `make build-guard-mac` | **Mac** | `release/Gateway_Guard.app`, `Gateway_Guard_macOS.zip` |
+| `make build-guard-mac` | **Mac** | `.app`, Safari, ZIP, `.pkg`, `.dmg` |
 | `make build-guard-mac-pkg` | **Mac** (after mac build) | `.pkg` installer |
+| `make build-guard-mac-dmg` | **Mac** (after mac build) | `.dmg` disk image |
 | `make help-guard` | any | List Guard targets |
 
 Same targets work via `make -C apps/browser-guard …`.
@@ -41,20 +42,23 @@ See `release/INSTALL_WINDOWS.txt`.
 
 | Package | How |
 |---------|-----|
-| `release/Gateway_Guard_macOS.zip` | `.app` + Install / Uninstall `.command` scripts |
-| `release/Gateway_Guard.app` | PyInstaller app bundle (after build) |
+| `release/mac/YP_Raksha.dmg` | World-standard download — open → drag `.app` or run `YP_Raksha_Setup.pkg` |
+| `release/mac/YP_Raksha_Setup.pkg` | Full installer (LaunchAgent / extension staging; like Windows Setup.exe) |
+| `release/mac/YP_Raksha_macOS.zip` | `.app` + Install / Uninstall `.command` scripts |
+| `release/mac/YP_Raksha.app` | PyInstaller app bundle (after build) |
 
 Build **on a Mac**:
 
 ```bash
 make build-guard-mac
-# optional:
+# or rebuild only:
 make build-guard-mac-pkg
+make build-guard-mac-dmg
 ```
 
 Or: `cd apps/browser-guard && ./installer/build_macos.sh`
 
-Then copy `release/Gateway_Guard_macOS.zip` (and docs) onto the Gateway server under `apps/browser-guard/release/` and redeploy so **Download Setup ZIP** includes it.
+Then copy `release/mac/` artifacts onto the Gateway server under `apps/browser-guard/release/` and redeploy so **Download Setup ZIP** includes them.
 
 See:
 

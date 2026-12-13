@@ -1,29 +1,21 @@
-YP Raksha — Chrome / Edge / Brave / Opera extension
+YP Raksha — Chrome / Edge / Brave extension (macOS)
 ===================================================
 
-Packages in this folder
------------------------
-  yp-raksha.crx     Signed Chromium package (preferred when policy allows CRX)
-  yp-raksha.zip     Store / zip package (same files as unpacked)
-  yp-raksha/        Unpacked folder — use with "Load unpacked"
-  Unpacked_Extension_Chrome_Edge_Brave.zip
-                    Zip of the unpacked folder (same contents as yp-raksha/)
+Same unpacked extension as Windows. Agent must be running
+(http://127.0.0.1:18195) so the popup can connect.
 
-Agent must be running (http://127.0.0.1:18195) so the popup can connect.
-
-Load unpacked (recommended for testing / Mac)
----------------------------------------------
-1. Fully quit Chrome / Edge / Brave (Cmd+Q / close all windows).
+After Install_YP_Raksha.command
+------------------------------
+1. Fully quit Chrome / Edge / Brave (Cmd+Q).
 2. Open the browser → Extensions → turn on Developer mode.
 3. Click "Load unpacked".
-4. Select this folder:
-     release/extension/yp-raksha
-   Or after install:
-     ~/Library/Application Support/Gateway/Guard/guard_extension
+4. Select:
+     ~/Library/Application Support/Gateway/Guard/extension
+   (or the "extension" folder inside this ZIP if you have not run Install yet)
 5. Pin YP-Raksha. Popup should show SEARCHING → ACTIVE when YP_Raksha.app is on.
-6. After any extension rebuild: reload the extension, then fully close and reopen
-   every ChatGPT / Gemini / DeepSeek / Copilot tab (old tabs keep a stale page_hook).
+6. Turn Off (Turn_Off_YP_Raksha.command) → popup shows clear OFF.
+7. Turn On (Turn_On_YP_Raksha.command) → reconnects automatically.
 
-Safari users: see Safari_Extension_README.txt (Safari → Settings → Extensions).
+Safari users: see Safari_Extension_README.txt (enable under Safari → Settings → Extensions).
 
 Health: http://127.0.0.1:18195/

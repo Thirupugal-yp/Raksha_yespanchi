@@ -250,5 +250,67 @@ if ccr is not None:
     test("jserror path ignored", ccr._path_has_ignore_pattern("/_/BardChatUi/jserror"))
     test("chat path not ignored", not ccr._path_has_ignore_pattern("/_/BardChatUi/data/batchexecute"))
 
+print("\n== 6. Claude protobuf role crumbs never beat real Sends")
+for role in ("user", "assistant", "system", "human", "model", "tool"):
+    test(f"role token {role!r} is Claude wire noise", hp._is_claude_wire_noise(role))
+    test(f"role token {role!r} not a user prompt", not hp.looks_like_user_prompt(role))
+# Short / first Claude Sends must win over the role field "user" in the same frame.
+picked_hi = hp._filter_and_pick_claude_prompt(
+    ["user", "text/plain", "claude-sonnet-4-5", "Asia/Kolkata", "hi", "6aff0a01-1234-4abc-8def-0123456789ab"]
+)
+test("short hi wins over role user", picked_hi == "hi", repr(picked_hi))
+picked_ok = hp._filter_and_pick_claude_prompt(["assistant", "user", "ok", "claude-3-5-sonnet"])
+test("short ok wins over roles", picked_ok == "ok", repr(picked_ok))
+# Newest string in the frame is the Send (first msg + follow-ups) — not older history.
+picked_new = hp._filter_and_pick_claude_prompt(
+    ["please summarize this long older history line for me", "user", "how are y"]
+)
+test("newest short Send wins over older history", picked_new == "how are y", repr(picked_new))
+# Role-only frames must not invent a Prompt Log row.
+picked_role_only = hp._filter_and_pick_claude_prompt(["user", "assistant", "text/plain"])
+test("role-only frame yields no prompt", picked_role_only is None, repr(picked_role_only))
+# Connect-RPC extract path with role + short prompt embedded.
+V = getattr(hp, "_pb_put_varint", None)
+if not callable(V):
+    # helpers_prompts may not export encoder; build length-delimited UTF-8 runs instead.
+    def _runs_body(parts: list[str]) -> bytes:
+        return b"\x00".join(p.encode() for p in parts)
+
+    body = _runs_body(["6aff0a01-1234-4abc-8def-0123456789ab", "user", "claude-sonnet-4-5", "hi there"])
+else:
+    def f_str(n, s):
+        b = s.encode()
+        return V((n << 3) | 2) + V(len(b)) + b
+
+    def f_msg(n, m):
+        return V((n << 3) | 2) + V(len(m)) + m
+
+    inner = f_str(1, "hi there") + f_str(2, "claude-sonnet-4-5") + f_str(3, "user") + f_str(4, "Asia/Kolkata")
+    body = f_str(1, "6aff0a01-1234-4abc-8def-0123456789ab") + f_msg(2, f_msg(1, inner))
+got_rpc = hp.extract_connect_rpc_prompt(
+    body,
+    "application/proto",
+    host="claude.ai",
+    url="https://claude.ai/claudeai-rpc/anthropic.bard.api.v1alpha.ConversationService/PerformAction",
+)
+test("connect-rpc extract keeps typed prompt not role", (got_rpc or "").strip() == "hi there", repr(got_rpc))
+
+print("\n== 7. Never skip real Sends: 1 letter through huge passages")
+for one in ("a", "I", "1", "?", "!", "#", "ok", "hi"):
+    test(f"keeps 1-char/short Send {one!r}", hp.looks_like_user_prompt(one))
+    test(
+        f"Claude pick keeps {one!r}",
+        hp._filter_and_pick_claude_prompt(["user", "text/plain", one]) == one,
+    )
+_huge = ("please explain this passage in detail. " * 500).strip()
+test(f"keeps huge passage ({len(_huge)} chars)", hp.looks_like_user_prompt(_huge))
+test(
+    "Claude pick keeps huge passage",
+    hp._filter_and_pick_claude_prompt(["user", _huge]) == _huge,
+)
+# Still drop JSON crumbs — those are not typed prompts.
+for crumb in ("]}", "},", "[]", "{}"):
+    test(f"still rejects JSON crumb {crumb!r}", not hp.looks_like_user_prompt(crumb))
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -69,6 +69,21 @@ r5 = len(calls)==n
 print("READCONV ok=%s (not evaluated)" % r5); ok&=r5
 r6 = bool(pt["_pb_is_identifier"]("en-US"))
 print("LOCALE   ok=%s" % r6); ok&=r6
+r7 = bool(pt["_pb_is_identifier"]("user")) and bool(pt["_pb_is_identifier"]("assistant"))
+print("ROLEID   ok=%s" % r7); ok&=r7
+# Short / first Sends must predict the typed text, never the protobuf role token "user".
+n = len(calls)
+f = run("hi")
+r8 = len(calls) == n + 1 and calls[-1] == "hi"
+print("SHORT HI ok=%s predicted=%r" % (r8, calls[-1] if calls else None)); ok&=r8
+# Role token alone must not be treated as a Send prompt when mixed into the body strings.
+role_noise = pt.get("_is_claude_wire_noise") or (lambda s: False)
+r9 = bool(role_noise("user")) if callable(role_noise) else True
+pick = pt.get("_filter_and_pick_claude_prompt")
+if callable(pick):
+    r9 = r9 and pick(["user", "text/plain", "hi", "claude-sonnet-4-5"]) == "hi"
+    r9 = r9 and pick(["user", "assistant"]) is None
+print("NOROLE   ok=%s" % r9); ok&=r9
 print("prompts predicted:", calls)
 print("RESULT:", "ALL PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

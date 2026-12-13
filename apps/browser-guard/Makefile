@@ -6,6 +6,7 @@
 #   make build-guard-windows    # Windows host + Inno Setup 6
 #   make build-guard-mac        # macOS host
 #   make build-guard-mac-pkg    # macOS .pkg (after mac build)
+#   make build-guard-mac-dmg    # macOS .dmg (after mac build)
 #
 # Or from this directory:
 #   make -C apps/browser-guard build-guard-windows
@@ -15,7 +16,7 @@ REPO_ROOT := $(abspath $(ROOT)/../..)
 PYTHON ?= python3
 UNAME_S := $(shell uname -s 2>/dev/null || echo unknown)
 
-.PHONY: help sync-guard-config configure build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent verify-guard-env check-no-env-hardcodes
+.PHONY: help sync-guard-config configure build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-mac-dmg build-guard-agent verify-guard-env check-no-env-hardcodes
 
 help: ## Show Guard build targets
 	@echo "Gateway Guard build"
@@ -27,6 +28,7 @@ help: ## Show Guard build targets
 	@echo "  make build-guard-windows     Windows: sync + EXE + Setup + ZIP (run on Windows)"
 	@echo "  make build-guard-mac         macOS: sync + .app + Safari ext + ZIP (run on a Mac)"
 	@echo "  make build-guard-mac-pkg     macOS: .pkg (run after build-guard-mac)"
+	@echo "  make build-guard-mac-dmg     macOS: .dmg (run after build-guard-mac; includes .pkg if present)"
 	@echo "  make build-guard-agent       PyInstaller only for current OS"
 	@echo ""
 	@echo "Requires: SERVER_DOMAIN / GATEWAY_PROXY_ADDR / PAC_HTTP_* / Guard secret in $(REPO_ROOT)/.env"
@@ -78,6 +80,14 @@ build-guard-mac-pkg: ## macOS product .pkg (needs release/Gateway_Guard.app)
 	@echo "==> sync + verify .env artifacts, then build_pkg_macos.sh"
 	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/sync_config_from_env.py && $(PYTHON) scripts/verify_guard_env_sync.py || (python scripts/sync_config_from_env.py && python scripts/verify_guard_env_sync.py))
 	@cd "$(ROOT)" && ./installer/build_pkg_macos.sh
+
+build-guard-mac-dmg: ## macOS .dmg (needs release/mac/YP_Raksha.app; packs Setup.pkg if present)
+	@if [ "$(UNAME_S)" != "Darwin" ]; then \
+		echo "ERROR: build-guard-mac-dmg must run on a Mac."; \
+		exit 1; \
+	fi
+	@echo "==> build_dmg_macos.sh"
+	@cd "$(ROOT)" && ./installer/build_dmg_macos.sh
 
 build-guard-agent: ## PyInstaller agent only (current OS; syncs via build_agent.py)
 	@echo "==> build_agent.py"

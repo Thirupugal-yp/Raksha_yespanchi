@@ -78,7 +78,7 @@ define EXPOSE_ENV
 	fi
 endef
 
-.PHONY: all help dev dev-pulse build-ui build build-cli run run-cli install-air install-pulse clean test test-cli install-ui setup-workspace work-init work-clean docs docker-image docker-run cleanup-enterprise mod-tidy test-integrations-py test-integrations-ts install-playwright run-e2e run-e2e-ui run-e2e-headed run-e2e-api format ui install-newman run-provider-harness-test run-cli-harness-test test-semantic-cache test-semantic-cache-complete _test-semantic-cache-complete-inner helm-index sync-guard-config configure verify-guard-env check-no-env-hardcodes build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-agent help-guard
+.PHONY: all help dev dev-pulse build-ui build build-cli run run-cli install-air install-pulse clean test test-cli install-ui setup-workspace work-init work-clean docs docker-image docker-run cleanup-enterprise mod-tidy test-integrations-py test-integrations-ts install-playwright run-e2e run-e2e-ui run-e2e-headed run-e2e-api format ui install-newman run-provider-harness-test run-cli-harness-test test-semantic-cache test-semantic-cache-complete _test-semantic-cache-complete-inner helm-index sync-guard-config configure verify-guard-env check-no-env-hardcodes build-guard-windows build-guard-mac build-guard-mac-pkg build-guard-mac-dmg build-guard-agent help-guard
 
 all: help
 
@@ -111,7 +111,7 @@ help: ## Show this help message
 	@$(ECHO) "  FLOW              E2E test flow to run: providers|virtual-keys (default: all)"
 	@$(ECHO) ""
 	@$(ECHO) "$(YELLOW)Browser Guard (see also: make -C apps/browser-guard help):$(NC)"
-	@$(ECHO) "  make configure | sync-guard-config | build-guard-windows | build-guard-mac | build-guard-mac-pkg"
+	@$(ECHO) "  make configure | sync-guard-config | build-guard-windows | build-guard-mac | build-guard-mac-pkg | build-guard-mac-dmg"
 
 # ------------------------------------------------------------------------------
 # Browser Guard — thin wrappers (real recipes in apps/browser-guard/Makefile)
@@ -140,6 +140,9 @@ build-guard-mac: ## One-click macOS Guard (sync + .app + ZIP). Run on a Mac.
 
 build-guard-mac-pkg: ## macOS .pkg after build-guard-mac. Run on a Mac.
 	@$(MAKE) -C $(GUARD_MK) build-guard-mac-pkg
+
+build-guard-mac-dmg: ## macOS .dmg after build-guard-mac (includes .pkg if present). Run on a Mac.
+	@$(MAKE) -C $(GUARD_MK) build-guard-mac-dmg
 
 build-guard-agent: ## PyInstaller only (current OS). Prefer build-guard-windows / build-guard-mac.
 	@$(MAKE) -C $(GUARD_MK) build-guard-agent

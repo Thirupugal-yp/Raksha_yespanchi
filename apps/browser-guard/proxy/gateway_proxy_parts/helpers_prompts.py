@@ -771,13 +771,16 @@ def looks_like_user_prompt(text: str) -> bool:
     t = text.strip()
     if len(t) < 1:
         return False
-    # JSON/UIA crumbs ("]},", "},", "[]") must never become Prompt Log text on empty file Send.
-    if re.fullmatch(r"[\s\[\]\{\}\(\),:;\"'`\\/<>|=._\-!~@#$%^&*+?]+", t):
+    # JSON/UIA crumbs only ("]}", "},", "[]", "{}") — never Prompt Log text on empty file Send.
+    # Do NOT reject real 1-char / symbol Sends (?, !, #, @, …) — those must predict.
+    if re.fullmatch(r"[\s\[\]\{\}\(\),:;\"'`\\]+", t) or re.fullmatch(r"[\[\]\{\}\(\)\",:.\s\\/_-]{1,16}", t):
         return False
-    if len(t) <= 16 and re.fullmatch(r"[\[\]\{\}\(\)\",:.\s\\/_-]+", t):
-        return False
+    # Digits always predict. Pure punctuation/symbol Sends (?, !, ###) also predict —
+    # but mixed letter+symbol strings must continue through crumb/junk filters below.
+    if t.isdigit() or _is_typed_numeric_prompt(t):
+        return True
     if not any(c.isalnum() or ord(c) > 127 for c in t):
-        return False
+        return bool(_is_symbol_prompt(t))
     # Do NOT reject control-plane tokens here — "ok"/"set"/"hi" are real Sends.
     # Non-chat bootstrap is filtered in should_predict_prompt (path-aware).
     # ChatGPT file-library / upload API envelopes ({"intended_use_case":"my_files",...},
@@ -1333,6 +1336,9 @@ def _is_confident_chat_send(path: str, raw_text: str, raw_bytes: bytes = b"") ->
 # Never list product names users type ("chatgpt"/"claude"/"gemini"/"thinking"/…).
 _CHAT_METADATA_JUNK = frozenset({
     "parts", "author", "metadata", "recipient", "ping", "pong",
+    # Exact role / schema tokens scraped from Claude Connect-RPC protobuf — never prompts.
+    "user", "human", "assistant", "system", "model", "tool", "function",
+    "role", "content", "type", "sender", "bot", "ai",
     "gpt-4", "gpt-4o", "gpt-3.5",
     "claude-3-5-sonnet", "claude-3-5-haiku", "claude-3-7-sonnet",
     "gemini-1.5-pro-preview", "gemini-1.5-flash", "gemini-1.5-pro",
@@ -3044,8 +3050,14 @@ def _is_claude_wire_noise(s: str) -> bool:
         return True
     if _SESSION_ID_RE.match(t):
         return True
-    # Standard role and MIME tokens (numbers like '0', '1', '42' are real user inputs, never noise)
-    if t.lower() in ("text/plain", "application/json", "application/connect+proto"):
+    # Standard role and MIME tokens (numbers like '0', '1', '42' are real user inputs, never noise).
+    # Exact "user"/"assistant"/… must be noise — otherwise short first Sends ("hi") lose to the
+    # protobuf role field and Prompt Logs show "user" instead of the typed message.
+    if t.lower() in (
+        "text/plain", "application/json", "application/connect+proto",
+        "user", "human", "assistant", "system", "model", "tool", "function",
+        "role", "content", "type", "sender", "bot", "ai",
+    ):
         return True
     if t.isdigit() or _is_typed_numeric_prompt(t):
         return False
@@ -3087,6 +3099,7 @@ def _filter_and_pick_claude_prompt(candidates: list[str]) -> str | None:
         if (
             not s_clean
             or _is_claude_wire_noise(s_clean)
+            or _is_chat_metadata_token(s_clean)
             or _looks_like_document_body_dump(s_clean)
             or _looks_like_filename_only(s_clean)
             or not looks_like_user_prompt(s_clean)
@@ -3098,11 +3111,28 @@ def _filter_and_pick_claude_prompt(candidates: list[str]) -> str | None:
     # When a document is attached, protobuf payload contains both the extracted document
     # and the user-typed prompt. Prioritize non-dump strings (the actual user prompt).
     non_dumps = [c for c in valid if not _looks_like_document_body_dump(c)]
-    # The newest string in the frame is the Send. A 10-digit phone number must
-    # not lose to an older longer line ("hi", "see this") in the same request.
+    # The newest string in the frame is the Send. Prefer it so first/short Claude messages
+    # ("hi", "ok") are not beaten by older history lines or leftover role crumbs.
+    # Digits/phones must also keep last (must not lose to an older longer line).
     pool = non_dumps or valid
     last = pool[-1]
-    if last.isdigit() or _is_typed_numeric_prompt(last):
+    if last.isdigit() or _is_typed_numeric_prompt(last) or _is_symbol_prompt(last):
+        return last
+    if looks_like_user_prompt(last) and not _is_claude_wire_noise(last):
+        # Override last only when pick_best finds a clearly better same-turn prompt
+        # (multi-word / keyword-heavy) that is not much older/longer history.
+        picked = _pick_best_user_text(pool)
+        if (
+            picked
+            and picked != last
+            and len(picked) <= max(len(last) * 2, len(last) + 24)
+            and (" " in picked or any(
+                w in picked.lower()
+                for w in ("please", "summarize", "explain", "what", "how", "why", "write", "help")
+            ))
+            and len(picked) >= len(last)
+        ):
+            return picked
         return last
     return _pick_best_user_text(pool) or last
 

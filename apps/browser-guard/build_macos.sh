@@ -31,7 +31,7 @@ echo ""
 echo "============================================================"
 echo " 2/2: Building macOS package (app + Safari + ZIP)..."
 echo "============================================================"
-chmod +x installer/build_macos.sh installer/build_safari_extension.sh installer/build_pkg_macos.sh 2>/dev/null || true
+chmod +x installer/build_macos.sh installer/build_safari_extension.sh installer/build_pkg_macos.sh installer/build_dmg_macos.sh 2>/dev/null || true
 PYTHON="$PYTHON" bash installer/build_macos.sh
 
 echo ""

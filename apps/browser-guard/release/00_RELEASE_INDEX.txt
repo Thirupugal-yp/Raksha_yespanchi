@@ -1,11 +1,26 @@
-YP-Raksha release layout
-========================
+YP-Raksha release (no loose duplicates)
+=======================================
+Synced: 2026-12-13 21:16 IST
+Backend: https://raksha.yespanchi.com
 
-mac/         All macOS artifacts (.app, .pkg, .zip, .command, docs)
-windows/     All Windows artifacts (.exe, Setup, .bat, docs)
-extension/   Chromium CRX/ZIP, update.xml, extension docs
+Shared once at release root
+---------------------------
+  gateway_guard_config.json
+  gateway_guard_code.enc
+  gateway_proxy_parts.enc
+  gateway_proxy_parts/
 
-Root:
-  YP_Raksha_Decoupled_Suite.zip   Master all-in-one (mac/ + windows/ + extension/)
-  VERSION.txt
-  gateway_guard_config.json       Shared Guard config (also copied into mac/ and windows/)
+Folders
+-------
+  mac/         ← install from here (.pkg / .dmg / .zip)
+  windows/     scripts + docs (no Setup.exe until Windows rebuild)
+  extension/   Chromium once
+
+Zips
+----
+  YP_Raksha_Decoupled_Suite.zip
+  Windows_HotUpdate.zip
+
+Note: mac-intel / mac-universal live under apps/browser-guard/build/mac-mirrors/
+(build only — not shipped as duplicate release copies).
+Config inside YP_Raksha.app is required for the running app (not a loose duplicate).

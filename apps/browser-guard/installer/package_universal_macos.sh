@@ -6,7 +6,7 @@
 #
 # Prereq: both apps already built
 #   release/mac/YP_Raksha.app       (Silicon)
-#   release/mac-intel/YP_Raksha.app (Intel — ./build_macos_intel.sh)
+#   build/mac-mirrors/mac-intel/YP_Raksha.app (Intel — ./build_macos_intel.sh)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -73,6 +73,13 @@ if [[ -x installer/build_pkg_macos.sh ]]; then
   bash installer/build_pkg_macos.sh
 fi
 
+# DMG (includes .app + Applications link + Setup.pkg when present)
+if [[ -x installer/build_dmg_macos.sh ]]; then
+  echo ""
+  echo "[*] Building YP_Raksha.dmg…"
+  bash installer/build_dmg_macos.sh
+fi
+
 # Employee zip (universal app + helpers)
 VERSION="$(tr -d '[:space:]\ufeff' < release/VERSION.txt 2>/dev/null || true)"
 VERSION="${VERSION:-1.5}"
@@ -111,5 +118,6 @@ echo "============================================================"
 echo " SUCCESS — all-Mac package ready"
 echo "  App:  release/mac/YP_Raksha.app   ($(lipo -info release/mac/YP_Raksha.app/Contents/MacOS/YP_Raksha 2>/dev/null | tr -d '\n'))"
 echo "  PKG:  release/mac/YP_Raksha_Setup.pkg"
+echo "  DMG:  release/mac/YP_Raksha.dmg"
 echo "  ZIP:  release/mac/YP_Raksha_macOS.zip"
 echo "============================================================"

@@ -2,12 +2,12 @@
 """Merge arm64 + x86_64 YP_Raksha.app into one universal app for all Macs.
 
 Requires:
-  release/mac/YP_Raksha.app          (Apple Silicon)
-  release/mac-intel/YP_Raksha.app    (Intel)
+  release/mac/YP_Raksha.app                        (Apple Silicon)
+  build/mac-mirrors/mac-intel/YP_Raksha.app        (Intel; legacy: release/mac-intel/)
 
 Writes:
-  release/mac/YP_Raksha.app          (universal)
-  release/mac-universal/YP_Raksha.app (mirror)
+  release/mac/YP_Raksha.app                        (universal)
+  build/mac-mirrors/mac-universal/YP_Raksha.app    (mirror; not a release duplicate)
 """
 from __future__ import annotations
 
@@ -112,10 +112,14 @@ def main() -> int:
 
     root = _repo_root()
     arm_app = Path(os.environ.get("ARM_APP") or root / "release" / "mac" / "YP_Raksha.app")
-    intel_app = Path(os.environ.get("INTEL_APP") or root / "release" / "mac-intel" / "YP_Raksha.app")
+    intel_default = root / "build" / "mac-mirrors" / "mac-intel" / "YP_Raksha.app"
+    if not (intel_default / "Contents" / "MacOS").is_dir():
+        intel_default = root / "release" / "mac-intel" / "YP_Raksha.app"
+    intel_app = Path(os.environ.get("INTEL_APP") or intel_default)
     out_app = Path(os.environ.get("OUT_APP") or root / "release" / "mac" / "YP_Raksha.app")
     work = root / "build" / "universal-app"
     merged = work / "YP_Raksha.app"
+    uni_mirror = root / "build" / "mac-mirrors" / "mac-universal" / "YP_Raksha.app"
 
     if not (arm_app / "Contents" / "MacOS").is_dir():
         print(f"ERROR: missing arm64 app: {arm_app}", file=sys.stderr)
@@ -190,7 +194,7 @@ def main() -> int:
     _rmtree_force(out_app)
     shutil.copytree(merged, out_app, symlinks=True)
 
-    mirror = root / "release" / "mac-universal" / "YP_Raksha.app"
+    mirror = uni_mirror
     mirror.parent.mkdir(parents=True, exist_ok=True)
     _rmtree_force(mirror)
     shutil.copytree(merged, mirror, symlinks=True)

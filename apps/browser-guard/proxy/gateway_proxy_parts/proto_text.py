@@ -174,6 +174,13 @@ def _pb_is_identifier(s: str) -> bool:
             _re.compile(r"^[a-z]{2}[-_][A-Za-z]{2,4}$"),  # en-US, en_GB, zh-Hans
         ]
     t = s.strip()
+    # Exact role / schema tokens in Claude Connect-RPC bodies — never typed prompts.
+    if t.lower() in (
+        "user", "human", "assistant", "system", "model", "tool", "function",
+        "role", "content", "type", "sender", "bot", "ai",
+        "text/plain", "application/json", "application/connect+proto",
+    ):
+        return True
     return any(r.match(t) for r in _PB_ID_RE)
 
 

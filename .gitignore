@@ -115,6 +115,8 @@ apps/browser-guard/release/*.pkg
 apps/browser-guard/release/*.exe
 apps/browser-guard/release/mac/*.zip
 apps/browser-guard/release/mac/*.pkg
+apps/browser-guard/release/mac/*.dmg
+apps/browser-guard/release/mac-intel/*.dmg
 apps/browser-guard/release/mac-intel/*.zip
 apps/browser-guard/release/mac-intel/*.pkg
 apps/browser-guard/release/windows/*.zip

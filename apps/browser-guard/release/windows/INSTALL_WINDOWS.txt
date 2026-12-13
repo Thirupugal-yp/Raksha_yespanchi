@@ -1,7 +1,7 @@
 YP Raksha — Windows Install Guide
 =================================
 
-Company server: set in gateway_guard_config.json (from SERVER_DOMAIN / sync_config_from_env.py).
+Company server: https://raksha.yespanchi.com
 
 Supported PCs (all OEM brands)
 ------------------------------

@@ -57,7 +57,7 @@ fi
 echo "============================================================"
 echo " YP Raksha Intel (x86_64) macOS build"
 echo " Python: $INTEL_PYTHON ($PY_VER / $PY_ARCH)"
-echo " Out:    release/mac-intel/"
+echo " Out:    build/mac-mirrors/mac-intel/  (not duplicated under release/)"
 echo "============================================================"
 
 # Separate venv so arm64 .venv-guard stays untouched
@@ -99,8 +99,8 @@ arch -x86_64 "$PYTHON" -m pip install --prefer-binary -r requirements-guard.txt 
 # Sync config (same as arm64 build)
 arch -x86_64 "$PYTHON" scripts/sync_config_from_env.py || true
 
-# Point build_agent / PyInstaller output at mac-intel without wiping arm64 release/mac
-export GATEWAY_RELEASE_MAC_DIR="$ROOT/release/mac-intel"
+# Point build_agent / PyInstaller output at mac-mirrors (keep release/ free of Intel duplicates)
+export GATEWAY_RELEASE_MAC_DIR="$ROOT/build/mac-mirrors/mac-intel"
 mkdir -p "$GATEWAY_RELEASE_MAC_DIR"
 
 # Temporarily patch RELEASE_MAC via env-aware build_agent if supported;
@@ -114,7 +114,7 @@ if [[ -d "$GATEWAY_RELEASE_MAC_DIR/YP_Raksha.app" ]]; then
   APP_REL="$GATEWAY_RELEASE_MAC_DIR/YP_Raksha.app"
 elif [[ -d "release/mac/YP_Raksha.app" ]]; then
   # build_agent still wrote to release/mac — relocate without destroying a backup
-  echo "Relocating release/mac → release/mac-intel (preserving prior arm64 if present)..."
+  echo "Relocating release/mac → build/mac-mirrors/mac-intel (preserving prior arm64 if present)..."
   mkdir -p "$GATEWAY_RELEASE_MAC_DIR"
   if [[ -d "$GATEWAY_RELEASE_MAC_DIR/YP_Raksha.app" ]]; then
     rm -rf "$GATEWAY_RELEASE_MAC_DIR/YP_Raksha.app"

@@ -1,7 +1,7 @@
 YP Raksha — Employee Install Guide
 ===================================
 
-Company server: (set SERVER_DOMAIN in .env — run sync_config_from_env.py)
+Company server: https://raksha.yespanchi.com
 (If IT gave you a different backend URL, use the config in this ZIP.)
 
 1. Extract the ZIP completely: Right-click YP_Raksha_Windows.zip and choose "Extract All..."

@@ -16,6 +16,9 @@ Preferred: if IT gave you a YP_Raksha_Setup.pkg — double-click and follow prom
 During install, approve the one Mac admin prompt so the YP Raksha HTTPS
 certificate is trusted automatically (same role as Windows Trusted Root).
 After a successful install you should NOT see browser SSL / certificate warnings.
+If a cert step was skipped: run Trust_Certificate.command once (Guard still
+starts and should appear under Agents on the company server URL above — not on
+a local developer localhost dashboard).
 
 ZIP path
 --------
