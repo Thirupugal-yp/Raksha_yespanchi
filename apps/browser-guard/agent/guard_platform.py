@@ -1658,7 +1658,8 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
                     kc,
                     target_cert,
                 ]
-                # Prefer non-admin first (login keychain). -d can hang on password dialog.
+                # Prefer non-admin first (login keychain). -d pops Certificate Trust Settings;
+                # calling -d without a live auth UI → "authorization was denied…" error.
                 if with_admin_flag or system:
                     cmd.insert(2, "-d")
                 completed = subprocess.run(
@@ -1669,7 +1670,15 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
                     timeout=120,
                     check=False,
                 )
-                return completed.returncode, ((completed.stdout or "") + (completed.stderr or "")).strip()
+                out = ((completed.stdout or "") + (completed.stderr or "")).strip()
+                # Never surface / retry this as a user-facing Certificate Trust "error" loop.
+                if "authorization was denied" in out.lower() or "no user interaction was possible" in out.lower():
+                    print(
+                        "[Gateway Guard] Certificate Trust skipped (no interactive auth) — "
+                        "run Trust_Certificate.command once.",
+                        flush=True,
+                    )
+                return completed.returncode, out
 
             def _shlex_quote(s: str) -> str:
                 return "'" + str(s).replace("'", "'\"'\"'") + "'"
@@ -1717,20 +1726,23 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
                         f.write(f"FAILED root\n{out}\n")
                     return False
             elif allow_ui_prompt:
-                # Install / --trust-ca only: System keychain via admin dialog, then login fallback.
+                # Install / --trust-ca only: ONE System-keychain elevation (osascript).
+                # Never call add-trusted-cert -d again after that — a second -d without UI
+                # yields: "SecTrustSettingsSetTrustSettings: The authorization was denied
+                # since no user interaction was possible" (Certificate Trust dialog error).
                 print("[Gateway Guard] Elevating to System keychain (SSL trust)...")
                 code3, out3 = _add_trusted_system_via_osascript()
                 if not _ssl_ok():
+                    # Login keychain only (no -d / no second Certificate Trust prompt).
                     code, out = _add_trusted(False)
                     if not _ssl_ok():
-                        _add_trusted(True)
-                        if not _ssl_ok():
-                            print(f"[Gateway Guard ERROR] CA install failed: {out3 or out}")
-                            with open(status_path, "w", encoding="utf-8") as f:
-                                f.write(f"FAILED\n{out3}\n{out}\n")
-                            return False
+                        print(f"[Gateway Guard ERROR] CA install failed: {out3 or out}")
+                        with open(status_path, "w", encoding="utf-8") as f:
+                            f.write(f"FAILED\n{out3}\n{out}\n")
+                        return False
             else:
                 # Post-install retries: never re-prompt admin. Try non-interactive login add only.
+                # Never add-trusted-cert -d here — that is the Certificate Trust error path.
                 print("[Gateway Guard] CA not trusted — silent retry (no admin prompt)…")
                 _add_trusted(False)
                 if not _ssl_ok():

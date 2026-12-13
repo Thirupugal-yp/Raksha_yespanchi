@@ -136,8 +136,9 @@ cleanup_leftovers() {
       for sha in "${ca_shas[@]:-}"; do
         [[ -n "$sha" ]] && echo "security delete-certificate -Z $sha \"\$KC\" >/dev/null 2>&1 || true"
       done
+      # Plain delete only — never -t (that pops Certificate Trust Settings / can error).
       for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
-        echo "while { security delete-certificate -c \"$cn\" -t \"\$KC\" || security delete-certificate -c \"$cn\" \"\$KC\"; } >/dev/null 2>&1; do :; done"
+        echo "while security delete-certificate -c \"$cn\" \"\$KC\" >/dev/null 2>&1; do :; done"
       done
       for a in "${need_admin[@]:-}"; do
         [[ -z "$a" ]] && continue
@@ -155,9 +156,9 @@ cleanup_leftovers() {
     rm -f "$helper" 2>/dev/null || true
   fi
 
-  # User (login) keychain copy: no admin needed.
+  # User (login) keychain copy: plain delete only (never -t — Certificate Trust UI/error).
   for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
-    while { security delete-certificate -c "$cn" -t || security delete-certificate -c "$cn"; } >/dev/null 2>&1; do :; done
+    while security delete-certificate -c "$cn" >/dev/null 2>&1; do :; done
   done
 }
 
