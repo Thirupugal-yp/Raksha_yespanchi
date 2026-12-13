@@ -568,7 +568,7 @@ def _ws_frames_rest_sse(reply: str) -> list[bytes]:
     ]
 
 
-def _ws_frames_signalr(reply: str) -> list[bytes]:
+def _ws_frames_signalr(reply: str, invocation_ids: list[str] | None = None) -> list[bytes]:
     """
     Microsoft Copilot / Bing Sydney / ASP.NET SignalR Hub protocol frames.
     SignalR strictly requires 0x1E record separator at the end of every message,
@@ -633,17 +633,18 @@ def _ws_frames_signalr(reply: str) -> list[bytes]:
             }],
         },
     }
-    # Type 3: Invocation complete - stops the spinning wheel / loading indicator
-    type3_invocation0 = {"type": 3, "invocationId": "0"}
-    type3_invocation1 = {"type": 3, "invocationId": "1"}
-
-    return [
+    # Type 3: Invocation complete - stops the spinning wheel / loading indicator.
+    # Must name the invocation the client opened; "0"/"1" are only a last resort.
+    ids = [i for i in (invocation_ids or []) if i] or ["0", "1"]
+    frames = [
         json.dumps(type1_update, ensure_ascii=False).encode("utf-8") + signalr_sep,
         json.dumps(type1_append, ensure_ascii=False).encode("utf-8") + signalr_sep,
-        json.dumps(type2_complete, ensure_ascii=False).encode("utf-8") + signalr_sep,
-        json.dumps(type3_invocation0, ensure_ascii=False).encode("utf-8") + signalr_sep,
-        json.dumps(type3_invocation1, ensure_ascii=False).encode("utf-8") + signalr_sep,
     ]
+    for inv in ids:
+        item = dict(type2_complete, invocationId=inv)
+        frames.append(json.dumps(item, ensure_ascii=False).encode("utf-8") + signalr_sep)
+        frames.append(json.dumps({"type": 3, "invocationId": inv}, ensure_ascii=False).encode("utf-8") + signalr_sep)
+    return frames
 
 
 def _ws_frames_universal(reply: str) -> list[bytes]:
@@ -770,8 +771,23 @@ def _ws_frames_graphql_pplx(reply: str, last_client_msg: str = "") -> list[bytes
     return frames
 
 
+# Text of the client frame dropped last (callers inject the block reply right after the
+# drop, on the same hook), so the reply can answer that exact SignalR invocation.
+_last_dropped_ws_frame: list[str] = [""]
+
+
+def _remember_dropped_ws_frame(msg) -> None:
+    try:
+        txt = msg.text if hasattr(msg, "text") else (msg.content or b"").decode("utf-8", "ignore")
+    except Exception:
+        txt = ""
+    if txt:
+        _last_dropped_ws_frame[0] = txt[:200000]
+
+
 def _drop_websocket_outbound(msg) -> None:
     """Stop a client WebSocket Send from reaching the site. Empty payload if drop is late."""
+    _remember_dropped_ws_frame(msg)
     try:
         msg.drop()
     except Exception:
@@ -824,10 +840,16 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     except Exception:
         notify_if_no_inpage_ui(host, "YP-Raksha - Blocked", body)
 
-    # Notification-only on every browser site: the outbound frame is already dropped and
-    # no chat bubble is injected (ChatGPT / Claude included).
-    print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}")
-    return
+    # Browser sites: notification only (the extension owns in-page UI). Desktop apps have no
+    # page UI — a dropped frame with no answer left the app spinning forever (Copilot), so
+    # answer the app's own call with the block message and close it.
+    try:
+        desktop = bool(_is_desktop_app_traffic(host))
+    except Exception:
+        desktop = False
+    if not desktop:
+        print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}")
+        return
 
     try:
         from mitmproxy import ctx
@@ -868,7 +890,14 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     )
 
     if is_signalr:
-        frames = _ws_frames_signalr(reply) + _ws_frames_universal(reply)
+        # Complete the exact invocation the dropped frame opened, or the client keeps waiting.
+        inv_ids: list[str] = []
+        for src in (_last_dropped_ws_frame[0], last_client_text):
+            for m in re.finditer(r'"invocationId"\s*:\s*"?([A-Za-z0-9_-]{1,64})"?', src or ""):
+                if m.group(1) not in inv_ids:
+                    inv_ids.append(m.group(1))
+        _last_dropped_ws_frame[0] = ""
+        frames = _ws_frames_signalr(reply, inv_ids)
     elif is_graphql_ws:
         # GraphQL frames first; keep a Socket.IO fallback for mixed clients.
         frames = _ws_frames_graphql_pplx(reply, last_client_text) + _ws_frames_socketio(reply, last_client_text)
@@ -1297,7 +1326,25 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
             {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "upload"},
         )
         return
+    # Responses-API clients (ChatGPT app / Codex …) treat a stream without response.completed
+    # as a network fault and RETRY — the Send spun forever and re-hit Guard. Finish the turn.
+    if _is_responses_api_send(path_l_early, raw_body):
+        _responses_api_block_response(flow, common_headers, msg, raw_body)
+        return
+    # Desktop Claude app: an empty assistant turn left the user with no reason on screen
+    # (no page UI there) — same valid stream, with the block message as its text.
+    try:
+        _desktop = bool(_is_desktop_app_traffic(host))
+    except Exception:
+        _desktop = False
+    if _desktop and (
+        _is_anthropic_messages_api_shape(path_l_early, raw_body or "")
+        or "claude.ai" in host_l or "anthropic.com" in host_l
+    ):
+        _anthropic_block_stream(flow, common_headers, msg)
+        return
     _silent_block_response(flow, common_headers, path=path, raw_body=raw_body, accept=accept)
+
     try:
         flow.response.headers["X-Gateway-Blocked"] = "prompt"
     except Exception:
@@ -1889,6 +1936,97 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
         json.dumps(multi, ensure_ascii=False).encode("utf-8"),
         {**common_headers, "Content-Type": "application/json; charset=utf-8"},
     )
+
+
+
+
+def _anthropic_block_stream(flow, common_headers: dict, msg: str) -> None:
+    text = (msg or "").strip() or BLOCK_REPLY_FALLBACK_TEXT
+    ev = [
+        ("message_start", {"type": "message_start", "message": {"id": "msg_yp_block", "type": "message",
+                                                                 "role": "assistant", "content": [], "model": "yp-raksha",
+                                                                 "stop_reason": None, "stop_sequence": None,
+                                                                 "usage": {"input_tokens": 0, "output_tokens": 0}}}),
+        ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                           "usage": {"output_tokens": 0}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    body = "".join(f"event: {e}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n" for e, d in ev)
+    flow.response = http.Response.make(
+        200, body.encode("utf-8"),
+        {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Accel-Buffering": "no",
+         "X-Gateway-Blocked": "prompt"},
+    )
+    print(f"[Gateway Proxy] BLOCK -> Claude turn with reason (desktop) | {(flow.request.pretty_host or '').lower()}")
+
+
+def _is_responses_api_send(path_l: str, raw_body: str) -> bool:
+    if not (path_l or "").rstrip("/").endswith("/responses"):
+        return False
+    s = (raw_body or "").lstrip()
+    if not s.startswith("{"):
+        return False
+    try:
+        return isinstance(json.loads(s).get("input"), (list, str))
+    except Exception:
+        return False
+
+
+def _responses_api_block_response(flow, common_headers: dict, msg: str, raw_body: str) -> None:
+    """A complete, valid Responses-API turn whose only output is the block message."""
+    import uuid
+
+    text = (msg or "").strip() or BLOCK_REPLY_FALLBACK_TEXT
+    rid = "resp_yp_" + uuid.uuid4().hex[:24]
+    mid = "msg_yp_" + uuid.uuid4().hex[:24]
+    try:
+        model = str(json.loads(raw_body or "{}").get("model") or "")
+    except Exception:
+        model = ""
+    usage = {"input_tokens": 0, "input_tokens_details": {"cached_tokens": 0},
+             "output_tokens": 0, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 0}
+    part = {"type": "output_text", "text": text, "annotations": []}
+    item = {"type": "message", "id": mid, "role": "assistant", "status": "completed", "content": [part]}
+    base = {"id": rid, "object": "response", "model": model, "created_at": int(time.time())}
+    done = dict(base, status="completed", output=[item], usage=usage)
+    try:
+        stream = bool(json.loads(raw_body or "{}").get("stream"))
+    except Exception:
+        stream = True
+    if not stream:
+        flow.response = http.Response.make(
+            200, json.dumps(done, ensure_ascii=False).encode("utf-8"),
+            {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+        )
+        return
+    events = [
+        ("response.created", {"type": "response.created", "response": dict(base, status="in_progress", output=[])}),
+        ("response.output_item.added", {"type": "response.output_item.added", "output_index": 0,
+                                        "item": dict(item, status="in_progress", content=[])}),
+        ("response.content_part.added", {"type": "response.content_part.added", "item_id": mid, "output_index": 0,
+                                         "content_index": 0, "part": dict(part, text="")}),
+        ("response.output_text.delta", {"type": "response.output_text.delta", "item_id": mid, "output_index": 0,
+                                        "content_index": 0, "delta": text}),
+        ("response.output_text.done", {"type": "response.output_text.done", "item_id": mid, "output_index": 0,
+                                       "content_index": 0, "text": text}),
+        ("response.content_part.done", {"type": "response.content_part.done", "item_id": mid, "output_index": 0,
+                                        "content_index": 0, "part": part}),
+        ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}),
+        ("response.completed", {"type": "response.completed", "response": done}),
+    ]
+    body = "".join(f"event: {ev}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n" for ev, d in events)
+    flow.response = http.Response.make(
+        200, body.encode("utf-8"),
+        {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Accel-Buffering": "no",
+         "X-Gateway-Blocked": "prompt"},
+    )
+    print(f"[Gateway Proxy] BLOCK -> Responses turn completed (no retry) | {(flow.request.pretty_host or '').lower()}")
+
+
+BLOCK_REPLY_FALLBACK_TEXT = "Blocked by YP-Raksha Security Policy. Your message was not sent."
 
 
 def _replace_prompt_in_json_tree(node, original: str, warned: str):

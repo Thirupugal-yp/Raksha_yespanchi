@@ -20,6 +20,154 @@ _CODING_AGENT_API_HOSTS = (
 )
 
 
+_FILES_HEADING_RE = re.compile(r"^\s*#{1,6}\s*files?\s+(?:mentioned|attached|referenced)\b", re.I | re.M)
+
+
+def _responses_user_message_has_file(raw_text: str):
+    """None = not a Responses-API user Send; True/False = does THIS message carry a file."""
+    s = (raw_text or "").lstrip()
+    if not s.startswith("{") or '"input"' not in s[:200000]:
+        return None
+    try:
+        data = json.loads(s)
+    except Exception:
+        return None
+    items = data.get("input") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        return None
+    last = items[-1]
+    if str(last.get("role") or "").lower() != "user":
+        return False  # agent continuation — never a new attachment
+    content = last.get("content")
+    if isinstance(content, str):
+        return bool(_FILES_HEADING_RE.search(content))
+    if not isinstance(content, list):
+        return False
+    for c in content:
+        if not isinstance(c, dict):
+            continue
+        t = str(c.get("type") or "").lower()
+        if t in ("input_file", "input_image", "input_audio", "file", "image"):
+            return True
+        if t in ("input_text", "text") and _FILES_HEADING_RE.search(str(c.get("text") or "")):
+            return True
+    return False
+
+
+def strip_blocked_files_from_responses_body(raw_text: str, dropped_rows: list) -> str | None:
+    """Remove not-sent files from a Responses-API Send and leave a note in their place.
+
+    Each dropped file must be found in THIS user message — by its inline bytes (sha256),
+    its filename field, or its "## name: /path" line. If any one cannot be found, return
+    None so the caller keeps the fail-closed full stop (never send a file we could not remove).
+    """
+    import base64
+    import hashlib
+
+    s = (raw_text or "").lstrip()
+    if not s.startswith("{") or not dropped_rows:
+        return None
+    try:
+        data = json.loads(s)
+    except Exception:
+        return None
+    items = data.get("input") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items or not isinstance(items[-1], dict):
+        return None
+    last = items[-1]
+    if str(last.get("role") or "").lower() != "user" or not isinstance(last.get("content"), list):
+        return None
+
+    want = []
+    for r in dropped_rows:
+        name = (r.get("file_label") or r.get("store_name") or "").strip()
+        raw = r.get("cached_bytes") or b""
+        sha = hashlib.sha256(bytes(raw)).hexdigest() if raw else ""
+        want.append({"name": name, "low": name.lower(), "sha": sha, "found": False,
+                     "verdict": r.get("_drop_verdict") or "Blocked", "rule": (r.get("rule_name") or "").strip()})
+
+    def _match_part(part: dict):
+        t = str(part.get("type") or "").lower()
+        if t not in ("input_image", "input_file", "image", "file"):
+            return None
+        fname = ""
+        for k in ("filename", "file_name", "name", "title"):
+            v = part.get(k)
+            if isinstance(v, str) and v.strip():
+                fname = os.path.basename(v.strip()).lower()
+                break
+        sha = ""
+        for k in ("image_url", "file_data", "data", "url"):
+            v = part.get(k)
+            if isinstance(v, dict):
+                v = v.get("url") or v.get("data")
+            if isinstance(v, str) and ";base64," in v[:200]:
+                try:
+                    sha = hashlib.sha256(base64.b64decode(v.split(";base64,", 1)[1], validate=False)).hexdigest()
+                except Exception:
+                    sha = ""
+                break
+        for w in want:
+            if (sha and w["sha"] and sha == w["sha"]) or (fname and fname == w["low"]):
+                return w
+        return None
+
+    new_content = []
+    for part in last["content"]:
+        if isinstance(part, dict):
+            w = _match_part(part)
+            if w is not None:
+                w["found"] = True
+                continue  # file part removed
+            if str(part.get("type") or "").lower() in ("input_text", "text") and isinstance(part.get("text"), str):
+                lines = part["text"].split("\n")
+                kept_lines = []
+                for ln in lines:
+                    hit = None
+                    m = re.match(r"^\s*#{1,6}\s+(.+?):\s+(?:/|[A-Za-z]:[\\/]|~/)", ln)
+                    if m:
+                        lname = m.group(1).strip().lower()
+                        hit = next((w for w in want if w["low"] == lname), None)
+                    if hit is not None:
+                        hit["found"] = True
+                        continue  # "## name: /path" line removed — the agent never opens it
+                    kept_lines.append(ln)
+                part = dict(part, text="\n".join(kept_lines))
+        new_content.append(part)
+
+    if not all(w["found"] for w in want):
+        return None
+    note_bits = []
+    for w in want:
+        why = w["verdict"] + (f" — {w['rule']}" if w["rule"] and not w["verdict"].lower().startswith("verification") else "")
+        note_bits.append(f"'{w['name']}' ({why})")
+    note = (
+        "[YP-Raksha] These attached file(s) were removed by the company security policy and were "
+        "NOT sent: " + ", ".join(note_bits) + ". Answer the rest of the message; do not ask for "
+        "or try to open the removed file(s)."
+    )
+    new_content.append({"type": "input_text", "text": note})
+    new_last = dict(last, content=new_content)
+    data["input"] = items[:-1] + [new_last]
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _send_shape_sketch(raw_text: str) -> str:
+    """Diagnostics only: the active message's part types/keys — never any content."""
+    try:
+        act = json.loads(_isolate_active_send_message(raw_text) or "{}")
+        c = act.get("content") if isinstance(act, dict) else None
+        if isinstance(c, list):
+            bits = []
+            for p in c[:12]:
+                if isinstance(p, dict):
+                    bits.append(str(p.get("type") or "?") + "[" + ",".join(sorted(k for k in p if k != "type"))[:60] + "]")
+            return f"role={act.get('role')} parts=" + " ".join(bits)
+        return "keys=" + ",".join(sorted(act.keys()))[:120] if isinstance(act, dict) else "non-dict"
+    except Exception:
+        return "unparsed"
+
+
 def _is_coding_agent_api_host(host: str) -> bool:
     h = (host or "").lower().strip(".").split(":", 1)[0]
     return bool(h) and any(h == d or h.endswith("." + d) or h.endswith("-" + d) for d in _CODING_AGENT_API_HOSTS)
@@ -566,7 +714,26 @@ def enforce_file_send_policy(
             wire_attach = bool(extract_all_inline_attachment_bytes(raw_text or ""))
         except Exception:
             wire_attach = False
+    # Responses-API wire: an attachment is always an input_file / input_image part or a
+    # "files mentioned" heading in THIS user message. A text-only turn (ids / file-ish words
+    # in the typed text) was failing closed as "attachment" Verify Fail and blocking the Send.
+    if wire_attach:
+        try:
+            _rk = _responses_user_message_has_file(raw_text or "")
+            if _rk is False:
+                wire_attach = False
+        except Exception:
+            pass
     has_attach = wire_attach
+    # Bytes the Send itself carries (exact file paths the app wrote, inline base64) beat any
+    # earlier cache or name-only disk search — every desktop app / site, single or multi-file.
+    if wire_attach:
+        try:
+            from uploads_detect import seed_upload_cache_from_send_body
+
+            seed_upload_cache_from_send_body(domain or host or "", raw_text or "")
+        except Exception as _seed_exc:
+            print(f"[Gateway Proxy WARNING] send-body file seed failed: {_seed_exc}", flush=True)
     cached_list = take_all_cached_uploads_for_send(
         domain,
         raw_text,
@@ -920,7 +1087,10 @@ def enforce_file_send_policy(
                 for idx, h_item in enumerate(all_hints):
                     dedupe_key = f"upload-send-block-nocache|{rule_name}|{h_item}"
                     if not is_duplicate_event(domain, dedupe_key, ttl=BLOCK_DEDUPE_TTL, mark=False):
-                        print(f"[Gateway Proxy] FILE/VOICE SEND BLOCKED (transcript/caption) | {rule_name} | {h_item} ({idx + 1}/{n_files})")
+                        print(
+                            f"[Gateway Proxy] FILE/VOICE SEND BLOCKED (transcript/caption) | {rule_name} | {h_item} "
+                            f"({idx + 1}/{n_files}) | path={(path or '')[:100]} | scanned={scan_text[:60]!r}"
+                        )
                         p_log = _user_prompt_log_text(voice=is_voice, file_label=h_item, caption=(caption or transcript or "")[:500], index=idx + 1, total=n_files)
                         ok = post_upload_intercept(
                             platform=platform,
@@ -989,7 +1159,8 @@ def enforce_file_send_policy(
             if not is_voice:
                 vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
                 for idx, h_item in enumerate(all_hints):
-                    print(f"[Gateway Proxy] FILE SEND VF (cache miss + caption) | {h_item} | {client_ip} -> {host} ({idx + 1}/{n_files})")
+                    print(f"[Gateway Proxy] FILE SEND VF (cache miss + caption) | {h_item} | {client_ip} -> {host} ({idx + 1}/{n_files})"
+                          f" | path={(path or '')[:100]} | shape={_send_shape_sketch(raw_text or '')}")
                     prompt_log = _user_prompt_log_text(
                         voice=False, file_label=h_item, caption=(caption or "")[:500], index=idx + 1, total=n_files
                     )
@@ -1884,6 +2055,19 @@ def enforce_file_send_policy(
                 block_msg = f"Prompt and file(s) {f_str} contain restricted content ({blocking_rule}). Request blocked by security policy."
             else:
                 block_msg = f"Prompt contains restricted content ({blocking_rule}). Request blocked by security policy."
+    elif dropped_rows and rewrite_out is not None and (
+        _stripped_body := strip_blocked_files_from_responses_body(raw_text or "", dropped_rows)
+    ):
+        # Responses-API apps (ChatGPT app / Codex, any /responses client): take ONLY the
+        # Blocked / Redacted / unchecked files out of this Send, leave a short note in their
+        # place and send the rest — the app gets a real answer instead of spinning forever.
+        should_block = False
+        rewrite_out["rewritten_text"] = _stripped_body
+        print(
+            f"[Gateway Proxy] FILE SEND STRIP | {domain} | removed="
+            + ", ".join(f"'{(r.get('file_label') or r.get('store_name') or '').strip()}'" for r in dropped_rows)
+            + f" | sent={len(kept_rows)}"
+        )
     elif dropped_rows:
         # Full stop — do not strip-and-send the rest. Spell out Blocked vs Redacted vs held.
         should_block = True

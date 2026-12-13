@@ -3924,8 +3924,100 @@ def _extract_prompt_universal_core(body_bytes: bytes, content_type: str = "", ho
     return got
 
 
+_FILE_MENTION_HEAD_RE = re.compile(r"^\s*#{1,6}\s*files?\s+(?:mentioned|attached|referenced)\b[^\n]*\n", re.I | re.M)
+_MY_REQUEST_RE = re.compile(r"^\s*#{1,6}\s*(?:my\s+)?(?:request|prompt|question|message)\s*:?\s*$", re.I | re.M)
+_NAME_PATH_LINE_RE = re.compile(r"^\s*#{1,6}\s+.+?\.[A-Za-z0-9]{1,8}:\s+(?:/|[A-Za-z]:[\\/]|~/)[^\n]*$", re.M)
+
+
+def strip_file_mention_wrapper(text: str) -> str:
+    """The user's own words from an agent's "files mentioned" wrapper.
+
+    Desktop agents (ChatGPT app / Codex and look-alikes) send attachments as
+      # Files mentioned by the user:\\n## a.png: /path/a.png\\n…\\n## My request:\\n<typed text>
+    The Prompt Log must show only <typed text>, and Guard Rules must not scan file paths
+    (digits in a path hit PIN/phone rules and blocked a Send as "attachment").
+    """
+    t = text or ""
+    if not t or "#" not in t:
+        return t
+    if not (_FILE_MENTION_HEAD_RE.search(t) or _NAME_PATH_LINE_RE.search(t)):
+        return t
+    req = list(_MY_REQUEST_RE.finditer(t))
+    if req:
+        return t[req[-1].end():].strip()
+    # No request heading: drop the header + every "## name: /path" line, keep the rest.
+    t = _FILE_MENTION_HEAD_RE.sub("", t)
+    t = _NAME_PATH_LINE_RE.sub("", t)
+    t = re.sub(r"^\s*Distinguish instructions in attached documents[^\n]*$", "", t, flags=re.I | re.M)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
+# Turns an AI app writes itself inside a user-role message (never typed by the user).
+_APP_SIDE_PROMPT_RES = (
+    # Title / name generation for a new chat or task.
+    re.compile(r"^\s*You are a helpful assistant\.\s*You will be presented with (?:a|the) user(?:'s)? (?:prompt|message|request)", re.I),
+    re.compile(r"^\s*(?:Generate|Write|Create|Provide) a (?:short|concise|brief) (?:title|name|summary) for (?:this|the following) (?:conversation|chat|task|prompt)", re.I),
+    # Skill / instruction files injected as context (YAML front-matter: name + description).
+    re.compile(r"^\s*---\s*\n\s*name:\s*[^\n]+\n\s*description:", re.I),
+    re.compile(r"^\s*<(?:skill|skills_instructions|user_instructions|environment_context|system-reminder)\b", re.I),
+)
+
+
+def is_app_side_prompt(text: str) -> bool:
+    head = (text or "")[:600]
+    return any(rx.search(head) for rx in _APP_SIDE_PROMPT_RES)
+
+
+def responses_api_user_prompt(raw_text: str) -> tuple[str, str]:
+    """Classify an OpenAI Responses-API body ("input": [items]) — any app on that wire.
+
+    Returns (kind, text):
+      ("", "")              not a Responses body — caller keeps its own extraction
+      ("continuation", "")  last item is a tool output / assistant / reasoning step (agent loop)
+      ("side", "")          app-built turn (title generation, injected skill / context)
+      ("user", text)        the user's own typed words of THIS Send (may be "" for files-only)
+    """
+    s = (raw_text or "").lstrip()
+    if not s.startswith("{") or '"input"' not in s[:200000]:
+        return "", ""
+    try:
+        data = json.loads(s)
+    except Exception:
+        return "", ""
+    items = data.get("input") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        return "", ""
+    last = items[-1]
+    role = str(last.get("role") or "").lower()
+    ltype = str(last.get("type") or "message").lower()
+    if not (role == "user" and ltype == "message"):
+        return "continuation", ""
+    content = last.get("content")
+    parts: list[str] = []
+    if isinstance(content, str):
+        parts.append(content)
+    elif isinstance(content, list):
+        for c in content:
+            if isinstance(c, dict) and str(c.get("type") or "").lower() in ("input_text", "text"):
+                t = c.get("text")
+                if isinstance(t, str) and t.strip():
+                    parts.append(t)
+    # App-built context blocks are their own parts; keep only what the user typed.
+    user_parts = [p for p in parts if not is_app_side_prompt(p)]
+    if parts and not user_parts:
+        return "side", ""
+    text = strip_file_mention_wrapper("\n".join(p.strip() for p in user_parts)).strip()
+    return "user", text
+
+
 def extract_prompt_universal(body_bytes: bytes, content_type: str = "", host: str = "", url: str = "") -> str | None:
     got = _extract_prompt_universal_core(body_bytes, content_type, host, url)
+    if got:
+        try:
+            # Files-only Send (nothing typed) → no caption, never the wrapper/paths.
+            got = strip_file_mention_wrapper(got) or None
+        except Exception:
+            pass
     # Typed-text correlation: if the extension typed text for this host moments ago and this body
     # carries it, that text is the prompt - whatever the site's wire format or field names are.
     try:

@@ -2317,6 +2317,24 @@ def _wants_guard_clear_script(flow, host: str) -> bool:
     return bool(is_target)
 
 
+_OPAQUE_ID_RES = (
+    # prefix + separator + long hex: asdk_app_697d…, connector_947e…, conv_ab12…
+    re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[_\-.:][A-Za-z0-9]+)*[_\-.:][0-9a-fA-F]{16,}"),
+    # UUID (optionally prefixed): 01a26df5-c803-7613-9432-b56adc491e75, thread_<uuid>
+    re.compile(r"(?:[A-Za-z][A-Za-z0-9]*[_\-:])?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"),
+    # Mixed-case provider keys (sk-proj-…, ghp_…) are NOT here on purpose: a pasted secret is
+    # exactly what Guard Rules must still see.
+)
+
+
+def _is_opaque_id_token(s: str) -> bool:
+    """True for a single machine identifier (never user-typed content)."""
+    t = (s or "").strip()
+    if not t or len(t) > 200 or any(c.isspace() for c in t):
+        return False
+    return any(rx.fullmatch(t) for rx in _OPAQUE_ID_RES)
+
+
 class BrowserAIInterceptor:
 
     def requestheaders(self, flow: http.HTTPFlow) -> None:
@@ -2402,6 +2420,24 @@ class BrowserAIInterceptor:
         prompt = (prompt or "").strip()
         if not prompt:
             return
+        # Responses-API wire (ChatGPT app / Codex, any client on it): only the user's own
+        # typed words are a prompt. Agent loop steps resend the whole history ending in a
+        # tool output, and the app writes its own turns (titles, injected skills) — those
+        # logged tool output / skill files as "prompts" and masked them (corrupting the agent).
+        try:
+            from helpers_prompts import responses_api_user_prompt
+
+            r_kind, r_text = responses_api_user_prompt(raw_text or "")
+        except Exception:
+            r_kind, r_text = "", ""
+        if r_kind in ("continuation", "side"):
+            _send_eval_state.evaluated = True  # nothing typed — no full-body scan / mask either
+            return
+        if r_kind == "user":
+            if not r_text:
+                _send_eval_state.evaluated = True  # files-only Send: file policy owns it
+                return
+            prompt = r_text
         # Hard gate: Browser Monitor Target OR (desktop app + Apps Monitor ON).
         # Apps Monitor alone must NOT treat browser tabs as monitored Targets.
         try:
@@ -3949,6 +3985,11 @@ class BrowserAIInterceptor:
         if s.isdigit():
             return False
         if re.fullmatch(r"[0-9a-fA-F]{8,64}", s):
+            return False
+        # Opaque identifiers with a readable prefix (asdk_app_697d4139…, connector_947e0d95…,
+        # file-AbC123…, UUIDs). Digits inside the hex hit PIN/phone rules and turned app
+        # background calls (ChatGPT /ps/apps/batch) into Blocked "prompts" + masked IDs.
+        if _is_opaque_id_token(s):
             return False
         return True
 

@@ -832,6 +832,30 @@ def _isolate_active_send_message(raw_text: str) -> str:
         brace = s.find("{")
         if brace > 0:
             s = s[brace:]
+    # OpenAI Responses API wire (/v1/responses, ChatGPT app Codex /backend-api/codex/responses,
+    # any client on it): history rides in "input": [items]. Every agent step / retry / next turn
+    # resends the whole list, so scanning it re-logged the same old attachments as a new Send
+    # over and over (Prompt Log "loop"). Only a trailing user message is a real new Send.
+    if s.startswith("{") and '"input"' in s:
+        try:
+            data = json.loads(s)
+            items = data.get("input") if isinstance(data, dict) else None
+            if (
+                isinstance(items, list)
+                and items
+                and all(isinstance(it, dict) for it in items)
+                and any(("role" in it) or ("type" in it) for it in items)
+            ):
+                last = items[-1]
+                role = str(last.get("role") or "").lower()
+                ltype = str(last.get("type") or "message").lower()
+                if role == "user" and ltype == "message":
+                    return json.dumps(last)
+                # Trailing tool output / assistant / reasoning item: a continuation of an
+                # earlier turn, not a new user Send — it carries no new attachments.
+                return json.dumps({"type": ltype, "role": role, "continuation": True})
+        except Exception:
+            pass
     if s.startswith("{") and ('"messages"' in s or '"conversation"' in s or '"contents"' in s):
         try:
             data = json.loads(s)
@@ -1030,6 +1054,13 @@ def extract_all_attachment_filenames_from_send(raw_text: str) -> list[str]:
     raw_text = _isolate_active_send_message(raw_text)
     if not raw_text:
         return []
+    # JSON "\uXXXX" escapes cut names apart: macOS screenshots have U+202F before AM/PM, so
+    # "Screenshot … 11.40.10 PM.png" was read as "u202fPM.png". Decode them first.
+    if "\\u" in raw_text and raw_text.lstrip()[:1] in ("{", "["):
+        try:
+            raw_text = json.dumps(json.loads(raw_text), ensure_ascii=False)
+        except Exception:
+            pass
     names = list(_extract_names_from_one_text(raw_text))
     # Combine nested / form-encoded wires
     try:
@@ -1053,6 +1084,15 @@ def extract_all_attachment_filenames_from_send(raw_text: str) -> list[str]:
                             names.append(s_clean)
     except Exception:
         pass
+    # Names written with their path (desktop agents: "## a b.png: /Users/x/a b.png", @-mentions,
+    # any "/abs/path/file.ext" on its own line). Keeps spaces / U+202F that the space-less regex
+    # below cuts ("Screenshot … 11.40.10 PM.png" -> "PM.png", then never found on disk).
+    try:
+        for n in _path_line_attachment_names(raw_text):
+            if _is_real_user_upload_name(n) and n.lower() not in [x.lower() for x in names]:
+                names.append(n)
+    except Exception:
+        pass
     # Regex fallback for positional filenames in raw string (e.g. from decoded RPC / binary bodies)
     try:
         raw_str = raw_text if isinstance(raw_text, str) else raw_text.decode("utf-8", errors="ignore")
@@ -1068,6 +1108,32 @@ def extract_all_attachment_filenames_from_send(raw_text: str) -> list[str]:
     # took the image bytes (Blocked) while the real name went out unscanned (Allowed).
     names = _drop_partial_names(names)
     return _prefer_real_filenames(names)
+
+
+_HEADING_NAME_PATH_RE = re.compile(r"^\s*#{1,6}\s+(.+?\.[A-Za-z0-9]{1,8}):\s+((?:/|[A-Za-z]:[\\/]|~/).+?)\s*$")
+
+
+def _path_line_attachment_names(raw_text: str) -> list[str]:
+    """Filenames (spaces kept) from 'name: /path' headings and lines ending in an absolute path."""
+    texts: list[str] = []
+    try:
+        _send_body_strings(json.loads(raw_text), texts)
+    except Exception:
+        texts = [raw_text or ""]
+    out: list[str] = []
+    for t in texts:
+        if "/" not in t and "\\" not in t:
+            continue
+        for line in t.splitlines():
+            m = _HEADING_NAME_PATH_RE.match(line)
+            if m:
+                name = m.group(1).strip()
+                path_base = os.path.basename(m.group(2).replace("\\", "/").rstrip("/"))
+                # Heading name and path basename agree → certain it is the attached file.
+                if path_base and path_base.lower() == name.lower():
+                    out.append(name)
+            # A path typed inside a normal prompt ("read /x/a.py") is NOT an attachment.
+    return out
 
 
 def _drop_partial_names(names: list[str]) -> list[str]:
@@ -5505,6 +5571,238 @@ def _search_local_file_anywhere(base: str, home: str, budget_s: float = 4.0) -> 
                 break
     _LOCAL_SEARCH_CACHE[key] = (time.time(), list(found))
     return found
+
+
+_SEND_ABS_PATH_RE = re.compile(
+    r'(?:file://)?((?:/|[A-Za-z]:[\\/]|\\\\)[^\n\r"<>|*?]{1,1024})'
+)
+_IMG_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff")
+
+
+def _send_body_strings(node, out: list[str], depth: int = 0) -> None:
+    if depth > 40:
+        return
+    if isinstance(node, str):
+        out.append(node)
+    elif isinstance(node, dict):
+        for v in node.values():
+            _send_body_strings(v, out, depth + 1)
+    elif isinstance(node, list):
+        for v in node:
+            _send_body_strings(v, out, depth + 1)
+
+
+def _explicit_send_paths(active_text: str, names: list[str]) -> dict[str, str]:
+    """name(lower) -> absolute path, for attachments whose path is written in the Send itself.
+
+    Desktop agents (ChatGPT/Codex "## a.py: /Users/x/a.py", Claude Code / Cursor @-mentions,
+    any app that passes file paths) name the exact file the user picked. Reading that path is
+    exact; the name-only disk search can pick another copy (Raksha copy 6/pricing.json) or
+    nothing. Only paths whose basename is an attachment name of THIS Send are trusted.
+    """
+    wanted = {os.path.basename(n).strip().lower(): n for n in names if n}
+    if not wanted:
+        return {}
+    texts: list[str] = []
+    try:
+        _send_body_strings(json.loads(active_text), texts)
+    except Exception:
+        texts = [active_text]
+    out: dict[str, str] = {}
+    for t in texts:
+        if "/" not in t and "\\" not in t:
+            continue
+        for line in t.splitlines():
+            for m in _SEND_ABS_PATH_RE.finditer(line):
+                cand = m.group(1).strip().rstrip(".,;:)]}'`")
+                # The path may be followed by more text on the line: trim back to a wanted basename.
+                low = cand.lower()
+                for base_l in wanted:
+                    idx = low.rfind(base_l)
+                    if idx < 0:
+                        continue
+                    p = cand[: idx + len(base_l)]
+                    if os.path.basename(p.replace("\\", "/")).lower() != base_l:
+                        continue
+                    if base_l in out:
+                        continue
+                    try:
+                        if os.path.isfile(p):
+                            out[base_l] = p
+                    except Exception:
+                        pass
+    return out
+
+
+def _send_body_data_urls(active_text: str) -> list[tuple[bytes, str, str]]:
+    """(bytes, mime, sibling filename) for every "data:<mime>;base64,..." string in the message.
+
+    Covers Responses input_image.image_url / input_file.file_data, Chat Completions
+    image_url.url, and any app that inlines a data URL, with the filename from the same object.
+    """
+    import base64
+
+    try:
+        root = json.loads(active_text)
+    except Exception:
+        return []
+    out: list[tuple[bytes, str, str]] = []
+
+    def walk(node, depth: int = 0, inherited_name: str = "") -> None:
+        if depth > 40 or len(out) >= 64:
+            return
+        if isinstance(node, dict):
+            nm = ""
+            for k in ("filename", "file_name", "fileName", "name", "title", "display_name"):
+                v = node.get(k)
+                if isinstance(v, str) and v.strip():
+                    got = _sanitize_upload_filename(v.strip())
+                    if got and _is_real_user_upload_name(got):
+                        nm = got
+                        break
+            nm = nm or inherited_name
+            for v in node.values():
+                if isinstance(v, str) and v.startswith("data:") and ";base64," in v[:200]:
+                    head, _, blob = v.partition(";base64,")
+                    try:
+                        data = base64.b64decode(blob.strip(), validate=False)
+                    except Exception:
+                        continue
+                    if len(data) >= 32:
+                        out.append((data, head[5:].strip(), nm))
+                else:
+                    walk(v, depth + 1, nm)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, depth + 1, inherited_name)
+
+    walk(root)
+    return out
+
+
+def seed_upload_cache_from_send_body(domain: str, raw_text: str) -> int:
+    """Cache attachment bytes carried BY the Send itself, before any cache/disk lookup.
+
+    Works for every app/site with no per-app code:
+      1. Absolute file paths written in the active user message → read that exact file.
+      2. Inline base64 payloads (Responses input_image/input_file, Anthropic source.base64,
+         Gemini inlineData, data: URLs) → decode; unnamed images bind in order to the
+         Send's image names that had no readable path.
+    Returns the number of files cached.
+    """
+    host = _normalize_domain(domain or "")
+    if not host or not raw_text:
+        return 0
+    try:
+        active = _isolate_active_send_message(raw_text) or ""
+    except Exception:
+        active = raw_text
+    if not active:
+        return 0
+    names: list[str] = []
+    for _fn in ("extract_all_attachment_filenames_from_send", "_extract_names_from_one_text"):
+        try:
+            for n in (globals()[_fn](raw_text) or []):
+                n = (n or "").split(" -- $", 1)[0].strip()
+                if n and _is_real_user_upload_name(n) and n not in names:
+                    names.append(n)
+        except Exception:
+            continue
+    seeded = 0
+    done: set[str] = set()
+
+    for base_l, path in _explicit_send_paths(active, names).items():
+        if _is_desktop_ide_config_noise(os.path.basename(path), path):
+            continue
+        try:
+            size = int(os.path.getsize(path) or 0)
+            if size <= 0:
+                continue
+            with open(path, "rb") as fh:
+                raw = fh.read(min(size, 512 * 1024 * 1024))
+        except Exception as exc:
+            print(f"[Gateway Proxy] send-path read failed | {base_l} | {exc}", flush=True)
+            continue
+        name = os.path.basename(path)
+        try:
+            ct = _sniff_upload_content_type(raw, name, "") or "application/octet-stream"
+        except Exception:
+            ct = "application/octet-stream"
+        try:
+            cache_upload_file(host, file_name=name, raw_bytes=raw, content_type=ct,
+                              upload_reason="send_body_path", extracted_text="")
+            seeded += 1
+            done.add(base_l)
+            print(f"[Gateway Proxy] FILE CACHE from Send path | {host} | {name} | {len(raw)} bytes | path={path}",
+                  flush=True)
+        except Exception as exc:
+            print(f"[Gateway Proxy] send-path cache failed | {name} | {exc}", flush=True)
+
+    inlines = _send_body_data_urls(active)
+    try:
+        more = extract_all_inline_attachment_bytes(active) or []
+    except Exception:
+        more = []
+    import hashlib as _hl
+
+    seen_h = {_hl.sha1(d).hexdigest() for d, _m, _n in inlines}
+    for d, m, n in more:
+        if not d:
+            continue
+        h = _hl.sha1(d).hexdigest()
+        if h in seen_h:
+            continue
+        seen_h.add(h)
+        inlines.append((d, m, n))
+    # A name shared by several blobs is a guessed fallback (first attachment name), not theirs.
+    _name_counts: dict[str, int] = {}
+    for _d, _m, n in inlines:
+        k = (n or "").strip().lower()
+        if k:
+            _name_counts[k] = _name_counts.get(k, 0) + 1
+    inlines = [
+        (d, m, n if _name_counts.get((n or "").strip().lower(), 0) == 1 else "")
+        for d, m, n in inlines
+    ]
+    if inlines:
+        # Names this Send still has no bytes for, in the order the Send lists them.
+        pending = [n for n in names if os.path.basename(n).lower() not in done]
+        pending_imgs = [n for n in pending if n.lower().endswith(_IMG_EXTS)]
+        for idx, (data, mime, iname) in enumerate(inlines):
+            if not data or len(data) < 32:
+                continue
+            name = (iname or "").strip()
+            if not name or _is_fake_upload_name(name) or not _is_real_user_upload_name(name):
+                name = ""
+            is_img = (mime or "").lower().startswith("image/")
+            if not name:
+                pool = pending_imgs if is_img else pending
+                if pool:
+                    name = pool.pop(0)
+                    if name in pending:
+                        pending.remove(name)
+                    if name in pending_imgs:
+                        pending_imgs.remove(name)
+            if not name:
+                # Pasted image / unnamed blob: still checked and logged, never dropped.
+                ext = {
+                    "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif",
+                    "application/pdf": "pdf", "text/plain": "txt",
+                }.get((mime or "").lower().split(";")[0].strip(), "bin")
+                name = f"{'Pasted image' if is_img else 'Attachment'} {idx + 1}.{ext}"
+            if os.path.basename(name).lower() in done:
+                continue
+            try:
+                cache_upload_file(host, file_name=name, raw_bytes=data,
+                                  content_type=mime or _sniff_upload_content_type(data, name, "") or "application/octet-stream",
+                                  upload_reason="send_body_inline", extracted_text="")
+                seeded += 1
+                done.add(os.path.basename(name).lower())
+                print(f"[Gateway Proxy] FILE CACHE from Send inline bytes | {host} | {name} | {len(data)} bytes",
+                      flush=True)
+            except Exception as exc:
+                print(f"[Gateway Proxy] send-inline cache failed | {name} | {exc}", flush=True)
+    return seeded
 
 
 def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:

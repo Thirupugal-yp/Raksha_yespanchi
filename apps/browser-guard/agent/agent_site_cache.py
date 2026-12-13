@@ -120,16 +120,25 @@ def note_site_close(host: str, tab_token: str = "", force: bool = False) -> dict
     if not h:
         return {"status": "ok", "host": "", "open": 0, "cleared": False}
     cleared = False
+    reason = ""
     with _lock:
         tabs = _open_tabs.get(h) or set()
-        if tok:
-            tabs.discard(tok)
-        elif force or not tabs:
+        if force:
             tabs.clear()
-        else:
+            reason = "forced"
+        elif tok and tok in tabs:
+            tabs.discard(tok)
+            reason = "last tab closed"
+        elif not tok and tabs:
             # No token: treat as one anonymous close.
-            if tabs:
-                tabs.pop()
+            tabs.pop()
+            reason = "last tab closed"
+        else:
+            # Close for a tab Guard never saw open (agent restarted since it opened, or a
+            # duplicate close). We cannot know it was the last one, so never wipe caches —
+            # that wiped upload verdicts of tabs still composing a Send.
+            n = len(tabs)
+            return {"status": "ok", "host": h, "open": n, "cleared": False, "ignored": True}
         if tabs:
             _open_tabs[h] = tabs
             n = len(tabs)
@@ -137,10 +146,10 @@ def note_site_close(host: str, tab_token: str = "", force: bool = False) -> dict
             _open_tabs.pop(h, None)
             n = 0
             cleared = True
-    if cleared or force:
+    if cleared:
         _queue_mitm_clear(h)
         _clear_disk_caches(h)
-        cleared = True
+        print(f"[Gateway Guard] Site caches cleared | host={h} | reason={reason}", flush=True)
     return {"status": "ok", "host": h, "open": n, "cleared": cleared}
 
 

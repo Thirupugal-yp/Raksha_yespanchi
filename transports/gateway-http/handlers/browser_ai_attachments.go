@@ -74,6 +74,13 @@ func sanitizeAttachmentFileName(name string) string {
 	name = strings.TrimSpace(name)
 	name = filepath.Base(name)
 	name = strings.ReplaceAll(name, "..", "")
+	// macOS screenshot names carry U+202F before AM/PM; show it as a plain space, not "_".
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, name)
 	name = unsafeAttachmentNameChars.ReplaceAllString(name, "_")
 	name = strings.Trim(name, " ._")
 	if name == "" {

@@ -1289,8 +1289,15 @@
     siteTabToken = "t_" + Math.random().toString(36).slice(2) + "_" + Date.now().toString(36);
   }
 
+  var isTopFrame = true;
+  try { isTopFrame = window.top === window; } catch (_) { isTopFrame = false; }
+
   function notifySiteSession(action, force) {
     if (!isExtensionValid()) return;
+    // Only the tab's top frame owns the site session. Same-origin iframes share its
+    // sessionStorage token, so an iframe being removed used to look like "last tab closed"
+    // and wiped the host's upload verdicts / file bytes mid-compose.
+    if (!isTopFrame) return;
     var host = String(location.hostname || "").toLowerCase();
     if (!host) return;
     var body = JSON.stringify({
@@ -1356,7 +1363,8 @@
   function disarmPage() {
     if (!armedHere) return;
     armedHere = false;
-    try { notifySiteSession("close"); } catch (_) {}
+    // No site-session close here: disarm also runs on policy re-evaluation while the
+    // tab stays open. Only a real pagehide (below) ends the session.
     window.postMessage({ source: "gateway-guard", nonce: guardNonce, type: "disarm" }, "*");
   }
 
@@ -1410,8 +1418,10 @@
 
   // Tab/site closed or navigated away → wipe page caches + tell Guard (last tab clears MitM).
   try {
-    window.addEventListener("pagehide", function () {
+    window.addEventListener("pagehide", function (ev) {
       if (!armedHere) return;
+      // persisted = page kept in back/forward cache, not really gone.
+      if (ev && ev.persisted) return;
       try {
         window.postMessage({
           source: "gateway-guard",
