@@ -125,29 +125,33 @@ cleanup_leftovers() {
   done
 
   # ONE Mac-password prompt: wipe root-owned .app + data + System CA together.
+  # Paths are embedded IN the helper (not argv) — spaces in "Safari.app" / Application Support
+  # used to break osascript quoting and silently leave leftovers.
   if [[ ${#need_admin[@]} -gt 0 || $ca_in_system -eq 1 ]]; then
     local helper="/tmp/yp_raksha_wrapper_admin_rm_$$.sh"
     {
       echo '#!/bin/bash'
+      echo 'set +e'
       echo 'KC="/Library/Keychains/System.keychain"'
-      # CA: by fingerprint first, then by name; -t also drops the trust setting.
       for sha in "${ca_shas[@]:-}"; do
         [[ -n "$sha" ]] && echo "{ security delete-certificate -Z $sha -t \"\$KC\" || security delete-certificate -Z $sha \"\$KC\"; } >/dev/null 2>&1 || true"
       done
       for cn in mitmproxy "Gateway Guard" "YP Raksha"; do
         echo "while { security delete-certificate -c \"$cn\" -t \"\$KC\" || security delete-certificate -c \"$cn\" \"\$KC\"; } >/dev/null 2>&1; do :; done"
       done
-      echo 'chmod -RN "$@" 2>/dev/null || true'
-      echo 'chflags -R nouchg,noschg "$@" 2>/dev/null || chflags -R nouchg "$@" 2>/dev/null || true'
-      echo 'if [ "$#" -gt 0 ]; then rm -rf "$@"; fi'
+      for a in "${need_admin[@]:-}"; do
+        [[ -z "$a" ]] && continue
+        printf 'P=%q\n' "$a"
+        echo 'chmod -RN "$P" 2>/dev/null || true'
+        echo '{ chflags -R nouchg,noschg "$P" 2>/dev/null || chflags -R nouchg "$P" 2>/dev/null; } || true'
+        echo 'rm -rf "$P" 2>/dev/null || true'
+      done
       echo 'exit 0'
     } > "$helper"
     chmod 700 "$helper"
-    local helper_q args_q=""
-    helper_q=$(printf %q "$helper")
-    for a in "${need_admin[@]:-}"; do [[ -n "$a" ]] && args_q="$args_q $(printf %q "$a")"; done
     echo "Removing remaining Guard files (enter Mac password if asked)..."
-    osascript -e "do shell script \"$helper_q$args_q\" with administrator privileges" 2>/tmp/yp_raksha_admin_rm.log || true
+    # Only the helper path is passed to AppleScript — no space-bearing argv.
+    osascript -e "do shell script \"$(printf %q "$helper")\" with administrator privileges" 2>/tmp/yp_raksha_admin_rm.log || true
     rm -f "$helper" 2>/dev/null || true
   fi
 
