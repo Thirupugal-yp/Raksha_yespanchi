@@ -37,16 +37,11 @@ def _env(key: str, file_env: dict[str, str]) -> str:
 
 
 def _host_port_from_backend(url: str) -> str:
-    """Match sync_config_from_env endpoint.js GATEWAY_SERVER_HOST shape."""
+    """Match sync_config_from_env endpoint.js GATEWAY_SERVER_HOST (netloc, no default :443/:80)."""
     u = urlparse(url if "://" in url else f"http://{url}")
-    host = u.hostname or ""
-    port = u.port
-    if port:
-        return f"{host}:{port}"
-    if u.scheme == "https":
-        return f"{host}:443"
-    if u.scheme == "http":
-        return f"{host}:80"
+    host = (u.netloc or "").rsplit("@", 1)[-1].strip()
+    if host.lower().startswith("www."):
+        host = host[4:]
     return host
 
 

@@ -38,14 +38,14 @@ configure: sync-guard-config ## Alias: sync everything from .env after you edit 
 
 sync-guard-config: ## Sync Guard JSON/docs/ISS from repo .env
 	@echo "==> sync_config_from_env.py"
-	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/sync_config_from_env.py || python scripts/sync_config_from_env.py)
-	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/verify_guard_env_sync.py || python scripts/verify_guard_env_sync.py)
+	@cd "$(ROOT)" && $(PYTHON) scripts/sync_config_from_env.py
+	@cd "$(ROOT)" && $(PYTHON) scripts/verify_guard_env_sync.py
 
 verify-guard-env: ## Fail if endpoint.js / Guard JSON disagree with .env
-	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/verify_guard_env_sync.py || python scripts/verify_guard_env_sync.py)
+	@cd "$(ROOT)" && $(PYTHON) scripts/verify_guard_env_sync.py
 
 check-no-env-hardcodes: ## Fail if PAC/backend ports are hardcoded outside allowlist
-	@cd "$(ROOT)" && (command -v $(PYTHON) >/dev/null 2>&1 && $(PYTHON) scripts/check_no_env_hardcodes.py || python scripts/check_no_env_hardcodes.py)
+	@cd "$(ROOT)" && $(PYTHON) scripts/check_no_env_hardcodes.py
 
 build-guard-windows: ## Full Windows installer pipeline
 	@ok=0; \
