@@ -236,20 +236,37 @@ const EXT_BROWSER_LABELS: Record<string, string> = {
 	vivaldi: "Vivaldi", firefox: "Firefox", safari: "Safari",
 };
 
-/** Extension keepalive ~1s when Connected; Guard silence Off ~2.5s. Allow heartbeat lag. */
-const EXT_LIVE_CONNECTED_SEC = 3;
+/**
+ * Live window for extension copies. Wide on purpose: agents poll is ~10s and keepalive
+ * gaps used to flip Connected ↔ Chrome:On every refresh (looked like "moving").
+ */
+const EXT_LIVE_CONNECTED_SEC = 180;
 
 function isLiveConnectedCopy(c: BrowserAIAgentExtensionInstance, nowMs: number): boolean {
 	if ((c.status || "").toLowerCase() !== "connected") return false;
 	const lastSec = Number(c.last_seen || 0);
-	if (!lastSec) return false;
+	// Trust status alone when last_seen missing — still Connected on Guard.
+	if (!lastSec) return true;
 	return nowMs / 1000 - lastSec <= EXT_LIVE_CONNECTED_SEC;
 }
 
+/** Compact static timestamp for Extension / Guard cells (no live ticking). */
+function formatSinceShort(ms: number): string {
+	if (!ms || Number.isNaN(ms)) return "";
+	return new Date(ms).toLocaleString([], {
+		day: "numeric",
+		month: "short",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
 /**
- * Guard Agents table: show ONLY live-connected extension copies.
- * - 1 live → 1 badge; 3 live → 3 badges (Chrome / Chrome (2) / Chrome (3))
- * - Ghosts / stale "connected" / Off / Removed are not listed here
+ * Guard Agents table: live-connected extension copies (deduped).
+ * Display rule (callers):
+ * - 0 copies → fall through to Connected / Off / Installed badges
+ * - 1 copy  → show single "Connected" (not per-browser list)
+ * - 2+ copies → show each browser copy (never the generic Connected badge)
  */
 function extensionCopies(
 	agent?: { extension_instances?: BrowserAIAgentExtensionInstance[] } | null,
@@ -287,18 +304,16 @@ function extensionCopyLabels(copies: BrowserAIAgentExtensionInstance[]): string[
 	});
 }
 
-/** One line per LIVE-connected extension copy only. */
+/** Multi-extension Connected list only (2+). Single Connected uses the generic badge. */
 function ExtensionCopiesList({ agent, now }: { agent: BrowserAIAgent; now: number }) {
 	const copies = extensionCopies(agent, now);
+	if (copies.length < 2) return null;
 	const labels = extensionCopyLabels(copies);
-	const guardGone = (agent.status || "").toLowerCase() === "uninstalled" || agent.uninstall_requested;
-	const agentLive = !guardGone && (agent.status || "").toLowerCase() === "active" && agent.is_online !== false;
-	if (copies.length === 0) return null;
 	return (
-		<div className="flex flex-col gap-1">
+		<div className="flex flex-col gap-1.5">
 			{copies.map((c, i) => {
 				const since = c.status_since ? c.status_since * 1000 : 0;
-				const dur = agentLive && since ? formatExtensionDuration(Math.max(0, now - since)) : "";
+				const sinceLabel = since ? formatSinceShort(since) : "";
 				const title = [
 					`${labels[i]} extension — On (live)`,
 					c.version ? `v${c.version}` : "",
@@ -306,15 +321,19 @@ function ExtensionCopiesList({ agent, now }: { agent: BrowserAIAgent; now: numbe
 					`copy id ${c.id.slice(0, 8)}`,
 				].filter(Boolean).join(" · ");
 				return (
-					<div key={c.id} className="flex items-center gap-1.5 text-xs" title={title}>
+					<div key={c.id} className="flex flex-col items-start gap-0.5" title={title}>
 						<Badge
 							variant="outline"
-							className="border-foreground/40 bg-foreground text-background flex items-center gap-1.5 w-fit font-medium text-xs py-0.5 shrink-0"
+							className="border-foreground/40 bg-foreground text-background flex items-center gap-1 w-fit font-medium text-[10px] py-0 px-1.5 shrink-0"
 						>
-							<span className="h-1.5 w-1.5 rounded-full bg-background animate-pulse inline-block" />
+							<span className="h-1 w-1 rounded-full bg-background inline-block" />
 							{labels[i]}: On
 						</Badge>
-						{dur ? <span className="font-mono text-[10px] text-muted-foreground">{dur}</span> : null}
+						{sinceLabel ? (
+							<span className="font-mono text-[9px] leading-none text-muted-foreground pl-0.5">
+								since {sinceLabel}
+							</span>
+						) : null}
 					</div>
 				);
 			})}
@@ -478,21 +497,15 @@ function AgentExtensionStatusHistory({ agentId, agentType }: { agentId: string; 
 		pollingInterval: 15000,
 		skip: (agentType || "").toLowerCase() === "network",
 	});
-	const [now, setNow] = useState(() => Date.now());
-
-	useEffect(() => {
-		const timer = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, []);
-
 	const events = data?.events || [];
 	const online = data?.is_online === true;
 	const lastSeenMs = data?.last_seen_at ? new Date(data.last_seen_at).getTime() : 0;
 	const latest = events[0];
 	const currentStatus = online ? (data?.current_status || latest?.status) : "unknown";
 	const currentStartMs = latest ? new Date(latest.started_at).getTime() : 0;
+	const clockMs = online ? Date.now() : (lastSeenMs || Date.now());
 	const currentDuration = currentStartMs > 0
-		? formatExtensionDuration(Math.max(0, (online ? now : lastSeenMs || now) - currentStartMs))
+		? formatExtensionDuration(Math.max(0, clockMs - currentStartMs))
 		: "";
 
 	if ((agentType || "").toLowerCase() === "network") {
@@ -545,7 +558,7 @@ function AgentExtensionStatusHistory({ agentId, agentType }: { agentId: string; 
 				<div className="max-h-64 space-y-2 overflow-y-auto pr-1">
 					{events.map((event: BrowserAIAgentExtensionStatusEvent) => {
 						const startedMs = new Date(event.started_at).getTime();
-						const endedMs = event.ended_at ? new Date(event.ended_at).getTime() : (!online ? (lastSeenMs || now) : now);
+						const endedMs = event.ended_at ? new Date(event.ended_at).getTime() : clockMs;
 						const duration = formatExtensionDuration(Math.max(0, endedMs - startedMs));
 						const ongoing = !event.ended_at;
 						return (
@@ -590,14 +603,7 @@ function AgentExtensionHistoryModal({
 		skip: !open,
 	});
 	const [clearHistory, { isLoading: isClearing }] = useClearBrowserAiAgentExtensionHistoryMutation();
-	const [modalNow, setModalNow] = useState(() => Date.now());
 	const [showClearConfirm, setShowClearConfirm] = useState(false);
-
-	useEffect(() => {
-		if (!open) return;
-		const timer = window.setInterval(() => setModalNow(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, [open]);
 
 	const events = data?.events || [];
 	const online = data?.is_online === true;
@@ -610,8 +616,10 @@ function AgentExtensionHistoryModal({
 		? (data?.current_status || latest?.status || agent.extension_status || "off")
 		: "off";
 	const currentStartMs = latest ? new Date(latest.started_at).getTime() : (agent.extension_status_started_at ? new Date(agent.extension_status_started_at).getTime() : 0);
+	// Snapshot at data arrival — no 1s ticker (keeps history modal visually still).
+	const modalNow = online ? Date.now() : (lastSeenMs || Date.now());
 	const currentDuration = currentStartMs > 0
-		? formatExtensionDuration(Math.max(0, (online ? modalNow : lastSeenMs || modalNow) - currentStartMs))
+		? formatExtensionDuration(Math.max(0, modalNow - currentStartMs))
 		: "—";
 
 	const handleClearHistory = async () => {
@@ -646,7 +654,7 @@ function AgentExtensionHistoryModal({
 								className="border-emerald-500/40 bg-emerald-500/10 text-emerald-400 flex items-center gap-1.5 text-[11px] py-1 px-2.5 font-medium cursor-default"
 								title="Lifecycle logs older than 7 days are automatically purged from the database."
 							>
-								<span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" />
+								<span className="h-1.5 w-1.5 rounded-full bg-emerald-400 inline-block" />
 								Auto-delete: 7 days (Active)
 							</Badge>
 						</div>
@@ -662,7 +670,7 @@ function AgentExtensionHistoryModal({
 								{extensionStatusLabel(currentStatus)}
 							</span>
 							{online && currentStatus === "connected" ? (
-								<span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+								<span className="h-2 w-2 rounded-full bg-emerald-400" />
 							) : null}
 						</div>
 					</div>
@@ -769,7 +777,7 @@ function AgentExtensionHistoryModal({
 															{extensionStatusLabel(event.status)}
 														</span>
 														{ongoing && online && isConn && (
-															<span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+															<span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
 														)}
 													</div>
 												</TableCell>
@@ -1107,11 +1115,8 @@ export default function BrowserAiPage() {
 	// Remote Uninstall / Turn Off Guard State
 	// Extension Connection History Modal State
 	const [historyAgentModal, setHistoryAgentModal] = useState<BrowserAIAgent | null>(null);
+	// Frozen clock for agents UI — no 1s ticker (that made Extension timers/pulse look "moving").
 	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		const timer = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, []);
 
 	const [remoteUninstallDialogOpen, setRemoteUninstallDialogOpen] = useState(false);
 	const [targetAgentToUninstall, setTargetAgentToUninstall] = useState<BrowserAIAgent | null>(null);
@@ -1313,8 +1318,26 @@ export default function BrowserAiPage() {
 			limit: agentPageLimit,
 			offset: agentPageOffset,
 		},
-		{ pollingInterval: activePolling }
+		// Agents table stays visually still: slower poll than Prompt Logs (no 1s thrash/spin).
+		{ pollingInterval: activePolling ? Math.max(activePolling, 10000) : undefined }
 	);
+
+	// Refresh frozen agents clock only when extension/status fingerprint changes
+	// (same poll payload must not re-stamp time — that caused visible cell thrash).
+	const agentsExtSig = useMemo(() => {
+		const list = agentsData?.agents || [];
+		return list
+			.map((a) => {
+				const copies = (a.extension_instances || [])
+					.map((c) => `${c.id}:${c.status}:${c.last_seen || 0}:${c.status_since || 0}`)
+					.join(",");
+				return `${a.id}|${a.status}|${a.extension_status}|${a.last_seen_at || ""}|${copies}`;
+			})
+			.join(";");
+	}, [agentsData]);
+	useEffect(() => {
+		if (agentsExtSig) setNow(Date.now());
+	}, [agentsExtSig]);
 
 	const {
 		data: setupInfo,
@@ -1810,14 +1833,15 @@ export default function BrowserAiPage() {
 	// 44px checkbox + 70px actions + visible data columns.
 	const agentTableMinWidth =
 		114 + GUARD_AGENT_COLUMNS.reduce((sum, c) => sum + (agentVisibleColumns.has(c.key) ? c.width : 0), 0);
-	const [agentSortKey, setAgentSortKey] = useState<string>("last_seen_at");
-	const [agentSortDir, setAgentSortDir] = useState<"asc" | "desc">("desc");
+	// Default hostname — NOT last_seen_at. Heartbeats were reordering rows every poll ("rows moving").
+	const [agentSortKey, setAgentSortKey] = useState<string>("hostname");
+	const [agentSortDir, setAgentSortDir] = useState<"asc" | "desc">("asc");
 	const toggleAgentSort = (key: string) => {
 		if (agentSortKey === key) {
 			setAgentSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
 		} else {
 			setAgentSortKey(key);
-			setAgentSortDir("asc");
+			setAgentSortDir(key === "last_seen_at" || key === "installed_at" ? "desc" : "asc");
 		}
 	};
 	const sortedAgents = useMemo(() => {
@@ -1825,15 +1849,23 @@ export default function BrowserAiPage() {
 		return [...agents].sort((a, b) => {
 			let va: any = a[agentSortKey as keyof typeof a] ?? "";
 			let vb: any = b[agentSortKey as keyof typeof b] ?? "";
-			if (agentSortKey === "last_seen_at" || agentSortKey === "installed_at") {
+			if (agentSortKey === "last_seen_at") {
 				va = a.last_seen_at ? new Date(a.last_seen_at).getTime() : 0;
 				vb = b.last_seen_at ? new Date(b.last_seen_at).getTime() : 0;
+			} else if (agentSortKey === "installed_at") {
+				va = a.installed_at ? new Date(a.installed_at).getTime() : 0;
+				vb = b.installed_at ? new Date(b.installed_at).getTime() : 0;
 			} else {
 				va = String(va).toLowerCase();
 				vb = String(vb).toLowerCase();
 			}
 			if (va < vb) return agentSortDir === "asc" ? -1 : 1;
 			if (va > vb) return agentSortDir === "asc" ? 1 : -1;
+			// Stable tie-break so equal keys never shuffle on refresh.
+			const ida = String(a.id || "");
+			const idb = String(b.id || "");
+			if (ida < idb) return -1;
+			if (ida > idb) return 1;
 			return 0;
 		});
 	}, [agents, agentSortKey, agentSortDir]);
@@ -3955,8 +3987,8 @@ export default function BrowserAiPage() {
 				);
 			}
 			return (
-				<Badge className="bg-emerald-950 text-emerald-400 border border-emerald-800 gap-1.5 inline-flex items-center text-xs" title="Live: Guard is actively running and protecting this laptop">
-					<span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse inline-block" />
+				<Badge className="bg-emerald-950 text-emerald-400 border border-emerald-800 gap-1 inline-flex items-center text-[10px] py-0 px-1.5 font-medium" title="Live: Guard is actively running and protecting this laptop">
+					<span className="h-1.5 w-1.5 rounded-full bg-emerald-400 inline-block" />
 					Active (Live)
 				</Badge>
 			);
@@ -8191,17 +8223,20 @@ export default function BrowserAiPage() {
 													{(() => {
 														const isAgentUninstalled = (agent.status || "").toLowerCase() === "uninstalled" || agent.uninstall_requested;
 														const extStatus = isAgentUninstalled ? "uninstalled" : (agent.extension_status || "installed").toLowerCase();
-														if (extensionCopies(agent, now).length > 0) {
+														const liveCopies = extensionCopies(agent, now);
+														// 2+ live extensions → list each; never show generic Connected.
+														if (liveCopies.length >= 2) {
 															return <ExtensionCopiesList agent={agent} now={now} />;
 														}
-														if (extStatus === "connected") {
+														// 0 or 1 live copy → single Connected badge when paired.
+														if (extStatus === "connected" || liveCopies.length === 1) {
 															return (
 																<Badge
 																	variant="outline"
-																	className="border-foreground/40 bg-foreground text-background flex items-center gap-1.5 w-fit font-medium text-xs py-0.5"
+																	className="border-foreground/40 bg-foreground text-background flex items-center gap-1 w-fit font-medium text-[10px] py-0 px-1.5"
 																	title={`Browser extension is actively paired with Guard EXE on ${GUARD_LOCAL_BASE} (monitoring & blocking live)`}
 																>
-																	<span className="h-1.5 w-1.5 rounded-full bg-background animate-pulse inline-block" />
+																	<span className="h-1 w-1 rounded-full bg-background inline-block" />
 																	Connected
 																</Badge>
 															);
@@ -8210,10 +8245,10 @@ export default function BrowserAiPage() {
 															return (
 																<Badge
 																	variant="outline"
-																	className="border-foreground/30 bg-muted text-foreground flex items-center gap-1.5 w-fit font-medium text-xs py-0.5"
+																	className="border-foreground/30 bg-muted text-foreground flex items-center gap-1 w-fit font-medium text-[10px] py-0 px-1.5"
 																	title="Browser extension not detected on this laptop"
 																>
-																	<span className="h-1.5 w-1.5 rounded-full bg-foreground inline-block" />
+																	<span className="h-1 w-1 rounded-full bg-foreground inline-block" />
 																	Not installed
 																</Badge>
 															);
@@ -8222,10 +8257,10 @@ export default function BrowserAiPage() {
 															return (
 																<Badge
 																	variant="outline"
-																	className="border-foreground/30 bg-muted text-foreground flex items-center gap-1.5 w-fit font-medium text-xs py-0.5"
+																	className="border-foreground/30 bg-muted text-foreground flex items-center gap-1 w-fit font-medium text-[10px] py-0 px-1.5"
 																	title="Browser extension installed on device (waiting for browser connection)"
 																>
-																	<span className="h-1.5 w-1.5 rounded-full bg-foreground inline-block" />
+																	<span className="h-1 w-1 rounded-full bg-foreground inline-block" />
 																	Installed
 																</Badge>
 															);
@@ -8234,10 +8269,10 @@ export default function BrowserAiPage() {
 															return (
 																<Badge
 																	variant="outline"
-																	className="border-foreground/40 bg-foreground text-background flex items-center gap-1.5 w-fit font-medium text-xs py-0.5"
+																	className="border-foreground/40 bg-foreground text-background flex items-center gap-1 w-fit font-medium text-[10px] py-0 px-1.5"
 																	title="Browser extension uninstalled or removed from browser"
 																>
-																	<X className="h-3 w-3 shrink-0" />
+																	<X className="h-2.5 w-2.5 shrink-0" />
 																	Uninstalled
 																</Badge>
 															);
@@ -8245,18 +8280,18 @@ export default function BrowserAiPage() {
 														return (
 															<Badge
 																variant="outline"
-																className="border-foreground/30 bg-muted text-foreground flex items-center gap-1.5 w-fit font-medium text-xs py-0.5"
+																className="border-foreground/30 bg-muted text-foreground flex items-center gap-1 w-fit font-medium text-[10px] py-0 px-1.5"
 																title="Browser extension is turned off or disconnected"
 															>
-																<PowerOff className="h-3 w-3 shrink-0" />
+																<PowerOff className="h-2.5 w-2.5 shrink-0" />
 																Off
 															</Badge>
 														);
 													})()}
 
-													{/* Live On/Off duration — only while Guard is actively reporting; never tick when offline/uninstalled. */}
+													{/* Static since-time only — skip when multi-extension list already shows per-copy since. */}
 													{(() => {
-														if (extensionCopies(agent, now).length > 0) return null; // per-copy durations shown above
+														if (extensionCopies(agent, now).length >= 2) return null;
 														const agentStatus = (agent.status || "").toLowerCase();
 														const extStatus = (agent.extension_status || "").toLowerCase();
 														if (
@@ -8269,7 +8304,6 @@ export default function BrowserAiPage() {
 														) {
 															return null;
 														}
-														// Guard offline / paused → extension state unknown; do not keep calculating.
 														if (!isAgentLive(agent)) {
 															return null;
 														}
@@ -8279,25 +8313,24 @@ export default function BrowserAiPage() {
 																? new Date(agent.extension_last_seen_at).getTime()
 																: 0);
 														if (!startMs || Number.isNaN(startMs)) return null;
-														const duration = formatExtensionDuration(Math.max(0, now - startMs));
-														if (!duration) return null;
-														if (extStatus === "connected") {
+														const sinceLabel = formatSinceShort(startMs);
+														if (extStatus === "connected" || extensionCopies(agent, now).length === 1) {
 															return (
 																<span
-																	className="inline-flex items-center gap-1 rounded-md border border-foreground/80 bg-foreground px-1.5 py-0.5 text-[10px] font-bold font-mono text-background"
-																	title={`Extension connected since ${new Date(startMs).toLocaleTimeString()}`}
+																	className="font-mono text-[9px] leading-none text-muted-foreground"
+																	title={`Extension connected since ${new Date(startMs).toLocaleString()}`}
 																>
-																	On: {duration}
+																	since {sinceLabel}
 																</span>
 															);
 														}
 														if (extStatus === "off" || extStatus === "installed" || extStatus === "not_installed") {
 															return (
 																<span
-																	className="inline-flex items-center gap-1 rounded-md border border-foreground/40 bg-muted px-1.5 py-0.5 text-[10px] font-bold font-mono text-foreground"
-																	title={`Extension inactive since ${new Date(startMs).toLocaleTimeString()}`}
+																	className="font-mono text-[9px] leading-none text-muted-foreground"
+																	title={`Extension inactive since ${new Date(startMs).toLocaleString()}`}
 																>
-																	Off: {duration}
+																	Off since {sinceLabel}
 																</span>
 															);
 														}
@@ -8308,7 +8341,7 @@ export default function BrowserAiPage() {
 													<button
 														type="button"
 														onClick={() => setHistoryAgentModal(agent)}
-														className="inline-flex items-center gap-1 text-[10px] text-foreground hover:underline pt-0.5 cursor-pointer font-medium"
+														className="inline-flex items-center gap-0.5 text-[9px] text-muted-foreground hover:text-foreground hover:underline pt-0.5 cursor-pointer font-normal"
 														title="View extension connection lifecycle logs and on/off history"
 													>
 														<Clock className="h-2.5 w-2.5" /> History
@@ -10420,7 +10453,7 @@ export default function BrowserAiPage() {
 								<div>
 									<span className="text-[10px] uppercase font-semibold text-muted-foreground block">Heartbeat Status</span>
 									<span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-										<span className={`h-2 w-2 rounded-full ${selectedAgentDetails.is_online ? "bg-foreground animate-pulse" : "bg-muted-foreground"}`} />
+										<span className={`h-2 w-2 rounded-full ${selectedAgentDetails.is_online ? "bg-foreground" : "bg-muted-foreground"}`} />
 										{selectedAgentDetails.is_online ? "Active" : "Offline"}
 									</span>
 								</div>
@@ -10430,13 +10463,14 @@ export default function BrowserAiPage() {
 										{(() => {
 											const isAgentUninstalled = (selectedAgentDetails.status || "").toLowerCase() === "uninstalled" || selectedAgentDetails.uninstall_requested;
 											const es = isAgentUninstalled ? "uninstalled" : (selectedAgentDetails.extension_status || "installed").toLowerCase();
-											if (extensionCopies(selectedAgentDetails, Date.now()).length > 0) {
-												return <span className="block mt-1"><ExtensionCopiesList agent={selectedAgentDetails} now={Date.now()} /></span>;
+											const liveCopies = extensionCopies(selectedAgentDetails, now);
+											if (liveCopies.length >= 2) {
+												return <span className="block mt-1"><ExtensionCopiesList agent={selectedAgentDetails} now={now} /></span>;
 											}
-											if (es === "connected") {
+											if (es === "connected" || liveCopies.length === 1) {
 												return (
 													<span className="text-foreground font-semibold flex items-center gap-1 mt-0.5">
-														<span className="h-1.5 w-1.5 rounded-full bg-foreground animate-pulse" /> Connected
+														<span className="h-1.5 w-1.5 rounded-full bg-foreground" /> Connected
 													</span>
 												);
 											}
