@@ -1242,6 +1242,98 @@ def invalidate_win_ca_trust_cache() -> None:
     _WIN_CA_TRUST_CACHE = ("", False, 0.0)
 
 
+def _win_is_elevated() -> bool:
+    """True when this process can write LocalMachine\\Root (admin / elevated)."""
+    if not IS_WIN or ctypes is None:
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())  # type: ignore[union-attr]
+    except Exception:
+        return False
+
+
+def _win_machine_root_has_thumbprint(thumb: str) -> bool:
+    """True when Guard CA is in LocalMachine\\Root (Mac System keychain equivalent)."""
+    if not thumb:
+        return False
+    needle = thumb.replace(" ", "").upper()
+    try:
+        completed = subprocess.run(
+            ["certutil.exe", "-store", "Root", needle],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=8,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            check=False,
+        )
+        out = (completed.stdout or "") + (completed.stderr or "")
+        compact = out.replace(" ", "").replace("\r", "").replace("\n", "").upper()
+        return completed.returncode == 0 and needle in compact and "FAILED" not in out.upper()
+    except Exception:
+        return False
+
+
+def _win_ensure_machine_root_ca(target_cert: str, thumb: str = "") -> bool:
+    """Install Guard CA into LocalMachine\\Root when elevated.
+
+    ChatGPT / Claude / Gemini / Copilot desktop are Chromium/Electron: they trust the
+    Windows *machine* Root store the way Mac apps trust System keychain. User-only
+    Root (-user) is enough for some browsers but Electron often still rejects MitM
+    with 'certificate unknown' until LocalMachine\\Root has the CA.
+    """
+    if not IS_WIN or not target_cert or not os.path.isfile(target_cert):
+        return False
+    if not _win_is_elevated():
+        print(
+            "[Gateway Guard] Desktop AI CA: LocalMachine\\Root skipped (Guard not elevated). "
+            "ChatGPT/Claude may reject MitM until Turn On / Setup runs as Admin.",
+            flush=True,
+        )
+        return False
+    if thumb and _win_machine_root_has_thumbprint(thumb):
+        print("[Gateway Guard] Desktop AI CA already in LocalMachine\\Root (Mac System keychain parity).")
+        return True
+    # Purge stale machine-store mitmproxy CAs, then add current.
+    for name in ("mitmproxy", "mitmproxy CA", "Gateway Guard", "YP Raksha"):
+        for _ in range(12):
+            try:
+                done = subprocess.run(
+                    ["certutil.exe", "-delstore", "Root", name],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    check=False,
+                    timeout=20,
+                )
+            except Exception:
+                break
+            if done.returncode != 0:
+                break
+    completed = subprocess.run(
+        ["certutil.exe", "-addstore", "Root", target_cert],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        check=False,
+        timeout=20,
+    )
+    out = ((completed.stdout or "") + (completed.stderr or "")).strip()
+    ok = completed.returncode == 0 or "already in store" in out.lower()
+    if thumb:
+        ok = ok and _win_machine_root_has_thumbprint(thumb)
+    if ok:
+        print(
+            "[Gateway Guard] Desktop AI CA installed into LocalMachine\\Root "
+            "(Mac System keychain equivalent for Electron apps)."
+        )
+        return True
+    print(f"[Gateway Guard WARNING] LocalMachine\\Root CA install failed: {out}", flush=True)
+    return False
+
+
 def _win_purge_stale_mitmproxy_cas(keep_thumb: str = "") -> None:
     """Remove mitmproxy Root CA entries that are not the active Guard CA.
 
@@ -1555,6 +1647,9 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
             thumb = _mitm_ca_sha1_thumbprint()
             if thumb and _win_root_has_thumbprint(thumb):
                 print(f"[Gateway Guard] Current CA already trusted (thumb={thumb[:12]}…).")
+                # Still mirror into LocalMachine\\Root when elevated — required for
+                # ChatGPT/Claude/Electron (Mac System keychain parity).
+                _win_ensure_machine_root_ca(target_cert, thumb)
                 set_desktop_ai_environment(target_cert)
                 with open(status_path, "w", encoding="utf-8") as f:
                     f.write(f"OK thumb={thumb}\n")
@@ -1602,6 +1697,8 @@ def install_ca_certificate(status_path: str, *, allow_ui_prompt: bool = False) -
                     with open(status_path, "w", encoding="utf-8") as f:
                         f.write(f"FAILED verify thumb={thumb}\n{out2 or out}\n")
                     return False
+            # Mac System keychain parity: Electron desktops need machine Root.
+            _win_ensure_machine_root_ca(target_cert, thumb or "")
             print(f"[Gateway Guard] Certificate trust step completed (thumb={thumb[:12] if thumb else '?'}…).")
             set_desktop_ai_environment(target_cert)
             with open(status_path, "w", encoding="utf-8") as f:
