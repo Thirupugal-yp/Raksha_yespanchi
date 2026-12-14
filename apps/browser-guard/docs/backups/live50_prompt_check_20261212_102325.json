@@ -131,7 +131,6 @@
     "anthropic.com",
     "ai.google.dev",
     "makersuite.google.com",
-    "cursor.com",
     "sourcegraph.com",
     "cody.dev",
     "continue.dev",
@@ -4341,38 +4340,6 @@
     },
     {
       "domain": "makersuite.google.com",
-      "case": "redact",
-      "expect": "Redacted",
-      "action": "Redacted",
-      "ok": true,
-      "in_targets": true
-    },
-    {
-      "domain": "cursor.com",
-      "case": "normal",
-      "expect": "Allowed",
-      "action": "Allowed",
-      "ok": true,
-      "in_targets": true
-    },
-    {
-      "domain": "cursor.com",
-      "case": "block",
-      "expect": "Blocked",
-      "action": "Blocked",
-      "ok": true,
-      "in_targets": true
-    },
-    {
-      "domain": "cursor.com",
-      "case": "warn",
-      "expect": "Warned",
-      "action": "Warned",
-      "ok": true,
-      "in_targets": true
-    },
-    {
-      "domain": "cursor.com",
       "case": "redact",
       "expect": "Redacted",
       "action": "Redacted",

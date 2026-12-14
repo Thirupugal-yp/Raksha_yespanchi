@@ -7665,7 +7665,7 @@
 
     // Binary/Office/PDF/media content is extracted ONLY by Guard (header-based). The extension
     // never builds its own "strings" text for a decision — that disagreed with Guard and caused
-    // false matches. Client rules here see only real plain text and filename/type.
+    // false matches. Client rules here see only real plain text content (never file-name-only).
 
 
 
@@ -7713,26 +7713,12 @@
 
           var hit = false;
 
+          // Content only — never Block/Redact/Warn from file name alone.
           if (fContent) {
 
             r.re.lastIndex = 0;
 
             if (ruleHit(r, fContent)) hit = true;
-
-          }
-
-          // Filename rule match (even when extract is empty — images / binaries)
-          if (!hit) {
-
-            var fnRule = filenameForRules(fName);
-
-            if (fnRule) {
-
-              r.re.lastIndex = 0;
-
-              if (ruleHit(r, fnRule)) hit = true;
-
-            }
 
           }
 

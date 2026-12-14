@@ -1035,14 +1035,6 @@
       "http": 200
     },
     {
-      "domain": "cursor.com",
-      "case": "warn_confidential",
-      "ok": false,
-      "action": "Blocked",
-      "rule": "Live50 Block Salary",
-      "http": 200
-    },
-    {
       "domain": "sourcegraph.com",
       "case": "warn_confidential",
       "ok": false,
@@ -4806,30 +4798,6 @@
     },
     {
       "domain": "makersuite.google.com",
-      "case": "block_pin",
-      "ok": true,
-      "action": "Blocked",
-      "rule": "Pin",
-      "http": 200
-    },
-    {
-      "domain": "cursor.com",
-      "case": "warn_falcon",
-      "ok": true,
-      "action": "Warned",
-      "rule": "Live50 Warn Project Falcon",
-      "http": 200
-    },
-    {
-      "domain": "cursor.com",
-      "case": "warn_confidential",
-      "ok": false,
-      "action": "Blocked",
-      "rule": "Live50 Block Salary",
-      "http": 200
-    },
-    {
-      "domain": "cursor.com",
       "case": "block_pin",
       "ok": true,
       "action": "Blocked",

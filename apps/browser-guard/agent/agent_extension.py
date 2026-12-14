@@ -4423,15 +4423,12 @@ def _check_prompt_raw(
                 f_matches = []
                 f_words_map: dict[str, list[str]] = {}
                 for fn, fcontent in file_text_map.items():
+                    # Content only — never Block/Redact/Warn from file name alone.
                     words = _collect_rule_match_words(rx, fcontent or "")
                     if words:
                         if fn not in f_matches:
                             f_matches.append(fn)
                         f_words_map[fn] = words
-                    elif rule_hit(rx, filename_for_rules(fn) or "") or rule_hit(rx, fn or ""):
-                        if fn not in f_matches:
-                            f_matches.append(fn)
-                        f_words_map[fn] = [filename_for_rules(fn) or fn]
                 if not p_match and not f_matches and eval_text and rule_hit(rx, eval_text):
                     p_match = True
                     p_words = _collect_rule_match_words(rx, eval_text)
@@ -4958,10 +4955,8 @@ def _check_prompt_raw(
                     p_match = rule_hit(rx, raw_prompt_text)
                     f_matches = []
                     for fn, fcontent in file_text_map.items():
+                        # Content only — never Block/Redact/Warn from file name alone.
                         if fcontent and rule_hit(rx, fcontent):
-                            if fn not in f_matches:
-                                f_matches.append(fn)
-                        elif rule_hit(rx, filename_for_rules(fn) or ""):
                             if fn not in f_matches:
                                 f_matches.append(fn)
                     if not p_match and not f_matches and rule_hit(rx, text):

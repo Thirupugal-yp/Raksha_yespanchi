@@ -4831,7 +4831,7 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
     # File hosts (ChatGPT and Claude CDNs, or any other upload host) often omit
     # Referer. Bind the bytes to the Target Website this client just used — but only
     # for real file-storage uploads. On a laptop every app is 127.0.0.1, so without
-    # this check other apps' traffic (e.g. Cursor IDE code snapshots to api2.cursor.sh)
+    # this check other apps' traffic (IDE / agent snapshot hosts)
     # became a phantom "attachment" on the next ChatGPT Send (2 file rows, wrong scan).
     if not _sticky_upload_bind_allowed(flow, upload_host):
         return ""
@@ -6223,26 +6223,8 @@ def _scan_upload_for_rules(
             if rule_action == "ALERT":
                 rule_action = "WARN"
 
-        # Check rule match on filename itself (e.g. passwords*.txt, sensitive.pdf, secret_*.docx)
-        for fn_candidate in (file_label, (cached or {}).get("file_name", "")):
-            fn_cand = (fn_candidate or "").strip()
-            if not fn_cand or _is_fake_upload_name(fn_cand):
-                continue
-            try:
-                fn_clean = filename_for_rules(fn_cand)
-                if not fn_clean:
-                    continue
-                fn_hit, fn_name, fn_action = match_guard_rules_on_text(fn_clean)
-                if fn_hit:
-                    fn_action = (fn_action or "").upper()
-                    if fn_action == "ALERT":
-                        fn_action = "WARN"
-                    if fn_action == "BLOCK" or not rule_hit:
-                        rule_hit, rule_name, rule_action = True, fn_name, fn_action
-                    if rule_action == "BLOCK":
-                        break
-            except Exception as e:
-                pass
+        # File-name-only rule matches must NOT Block/Warn/Redact or Prompt-Log as such.
+        # DLP decisions for uploads use extracted file CONTENT only (plus caption/extra_context).
 
         if not excerpt and file_label and not _is_fake_upload_name(file_label):
             excerpt = file_label.strip()[:180]

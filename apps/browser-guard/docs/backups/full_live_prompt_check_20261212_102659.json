@@ -4649,42 +4649,6 @@
       "err": ""
     },
     {
-      "domain": "cursor.com",
-      "case": "normal",
-      "expect": "Allowed",
-      "ok": true,
-      "http": 200,
-      "action": "Allowed",
-      "blocked": false,
-      "rule": "",
-      "redacted": "",
-      "err": ""
-    },
-    {
-      "domain": "cursor.com",
-      "case": "block",
-      "expect": "Blocked",
-      "ok": true,
-      "http": 200,
-      "action": "Blocked",
-      "blocked": true,
-      "rule": "Live50 Block Aadhaar",
-      "redacted": "",
-      "err": ""
-    },
-    {
-      "domain": "cursor.com",
-      "case": "redact",
-      "expect": "Redacted",
-      "ok": true,
-      "http": 200,
-      "action": "Redacted",
-      "blocked": false,
-      "rule": "Live50 Redact Email",
-      "redacted": "YP_FULLCHK contact me at a********t@example.com please",
-      "err": ""
-    },
-    {
       "domain": "sourcegraph.com",
       "case": "normal",
       "expect": "Allowed",
