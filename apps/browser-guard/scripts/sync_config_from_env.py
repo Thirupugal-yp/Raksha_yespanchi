@@ -180,6 +180,14 @@ def update_json_config(
     if not os.path.isfile(path):
         if not create_if_missing:
             return False
+        # Canonical paths (config/, agent/, release/) must be creatable even when
+        # the parent folder is missing after a fresh clone (gitignore used to
+        # swallow config/ via a too-broad C*/ rule).
+        if parent and not os.path.isdir(parent):
+            try:
+                os.makedirs(parent, exist_ok=True)
+            except OSError:
+                return False
         if not os.path.isdir(parent):
             return False
         data: dict = {}

@@ -77,10 +77,12 @@ transports/gateway-http/ui/*.css
 transports/gateway-http/ui/*.html
 
 # Accidental Windows path / runtime copies under browser-guard (never commit)
+# NOTE: do NOT use apps/browser-guard/C*/ — that also ignores config/
 apps/browser-guard/C\\ProgramData/
 apps/browser-guard/C:/ProgramData/
+apps/browser-guard/C\\Users/
+apps/browser-guard/C:/Users/
 apps/browser-guard/Gateway/
-apps/browser-guard/C*/
 
 # Python & Browser Guard builds
 __pycache__/
