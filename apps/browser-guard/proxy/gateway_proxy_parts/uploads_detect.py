@@ -2211,9 +2211,9 @@ def _dedupe_cached_uploads_by_bytes(cached_list: list[dict]) -> list[dict]:
 # Sibling files from the SAME attach gesture (multi-select) land close together.
 # Do NOT use the full 15m cache TTL for "same Send" — that re-attached old files.
 _UPLOAD_BURST_WINDOW = 12.0          # 1-file / unknown: only the newest gesture
-_UPLOAD_MULTI_BURST_WINDOW = 600.0   # large multi-select (100+ files) can take minutes to upload
+_UPLOAD_MULTI_BURST_WINDOW = 900.0   # large multi-select (100+ files) can take many minutes
 # Max gap between successive uploads in one multi-select batch (slow large PDFs).
-_UPLOAD_CONTIGUOUS_GAP = 45.0
+_UPLOAD_CONTIGUOUS_GAP = 120.0
 
 
 def newest_contiguous_upload_burst(
@@ -4242,10 +4242,17 @@ def _is_wire_endpoint_file_id(fid: str) -> bool:
         low = low[5:]
     if low in _WIRE_ENDPOINT_FILE_IDS:
         return True
-    # Pure snake_case verb_noun endpoint crumbs (upload_file) — not uuid-like ids.
+    # UUID / ULID-like storage ids are NEVER wire junk (Claude/Gemini file_uuid).
+    # The old "hyphen + all-alpha" rule dropped letter-hex UUIDs → cache miss Verify Fail.
+    if re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", low):
+        return False
+    if re.fullmatch(r"[a-z0-9]{16,64}", low) and any(c.isdigit() for c in low):
+        return False
+    # Pure snake_case verb_noun endpoint crumbs (upload_file) — not storage ids.
     if "_" in low and low.replace("_", "").isalpha() and 6 <= len(low) <= 40:
         return True
-    if "-" in low and low.replace("-", "").isalpha() and 6 <= len(low) <= 40:
+    # Kebab endpoint crumbs only (upload-file, convert-document) — 2–4 alpha words.
+    if re.fullmatch(r"[a-z]+(?:-[a-z]+){1,3}", low) and 6 <= len(low) <= 40:
         return True
     return False
 
@@ -4255,18 +4262,23 @@ def _extract_file_ids_from_chat(raw_text: str) -> list[str]:
     ids: list[str] = []
     if not raw_text:
         return ids
-    # 1. String arrays: "files": ["uuid-1", "uuid-2"], "file_uuids": [...], "ref_file_ids": [...]
+    # 1. String arrays ONLY: "files": ["uuid-1", "uuid-2"], "ref_file_ids": [...]
+    # Object arrays ("files":[{"type":"…"}]) must NOT scrape every string value —
+    # that turned "placeholder"/"image" into fake file ids → Verify Fail.
     for m in re.finditer(
         r'"(?:files|file_uuids|fileuuids|file_ids|fileids|attachment_ids|attachmentids|document_ids|documentids|documents|uploads|ref_file_ids|ref_files)"\s*:\s*\[([\s\S]{0,10000}?)\]',
         raw_text,
         re.I,
     ):
         chunk = m.group(1) or ""
+        if "{" in chunk:
+            continue
         _JSON_KEY_SKIP = frozenset({
             "id", "name", "type", "size", "url", "uri", "mime", "mimetype", "path",
             "title", "status", "created_at", "metadata", "data", "source", "content",
             "width", "height", "true", "false", "null", "file", "document", "upload",
-            "text", "role", "assistant", "user", "model",
+            "text", "role", "assistant", "user", "model", "placeholder", "image",
+            "audio", "video", "application", "binary", "unknown",
         })
         for sm in re.finditer(r'["\']([a-zA-Z0-9_\-\.]{1,128})["\']', chunk):
             val = sm.group(1).strip()
@@ -4488,8 +4500,23 @@ def chat_carries_attachment(raw_text: str) -> bool:
     if "extracted_content" in low:
         return True
 
-    # Non-empty attachment / files arrays (objects or string IDs)
-    if re.search(r'"(?:attachments|files|documents|fileattachments|imageattachments|file_list|filelist|uploadedfiles|uploaded_files|file_uuids|file_ids|attachment_ids|assets|sources|media|docs|messageinput|ref_file_ids|ref_files)"\s*:\s*\[\s*(?:\{|["\'][a-zA-Z0-9_\-\.]{4,})', low):
+    # String-id arrays / object arrays with real file fields — NOT bare "attachments":[{}]
+    _arr_keys = (
+        r"(?:attachments|files|documents|fileattachments|imageattachments|file_list|filelist|"
+        r"uploadedfiles|uploaded_files|file_uuids|file_ids|attachment_ids|assets|sources|media|"
+        r"docs|messageinput|ref_file_ids|ref_files)"
+    )
+    if re.search(rf'"{_arr_keys}"\s*:\s*\[\s*["\'][a-zA-Z0-9_\-\.]{{4,}}', low):
+        return True
+    if re.search(
+        rf'"{_arr_keys}"\s*:\s*\[[^\]]{{0,12000}}?"'
+        r"(?:file_name|filename|file_id|fileid|file_uuid|fileuuid|file_type|filetype|"
+        r"media_type|mime_type|extracted_content|extractedcontent|content_type|contenttype|"
+        r"file_size|filesize|file_uri|fileuri|asset_pointer|base64|inline_data|inlinedata|"
+        r"name|title)"
+        r'"\s*:',
+        low,
+    ):
         return True
 
     # Any confirmed file_ids from payload
@@ -4589,9 +4616,20 @@ def chat_carries_attachment(raw_text: str) -> bool:
         if re.search(r'"(?:file_data|filedata|file_uri|fileuri|uri|url)"\s*:', low):
             return True
 
-    # ChatGPT / OpenAI file pointers
-    if messages_parts_carries_file(raw_text):
-        return True
+    # ChatGPT / OpenAI file pointers (merged MitM defines this; standalone imports it)
+    try:
+        _mpcf = messages_parts_carries_file  # noqa: F821 — provided when parts merge
+    except NameError:
+        try:
+            from helpers_prompts import messages_parts_carries_file as _mpcf
+        except Exception:
+            _mpcf = None
+    if _mpcf is not None:
+        try:
+            if _mpcf(raw_text):
+                return True
+        except Exception:
+            pass
     if re.search(r'"id"\s*:\s*"file-[a-zA-Z0-9_-]+"', low):
         return True
     if re.search(r'"mime_type"\s*:\s*"(?:application/|image/|audio/|video/)', low):
@@ -5592,6 +5630,109 @@ def take_all_cached_uploads_for_send(
             ]
             found = burst if burst else found[:1]
     return _dedupe_cached_uploads_by_bytes(found)
+
+
+
+def wait_for_cached_uploads_for_send(
+    domain: str,
+    raw_text: str = "",
+    *,
+    expected_n: int = 0,
+    have: list[dict] | None = None,
+    retries: int = 20,
+    delay: float = 0.25,
+) -> list[dict]:
+    """Poll upload cache until THIS Send's bytes arrive (CDN race on any site/app).
+
+    Large / multi-file PUTs often finish a beat after the chat Send. Waiting here
+    keeps extract→rules→server order without false 'content not captured' VF.
+    Does not pull sticky prior-Send leftovers (allow_latest fences still apply).
+    """
+    found = list(have or [])
+    try:
+        want = int(expected_n or 0)
+    except Exception:
+        want = 0
+    if want <= 0:
+        try:
+            want = int(_expected_send_attachment_count(raw_text or "") or 0)
+        except Exception:
+            want = 0
+    if want <= 0:
+        try:
+            names = [
+                n for n in extract_all_attachment_filenames_from_send(raw_text or "")
+                if _is_real_user_upload_name(n)
+            ]
+            ids = _extract_file_ids_from_chat(raw_text or "")
+            want = max(len(names), len(ids), 1)
+        except Exception:
+            want = 1
+
+    def _byte_n(rows: list[dict]) -> int:
+        return sum(1 for e in rows if len(e.get("raw_bytes") or b"") >= 1)
+
+    if _byte_n(found) >= want and want > 0:
+        return found
+
+    retries = max(1, min(int(retries or 20), 40))
+    delay = max(0.05, min(float(delay or 0.25), 1.0))
+    for i in range(retries):
+        if i > 0:
+            time.sleep(delay)
+        try:
+            more = take_all_cached_uploads_for_send(domain, raw_text or "", allow_latest=True)
+        except Exception:
+            more = []
+        if more:
+            seen = {str(e.get("cache_uid") or id(e)) for e in found}
+            for e in more:
+                uid = str(e.get("cache_uid") or id(e))
+                if uid not in seen:
+                    found.append(e)
+                    seen.add(uid)
+            try:
+                found = _dedupe_cached_uploads_by_bytes(found)
+            except Exception:
+                pass
+        if _byte_n(found) >= want:
+            if i > 0:
+                print(
+                    f"[Gateway Proxy] FILE bytes ready after wait | {domain} | "
+                    f"files={_byte_n(found)}/{want} | polls={i + 1}",
+                    flush=True,
+                )
+            return found
+        try:
+            recent = take_recent_confident_caches_for_send(
+                domain, max_files=max(want, 1), raw_text=raw_text or ""
+            )
+        except Exception:
+            recent = []
+        if recent:
+            seen = {str(e.get("cache_uid") or id(e)) for e in found}
+            for e in recent:
+                uid = str(e.get("cache_uid") or id(e))
+                if uid not in seen:
+                    found.append(e)
+                    seen.add(uid)
+            try:
+                found = _dedupe_cached_uploads_by_bytes(found)
+            except Exception:
+                pass
+        if _byte_n(found) >= want:
+            print(
+                f"[Gateway Proxy] FILE bytes ready after wait | {domain} | "
+                f"files={_byte_n(found)}/{want} | polls={i + 1}",
+                flush=True,
+            )
+            return found
+    print(
+        f"[Gateway Proxy] FILE bytes wait exhausted | {domain} | "
+        f"have={_byte_n(found)}/{want} | polls={retries}",
+        flush=True,
+    )
+    return found
 
 
 def _host_key(domain: str) -> str:

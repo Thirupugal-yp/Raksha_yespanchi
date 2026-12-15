@@ -225,6 +225,13 @@ _STRONG_ATTACH_MARKERS = (
     '"messagetype":"image"', "converted_file",
 )
 
+# Matched against space-stripped lowercase Send text.
+_STRONG_ATTACH_OBJ_FIELD = (
+    r"(?:file_name|filename|file_id|fileid|file_uuid|fileuuid|file_type|filetype|"
+    r"media_type|mime_type|extracted_content|extractedcontent|content_type|contenttype|"
+    r"file_size|filesize|file_uri|fileuri|asset_pointer|base64|inline_data|inlinedata)"
+)
+
 
 def _strong_attachment_evidence(raw_text: str) -> bool:
     """A real file part / pointer in THIS Send (not just a generic array or URL key)."""
@@ -236,10 +243,17 @@ def _strong_attachment_evidence(raw_text: str) -> bool:
         return False
     if any(m in low for m in _STRONG_ATTACH_MARKERS):
         return True
-    # Non-empty core attachment arrays (not generic sources/media/assets/docs).
+    if re.search(
+        r'"(?:attachments|files|file_ids|file_uuids|attachment_ids|uploaded_files|uploadedfiles|'
+        r'fileattachments|imageattachments|ref_file_ids)":\["\'][a-z0-9_\-\.]{4,}',
+        low,
+    ):
+        return True
     return bool(re.search(
         r'"(?:attachments|files|file_ids|file_uuids|attachment_ids|uploaded_files|uploadedfiles|'
-        r'fileattachments|imageattachments|ref_file_ids)":\[(?:\{|"[a-z0-9_\-\.]{4,})',
+        r'fileattachments|imageattachments|ref_file_ids)":\[[^\]]{0,12000}?"'
+        + _STRONG_ATTACH_OBJ_FIELD
+        + r'"\s*:',
         low,
     ))
 
@@ -965,6 +979,34 @@ def enforce_file_send_policy(
                     "ts": time.time(),
                     "cache_uid": f"inline|{time.time():.6f}",
                 }]
+
+    # CDN race (any Target Website/App): wait for upload bytes before fail-closed VF so
+    # extract→rules→server always runs when files are still landing (large/multi OK).
+    if has_attach:
+        try:
+            _want_n = int(expected_n or 0)
+        except Exception:
+            _want_n = 0
+        if _want_n <= 0:
+            try:
+                _want_n = int(_expected_send_attachment_count(raw_text or "") or 0)
+            except Exception:
+                _want_n = 0
+        _have_bytes = sum(1 for e in (cached_list or []) if len(e.get("raw_bytes") or b"") >= 1)
+        if _have_bytes < max(int(_want_n or 0), 1):
+            try:
+                from uploads_detect import wait_for_cached_uploads_for_send as _wait_bytes
+
+                cached_list = _wait_bytes(
+                    domain,
+                    raw_text or "",
+                    expected_n=max(int(_want_n or 0), 1),
+                    have=cached_list or [],
+                    retries=20,
+                    delay=0.25,
+                )
+            except Exception as _wait_exc:
+                print(f"[Gateway Proxy WARNING] FILE bytes wait failed: {_wait_exc}", flush=True)
 
     # No bytes captured: only a REAL attachment reference may fail-closed. A file name that
     # merely appears in text / a URL field ("image_url": ".../avatar.png", "sources":[…])

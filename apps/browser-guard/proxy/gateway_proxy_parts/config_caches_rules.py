@@ -685,11 +685,11 @@ _UPLOAD_FILE_QUEUE_MAX = _env_int("GATEWAY_UPLOAD_FILE_QUEUE_MAX", 5_000, lo=100
 # Prevents typed prompts from becoming "[FILE UPLOAD] attachment" after an old pick.
 # No short Send window: any upload still waiting for its Send (not yet consumed, still in
 # cache) belongs to the next Send, however long the user took. Was 45s / 15s.
-_UPLOAD_LATEST_MATCH_TTL = _UPLOAD_FILE_CACHE_TTL
-_MULTI_FILE_VISION_MAX = _env_int("GATEWAY_MULTI_FILE_VISION_MAX", 40, lo=1, hi=200)
+_UPLOAD_LATEST_MATCH_TTL = max(float(_UPLOAD_FILE_CACHE_TTL), 900.0)
+_MULTI_FILE_VISION_MAX = _env_int("GATEWAY_MULTI_FILE_VISION_MAX", 200, lo=1, hi=200)
 
 
-def bulk_extract_workers(n_jobs: int, *, floor: int = 4, ceiling: int = 32) -> int:
+def bulk_extract_workers(n_jobs: int, *, floor: int = 4, ceiling: int = 64) -> int:
     """Scale extract/scan threads for large multi-file Sends (1000+ files) without oversubscribing."""
     try:
         n_jobs = int(n_jobs or 0)
@@ -703,7 +703,7 @@ def bulk_extract_workers(n_jobs: int, *, floor: int = 4, ceiling: int = 32) -> i
         cpu = 4
     # Prefer more workers on big batches; cap so OCR/PDF locks do not thrash.
     try:
-        ceiling = _env_int("GATEWAY_BULK_EXTRACT_WORKERS", ceiling, lo=floor, hi=64)
+        ceiling = _env_int("GATEWAY_BULK_EXTRACT_WORKERS", ceiling, lo=floor, hi=128)
     except Exception:
         pass
     target = max(floor, min(ceiling, max(cpu * 2, 8), n_jobs))
