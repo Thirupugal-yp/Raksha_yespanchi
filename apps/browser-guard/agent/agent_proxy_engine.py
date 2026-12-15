@@ -31,21 +31,23 @@ def stop_proxy_worker() -> None:
 
 
 def _resolve_listen_host() -> str:
-    # Endpoint mode stays on 127.0.0.1 so only this PC is intercepted.
-    # Server/network mode binds 0.0.0.0 (or GATEWAY_LISTEN_HOST) for corp PAC.
-    listen_host = (LISTEN_HOST or "127.0.0.1").strip() or "127.0.0.1"
+    # Prefer GATEWAY_LISTEN_HOST / PAC_HTTP_HOST / GATEWAY_PROXY_ADDR from .env.
+    # Endpoint mode: bind the configured proxy host (usually 127.0.0.1) so only this PC is MitM'd.
+    # Server/network mode: bind 0.0.0.0 (or explicit GATEWAY_LISTEN_HOST) for corp PAC.
+    listen_host = (LISTEN_HOST or "").strip()
     if not SERVER_MODE:
-        # Force IPv4 localhost. On some Windows setups mitm binds [::]:port only;
-        # PAC/Chrome use 127.0.0.1 → connect timeout → health fail-open DIRECT.
-        listen_host = "127.0.0.1"
         try:
             cfg_host = (PROXY_ADDR or "").rsplit(":", 1)[0].strip()
             if cfg_host and cfg_host not in ("0.0.0.0", "*", "::"):
                 listen_host = cfg_host
         except Exception:
             pass
-    elif listen_host in ("*",):
-        listen_host = "0.0.0.0"
+        # Local MitM for endpoint Guard — loopback only when .env did not set a host.
+        if not listen_host:
+            listen_host = "127.0.0.1"
+    else:
+        if listen_host in ("*", ""):
+            listen_host = "0.0.0.0"
     return listen_host
 
 

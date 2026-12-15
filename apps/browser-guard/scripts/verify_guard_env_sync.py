@@ -52,7 +52,8 @@ def main() -> int:
         return 1
 
     server = _env("SERVER_DOMAIN", file_env) or _env("GATEWAY_BACKEND_URL", file_env)
-    pac_host = _env("PAC_HTTP_HOST", file_env) or "127.0.0.1"
+    pac_host = _env("PAC_HTTP_HOST", file_env)
+    # Advertise loopback to browsers when bind host is all-interfaces — still requires .env set.
     if pac_host in ("0.0.0.0", "*", "::"):
         pac_host = "127.0.0.1"
     pac_port = _env("PAC_HTTP_PORT", file_env)
@@ -61,6 +62,8 @@ def main() -> int:
     errors: list[str] = []
     if not server:
         errors.append("SERVER_DOMAIN / GATEWAY_BACKEND_URL not set")
+    if not _env("PAC_HTTP_HOST", file_env):
+        errors.append("PAC_HTTP_HOST not set")
     if not pac_port:
         errors.append("PAC_HTTP_PORT not set")
     if not proxy_addr:

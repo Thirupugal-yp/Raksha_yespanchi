@@ -54,7 +54,30 @@ for url, want in (
 ):
     check(f"query from {url[:40]}", ra._extract_search_query_from_url(url) == want, ra._extract_search_query_from_url(url))
 
-print("\n== 4. Clicked URL privacy")
+print("\n== 4. Bing/MSN NTP synthetic queries (Windows Edge default noise)")
+syn = ra.BrowserAIInterceptor._is_bing_ntp_synthetic_query
+ntp_form = ra.BrowserAIInterceptor._is_bing_ntp_form
+serp = ra.BrowserAIInterceptor._is_bing_committed_search_path
+is_host = ra.BrowserAIInterceptor._is_search_engine_host
+check("always drop q=topstories", syn("topstories"))
+check("enterprise dropped on MSN host", syn("ENTERPRISE", host="www.msn.com"))
+check("enterprise kept on real Bing user search", not syn("enterprise", form="QBLH", host="www.bing.com"))
+check("weather kept on real Bing (not NTP context)", not syn("weather", form="QBRE", host="www.bing.com"))
+check("weather dropped with HPNtp form", syn("weather", form="HPNtp", host="www.bing.com"))
+check("keep multi-word enterprise …", not syn("enterprise github"))
+check("junk still empty-only (Google weather OK)", not ra.BrowserAIInterceptor._is_junk_search_query("weather"))
+check("NTP form HPNtp", ntp_form("HPNtp"))
+check("NTP form MSNTHP", ntp_form("MSNTHP"))
+check("real form QBLH kept", not ntp_form("QBLH"))
+check("real form EDGNT1 kept", not ntp_form("EDGNT1"))
+check("/search is SERP", serp("/search"))
+check("bare / is not SERP", not serp("/"))
+check("search.yahoo.com is search host", is_host("search.yahoo.com"))
+check("mail.yahoo.com is NOT search host", not is_host("mail.yahoo.com"))
+check("finance.yahoo.com is NOT search host", not is_host("finance.yahoo.com"))
+check("rds.yahoo click host still search-related", is_host("rds.yahoo.com"))
+
+print("\n== 5. Clicked URL privacy")
 oauth = "https://bolt.new/oauth2?code=OoVJhif1Nm0l8cNPVmwZQp41B0G3PwdHJHfLRrtTiGA&state=6ffe3b6d"
 check("OAuth callback detected", ra._is_oauth_callback_url(oauth))
 check("normal result is not OAuth", not ra._is_oauth_callback_url("https://docs.python.org/3/?q=x"))

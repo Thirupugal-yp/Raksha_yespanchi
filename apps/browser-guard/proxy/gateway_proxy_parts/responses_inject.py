@@ -824,10 +824,10 @@ def inject_websocket_reply(
     flow: http.HTTPFlow, host: str, reply_text: str, *, desktop_finish: bool = False
 ) -> None:
     """
-    Notify on Block; optionally push an in-chat assistant reply on desktop (files only).
+    Notify on Block; optionally push an in-chat assistant reply for *file* Blocks.
 
-    desktop_finish=True  → file Block on desktop apps (stops Copilot/etc. hang).
-    desktop_finish=False → prompt Block: toast only (browser + desktop).
+    desktop_finish=True  → file Block (browser + desktop): finish the WS turn with Guard text.
+    desktop_finish=False → prompt Block: toast only (no in-chat inject).
     """
     reply = (reply_text or "").strip()
     if not reply or not flow.websocket:
@@ -844,16 +844,9 @@ def inject_websocket_reply(
     except Exception:
         notify_if_no_inpage_ui(host, "YP-Raksha - Blocked", body)
 
-    # Browser / prompt Block: notification only. File Block on desktop: finish the WS turn.
-    try:
-        desktop = bool(_is_desktop_app_traffic(host))
-    except Exception:
-        desktop = False
-    if not desktop or not desktop_finish:
-        print(
-            f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}"
-            + (" | prompt" if desktop and not desktop_finish else "")
-        )
+    # Prompt Block: notification only. File Block: finish WS turn (browser + desktop).
+    if not desktop_finish:
+        print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()} | prompt")
         return
 
     try:
@@ -922,7 +915,7 @@ def inject_websocket_reply(
             except Exception as e:
                 print(f"[Gateway Proxy WARNING] WS inject frame failed: {e}")
                 break
-        print(f"[Gateway Proxy] Injected WebSocket reply -> {host_l} ({ok}/{len(frames)} frames)")
+        print(f"[Gateway Proxy] WS file finish inject -> {host_l} ({ok}/{len(frames)} frames)")
 
     _run_on_event_loop(_send)
 
@@ -1277,7 +1270,7 @@ def _desktop_chat_msg(msg: str) -> str:
     return text
 
 
-def _desktop_block_finish_inject(
+def _file_block_finish_inject(
     flow: http.HTTPFlow,
     *,
     msg: str,
@@ -1287,16 +1280,20 @@ def _desktop_block_finish_inject(
     accept: str,
     host: str,
 ) -> None:
-    """Finish a desktop-app *file* Block with Guard text so the UI stops thinking.
+    """Finish a *file* Block with Guard text in chat (browser Targets + desktop apps).
 
-    Call only when make_blocked_response(..., desktop_finish=True). Prompt Blocks and
-    browser sites must NOT call this — they stay notification-only via _silent_block_response.
+    Call only when make_blocked_response(..., desktop_finish=True). Prompt Blocks stay
+    notification-only via _silent_block_response.
     """
     host_l = (host or "").lower()
     path_l = (path or "").lower().split("?", 1)[0]
     accept_l = (accept or "").lower()
     chat_msg = _desktop_chat_msg(msg)
     msg_json = json.dumps(chat_msg)
+    try:
+        _client = "desktop" if _is_desktop_app_traffic(host_l) else "browser"
+    except Exception:
+        _client = "browser"
 
     # Parallel/multi requests within TTL: finish silently (no second bubble).
     dedupe_key = _block_ui_dedupe_key(host_l, chat_msg)
@@ -1336,6 +1333,7 @@ def _desktop_block_finish_inject(
     )
     if is_claude_conv:
         _anthropic_block_stream(flow, common_headers, chat_msg)
+        print(f"[Gateway Proxy] BLOCK -> Claude file finish | {_client} | {host_l}")
         return
 
     is_chatgpt_conv = (
@@ -1414,12 +1412,12 @@ def _desktop_block_finish_inject(
         flow.response = http.Response.make(
             200,
             sse_payload.encode("utf-8"),
-            {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+            {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "file"},
         )
-        print(f"[Gateway Proxy] BLOCK -> ChatGPT conversation finish (desktop) | {host_l}")
+        print(f"[Gateway Proxy] BLOCK -> ChatGPT conversation file finish | {_client} | {host_l}")
         return
 
-    # Microsoft Copilot / Bing HTTP chat
+    # Microsoft Copilot / Bing HTTP chat (browser + desktop)
     if is_event_send_chat_submit(path_l, raw_body) or (
         any(x in host_l or x in plat_l for x in ("copilot", "sydney", "edgeservices", "bing"))
         and ("/chat" in path_l or "/conversation" in path_l or "/c/api/" in path_l)
@@ -1465,9 +1463,9 @@ def _desktop_block_finish_inject(
         flow.response = http.Response.make(
             200,
             body.encode("utf-8"),
-            {**common_headers, "Content-Type": ctype, "X-Gateway-Blocked": "prompt"},
+            {**common_headers, "Content-Type": ctype, "X-Gateway-Blocked": "file"},
         )
-        print(f"[Gateway Proxy] BLOCK -> Copilot HTTP finish (desktop) | {host_l}")
+        print(f"[Gateway Proxy] BLOCK -> Copilot HTTP file finish | {_client} | {host_l}")
         return
 
     # Gemini REST / batchexecute / StreamGenerate
@@ -1494,7 +1492,7 @@ def _desktop_block_finish_inject(
             flow.response = http.Response.make(
                 200,
                 gemini_sse.encode("utf-8"),
-                {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+                {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "file"},
             )
         else:
             gemini_json = json.dumps({
@@ -1506,9 +1504,9 @@ def _desktop_block_finish_inject(
             flow.response = http.Response.make(
                 200,
                 gemini_json.encode("utf-8"),
-                {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+                {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "file"},
             )
-        print(f"[Gateway Proxy] BLOCK -> Gemini REST finish (desktop) | {host_l}")
+        print(f"[Gateway Proxy] BLOCK -> Gemini REST file finish | {_client} | {host_l}")
         return
     if is_gemini:
         detected_rpc = "StreamGenerate"
@@ -1524,6 +1522,12 @@ def _desktop_block_finish_inject(
             m_q = re.search(r"rpcids=([A-Za-z0-9_]+)", path_l)
             if m_q:
                 detected_rpc = m_q.group(1)
+        # Browser Gemini batchexecute: prefer an RPC that actually appears in the request.
+        if detected_rpc == "StreamGenerate":
+            for rpc_cand in ("StreamGenerate", "wXbdQc", "vyAQhe", "hR32Ce", "GenerateContent"):
+                if rpc_cand in (raw_body or "") or rpc_cand in path_l:
+                    detected_rpc = rpc_cand
+                    break
         flow.response = http.Response.make(
             200,
             _gemini_block_body(chat_msg, detected_rpc),
@@ -1531,10 +1535,67 @@ def _desktop_block_finish_inject(
                 **common_headers,
                 "Content-Type": "application/json; charset=utf-8",
                 "X-Content-Type-Options": "nosniff",
-                "X-Gateway-Blocked": "prompt",
+                "X-Gateway-Blocked": "file",
             },
         )
-        print(f"[Gateway Proxy] BLOCK -> Gemini batchexecute finish (desktop) | {host_l}")
+        print(f"[Gateway Proxy] BLOCK -> Gemini batchexecute file finish | {_client} | {host_l} | rpc={detected_rpc}")
+        return
+
+    # Perplexity ask / SSE / socket.io poll (browser + desktop)
+    if is_rest_sse_ask_submit(path_l, raw_body) or "perplexity.ai" in host_l or "perplexity" in plat_l:
+        ask_evt = {
+            "text": chat_msg,
+            "answer": chat_msg,
+            "status": "completed",
+            "final": True,
+            "step_type": "FINAL",
+            "display_model": "YP-Raksha",
+            "blocks": [{
+                "intended_usage": "ask_text",
+                "markdown_block": {"answer": chat_msg, "chunks": [chat_msg]},
+            }],
+            "text_chunks": [chat_msg],
+            "message": chat_msg,
+            "content": chat_msg,
+            "error": None,
+            "gateway_blocked": True,
+        }
+        ask_json = json.dumps(ask_evt, ensure_ascii=False)
+        if "/socket.io" in path_l:
+            sio_poll = (
+                f'42["query_progress",{ask_json}]\n'
+                f'42["query_answered",{ask_json}]\n'
+                f'42["perplexity_ask",{ask_json}]'
+            )
+            flow.response = http.Response.make(
+                200,
+                sio_poll.encode("utf-8"),
+                {**common_headers, "Content-Type": "text/plain; charset=UTF-8", "X-Gateway-Blocked": "file"},
+            )
+            print(f"[Gateway Proxy] BLOCK -> Perplexity socket.io file finish | {_client} | {host_l}")
+            return
+        pplx_sse = (
+            f"data: {ask_json}\n\n"
+            f"event: query_progress\ndata: {ask_json}\n\n"
+            f"event: query_answered\ndata: {ask_json}\n\n"
+            f"event: message\ndata: {ask_json}\n\n"
+            f'data: {{"text":{msg_json},"answer":{msg_json},"status":"completed","final":true}}\n\n'
+            "event: end_of_stream\ndata: {}\n\n"
+            "data: [DONE]\n\n"
+        )
+        if "application/json" in accept_l and "event-stream" not in accept_l and "/sse" not in path_l:
+            flow.response = http.Response.make(
+                200,
+                ask_json.encode("utf-8"),
+                {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "file"},
+            )
+        else:
+            flow.response = http.Response.make(
+                200,
+                pplx_sse.encode("utf-8"),
+                {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "file"},
+            )
+        print(f"[Gateway Proxy] BLOCK -> Perplexity file finish | {_client} | {host_l}")
         return
 
     if _is_deepseek_completion(path_l, host_l) or ("deepseek" in plat_l and "completions" not in path_l):
@@ -1545,13 +1606,13 @@ def _desktop_block_finish_inject(
                 **common_headers,
                 "Content-Type": "text/event-stream; charset=utf-8",
                 "X-Accel-Buffering": "no",
-                "X-Gateway-Blocked": "prompt",
+                "X-Gateway-Blocked": "file",
             },
         )
-        print(f"[Gateway Proxy] BLOCK -> DeepSeek finish (desktop) | {host_l}")
+        print(f"[Gateway Proxy] BLOCK -> DeepSeek file finish | {_client} | {host_l}")
         return
 
-    # Unknown desktop chat shape: still end the stream with assistant text (not empty silent).
+    # Unknown chat shape: OpenAI-compat SSE with Guard text (Tier B Targets).
     generic_sse = (
         f"data: {json.dumps({'text': chat_msg, 'message': chat_msg, 'content': chat_msg, 'role': 'assistant'}, ensure_ascii=False)}\n\n"
         f"data: {json.dumps({'choices': [{'delta': {'content': chat_msg}, 'finish_reason': None}]}, ensure_ascii=False)}\n\n"
@@ -1561,9 +1622,13 @@ def _desktop_block_finish_inject(
     flow.response = http.Response.make(
         200,
         generic_sse.encode("utf-8"),
-        {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+        {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "file"},
     )
-    print(f"[Gateway Proxy] BLOCK -> generic SSE finish (desktop) | {host_l}")
+    print(f"[Gateway Proxy] BLOCK -> generic SSE file finish | {_client} | {host_l}")
+
+
+# Back-compat alias (older call sites / logs).
+_desktop_block_finish_inject = _file_block_finish_inject
 
 
 def make_blocked_response(
@@ -1575,13 +1640,11 @@ def make_blocked_response(
     desktop_finish: bool = False,
 ) -> None:
     """
-    Block a Send: toast/notification always; optional desktop in-chat finish inject.
+    Block a Send: toast/notification always; optional in-chat file finish inject.
 
-    desktop_finish=True  → file Block/Redact/FULL STOP on desktop apps only
-                           (stops infinite "thinking" with Guard text in the chat).
-    desktop_finish=False → prompt Block (default): notification only everywhere;
-                           desktop still gets a silent completed turn (no bubble).
-    Browser sites never get finish inject — extension owns in-page UI.
+    desktop_finish=True  → file Block/Redact/FULL STOP (browser Targets + desktop apps):
+                           finish the turn with Guard text in chat.
+    desktop_finish=False → prompt Block (default): notification only; silent completed turn.
     """
     path = (flow.request.path or "").lower()
     host_l = (host or "").lower()
@@ -1644,23 +1707,28 @@ def make_blocked_response(
         _desktop = bool(_is_desktop_app_traffic(host))
     except Exception:
         _desktop = False
+    _client = "desktop" if _desktop else "browser"
 
-    # Responses-API clients (ChatGPT app / Codex …) treat a stream without response.completed
-    # as a network fault and RETRY. File blocks may show Guard text; prompt blocks finish silent.
+    # Responses-API clients treat a stream without response.completed as a fault and RETRY.
+    # File blocks show Guard text; prompt blocks finish silent.
     if _is_responses_api_send(path_l_early, raw_body):
-        if desktop_finish and _desktop:
-            print(f"[Gateway Proxy] BLOCK Responses file finish inject | {host_l} | rule={rule_triggered}")
+        if desktop_finish:
+            print(
+                f"[Gateway Proxy] BLOCK Responses file finish inject | {_client} | {host_l} | rule={rule_triggered}"
+            )
             _responses_api_block_response(flow, common_headers, msg, raw_body)
         else:
-            print(f"[Gateway Proxy] BLOCK Responses silent complete | {host_l} | rule={rule_triggered}")
+            print(f"[Gateway Proxy] BLOCK Responses silent complete | {_client} | {host_l} | rule={rule_triggered}")
             _responses_api_block_response(flow, common_headers, msg, raw_body, with_message=False)
         return
 
-    # Desktop file Block/Redact/FULL STOP only: finish turn with Guard text (stops "thinking").
-    # Prompt Block + browser: notification + silent complete — no in-chat inject.
-    if _desktop and desktop_finish:
-        print(f"[Gateway Proxy] BLOCK desktop file finish inject | {host_l} | rule={rule_triggered}")
-        _desktop_block_finish_inject(
+    # File Block/Redact/FULL STOP (browser + desktop): finish turn with Guard text.
+    # Prompt Block: notification + silent complete — no in-chat inject.
+    if desktop_finish:
+        print(
+            f"[Gateway Proxy] BLOCK file finish inject | {_client} | {host_l} | rule={rule_triggered}"
+        )
+        _file_block_finish_inject(
             flow,
             msg=msg,
             common_headers=common_headers,
@@ -1675,7 +1743,7 @@ def make_blocked_response(
             pass
         return
 
-    print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {host_l} | rule={rule_triggered}")
+    print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {_client} | {host_l} | rule={rule_triggered}")
     _silent_block_response(flow, common_headers, path=path, raw_body=raw_body, accept=accept)
 
     try:
@@ -2291,9 +2359,9 @@ def _anthropic_block_stream(flow, common_headers: dict, msg: str) -> None:
     flow.response = http.Response.make(
         200, body.encode("utf-8"),
         {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Accel-Buffering": "no",
-         "X-Gateway-Blocked": "prompt"},
+         "X-Gateway-Blocked": "file"},
     )
-    print(f"[Gateway Proxy] BLOCK -> Claude turn with reason (desktop) | {(flow.request.pretty_host or '').lower()}")
+    print(f"[Gateway Proxy] BLOCK -> Claude turn with reason | {(flow.request.pretty_host or '').lower()}")
 
 
 def _is_responses_api_send(path_l: str, raw_body: str) -> bool:

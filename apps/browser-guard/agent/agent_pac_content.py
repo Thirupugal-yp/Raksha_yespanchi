@@ -24,8 +24,10 @@ def local_pac_path() -> str:
 _SEARCH_MITM_HEALTHY = True
 _SEARCH_MITM_LOCK = threading.Lock()
 
-_SERP_SOFT_TTL_SEC = 60.0
-_SERP_SOFT_HOSTS_MAX = 80
+# Match MitM SERP index TTL (~5 min) so users can read results then click
+# without the destination falling back to DIRECT (extension-OFF Brave/Google).
+_SERP_SOFT_TTL_SEC = 300.0
+_SERP_SOFT_HOSTS_MAX = 120
 _SERP_SOFT_MARKER = "// SERP result soft-proxy (Guard Search Logs)"
 _serp_soft_lock = threading.Lock()
 

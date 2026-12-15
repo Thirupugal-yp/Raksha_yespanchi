@@ -1358,9 +1358,12 @@ def _enforce_mac_desktop_proxy_path() -> None:
         from agent_config import PAC_HTTP_HOST, PAC_HTTP_PORT
         from guard_platform import set_system_proxy_pac
 
-        host = (PAC_HTTP_HOST or "127.0.0.1").strip() or "127.0.0.1"
-        pac_url = f"http://{host}:{int(PAC_HTTP_PORT)}/proxy.pac"
-        set_system_proxy_pac(True, pac_url, silent=True)
+        host = (PAC_HTTP_HOST or "").strip()
+        port = int(PAC_HTTP_PORT or 0)
+        # Never invent loopback — PAC host/port come from .env / synced config only.
+        if host and port > 0:
+            pac_url = f"http://{host}:{port}/proxy.pac"
+            set_system_proxy_pac(True, pac_url, silent=True)
     except Exception:
         pass
     # Re-arm NODE_EXTRA_CA_CERTS at most every 5 min (avoid launchctl spam every 20s).

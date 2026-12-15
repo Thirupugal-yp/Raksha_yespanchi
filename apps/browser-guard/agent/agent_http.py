@@ -23,7 +23,7 @@ def _backend_ssl_context() -> ssl.SSLContext:
     """TLS for Guard → company HTTPS API.
 
     Desktop MITM often sets SSL_CERT_FILE / REQUESTS_CA_BUNDLE to the mitm /
-    DLP CA only. That breaks urllib to raksha.yespanchi.com
+    DLP CA only. That breaks urllib to the company HTTPS backend
     (CERTIFICATE_VERIFY_FAILED) so FILE PREDICT rows never reach Prompt Logs.
     Always use a public CA store for backend calls.
     """

@@ -360,6 +360,33 @@ def _serp_extract_hrefs(html_bytes: bytes) -> list[str]:
         return re.findall(r'''(?is)<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']''', text)
 
 
+def _serp_extract_embedded_urls(body: bytes, serp_url: str = "") -> list[str]:
+    """Extra result URLs from SPA/JSON SERP bodies (Brave Search embeds few bare <a href>)."""
+    import re
+    from urllib.parse import unquote
+
+    text = body[:2_000_000].decode("utf-8", "ignore")
+    if not text:
+        return []
+    found: list[str] = []
+    # Brave /go wrappers: /go/v1?url=https%3A%2F%2F… or /go?url=…
+    for m in re.finditer(r"/go(?:/v\d+)?\?[^\"'\s<>]*?\burl=([^&\"'\s<>]+)", text, re.I):
+        raw = unquote(unquote(m.group(1) or ""))
+        if raw.startswith("//"):
+            raw = "https:" + raw
+        if raw.startswith("http"):
+            found.append(raw)
+    # JSON / hydration blobs: "url":"https://…"
+    for m in re.finditer(r'"url"\s*:\s*"(https?://[^"]+)"', text):
+        found.append(m.group(1))
+    for m in re.finditer(r'"href"\s*:\s*"(https?://[^"]+)"', text):
+        found.append(m.group(1))
+    # Relative /go paths without scheme in JSON strings
+    for m in re.finditer(r'"(/go(?:/v\d+)?\?[^"]*?\burl=[^"]+)"', text, re.I):
+        found.append(_serp_unwrap_href(m.group(1), serp_url) or "")
+    return [u for u in found if u]
+
+
 def _serp_index_store(
     client_ip: str,
     engine: str,
@@ -375,7 +402,11 @@ def _serp_index_store(
     try:
         from urllib.parse import urlparse
 
-        for href in _serp_extract_hrefs(html):
+        hrefs = list(_serp_extract_hrefs(html))
+        hrefs.extend(_serp_extract_embedded_urls(html, serp_url))
+        for href in hrefs:
+            if not href:
+                continue
             url = _serp_unwrap_href(href, serp_url)
             if not url:
                 continue
@@ -402,10 +433,10 @@ def _serp_index_store(
     with _serp_index_lock:
         _serp_result_index.append(entry)
         del _serp_result_index[:-_SERP_INDEX_MAX]
-    # Soft-proxy result destinations briefly so clicks MitM without the extension.
-    # PAC HTTP server injects this file live on each /proxy.pac fetch (no AutoConfigURL bust).
+    # Soft-proxy result destinations so clicks MitM without the extension.
+    # TTL aligned with SERP index (~5 min). PAC HTTP injects live; also nudge OS PAC.
     try:
-        _write_serp_soft_hosts(dest_hosts)
+        _write_serp_soft_hosts(dest_hosts, ttl_sec=float(_SERP_INDEX_TTL_SEC))
     except Exception as e:
         print(f"[Gateway Proxy WARNING] SERP soft-proxy host update failed: {e}")
     return len(urls)
@@ -431,7 +462,23 @@ def _serp_soft_hosts_file() -> str:
         return "serp_soft_hosts.json"
 
 
-def _write_serp_soft_hosts(hosts: list, ttl_sec: float = 60.0) -> None:
+def _nudge_serp_soft_pac_refresh() -> None:
+    """Best-effort: ask agent to rewrite local PAC + nudge WinINET without ?v= bust."""
+    try:
+        from agent_pac_orchestration import refresh_pac_serp_soft_hosts_no_bust
+
+        _serp_threading.Thread(
+            target=refresh_pac_serp_soft_hosts_no_bust,
+            name="serp-soft-pac-nudge",
+            daemon=True,
+        ).start()
+    except Exception:
+        # MitM-only process / frozen layout without agent package — PAC HTTP
+        # server still injects serp_soft_hosts.json live on the next /proxy.pac fetch.
+        pass
+
+
+def _write_serp_soft_hosts(hosts: list, ttl_sec: float = 300.0) -> None:
     """Persist SERP destination hosts for PAC soft-proxy (shared file with agent PAC server)."""
     import json
     import os
@@ -439,7 +486,7 @@ def _write_serp_soft_hosts(hosts: list, ttl_sec: float = 60.0) -> None:
 
     path = _serp_soft_hosts_file()
     now = _search_time.time()
-    ttl = max(15.0, float(ttl_sec))
+    ttl = max(60.0, float(ttl_sec))
     expiry = now + ttl
 
     def _norm(raw: str) -> str:
@@ -457,12 +504,15 @@ def _write_serp_soft_hosts(hosts: list, ttl_sec: float = 60.0) -> None:
             or h.endswith(".google.com")
             or h.endswith(".bing.com")
             or h.endswith(".duckduckgo.com")
+            or h.endswith(".brave.com")
         ):
             return ""
         return re.sub(r"^[*@.]+", "", h).rstrip(".")
 
     incoming = {_norm(str(h)) for h in (hosts or [])}
     incoming.discard("")
+    if not incoming:
+        return
     hosts_map: dict = {}
     try:
         if os.path.isfile(path):
@@ -482,14 +532,16 @@ def _write_serp_soft_hosts(hosts: list, ttl_sec: float = 60.0) -> None:
         hosts_map = {}
     for h in incoming:
         hosts_map[h] = max(float(hosts_map.get(h, 0.0)), expiry)
-    if len(hosts_map) > 80:
-        ordered = sorted(hosts_map.items(), key=lambda kv: kv[1], reverse=True)[:80]
+    if len(hosts_map) > 120:
+        ordered = sorted(hosts_map.items(), key=lambda kv: kv[1], reverse=True)[:120]
         hosts_map = dict(ordered)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"hosts": hosts_map}, f, ensure_ascii=False)
     os.replace(tmp, path)
+    print(f"[Gateway Proxy] SERP soft-proxy hosts updated | n={len(incoming)} ttl={ttl:.0f}s file={path}")
+    _nudge_serp_soft_pac_refresh()
 
 
 def _serp_index_lookup(client_ip: str, clicked_url: str, browser: str = "") -> dict | None:
@@ -3196,11 +3248,56 @@ class BrowserAIInterceptor:
         # Legacy clients without Sec-Fetch — allow; modern Edge/Chrome always send them.
         if not dest and not mode:
             return True
-        # sec-fetch-user: ? means user-initiated navigation even if dest is odd
-        if user == "?/" or user == "?":
+        # sec-fetch-user: ?1 means user-initiated navigation even if dest is odd
+        if user == "?1":
             if mode in ("navigate", "nested-navigate", ""):
                 return True
         return False
+
+    @staticmethod
+    def _is_user_search_navigation(flow: http.HTTPFlow) -> bool:
+        """True for typed/clicked SERP navigations — not NTP / feed auto-loads.
+
+        Modern Chromium always sends Sec-Fetch-*. Auto new-tab feed cards navigate with
+        synthetic q= but omit sec-fetch-user; real address-bar / Enter searches include
+        sec-fetch-user: ?1 (structured-header boolean true).
+        """
+        if not BrowserAIInterceptor._is_committed_search_navigation(flow):
+            return False
+        dest = (flow.request.headers.get("sec-fetch-dest") or "").lower().strip()
+        mode = (flow.request.headers.get("sec-fetch-mode") or "").lower().strip()
+        user = (flow.request.headers.get("sec-fetch-user") or "").strip()
+        if dest or mode:
+            return user == "?1"
+        return True
+
+    # Back-compat alias (Bing NTP fix + tests)
+    _is_bing_user_search_navigation = _is_user_search_navigation
+
+    @staticmethod
+    def _is_instant_search_xhr(flow: http.HTTPFlow) -> bool:
+        """True for Instant Search keystroke rewrites (/search?q= via xhr/fetch), not document nav."""
+        method = (flow.request.method or "GET").upper()
+        if method not in ("GET", "HEAD"):
+            return False
+        dest = (flow.request.headers.get("sec-fetch-dest") or "").lower().strip()
+        mode = (flow.request.headers.get("sec-fetch-mode") or "").lower().strip()
+        if dest in ("document", "nested-document", "iframe", "frame", "embed", "object"):
+            return False
+        if mode in ("navigate", "nested-navigate"):
+            return False
+        # Legacy clients with no Sec-Fetch — not treated as Instant XHR (use user-nav path).
+        if not dest and not mode:
+            return False
+        return mode in ("cors", "no-cors", "same-origin", "") or dest in ("empty", "")
+
+    @staticmethod
+    def _is_eligible_search_query_request(flow: http.HTTPFlow) -> bool:
+        """User Enter/click SERP, or Instant Search xhr while typing (coalesced later)."""
+        return (
+            BrowserAIInterceptor._is_user_search_navigation(flow)
+            or BrowserAIInterceptor._is_instant_search_xhr(flow)
+        )
 
     @staticmethod
     def _is_bing_committed_search_path(path_l: str) -> bool:
@@ -3211,6 +3308,20 @@ class BrowserAIInterceptor:
         if p.startswith("/images/search") or p.startswith("/videos/search") or p.startswith("/news/search"):
             return True
         if p.startswith("/maps") and ("/search" in p or p == "/maps"):
+            return True
+        return False
+
+    @staticmethod
+    def _is_bing_ntp_form(form: str) -> bool:
+        """Bing/MSN new-tab / homepage feed form codes (not address-bar / search-box).
+
+        Keep this narrow: real Bing box searches often use QBLH/QBRE/EDGE*; a broad
+        ``hp*`` prefix would also drop legitimate homepage search-box submits.
+        """
+        f = (form or "").strip().lower()
+        if not f:
+            return False
+        if f.startswith(("msn", "ntp", "hnws", "anaheim", "hpntp", "hpend", "hpcm")):
             return True
         return False
 
@@ -3253,18 +3364,79 @@ class BrowserAIInterceptor:
             return True
         if h in ("msn.com", "www.msn.com") or h.endswith(".msn.com"):
             return True
-        if h in ("yahoo.com", "www.yahoo.com") or h == "search.yahoo.com" or h.endswith(".search.yahoo.com") or h.endswith(".yahoo.com"):
+        # Yahoo Search only — mail/finance/news.yahoo must not become Search Logs.
+        if (
+            h == "search.yahoo.com"
+            or h.endswith(".search.yahoo.com")
+            or h.startswith("search.yahoo.")
+            or "rds.yahoo" in h
+        ):
             return True
         for _lbl, _hosts in _EXTRA_SEARCH_ENGINES:
             if any(h == x or h.endswith("." + x) for x in _hosts):
                 return True
         return False
 
+    # Unambiguous Edge/MSN feed tokens — never a real typed search worth logging.
+    _BING_NTP_ALWAYS_DROP_QUERIES = frozenset({
+        "topstories",
+        "foodanddrink",
+    })
+    # Feed verticals that are also plausible real one-word searches — drop only
+    # when host/form looks like NTP/MSN (so "weather" typed in Bing still logs).
+    _BING_NTP_CONTEXT_DROP_QUERIES = frozenset({
+        "enterprise",
+        "weather",
+        "sports",
+        "money",
+        "finance",
+        "entertainment",
+        "lifestyle",
+        "health",
+        "travel",
+        "autos",
+        "video",
+        "shopping",
+        "windows",
+        "news",
+        "movies",
+        "gaming",
+        "music",
+    })
+    # Union kept for tests / SERP index quick checks.
+    _BING_NTP_SYNTHETIC_QUERIES = _BING_NTP_ALWAYS_DROP_QUERIES | _BING_NTP_CONTEXT_DROP_QUERIES
+
     @staticmethod
     def _is_junk_search_query(q: str) -> bool:
         """Drop empty queries. Valid short queries like 'c', 'ai', 'go' are kept."""
         t = (q or "").strip()
         if not t:
+            return True
+        return False
+
+    @staticmethod
+    def _is_bing_ntp_host(host: str) -> bool:
+        h = (host or "").lower().strip(".")
+        return bool(
+            h.endswith("msn.com")
+            or h == "msn.com"
+            or "edgeservices.bing" in h
+            or h.startswith("ntp.")
+        )
+
+    @staticmethod
+    def _is_bing_ntp_synthetic_query(q: str, form: str = "", host: str = "") -> bool:
+        """True for Edge/MSN new-tab feed tokens — always for topstories; others only in NTP context."""
+        t = (q or "").strip().lower()
+        if not t:
+            return False
+        if t in BrowserAIInterceptor._BING_NTP_ALWAYS_DROP_QUERIES:
+            return True
+        if t not in BrowserAIInterceptor._BING_NTP_CONTEXT_DROP_QUERIES:
+            return False
+        if BrowserAIInterceptor._is_bing_ntp_form(form):
+            return True
+        if BrowserAIInterceptor._is_bing_ntp_host(host):
             return True
         return False
 
@@ -3437,7 +3609,12 @@ class BrowserAIInterceptor:
                     engine = "DuckDuckGo"
                 elif "search.brave.com" in h_lower or "brave.com" in h_lower:
                     engine = "Brave Search"
-                elif "yahoo.com" in h_lower:
+                elif (
+                    "search.yahoo." in h_lower
+                    or h_lower.endswith(".search.yahoo.com")
+                    or h_lower == "search.yahoo.com"
+                    or "rds.yahoo" in h_lower
+                ):
                     engine = "Yahoo"
                 elif "ecosia.org" in h_lower:
                     engine = "Ecosia"
@@ -3506,12 +3683,11 @@ class BrowserAIInterceptor:
                     # Skip autocomplete / suggest noise — keep /search and link redirects.
                     if "/complete/" not in path_l and not path_l.endswith("/complete/search"):
                         if not any(x in path_l for x in ("/gen_204", "/client_204", "/async/", "/csi", "/verify/")):
-                            is_search_path = (
-                                path_l == "/search"
-                                or path_l.startswith("/search")
-                                or path_l in ("/", "/webhp")
-                            )
-                            if is_search_path:
+                            # Prefer /search. Bare / or /webhp only when user-initiated (not NTP noise).
+                            is_search_path = path_l == "/search" or path_l.startswith("/search")
+                            if path_l in ("/", "/webhp") and self._is_user_search_navigation(flow):
+                                is_search_path = True
+                            if is_search_path and self._is_eligible_search_query_request(flow):
                                 raw_q = _q("q", "as_q", "query")
                                 if raw_q and not self._is_junk_search_query(raw_q):
                                     searched_query = raw_q
@@ -3544,12 +3720,6 @@ class BrowserAIInterceptor:
                                         searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Bing":
-                    is_msn = (
-                        h_lower.endswith("msn.com")
-                        or h_lower == "msn.com"
-                        or "edgeservices.bing" in h_lower
-                        or h_lower.startswith("ntp.")
-                    )
                     if not any(
                         path_l.startswith(p)
                         for p in (
@@ -3558,19 +3728,19 @@ class BrowserAIInterceptor:
                             "/ans/", "/entityexplore", "/proactive", "/sa/", "/passport", "/msnicons",
                         )
                     ) and path_l not in ("/th", "/homepage", "/hp"):
-                        sec_dest_b = (flow.request.headers.get("sec-fetch-dest") or "").lower()
-                        sec_mode_b = (flow.request.headers.get("sec-fetch-mode") or "").lower()
-                        msn_doc = is_msn and (
-                            sec_dest_b in ("document", "nested-document", "")
-                            or sec_mode_b == "navigate"
-                            or bool(_q("q", "query"))
-                        )
-                        if (
-                            (not is_msn and (self._is_bing_committed_search_path(path_l) or path_l.startswith("/search") or path_l == "/"))
-                            or (msn_doc and (self._is_bing_committed_search_path(path_l) or path_l.startswith("/search") or path_l == "/" or bool(_q("q", "query"))))
-                        ):
+                        # Real SERP only — bare "/" / any-q= on MSN was logging Edge NTP
+                        # feed cards (q=topstories, q=enterprise) as user searches.
+                        # User Enter/click OR Instant Search xhr (coalesced) — not auto NTP docs.
+                        is_serp_path = self._is_bing_committed_search_path(path_l) or path_l.startswith("/search")
+                        if is_serp_path and self._is_eligible_search_query_request(flow):
                             raw_q = _q("q", "query")
-                            if raw_q and not self._is_junk_search_query(raw_q):
+                            form_v = _q("form")
+                            if (
+                                raw_q
+                                and not self._is_junk_search_query(raw_q)
+                                and not self._is_bing_ntp_synthetic_query(raw_q, form=form_v, host=h_lower)
+                                and not self._is_bing_ntp_form(form_v)
+                            ):
                                 searched_query = raw_q
 
                     # Edge/Bing result click redirects
@@ -3597,7 +3767,8 @@ class BrowserAIInterceptor:
                             searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "DuckDuckGo":
-                    if not path_l.startswith("/ac/"):
+                    # /ac/ = autocomplete. Require user nav or Instant xhr so widgets don't log.
+                    if not path_l.startswith("/ac/") and self._is_eligible_search_query_request(flow):
                         raw_q = _q("q", "query")
                         if raw_q and not self._is_junk_search_query(raw_q):
                             searched_query = raw_q
@@ -3624,8 +3795,12 @@ class BrowserAIInterceptor:
                     is_xhr_noise = sec_mode in ("cors", "no-cors") or sec_dest in (
                         "empty", "image", "script", "style", "font", "xmlhttprequest"
                     )
-                    if not is_brave_noise and not is_xhr_noise:
-                        # Instant Search rewrites /search?q= while typing — capture q, coalesce later.
+                    # Brave Instant often uses document navigations per keystroke — allow those
+                    # via _is_eligible (user-nav) and coalesce later; skip pure asset xhr.
+                    if not is_brave_noise and (
+                        self._is_eligible_search_query_request(flow)
+                        or (not is_xhr_noise and (path_l.startswith("/search") or path_l in ("/", "/serp")))
+                    ):
                         if path_l.startswith("/search") or path_l in ("/", "/serp"):
                             raw_q = _q("q", "query")
                             if raw_q and not self._is_junk_search_query(raw_q):
@@ -3647,6 +3822,15 @@ class BrowserAIInterceptor:
                     if target.startswith("http") and is_brave_redirect:
                         clicked_url = target
                         searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
+                        # Soft-proxy destination so follow-up document nav stays on MitM.
+                        try:
+                            from urllib.parse import urlparse as _uparse
+
+                            _th = _serp_norm_host(_uparse(target).netloc)
+                            if _th:
+                                _write_serp_soft_hosts([_th], ttl_sec=float(_SERP_INDEX_TTL_SEC))
+                        except Exception:
+                            pass
                     elif is_brave_go:
                         # /go/v1 with no ?url= — stash query; response Location fills clicked_url.
                         go_q = (
@@ -3666,9 +3850,10 @@ class BrowserAIInterceptor:
                                 pass
 
                 elif engine == "Yahoo":
-                    raw_q = _q("p", "q", "query")
-                    if raw_q and not self._is_junk_search_query(raw_q):
-                        searched_query = raw_q
+                    if self._is_eligible_search_query_request(flow):
+                        raw_q = _q("p", "q", "query")
+                        if raw_q and not self._is_junk_search_query(raw_q):
+                            searched_query = raw_q
                     if "/RU=" in (flow.request.url or "") or path_l.startswith("/click") or "rds.yahoo" in h_lower:
                         ru = ""
                         full = flow.request.url or ""
@@ -3688,9 +3873,10 @@ class BrowserAIInterceptor:
                             searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Ecosia":
-                    raw_q = _q("q", "query")
-                    if raw_q and not self._is_junk_search_query(raw_q):
-                        searched_query = raw_q
+                    if self._is_eligible_search_query_request(flow):
+                        raw_q = _q("q", "query")
+                        if raw_q and not self._is_junk_search_query(raw_q):
+                            searched_query = raw_q
                     target = _q("url", "target")
                     if target.startswith("//"):
                         target = "https:" + target
@@ -3699,9 +3885,10 @@ class BrowserAIInterceptor:
                         searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Baidu":
-                    raw_q = _q("wd", "word", "q")
-                    if raw_q and not self._is_junk_search_query(raw_q):
-                        searched_query = raw_q
+                    if self._is_eligible_search_query_request(flow):
+                        raw_q = _q("wd", "word", "q")
+                        if raw_q and not self._is_junk_search_query(raw_q):
+                            searched_query = raw_q
                     if path_l.startswith("/link"):
                         target = _q("url")
                         if target.startswith("//"):
@@ -3711,9 +3898,10 @@ class BrowserAIInterceptor:
                             searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Yandex":
-                    raw_q = _q("text", "q")
-                    if raw_q and not self._is_junk_search_query(raw_q):
-                        searched_query = raw_q
+                    if self._is_eligible_search_query_request(flow):
+                        raw_q = _q("text", "q")
+                        if raw_q and not self._is_junk_search_query(raw_q):
+                            searched_query = raw_q
                     if path_l.startswith("/clck") or path_l.startswith("/redir"):
                         target = _q("url", "text")
                         if target.startswith("//"):
@@ -3723,19 +3911,22 @@ class BrowserAIInterceptor:
                             searched_query = _resolve_click_parent_query(referer, clicked_url, recent_sess)
 
                 elif engine == "Ask":
-                    raw_q = _q("q", "query")
-                    if raw_q and not self._is_junk_search_query(raw_q):
-                        searched_query = raw_q
+                    if self._is_eligible_search_query_request(flow):
+                        raw_q = _q("q", "query")
+                        if raw_q and not self._is_junk_search_query(raw_q):
+                            searched_query = raw_q
 
                 elif engine == "Startpage":
-                    raw_q = _q("query", "q")
-                    if raw_q and not self._is_junk_search_query(raw_q):
-                        searched_query = raw_q
+                    if self._is_eligible_search_query_request(flow):
+                        raw_q = _q("query", "q")
+                        if raw_q and not self._is_junk_search_query(raw_q):
+                            searched_query = raw_q
 
                 else:
-                    raw_q = _q("q", "query", "search", "search_query", "p", "text", "wd", "k")
-                    if raw_q and not self._is_junk_search_query(raw_q):
-                        searched_query = raw_q
+                    if self._is_eligible_search_query_request(flow):
+                        raw_q = _q("q", "query", "search", "search_query", "p", "text", "wd", "k")
+                        if raw_q and not self._is_junk_search_query(raw_q):
+                            searched_query = raw_q
 
             # ─────────────────────────────────────────────────────────────
             # CASE B: User clicked a result link and navigated into the destination website!
@@ -4945,6 +5136,16 @@ class BrowserAIInterceptor:
         is_upload, upload_reason = detect_file_upload(flow, raw_text)
         # Monitored domain: catch real file bodies even when URL path is unfamiliar
         # (Claude/Gemini/custom AIs often use opaque /api/.../uuid upload URLs).
+        # A JSON chat Send shares its Content-Type with a raw .json file. When the body is a
+        # real Send, the type alone must not turn it into a "file" — that skipped the prompt.
+        is_json_chat_send = bool(
+            has_prompt
+            and raw_text.lstrip()[:1] in ("{", "[")
+            and (
+                is_chat_path(path, host, raw_text)
+                or _is_confident_chat_send(path, raw_text, raw_bytes)
+            )
+        )
         if not is_upload and not is_upload_endpoint and len(raw_bytes) >= 64:
             low_head = raw_bytes[: min(len(raw_bytes), 24 * 1024)].lower()
             ct_l = (content_type or "").lower()
@@ -4956,13 +5157,13 @@ class BrowserAIInterceptor:
                 or raw_bytes.startswith((b"Rar!\x1a\x07", b"7z\xbc\xaf\x27\x1c", b"\x1f\x8b"))
                 or _looks_like_audio(raw_bytes, content_type, "")
                 or _looks_like_image(raw_bytes, content_type, "")
-                or ct_l.startswith((
+                or (not is_json_chat_send and ct_l.startswith((
                     "audio/", "image/", "video/", "text/",
                     "application/csv", "application/json", "application/xml",
                     "application/zip", "application/x-zip", "application/gzip",
                     "application/x-7z", "application/rtf", "application/javascript",
                     "application/sql", "application/octet-stream",
-                ))
+                )))
                 or "officedocument" in ct_l
                 or "msword" in ct_l
                 or "application/vnd." in ct_l
@@ -5332,6 +5533,13 @@ class BrowserAIInterceptor:
                         browser = str((flow.metadata or {}).get("yp_brave_go_browser") or "Brave")
                         client_ip = str((flow.metadata or {}).get("yp_brave_go_client_ip") or get_client_ip(flow))
                         is_incognito = bool((flow.metadata or {}).get("yp_brave_go_incognito"))
+                        try:
+                            _write_serp_soft_hosts(
+                                [_serp_norm_host(loc_host)],
+                                ttl_sec=float(_SERP_INDEX_TTL_SEC),
+                            )
+                        except Exception:
+                            pass
                         event_key = f"click:{client_ip}:{loc}"
                         if not is_duplicate_event("search-engine-click", event_key, ttl=8):
                             mark_duplicate_event("search-engine-click", event_key)
@@ -5440,7 +5648,7 @@ class BrowserAIInterceptor:
             return False
 
     def _capture_serp_results(self, flow: http.HTTPFlow) -> None:
-        """Index the external result links of a search-engine results page (GET, 200, HTML)."""
+        """Index external result links from SERP HTML (and Brave JSON/SPA payloads)."""
         if flow.metadata.get("yp_serp_indexed"):
             return
         resp = flow.response
@@ -5455,10 +5663,32 @@ class BrowserAIInterceptor:
         if path_l.startswith(_SERP_SKIP_PATHS):
             return
         ct = (resp.headers.get("content-type", "") or "").lower()
-        if "html" not in ct:
+        is_brave = "brave.com" in host or host.endswith("brave.com")
+        # Brave Search is SPA-heavy: also index JSON/API bodies that carry result URLs.
+        if "html" not in ct and not (is_brave and ("json" in ct or "javascript" in ct or "text/plain" in ct)):
             return
         query = (_extract_search_query_from_url(flow.request.url) or "").strip()
-        if not query or self._is_junk_search_query(query):
+        form_v = ""
+        try:
+            import urllib.parse as _up
+
+            qs = _up.parse_qs(_up.urlparse(flow.request.url or "").query)
+            form_v = (qs.get("form") or [""])[0]
+            if not query:
+                query = ((qs.get("q") or qs.get("query") or [""])[0] or "").strip()
+        except Exception:
+            form_v = ""
+        if not query:
+            # Brave XHR often omits q=; inherit the latest same-client Brave session.
+            sess0 = _recent_search_sessions.get(get_client_ip(flow))
+            if sess0 and str(sess0.get("engine") or "") in ("Brave Search", "Brave"):
+                if (_search_time.time() - float(sess0.get("ts") or 0)) < 120:
+                    query = str(sess0.get("query") or "").strip()
+        if (
+            not query
+            or self._is_junk_search_query(query)
+            or self._is_bing_ntp_synthetic_query(query, form=form_v, host=host)
+        ):
             return
         teed = flow.metadata.get(_RESPONSE_LEARN_META)
         if teed is not None:
