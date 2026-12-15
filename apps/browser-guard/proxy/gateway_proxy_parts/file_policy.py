@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import base64
 import io
@@ -20,6 +22,50 @@ _CODING_AGENT_API_HOSTS = ()
 
 
 _FILES_HEADING_RE = re.compile(r"^\s*#{1,6}\s*files?\s+(?:mentioned|attached|referenced)\b", re.I | re.M)
+
+_FILE_CHECK_FOOTER = (
+    "Nothing was sent. Remove Blocked/Redacted/unchecked files, then send again."
+)
+
+
+def _file_check_section(label: str, names: list[str]) -> str:
+    """One spaced section for the Guard File-check toast (title stays separate)."""
+    lines = [f"{label}:"]
+    for n in names:
+        name = (n or "").strip()
+        if name:
+            lines.append(f"  • {name}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def format_file_send_full_stop_message(
+    *,
+    blocked: list[str] | None = None,
+    redacted: list[str] | None = None,
+    verification_failed: list[str] | None = None,
+    held: list[str] | None = None,
+    fallback_names: list[str] | None = None,
+) -> str:
+    """Neat multi-line FULL STOP body for Guard HUD (blank line between sections)."""
+    sections: list[str] = []
+    for label, names in (
+        ("Blocked", blocked or []),
+        ("Redacted", redacted or []),
+        ("Verification Failed", verification_failed or []),
+        ("Allowed (held)", held or []),
+    ):
+        clean = [str(n).strip() for n in names if str(n or "").strip()]
+        if clean:
+            sec = _file_check_section(label, clean)
+            if sec:
+                sections.append(sec)
+    if not sections:
+        fb = [str(n).strip() for n in (fallback_names or []) if str(n or "").strip()]
+        if fb:
+            sections.append(_file_check_section("Blocked", fb))
+    if sections:
+        return "\n\n".join(sections) + "\n\n" + _FILE_CHECK_FOOTER
+    return _FILE_CHECK_FOOTER
 
 
 def _responses_user_message_has_file(raw_text: str):
@@ -2091,20 +2137,23 @@ def enforce_file_send_policy(
             for r in kept_rows
         ]
         held_n = [n for n in held_n if n]
-        parts: list[str] = []
-        if blocked_n:
-            parts.append("Blocked: " + ", ".join(f"'{n}'" for n in blocked_n))
-        if redacted_n:
-            parts.append("Redacted: " + ", ".join(f"'{n}'" for n in redacted_n))
-        if vf_n:
-            parts.append("Verification Failed: " + ", ".join(f"'{n}'" for n in vf_n))
-        if held_n:
-            parts.append("Allowed (held): " + ", ".join(f"'{n}'" for n in held_n))
-        detail = "; ".join(parts) if parts else (", ".join(f"'{fn}'" for fn in dropped_names) or "attachment")
-        block_msg = (
-            f"{detail}. "
-            "Nothing was sent. Remove Blocked/Redacted/unchecked files, then send again."
+        block_msg = format_file_send_full_stop_message(
+            blocked=blocked_n,
+            redacted=redacted_n,
+            verification_failed=vf_n,
+            held=held_n,
+            fallback_names=dropped_names,
         )
+        detail = " | ".join(
+            p
+            for p in (
+                f"blocked={len(blocked_n)}" if blocked_n else "",
+                f"redacted={len(redacted_n)}" if redacted_n else "",
+                f"vf={len(vf_n)}" if vf_n else "",
+                f"held={len(held_n)}" if held_n else "",
+            )
+            if p
+        ) or "attachment"
         print(f"[Gateway Proxy] FILE SEND FULL STOP | {domain} | {detail} | kept_unused={len(kept_rows)}")
     if not should_block and (caption_redacted or any(
         r.get("rule_hit") and (r.get("rule_action") or "").upper() in ("WARN", "ALERT") for r in kept_rows
@@ -2196,16 +2245,16 @@ def enforce_file_send_policy(
             this_scan_guard["scan_rule_triggered"] = file_reason
         elif should_block:
             # Sibling file blocked the Send — THIS file was clean but NOT sent.
-            # Do not show green Allowed (confused admins); mark held + not sent.
+            # Held ≠ Warned: no WARN rule matched, so do not fake Warned / warn toast.
             file_is_blocked = False
             file_status = "Allowed (held - not sent)"
             file_reason = ""
             dedupe_type = "held"
             this_scan_guard["scan_guard_decided"] = True
-            this_scan_guard["scan_guard_action"] = "Warned"
-            this_scan_guard["action"] = "Warned"
+            this_scan_guard["scan_guard_action"] = "Held"
+            this_scan_guard["action"] = "Held"
             this_scan_guard["status"] = file_status
-            this_scan_guard["is_warned"] = True
+            this_scan_guard["is_warned"] = False
             this_scan_guard["scan_rule_triggered"] = ""
             this_scan_guard["multi_file_send_blocked"] = True
             if blocking_rule:
@@ -2258,8 +2307,18 @@ def enforce_file_send_policy(
 
         # Extension often Allowed text-only before MitM finishes PDF extract. File Warn/Redact
         # must still toast — do not rely on in-page UI that never saw the content hit.
-        if (row_hit and row_act in ("WARN", "ALERT")) or (
-            not file_is_blocked and "Warned (" in (file_status or "")
+        # Held siblings (FULL STOP) must never toast as Warned — only real WARN/ALERT hits.
+        _is_held_sibling = (
+            (this_scan_guard.get("action") or "").strip() == "Held"
+            or (this_scan_guard.get("scan_guard_action") or "").strip() == "Held"
+            or (
+                bool(this_scan_guard.get("multi_file_send_blocked"))
+                and "held" in (file_status or "").lower()
+            )
+        )
+        if not _is_held_sibling and (
+            (row_hit and row_act in ("WARN", "ALERT"))
+            or (not file_is_blocked and "Warned (" in (file_status or ""))
         ):
             try:
                 _notify_warn_redact(
@@ -2970,7 +3029,8 @@ def post_upload_intercept(
                     headers=_backend_headers({"Content-Type": f"multipart/form-data; boundary={boundary}"}),
                     method="POST",
                 )
-                timeout = 12 if file_payload else 4
+                # Match agent: large file View uploads need a long window (not 12s cut).
+                timeout = 180 if file_payload else 4
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     if 200 <= getattr(resp, "status", 200) < 300:
                         return True
@@ -3483,7 +3543,11 @@ def _extract_pdf_text_smart(data: bytes) -> str:
     if ocr_t.strip():
         print(f"[Gateway Proxy] PDF OCR extracted {len(ocr_t.strip())} chars (scanned/low-text PDF)")
         return ocr_t
-    return (fitz_t or text or regex_t or "")
+    # Never return binary/Flate-stream junk from regex as "PDF text".
+    for cand in (fitz_t, text, regex_t):
+        if cand and _looks_like_real_text(re.sub(r"\s+", " ", cand).strip()):
+            return cand
+    return (ocr_t or "").strip()
 
 
 def _extract_pdf_images(data: bytes, max_images: int = 10) -> list[str]:
@@ -3614,6 +3678,63 @@ _OOXML_EXTRA_PATTERNS = {
     ),
 }
 _ooxml_tls = threading.local()
+
+
+def _extract_image_tesseract(data: bytes) -> str:
+    """Local tesseract OCR for PDF page rasters / embedded images (file_policy path)."""
+    if not data or len(data) < 32:
+        return ""
+    try:
+        import pytesseract  # type: ignore
+        from PIL import Image, ImageOps, ImageEnhance
+    except Exception:
+        return ""
+    try:
+        try:
+            from extract_office_backend import _resolve_tesseract_cmd
+        except Exception:
+            _resolve_tesseract_cmd = None  # type: ignore
+        _cmd = (_resolve_tesseract_cmd() if _resolve_tesseract_cmd else "") or ""
+        if not _cmd:
+            import shutil as _shutil
+            for path in (
+                [(_shutil.which("tesseract") or "")]
+                + (
+                    [
+                        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+                    ]
+                    if sys.platform == "win32"
+                    else ["/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"]
+                )
+            ):
+                if path and os.path.isfile(path):
+                    _cmd = path
+                    break
+        if _cmd:
+            pytesseract.pytesseract.tesseract_cmd = _cmd
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        try:
+            img = ImageOps.autocontrast(img.convert("RGB"), cutoff=1)
+            img = ImageEnhance.Sharpness(img).enhance(1.25)
+        except Exception:
+            img = img.convert("RGB")
+        text = (pytesseract.image_to_string(img, config="--psm 6") or "").strip()
+        if not text:
+            text = (pytesseract.image_to_string(img) or "").strip()
+        return text
+    except Exception:
+        return ""
+
+
+def _extract_image_windows_ocr(data: bytes) -> str:
+    """Delegate to extract_office_backend when available (Apple Vision / WinOCR)."""
+    try:
+        from extract_office_backend import _extract_image_windows_ocr as _win
+        return (_win(data) or "").strip()
+    except Exception:
+        return ""
 
 
 def _ocr_image_bytes(raw: bytes) -> str:
@@ -4489,10 +4610,58 @@ def _looks_like_html(data: bytes, content_type: str = "", file_name: str = "") -
     return head.startswith(b"<!doctype html") or head.startswith(b"<html") or b"<html" in head[:64]
 
 
+def _extract_svg_text(data: bytes) -> str:
+    """Pull visible / title / desc text from SVG (XML) without OCR."""
+    if not data:
+        return ""
+    raw = ""
+    for enc in ("utf-8", "utf-8-sig", "utf-16", "latin-1"):
+        try:
+            cand = data.decode(enc, errors="strict")
+        except Exception:
+            continue
+        if cand and cand.strip():
+            raw = cand
+            break
+    if not raw:
+        raw = data.decode("utf-8", errors="ignore")
+    low = raw.lstrip()[:256].lower()
+    if "<svg" not in low and "svg" not in low:
+        return ""
+    parts: list[str] = []
+    for tag in ("text", "tspan", "title", "desc", "textPath"):
+        for m in re.finditer(rf"(?is)<{tag}\b[^>]*>(.*?)</{tag}>", raw):
+            inner = re.sub(r"(?is)<[^>]+>", " ", m.group(1) or "")
+            inner = re.sub(r"\s+", " ", inner).strip()
+            if inner and inner not in parts:
+                parts.append(inner)
+    # Attribute text often holds labels
+    for m in re.finditer(
+        r'\b(?:aria-label|title|xlink:title|inkscape:label)\s*=\s*"([^"]{1,500})"',
+        raw,
+        flags=re.I,
+    ):
+        val = (m.group(1) or "").strip()
+        if val and val not in parts:
+            parts.append(val)
+    if parts:
+        return " ".join(parts)
+    # Last resort: strip tags from whole SVG
+    plain = re.sub(r"(?is)<[^>]+>", " ", raw)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return plain if len(plain) >= 2 else ""
+
+
 def _extract_html_text(data: bytes) -> str:
     """Strip tags from HTML uploads so regex rules can scan page text."""
     if not data:
         return ""
+    # Standalone SVG documents: keep vector text (do not strip the <svg> root).
+    head = (data or b"").lstrip()[:256].lower()
+    if b"<svg" in head or (data or b"")[:5] == b"<?xml" and b"<svg" in (data or b"")[:4096].lower():
+        svg_txt = _extract_svg_text(data)
+        if svg_txt:
+            return svg_txt
     raw = ""
     for enc in ("utf-8", "utf-8-sig", "cp1252", "latin-1", "gb18030", "big5", "shift_jis", "utf-16", "utf-16-le"):
         try:
@@ -4518,7 +4687,12 @@ def _extract_html_text(data: bytes) -> str:
                     raw = raw2
             except Exception:
                 pass
-        text = re.sub(r"(?is)<(script|style|noscript|svg|iframe)[^>]*>.*?</\1>", " ", raw)
+        text = re.sub(r"(?is)<(script|style|noscript|iframe)[^>]*>.*?</\1>", " ", raw)
+        # Nested SVG in HTML: keep text nodes, drop markup only
+        def _keep_svg_text(mm: re.Match) -> str:
+            return " " + (_extract_svg_text(mm.group(0).encode("utf-8", errors="ignore")) or "") + " "
+
+        text = re.sub(r"(?is)<svg\b[^>]*>.*?</svg>", _keep_svg_text, text)
         text = re.sub(r"(?is)<!--.*?-->", " ", text)
         # Keep alt/title/aria-label attribute values (often hold secrets / PII captions)
         attrs = re.findall(
@@ -4565,6 +4739,9 @@ def _extract_html_text(data: bytes) -> str:
 def _looks_like_image(data: bytes, content_type: str = "", file_name: str = "") -> bool:
     ct = (content_type or "").lower()
     fn = (file_name or "").lower()
+    # SVG is XML text (extractable without OCR) — not a raster image.
+    if "svg" in ct or fn.endswith(".svg"):
+        return False
     if ct.startswith("image/"):
         return True
     if any(fn.endswith(ext) for ext in (
@@ -4605,9 +4782,8 @@ def _run_async(coro):
 
     t = threading.Thread(target=runner, daemon=True)
     t.start()
-    t.join(timeout=12)
-    if t.is_alive():
-        raise TimeoutError("ocr timed out")
+    # Wait until OCR finishes — never abort mid-page on a short timer.
+    t.join()
     if "e" in exc:
         raise exc["e"]
     return result.get("v")

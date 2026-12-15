@@ -119,6 +119,9 @@ _DESKTOP_HOST_ALIAS_GROUPS: tuple[frozenset[str], ...] = (
         "substrate.office.com",
         "edgeservices.bing.com",
         "bing.com",
+        "my.microsoftpersonalcontent.com",
+        "microsoftpersonalcontent.com",
+        "sharepoint.com",
     }),
 )
 
@@ -227,7 +230,7 @@ def _require_apps_monitor(pair: tuple[str, str] | None) -> tuple[str, str] | Non
             return (cand, f"https://{cand}/")
     except Exception:
         pass
-    return (primary, pair[1] if _normalize_dom(pair[0]) == primary else f"https://{primary}/")
+    return None
 
 
 def _apps_monitor_match_text(text: str) -> tuple[str, str] | None:
@@ -742,13 +745,12 @@ def _desktop_target_active(host: str) -> bool:
 
 
 def _file_dlp_active(host: str) -> bool:
-    """True when Guard must extract+rule-check files for this host.
+    """True when Guard must extract+rule-check files for a **browser tab** on this host.
 
-    Target present AND (Browser Monitor OR Apps Monitor). Used for clipboard /
-    open / drop predict, staged-file Enter/Send swallow, and Mode B browser file
-    hooks — same coverage for Target sites and the four desktop AI apps.
+    Browser Monitor (Target Website) only — Apps Monitor does not arm browser tabs.
+    Desktop apps use ``_desktop_target_active`` separately.
     """
-    return bool(_desktop_target_active(host) or _browser_site_in_targets(host))
+    return bool(_browser_site_in_targets(host))
 
 
 _BROWSER_EXES = frozenset({

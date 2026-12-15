@@ -1845,9 +1845,9 @@
       withBase(function () {
         if (base) {
           var hasFiles = (checkPayload.files && checkPayload.files.length > 0) || (checkPayload.upload_images && checkPayload.upload_images.length > 0);
-          // Agent returns local DLP instantly; keep headroom for file OCR / cold cache.
-          // Files: 10 min ceiling (page_hook waits 12 min) then fail-closed — never hang forever.
-          var GUARD_FILE_CHECK_TIMEOUT_MS = 10 * 60 * 1000;
+          // Files: wait for full extract (all pages/members). No short time-cut mid-OCR/STT.
+          // 24h is only a hung-agent safety net — normal extracts finish when done.
+          var GUARD_FILE_CHECK_TIMEOUT_MS = 24 * 60 * 60 * 1000;
           var checkTimeout = hasFiles ? GUARD_FILE_CHECK_TIMEOUT_MS : 35000;
           var checkBody;
           try {

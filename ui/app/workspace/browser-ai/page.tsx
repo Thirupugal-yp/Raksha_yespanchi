@@ -4727,6 +4727,7 @@ export default function BrowserAiPage() {
 										<SelectItem value="Allowed">Allowed</SelectItem>
 										<SelectItem value="Redacted">Redacted</SelectItem>
 										<SelectItem value="Warned">Warned</SelectItem>
+										<SelectItem value="Held">Held</SelectItem>
 										<SelectItem value="Blocked">Blocked (DLP / rules)</SelectItem>
 										<SelectItem value="SiteBlocked">Site Blocked (full website)</SelectItem>
 										<SelectItem value="Verification Failed">Verification Failed</SelectItem>

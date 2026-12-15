@@ -993,6 +993,14 @@ func applyScanGuardPrediction(logEntry *logstore.BrowserAILog, action, ruleName 
 		logEntry.RiskScore = 40
 		logEntry.PredictiveRisk = "LOW"
 		logEntry.PredictedCategory = "GUARD_RULE_WARNING"
+	case "held":
+		// Sibling FULL STOP — clean file not sent; not a WARN rule match.
+		logEntry.Action = "Held"
+		logEntry.Status = "Allowed (held - not sent)"
+		logEntry.RuleTriggered = ""
+		logEntry.RiskScore = 35
+		logEntry.PredictiveRisk = "LOW"
+		logEntry.PredictedCategory = "FILE_HELD_FULL_STOP"
 	case "allowed", "allow":
 		logEntry.Action = "Allowed"
 		logEntry.Status = "Allowed (Guard Rules: no match)"
@@ -1001,7 +1009,7 @@ func applyScanGuardPrediction(logEntry *logstore.BrowserAILog, action, ruleName 
 	default:
 		return false
 	}
-	if logEntry.Action != "Allowed" {
+	if logEntry.Action != "Allowed" && logEntry.Action != "Held" {
 		logEntry.RuleTriggered = ruleName
 	}
 	return true

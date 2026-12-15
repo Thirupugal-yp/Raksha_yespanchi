@@ -17,30 +17,11 @@ if "GATEWAY_BACKEND_URL" not in globals():
         )
 
 def _upload_start_real_name(raw_text: str, raw_bytes: bytes = b"") -> str:
-    """Real file name from a tiny Google-style resumable-upload START body ("File name=<name>").
-
-    Returns "" for anything that is not that exact shape (so real files / prompts are never swallowed).
-    """
-    import re as _re_us
-    import urllib.parse as _up_us
-
+    """Real file name from a tiny Google-style resumable-upload START body ("File name=<name>")."""
     try:
-        if len(raw_bytes or b"") > 4096:
-            return ""
-        body = (raw_text or "").strip()
-        if not body or not _re_us.match(r"(?i)^file[ _+-]?name\s*[=:]", body):
-            return ""
-        name = ""
-        for k, vals in _up_us.parse_qs(body, keep_blank_values=True).items():
-            if _re_us.sub(r"[ _+-]", "", k).lower() == "filename" and vals:
-                name = vals[0]
-                break
-        if not name:
-            name = _up_us.unquote_plus(_re_us.split(r"[=:]", body, maxsplit=1)[1])
-        name = (name or "").strip()
-        if not name:
-            return ""
-        return name.splitlines()[0].strip()
+        from uploads_detect import upload_start_real_name_from_body
+
+        return upload_start_real_name_from_body(raw_text, raw_bytes)
     except Exception:
         return ""
 
@@ -1151,6 +1132,18 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
     path = (flow.request.path or "").lower().split("?", 1)[0]
     host = (flow.request.pretty_host or "").lower()
     full_path = (flow.request.path or "").lower()
+    # Gemini / Google resumable file uploads (Apps Monitor companions) must be buffered.
+    try:
+        if request_must_buffer_google_file_upload(flow):
+            return False
+    except Exception:
+        pass
+    # Copilot OneDrive / SharePoint file bytes (Apps Monitor companions) must be buffered.
+    try:
+        if request_must_buffer_microsoft_file_upload(flow):
+            return False
+    except Exception:
+        pass
     # IGNORE / Midgard / serverFn FIRST — broad chat markers (/ask,/chat) must not
     # buffer Copilot control-plane (that caused AppActionClientError HTTP 502).
     if _path_has_ignore_pattern(path) or is_noise(path):
@@ -1178,6 +1171,9 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
             or _hdrs_b.get("x-ms-blob-content-type")
             or host == "oaiusercontent.com" or host.endswith(".oaiusercontent.com")
             or host == "claudeusercontent.com" or host.endswith(".claudeusercontent.com")
+            or host.endswith("-my.sharepoint.com")
+            or host.endswith(".microsoftpersonalcontent.com")
+            or host == "microsoftpersonalcontent.com"
         ):
             return False
     except Exception:
@@ -1261,8 +1257,48 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
         # Unknown POST on a monitored host may be a custom chat API. Keep the body.
         return False
     if is_noise_host(host):
+        # Companion CDN / S3 / generic upload hosts: buffer ANY real file body
+        # (zip/json/text/csv/xml/archives), not only image/pdf/office. Streaming
+        # those CTs left request.content empty → Send "content not captured" VF
+        # and Prompt Log "📎 attachment" with no real name.
         ct = ct_early
-        if any(x in ct for x in ("multipart", "octet-stream", "pdf", "image/", "audio/", "video/", "officedocument", "msword")):
+        try:
+            _disp = (flow.request.headers.get("content-disposition") or "").lower()
+        except Exception:
+            _disp = ""
+        if (
+            any(
+                x in ct
+                for x in (
+                    "multipart",
+                    "octet-stream",
+                    "pdf",
+                    "image/",
+                    "audio/",
+                    "video/",
+                    "officedocument",
+                    "msword",
+                    "application/vnd.",
+                    "application/zip",
+                    "application/x-zip",
+                    "application/x-tar",
+                    "application/gzip",
+                    "application/x-7z",
+                    "application/x-rar",
+                    "application/json",
+                    "text/",
+                    "application/xml",
+                    "application/csv",
+                    "application/javascript",
+                    "application/sql",
+                    "application/rtf",
+                    "application/wasm",
+                )
+            )
+            or "filename=" in _disp
+            or "filename*=" in _disp
+            or _path_looks_like_upload(path)
+        ):
             return False
         length = length_h
         if length.isdigit() and int(length) >= 4096:
@@ -1944,7 +1980,8 @@ def _gm_resend_of_blocked(body: str) -> bool:
     return False
 
 
-def _gm_block_response(flow, msg: str) -> None:
+def _gm_block_response(flow, msg: str, *, desktop_finish: bool = False) -> None:
+    """Gemini prompt/policy Block. desktop_finish only for file paths (rare here)."""
     import json as _json
 
     try:
@@ -1952,9 +1989,71 @@ def _gm_block_response(flow, msg: str) -> None:
     except Exception:
         pass
 
+    text = (msg or "").strip() or "Blocked by YP-Raksha security policy."
+    host = ""
+    try:
+        host = flow.request.pretty_host or ""
+    except Exception:
+        host = ""
+    desktop = False
+    try:
+        desktop = bool(_is_desktop_app_traffic(host))
+    except Exception:
+        desktop = False
+    # File Block on desktop Gemini: finish with Guard text. Prompt Block: silent done
+    # (no in-chat inject) so thinking stops without a bubble.
+    if desktop and desktop_finish:
+        body = _json.dumps({
+            "status": "OK",
+            "done": True,
+            "message": text,
+            "text": text,
+            "candidates": [{
+                "content": {"parts": [{"text": text}], "role": "model"},
+                "finishReason": "STOP",
+            }],
+            "error": None,
+            "gateway_blocked": True,
+        }, ensure_ascii=False)
+        flow.response = http.Response.make(
+            200,
+            body.encode("utf-8"),
+            {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "no-store",
+                "X-Gateway-Blocked": "file",
+            },
+        )
+        print(f"[Gateway Proxy] GEMINI WebChannel desktop file finish inject | {(host or '').lower()}")
+        return
+    if desktop:
+        body = _json.dumps({
+            "status": "OK",
+            "done": True,
+            "message": "",
+            "text": "",
+            "candidates": [{
+                "content": {"parts": [{"text": ""}], "role": "model"},
+                "finishReason": "STOP",
+            }],
+            "error": None,
+            "gateway_blocked": True,
+        }, ensure_ascii=False)
+        flow.response = http.Response.make(
+            200,
+            body.encode("utf-8"),
+            {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "no-store",
+                "X-Gateway-Blocked": "prompt",
+            },
+        )
+        print(f"[Gateway Proxy] GEMINI WebChannel desktop silent complete | {(host or '').lower()}")
+        return
+
     flow.response = http.Response.make(
         403,
-        _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": msg}}).encode("utf-8"),
+        _json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": text}}).encode("utf-8"),
         {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Gateway-Blocked": "prompt"},
     )
 
@@ -2385,6 +2484,12 @@ class BrowserAIInterceptor:
             ):
                 flow.request.stream = True
                 return
+            try:
+                if request_must_buffer_google_file_upload(flow):
+                    flow.request.stream = False
+                    return
+            except Exception:
+                pass
             if _should_stream_without_inspection(flow):
                 flow.request.stream = True
         except Exception:
@@ -2498,8 +2603,8 @@ class BrowserAIInterceptor:
             # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
-            self._rewrite_or_fail_closed(
-                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text
+            self._maybe_rewrite_redacted_http(
+                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
             )
 
     def _maybe_handle_proto_send(self, flow: http.HTTPFlow, host: str) -> bool:
@@ -2645,6 +2750,79 @@ class BrowserAIInterceptor:
             f"(protobuf{', block→mask' if block_mask else ''})"
         )
         return True
+
+    def _maybe_rewrite_redacted_http(
+        self,
+        flow: http.HTTPFlow,
+        domain: str,
+        host: str,
+        action: str,
+        rule_triggered: str,
+        prompt: str,
+        redacted_prompt: str,
+        raw_text: str,
+        reply_text: str = "",
+        *,
+        confident_send: bool | None = None,
+    ) -> None:
+        """Log + toast already ran; rewrite wire body only on finished Sends (not typing sync)."""
+        if (action or "") != "Redacted" or not redacted_prompt or redacted_prompt == prompt:
+            return
+        raw_bytes = flow.request.content or b""
+        try:
+            ok = should_redact_rewrite_request(
+                flow.request.path or "",
+                raw_text or "",
+                raw_bytes,
+                host or "",
+                domain or "",
+                prompt or "",
+                confident_send=confident_send,
+            )
+        except Exception:
+            ok = confident_send is not False
+        if not ok:
+            return
+        self._rewrite_or_fail_closed(
+            flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text
+        )
+
+    def _maybe_rewrite_redacted_ws(
+        self,
+        flow: http.HTTPFlow,
+        msg,
+        host: str,
+        domain: str,
+        action: str,
+        rule_triggered: str,
+        content: str,
+        prompt: str,
+        redacted_prompt: str,
+        reply_text: str = "",
+        *,
+        confident_send: bool | None = None,
+    ) -> None:
+        if (action or "") != "Redacted" or not redacted_prompt or redacted_prompt == prompt:
+            return
+        ws_bytes = (content or "").encode("utf-8", errors="ignore")
+        try:
+            ok = should_redact_rewrite_request(
+                flow.request.path or "",
+                content or "",
+                ws_bytes,
+                host or "",
+                domain or "",
+                prompt or "",
+                confident_send=confident_send,
+            )
+        except Exception:
+            ok = confident_send is not False
+        if not ok:
+            return
+        self._rewrite_ws_or_fail_closed(
+            flow, msg, host, domain, action, rule_triggered,
+            content, prompt, redacted_prompt, reply_text,
+        )
 
     def _rewrite_or_fail_closed(
         self,
@@ -2829,8 +3007,8 @@ class BrowserAIInterceptor:
             # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
-            self._rewrite_or_fail_closed(
-                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text
+            self._maybe_rewrite_redacted_http(
+                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
             )
     def _file_send_maybe_block(
         self,
@@ -2875,6 +3053,7 @@ class BrowserAIInterceptor:
                 _file_rule = "File Policy"
             make_blocked_response(
                 flow, _file_rule, flow.request.pretty_host, reply_text=file_block_msg,
+                desktop_finish=True,
             )
             return True, n_processed, caption_consumed
         # Per-file Send filter: Blocked/Redact files stripped, the rest of the Send goes out.
@@ -3929,8 +4108,9 @@ class BrowserAIInterceptor:
         elif action == "Warned":
             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
-            self._rewrite_ws_or_fail_closed(
-                flow, msg, host, domain, action, rule_triggered, content, prompt, redacted_prompt, reply_text,
+            self._maybe_rewrite_redacted_ws(
+                flow, msg, host, domain, action, rule_triggered,
+                content, prompt, redacted_prompt, reply_text,
             )
 
     # ── Full-body scan fallback ───────────────────────────────────────────────
@@ -4439,6 +4619,29 @@ class BrowserAIInterceptor:
             raw_bytes_n = flow.request.content or b""
             content_type_n = flow.request.headers.get("content-type", "")
             raw_text_n = _safe_decode_body(raw_bytes_n, content_type_n)
+            try:
+                hdr_early_n = _filename_from_multipart_or_headers(
+                    raw_bytes_n, flow.request.headers, raw_text_n,
+                )
+                if hdr_early_n and _is_real_user_upload_name(hdr_early_n):
+                    bind_hdr_n = _resolve_upload_bind_domain(flow, host)
+                    if bind_hdr_n:
+                        remember_pending_upload_name_for_domain(bind_hdr_n, hdr_early_n)
+            except Exception:
+                pass
+            try:
+                _gstart_n = _upload_start_real_name(raw_text_n, raw_bytes_n)
+                if _gstart_n:
+                    bind_st_n = _resolve_upload_bind_domain(flow, host)
+                    if bind_st_n:
+                        remember_pending_upload_name_for_domain(bind_st_n, _gstart_n)
+                        print(
+                            f"[Gateway Proxy] FILE NAME from upload-start (noise CDN) | {bind_st_n} | "
+                            f"{_gstart_n} (await bytes)"
+                        )
+                    return
+            except Exception:
+                pass
             is_upload_n, upload_reason_n = detect_file_upload(flow, raw_text_n)
             if is_upload_n:
                 fname_n = extract_filename_from_upload(flow, raw_text_n) or _filename_from_multipart_or_headers(raw_bytes_n, flow.request.headers, raw_text_n) or "attachment"
@@ -4446,12 +4649,22 @@ class BrowserAIInterceptor:
                 # No Target Origin/Referer → passthrough (never break normal site/app uploads).
                 if not bind:
                     return
+                try:
+                    _gname_dup = _upload_start_real_name(raw_text_n, raw_bytes_n)
+                    if _gname_dup:
+                        remember_pending_upload_name_for_domain(bind, _gname_dup)
+                        print(f"[Gateway Proxy] FILE NAME from upload-start | {bind} | {_gname_dup} (await bytes)")
+                        return
+                except Exception:
+                    pass
                 should_block_n, b_reason_n, b_warn_n, ext_txt_n = self._check_file_upload_dlp(
                     flow, bind, bind, get_client_ip(flow),
                     raw_bytes_n, raw_text_n, content_type_n, fname_n,
                 )
                 if should_block_n:
-                    make_blocked_response(flow, b_reason_n, host, reply_text=b_warn_n)
+                    make_blocked_response(
+                        flow, b_reason_n, host, reply_text=b_warn_n, desktop_finish=True,
+                    )
                     return
                 confident_n = is_confident_file_upload(
                     fname=fname_n,
@@ -4463,11 +4676,13 @@ class BrowserAIInterceptor:
                     path=path_n,
                 )
                 payload_ok_n = False
-                if not confident_n and bind and len(raw_bytes_n) >= 64:
+                _goog_byte_n = "google resumable" in (upload_reason_n or "").lower()
+                _min_body_n = 1 if _goog_byte_n else 64
+                if not confident_n and bind and len(raw_bytes_n) >= _min_body_n:
                     p_n, _, _ = extract_upload_file_payload(raw_bytes_n, content_type_n, fname_n or "")
-                    if p_n and len(p_n) >= 32:
+                    if p_n and len(p_n) >= (1 if _goog_byte_n else 32):
                         payload_ok_n = True
-                    elif raw_bytes_n.lstrip()[:1] not in (b"{", b"[") and len(raw_bytes_n) >= 256:
+                    elif raw_bytes_n.lstrip()[:1] not in (b"{", b"[") and len(raw_bytes_n) >= (1 if _goog_byte_n else 256):
                         payload_ok_n = True
                 if bind and (confident_n or payload_ok_n):
                     try:
@@ -4581,7 +4796,9 @@ class BrowserAIInterceptor:
                         raw_bytes_nt, raw_text_nt, content_type_nt, fname_nt,
                     )
                     if should_block_nt:
-                        make_blocked_response(flow, b_reason_nt, host, reply_text=b_warn_nt)
+                        make_blocked_response(
+                            flow, b_reason_nt, host, reply_text=b_warn_nt, desktop_finish=True,
+                        )
                         return
                     if remember_file_create_handshake(raw_text_nt, bind or "", raw_bytes_nt, path):
                         return
@@ -4736,13 +4953,19 @@ class BrowserAIInterceptor:
                 or b"filename*=" in low_head
                 or raw_bytes[:5] == b"%PDF-"
                 or (raw_bytes[:2] == b"PK" and len(raw_bytes) >= 512)
+                or raw_bytes.startswith((b"Rar!\x1a\x07", b"7z\xbc\xaf\x27\x1c", b"\x1f\x8b"))
                 or _looks_like_audio(raw_bytes, content_type, "")
                 or _looks_like_image(raw_bytes, content_type, "")
-                or ct_l.startswith(("audio/", "image/", "video/", "text/csv", "text/tab-separated-values", "application/csv"))
+                or ct_l.startswith((
+                    "audio/", "image/", "video/", "text/",
+                    "application/csv", "application/json", "application/xml",
+                    "application/zip", "application/x-zip", "application/gzip",
+                    "application/x-7z", "application/rtf", "application/javascript",
+                    "application/sql", "application/octet-stream",
+                ))
                 or "officedocument" in ct_l
                 or "msword" in ct_l
                 or "application/vnd." in ct_l
-                or "application/octet-stream" in ct_l
             ):
                 is_upload = True
                 upload_reason = "binary/multipart body on monitored domain"
@@ -4800,7 +5023,9 @@ class BrowserAIInterceptor:
                 raw_bytes, raw_text, content_type, fname,
             )
             if should_block:
-                make_blocked_response(flow, b_reason, host, reply_text=b_warn)
+                make_blocked_response(
+                    flow, b_reason, host, reply_text=b_warn, desktop_finish=True,
+                )
                 return
             if not _is_blob_put and remember_file_create_handshake(raw_text, domain or "", raw_bytes, path):
                 return
@@ -5062,8 +5287,9 @@ class BrowserAIInterceptor:
             # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
-            self._rewrite_or_fail_closed(
-                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text
+            self._maybe_rewrite_redacted_http(
+                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
+                confident_send=confident_send,
             )
 
     def responseheaders(self, flow: http.HTTPFlow) -> None:
@@ -5470,7 +5696,7 @@ class BrowserAIInterceptor:
             if _ws_file_block_as_reply(msg, content, domain, repeat_file_block):
                 return
             _drop_websocket_outbound(msg)
-            inject_websocket_reply(flow, host, repeat_file_block)
+            inject_websocket_reply(flow, host, repeat_file_block, desktop_finish=True)
             return
 
         if apply_files:
@@ -5491,7 +5717,9 @@ class BrowserAIInterceptor:
                 if _ws_file_block_as_reply(msg, content, domain, file_block_msg or ""):
                     return
                 _drop_websocket_outbound(msg)
-                inject_websocket_reply(flow, host, (file_block_msg or "").strip())
+                inject_websocket_reply(
+                    flow, host, (file_block_msg or "").strip(), desktop_finish=True,
+                )
                 return
             # File row logged — only allow a short user caption, never embedded doc text.
             if ws_has_prompt:
@@ -5513,7 +5741,7 @@ class BrowserAIInterceptor:
                         elif action == "Warned":
                             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
                         elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
-                            self._rewrite_ws_or_fail_closed(
+                            self._maybe_rewrite_redacted_ws(
                                 flow, msg, host, domain, action, rule_triggered,
                                 content, ws_prompt, redacted_prompt, reply_text,
                             )
@@ -5533,7 +5761,7 @@ class BrowserAIInterceptor:
                         elif action == "Warned":
                             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
                         elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
-                            self._rewrite_ws_or_fail_closed(
+                            self._maybe_rewrite_redacted_ws(
                                 flow, msg, host, domain, action, rule_triggered,
                                 content, ws_prompt, redacted_prompt, reply_text,
                             )
@@ -5584,9 +5812,10 @@ class BrowserAIInterceptor:
                         # Drop duplicate ask entirely — first socket already forwarded redacted text.
                         _drop_websocket_outbound(msg)
                     else:
-                        self._rewrite_ws_or_fail_closed(
+                        self._maybe_rewrite_redacted_ws(
                             flow, msg, host, domain, action, rule_triggered,
                             content, ws_prompt, redacted_prompt, reply_text,
+                            confident_send=confident_ws,
                         )
                 elif _is_pplx:
                     # Allowed duplicate on 2nd socket — drop to avoid twin threads/bubbles.
@@ -5614,9 +5843,10 @@ class BrowserAIInterceptor:
             elif action == "Warned":
                 _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
             elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
-                self._rewrite_ws_or_fail_closed(
+                self._maybe_rewrite_redacted_ws(
                     flow, msg, host, domain, action, rule_triggered,
                     content, ws_prompt, redacted_prompt, reply_text,
+                    confident_send=confident_ws,
                 )
             return
 
@@ -5651,7 +5881,7 @@ class BrowserAIInterceptor:
                 if _ws_file_block_as_reply(msg, content, domain, file_block_msg or ""):
                     return
                 _drop_websocket_outbound(msg)
-                inject_websocket_reply(flow, host, file_block_msg)
+                inject_websocket_reply(flow, host, file_block_msg, desktop_finish=True)
                 return
             if n_processed > 0:
                 return
@@ -5730,9 +5960,10 @@ class BrowserAIInterceptor:
                 if _is_pplx2:
                     _drop_websocket_outbound(msg)
                 else:
-                    self._rewrite_ws_or_fail_closed(
+                    self._maybe_rewrite_redacted_ws(
                         flow, msg, host, domain, action, rule_triggered,
                         content, prompt, redacted_prompt, reply_text,
+                        confident_send=confident_ws,
                     )
             elif _is_pplx2:
                 _drop_websocket_outbound(msg)
@@ -5769,9 +6000,10 @@ class BrowserAIInterceptor:
             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
             print(f"[Gateway Proxy] {action.upper()} WebSocket prompt to {domain} -> Rule: {rule_triggered}")
-            self._rewrite_ws_or_fail_closed(
+            self._maybe_rewrite_redacted_ws(
                 flow, msg, host, domain, action, rule_triggered,
                 content, prompt, redacted_prompt, reply_text,
+                confident_send=confident_ws,
             )
 
 

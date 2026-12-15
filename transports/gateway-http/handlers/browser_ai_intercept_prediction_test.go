@@ -30,6 +30,22 @@ func TestScanGuardWarningRemainsWarning(t *testing.T) {
 	}
 }
 
+func TestScanGuardHeldIsNotWarned(t *testing.T) {
+	log := &logstore.BrowserAILog{}
+	if !applyScanGuardPrediction(log, "Held", "") {
+		t.Fatal("held action was not handled")
+	}
+	if log.Action != "Held" {
+		t.Fatalf("held sibling must be Held, got %q", log.Action)
+	}
+	if log.PredictedCategory != "FILE_HELD_FULL_STOP" || log.PredictiveRisk != "LOW" {
+		t.Fatalf("held misclassified: category=%s risk=%s", log.PredictedCategory, log.PredictiveRisk)
+	}
+	if log.RuleTriggered != "" {
+		t.Fatalf("held must not carry a warn rule: %q", log.RuleTriggered)
+	}
+}
+
 func TestUnknownScanGuardActionIsNotAllowed(t *testing.T) {
 	log := &logstore.BrowserAILog{Action: "Blocked", PredictedCategory: "SECURITY_POLICY_VIOLATION"}
 	if applyScanGuardPrediction(log, "unexpected", "") {

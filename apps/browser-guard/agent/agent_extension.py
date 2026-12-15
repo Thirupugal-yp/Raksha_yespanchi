@@ -158,6 +158,11 @@ def _norm_upload_fname(name: str) -> str:
     return n
 
 
+# Wait for MitM upload extract/verdict — hang-agent safety only (same order as
+# extension _FILE_PREDICT_WAIT_MS). Never a short poll that misses big-file OCR.
+_MITM_VERDICT_WAIT_S = 24 * 60 * 60.0
+
+
 def lookup_mitm_upload_verdict(
     host: str,
     file_name: str,
@@ -1915,7 +1920,14 @@ def _record_extension_eval(
         hosts_to_record = [clean_h]
         copilot_hosts = ("copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com", "bing.com")
         if any(clean_h == ch or clean_h.endswith("." + ch) for ch in copilot_hosts):
-            for ch_alias in ("sydney.bing.com", "substrate.office.com", "copilot.cloud.microsoft", "copilot.microsoft.com"):
+            for ch_alias in (
+                "sydney.bing.com",
+                "substrate.office.com",
+                "edgeservices.bing.com",
+                "copilot.cloud.microsoft",
+                "copilot.microsoft.com",
+                "my.microsoftpersonalcontent.com",
+            ):
                 if ch_alias not in hosts_to_record:
                     hosts_to_record.append(ch_alias)
 
@@ -2529,6 +2541,31 @@ def _tesseract_ocr_image(img) -> str:
     except Exception:
         return ""
     try:
+        import os as _os
+        _cmd = ""
+        try:
+            from extract_office_backend import _resolve_tesseract_cmd
+
+            _cmd = _resolve_tesseract_cmd() or ""
+        except Exception:
+            import shutil as _shutil
+
+            for path in (
+                [(_shutil.which("tesseract") or "")]
+                + (
+                    [
+                        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+                    ]
+                    if sys.platform == "win32"
+                    else ["/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"]
+                )
+            ):
+                if path and _os.path.isfile(path):
+                    _cmd = path
+                    break
+        if _cmd:
+            pytesseract.pytesseract.tesseract_cmd = _cmd
         text = (pytesseract.image_to_string(img, config="--psm 6") or "").strip()
         if not text:
             text = (pytesseract.image_to_string(img) or "").strip()
@@ -3091,8 +3128,23 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
     # 1. Try delegated extract_upload_text_for_rules if available
     try:
         p_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "proxy"))
-        if p_dir not in sys.path:
-            sys.path.insert(0, p_dir)
+        parts_dir = os.path.join(p_dir, "gateway_proxy_parts")
+        for _p in (parts_dir, p_dir):
+            if _p not in sys.path:
+                sys.path.insert(0, _p)
+        # Prefer the real gateway_proxy_parts extractors (avoid stale stub modules).
+        try:
+            import importlib
+            _eob = importlib.import_module("extract_office_backend")
+            _rules = getattr(_eob, "extract_upload_text_for_rules", None)
+            if _rules:
+                t = _rules(raw_b, content_type=ct, raw_text=raw_text, file_name=fname)
+                if t and len(t.strip()) > 3 and not (
+                    t.strip().startswith("IDATx") or (len(t) < 80 and "notes.txt" in t and "ZEBRA" not in t and "Customer" not in t)
+                ):
+                    return t.strip()
+        except Exception:
+            pass
         import browser_ai_proxy
         fn = getattr(browser_ai_proxy, "extract_upload_text_for_rules", None)
         if fn:
@@ -3136,8 +3188,36 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
         if not extracted_parts:
             extracted_parts.append(raw_b.decode("utf-8", errors="ignore").strip())
 
-    # 1.5 Images OCR (PNG, JPG, JPEG, WEBP, BMP, GIF, SVG, TIFF, HEIC, AVIF, ICO)
-    if fext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".svg", ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico") or ct.startswith("image/"):
+    # 1.45 SVG — XML vector text (never OCR-as-blank-image)
+    if (
+        fext == ".svg"
+        or "svg" in ct
+        or (raw_b.lstrip()[:256].lower().startswith((b"<?xml", b"<svg")) and b"<svg" in raw_b[:4096].lower())
+    ):
+        svg_txt = ""
+        try:
+            from extract_office_backend import _extract_svg_text as _svg_fn
+            svg_txt = (_svg_fn(raw_b) or "").strip()
+        except Exception:
+            svg_txt = ""
+        if not svg_txt:
+            try:
+                _raw_svg = raw_b.decode("utf-8", errors="ignore")
+                svg_txt = re.sub(r"(?is)<[^>]+>", " ", _raw_svg)
+                svg_txt = re.sub(r"\s+", " ", svg_txt).strip()
+            except Exception:
+                svg_txt = ""
+        if svg_txt:
+            extracted_parts.append(svg_txt)
+
+    # 1.5 Images OCR (PNG, JPG, JPEG, WEBP, BMP, GIF, TIFF, HEIC, AVIF, ICO) — not SVG
+    if (
+        not extracted_parts
+        and (
+            fext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico")
+            or (ct.startswith("image/") and "svg" not in ct)
+        )
+    ):
         img_txt = ""
         _ocr_hard_fail = False
         try:
@@ -3362,6 +3442,29 @@ def extract_file_content(raw_b: bytes, file_name: str = "", content_type: str = 
                             pass
         except Exception:
             pass
+
+    # 3.4 7z archives (py7zr 1.x extractall)
+    if not extracted_parts and (raw_b[:6] == b"7z\xbc\xaf\x27\x1c" or fext == ".7z" or "7z" in ct):
+        z7 = ""
+        try:
+            _parts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "proxy", "gateway_proxy_parts"))
+            if _parts_dir not in sys.path:
+                sys.path.insert(0, _parts_dir)
+            import importlib
+            _eob = importlib.import_module("extract_office_backend")
+            # Prefer freshly loaded module attrs (avoid stale namespace stubs).
+            _z7_fn = getattr(_eob, "_extract_7z_members_text", None)
+            if _z7_fn:
+                z7 = (_z7_fn(raw_b) or "").strip()
+            if not z7:
+                _full = getattr(_eob, "_extract_text_from_file_bytes", None)
+                if _full:
+                    z7 = (_full(raw_b, ct, fname) or "").strip()
+        except Exception as _z7_exc:
+            print(f"[Gateway Guard] 7z extract failed | {fname}: {_z7_exc}", flush=True)
+            z7 = ""
+        if z7:
+            extracted_parts.append(z7)
 
     # 3.5 TAR / TAR.GZ / GZ archives
     if not extracted_parts and (
@@ -4045,7 +4148,7 @@ def _check_prompt_raw(
     file_extracted_texts = []
     file_text_map = {}
 
-    # Parallel extract first (tier timeout + 1 retry). Rules stay per-file after extract.
+    # Parallel extract first (wait until each file finishes — no time-cut). Rules after extract.
     # No content-hash cache — every attach re-extracts.
     _extract_jobs = []
     for _fi, f in enumerate(files_list):
@@ -4669,8 +4772,9 @@ def _check_prompt_raw(
                         except Exception:
                             _sz = None
                         break
-                # Brief wait: Claude often finishes wire upload a fraction after Enter.
-                _hit = lookup_mitm_upload_verdict(clean_h, _n, _sz, wait_s=2.5)
+                # Wait until MitM finishes extract+verdict (large files need more than a
+                # short poll — same spirit as extension file wait, no mid-extract give-up).
+                _hit = lookup_mitm_upload_verdict(clean_h, _n, _sz, wait_s=_MITM_VERDICT_WAIT_S)
                 if not _hit:
                     _still_fail.append(_n)
                     continue
@@ -6001,7 +6105,7 @@ def extract_files_only(
                 _sz = int(f.get("size") or 0) or None
             except Exception:
                 _sz = None
-            _hit = lookup_mitm_upload_verdict(clean_h, fname, _sz, wait_s=2.5)
+            _hit = lookup_mitm_upload_verdict(clean_h, fname, _sz, wait_s=_MITM_VERDICT_WAIT_S)
             if _hit:
                 f["mitm_verdict"] = str(_hit.get("verdict") or "")
                 f["mitm_rule"] = str(_hit.get("rule") or "")

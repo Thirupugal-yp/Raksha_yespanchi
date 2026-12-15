@@ -72,7 +72,10 @@ function run(argv) {
 
   // "YP-Raksha - Blocked: File Policy" → brand line + "Blocked: File Policy" headline.
   var head = String(rawTitle).replace(/^\s*YP[-\s]?Raksha\s*[-–—:·]\s*/i, '').trim() || 'YP-Raksha';
-  var msg = String(body).replace(/\s+/g, ' ').trim();
+  // Keep deliberate newlines (file-check sections); only collapse horizontal runs.
+  var msg = String(body).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    .split('\n').map(function (line) { return line.replace(/[ \t]+/g, ' ').replace(/\s+$/g, ''); })
+    .join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
 
   var W = 400, PAD = 16, ICON = 30, GAP = 12;
   var textX = PAD + ICON + GAP, textW = W - textX - PAD - 18;
@@ -103,7 +106,8 @@ function run(argv) {
   var title = makeLabel(head, 14, 0.4, [1, 1, 1], 0.97, true);
   var text = makeLabel(msg, 12.5, 0, [1, 1, 1], 0.80, true);
   var titleH = fitHeight(title, textW, 38);
-  var bodyH = msg ? fitHeight(text, bodyW, 128) : 0;
+  // File-check FULL STOP bodies need more vertical room than one packed line.
+  var bodyH = msg ? fitHeight(text, bodyW, 220) : 0;
 
   var headerH = Math.max(ICON, 14 + 2 + titleH);
   var H = PAD + headerH + (msg ? 6 + bodyH : 0) + GAP_BTN + BTN_H + PAD_BOT + BAR_H;
@@ -458,7 +462,12 @@ function Dec([string]$b) {
   return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b))
 }
 $rawTitle = Dec '__TITLE_B64__'
-$body  = ((Dec '__BODY_B64__') -replace '\s+', ' ').Trim()
+# Keep deliberate newlines (file-check sections); only collapse horizontal runs.
+$bodyRaw = Dec '__BODY_B64__'
+$body = (($bodyRaw -replace "`r`n", "`n" -replace "`r", "`n" -split "`n" | ForEach-Object {
+  ($_ -replace '[ \t]+', ' ').TrimEnd()
+}) -join "`n").Trim()
+$body = [regex]::Replace($body, "(`n){3,}", "`n`n")
 $kind  = '__KIND__'
 $secs  = [double]'__SECS__'
 if ($secs -lt 1) { $secs = 4 }
@@ -480,10 +489,12 @@ $BTN_H = 26; $BAR_H = 3; $GAP_BTN = 10; $PAD_BOT = 12
 $fBrand = New-Object Drawing.Font('Segoe UI Semibold', 7.5)
 $fTitle = New-Object Drawing.Font('Segoe UI Semibold', 10.5)
 $fBody  = New-Object Drawing.Font('Segoe UI', 9.5)
-$wrap = [Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::NoPadding
+# TextBoxControl honors embedded newlines (file-check sections).
+$wrap = [Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::NoPadding -bor [Windows.Forms.TextFormatFlags]::TextBoxControl
 $titleH = [Math]::Min(40, [Windows.Forms.TextRenderer]::MeasureText($head, $fTitle, (New-Object Drawing.Size($textW, 1000)), $wrap).Height)
 $bodyH = 0
-if ($body) { $bodyH = [Math]::Min(150, [Windows.Forms.TextRenderer]::MeasureText($body, $fBody, (New-Object Drawing.Size($bodyW, 1000)), $wrap).Height) }
+# File-check FULL STOP bodies need more vertical room than one packed line.
+if ($body) { $bodyH = [Math]::Min(220, [Windows.Forms.TextRenderer]::MeasureText($body, $fBody, (New-Object Drawing.Size($bodyW, 1000)), $wrap).Height) }
 $headerH = [Math]::Max($ICON, 16 + $titleH)
 $H = $PAD + $headerH + $(if ($body) { 6 + $bodyH } else { 0 }) + $GAP_BTN + $BTN_H + $PAD_BOT + $BAR_H
 
@@ -607,7 +618,10 @@ def show_guard_popup(title: str, message: str, kind: str = "block", secs: float 
         if color not in ("block", "redact", "warn"):
             color = "block"
         ttl = (title or "YP-Raksha")[:120]
-        body = (message or "").strip()[:600]
+        # Preserve newlines for file-check sections; trim ends only.
+        body = (message or "").strip()
+        if len(body) > 900:
+            body = body[:900].rstrip() + "…"
 
         # Replace any prior Guard toast (agent + MitM must not stack).
         try:
@@ -3359,6 +3373,9 @@ _DESKTOP_STICKY_FAMILIES: tuple[frozenset[str], ...] = (
             "res.public.onecdn.static.microsoft",
             "onecdn.static.microsoft",
             "graph.microsoft.com",
+            "my.microsoftpersonalcontent.com",
+            "microsoftpersonalcontent.com",
+            "sharepoint.com",
         }
     ),
 )

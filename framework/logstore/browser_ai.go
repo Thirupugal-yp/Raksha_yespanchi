@@ -5087,18 +5087,22 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 	}
 
 	// Sibling file blocked the Send — this file was clean but never delivered.
-	// Show Warned (held), not green Allowed.
+	// Held ≠ Warned: no WARN rule match, so do not fake Warned / warn KPIs.
 	heldNotSent := false
 	if b, ok := metadata["multi_file_send_blocked"].(bool); ok && b && !isBlockedVal {
 		heldNotSent = true
 	}
-	if b, ok := metadata["is_warned"].(bool); ok && b && !isBlockedVal {
-		if st, ok := metadata["status"].(string); ok && strings.Contains(strings.ToLower(st), "held") {
-			heldNotSent = true
-		}
+	if actMeta, ok := metadata["action"].(string); ok && strings.EqualFold(strings.TrimSpace(actMeta), "Held") && !isBlockedVal {
+		heldNotSent = true
+	}
+	if actMeta, ok := metadata["scan_guard_action"].(string); ok && strings.EqualFold(strings.TrimSpace(actMeta), "Held") && !isBlockedVal {
+		heldNotSent = true
+	}
+	if st, ok := metadata["status"].(string); ok && strings.Contains(strings.ToLower(st), "held") && !isBlockedVal {
+		heldNotSent = true
 	}
 	if heldNotSent {
-		action = "Warned"
+		action = "Held"
 		if st, ok := metadata["status"].(string); ok && strings.TrimSpace(st) != "" {
 			status = strings.TrimSpace(st)
 		} else {
@@ -5195,7 +5199,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 	// Proxy already decided Blocked (upload / site lock) — do not let a REDACT rule downgrade it.
 	// Held (sibling full-stop) verdict is also final — do not re-scan extract into Blocked.
 	alreadyBlocked := action == "Blocked" || action == "Verification Failed"
-	alreadyHeld := heldNotSent && action == "Warned"
+	alreadyHeld := heldNotSent && action == "Held"
 	uploadScan := false
 	if v, ok := metadata["upload_scan"].(bool); ok && v {
 		uploadScan = true

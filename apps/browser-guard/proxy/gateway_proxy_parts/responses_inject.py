@@ -820,10 +820,14 @@ def _run_on_event_loop(fn) -> None:
         fn()
 
 
-def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> None:
+def inject_websocket_reply(
+    flow: http.HTTPFlow, host: str, reply_text: str, *, desktop_finish: bool = False
+) -> None:
     """
-    Push an in-chat assistant reply over WebSocket for ANY monitored Target Website.
-    Uses universal frame shapes — prioritizing SignalR if Copilot/Sydney, Socket.IO if Perplexity.
+    Notify on Block; optionally push an in-chat assistant reply on desktop (files only).
+
+    desktop_finish=True  → file Block on desktop apps (stops Copilot/etc. hang).
+    desktop_finish=False → prompt Block: toast only (browser + desktop).
     """
     reply = (reply_text or "").strip()
     if not reply or not flow.websocket:
@@ -840,15 +844,16 @@ def inject_websocket_reply(flow: http.HTTPFlow, host: str, reply_text: str) -> N
     except Exception:
         notify_if_no_inpage_ui(host, "YP-Raksha - Blocked", body)
 
-    # Browser sites: notification only (the extension owns in-page UI). Desktop apps have no
-    # page UI — a dropped frame with no answer left the app spinning forever (Copilot), so
-    # answer the app's own call with the block message and close it.
+    # Browser / prompt Block: notification only. File Block on desktop: finish the WS turn.
     try:
         desktop = bool(_is_desktop_app_traffic(host))
     except Exception:
         desktop = False
-    if not desktop:
-        print(f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}")
+    if not desktop or not desktop_finish:
+        print(
+            f"[Gateway Proxy] WS BLOCK (notification only, no page UI) | {(host or '').lower()}"
+            + (" | prompt" if desktop and not desktop_finish else "")
+        )
         return
 
     try:
@@ -1030,8 +1035,14 @@ def _canonical_popup_text(title: str, message: str, kind: str, host: str = "") -
         if rule.lower() in _POPUP_GENERIC_RULES:
             rule = ""
         low = msg.lower()
-        # File Send FULL STOP summary — keep the per-file Blocked/Redacted lines as the body.
-        if "nothing was sent" in low and ("blocked:" in low or "redacted:" in low or "remove blocked" in low):
+        # File Send FULL STOP summary — keep spaced per-file sections; never flatten newlines.
+        if "nothing was sent" in low and (
+            "blocked:" in low
+            or "redacted:" in low
+            or "verification failed:" in low
+            or "allowed (held)" in low
+            or "remove blocked" in low
+        ):
             from guard_platform import guard_popup_title
 
             return guard_popup_title("file_check"), msg
@@ -1046,6 +1057,7 @@ def _canonical_popup_text(title: str, message: str, kind: str, host: str = "") -
             notice_kind, reason = kind, msg
         else:
             notice_kind, reason = "block", msg
+        # Collapse whitespace only for non-file-check bodies (single-paragraph notices).
         reason = " ".join(reason.replace("⛔", " ").split())
         rl = reason.lower()
         if (
@@ -1256,15 +1268,320 @@ def _show_block_dialog(title: str, message: str) -> None:
     )
 
 
-def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, reply_text: str = "") -> None:
-    """
-    Inject a clean in-chat security reply (HTTP 200) so the website shows a
-    professional violation message instead of "Network Error".
-    Formats are tailored per platform.
+def _desktop_chat_msg(msg: str) -> str:
+    """Guard text for desktop in-chat inject (toast may keep the full body)."""
+    fallback = "Blocked by YP-Raksha Security Policy. Your message was not sent."
+    text = (msg or "").strip() or fallback
+    if len(text) > 800:
+        return text[:797].rstrip() + "…"
+    return text
 
-    Same Send often hits Guard 2–3 times (Claude multi-file / parallel requests).
-    Only the first inject shows the block text; later ones stay silent so the
-    bubble does not repeat and then vanish.
+
+def _desktop_block_finish_inject(
+    flow: http.HTTPFlow,
+    *,
+    msg: str,
+    common_headers: dict,
+    path: str,
+    raw_body: str,
+    accept: str,
+    host: str,
+) -> None:
+    """Finish a desktop-app *file* Block with Guard text so the UI stops thinking.
+
+    Call only when make_blocked_response(..., desktop_finish=True). Prompt Blocks and
+    browser sites must NOT call this — they stay notification-only via _silent_block_response.
+    """
+    host_l = (host or "").lower()
+    path_l = (path or "").lower().split("?", 1)[0]
+    accept_l = (accept or "").lower()
+    chat_msg = _desktop_chat_msg(msg)
+    msg_json = json.dumps(chat_msg)
+
+    # Parallel/multi requests within TTL: finish silently (no second bubble).
+    dedupe_key = _block_ui_dedupe_key(host_l, chat_msg)
+    now_mono = time.monotonic()
+    if len(_block_ui_history) > 200:
+        _block_ui_history.clear()
+    last_block = _block_ui_history.get(dedupe_key, 0.0)
+    if now_mono - last_block < _BLOCK_UI_DEDUPE_TTL:
+        _silent_block_response(flow, common_headers, path=path, raw_body=raw_body, accept=accept)
+        return
+    _block_ui_history[dedupe_key] = now_mono
+
+    target_plat = ""
+    try:
+        _, _, target_plat = detect_target(host_l)
+    except Exception:
+        target_plat = ""
+    plat_l = (target_plat or "").lower()
+
+    messages_parts_body = None
+    try:
+        parsed = json.loads(raw_body or "")
+        if isinstance(parsed, dict) and isinstance(parsed.get("messages"), list):
+            if "conversation_id" in parsed or "parent_message_id" in parsed:
+                messages_parts_body = parsed
+            elif any(isinstance(m, dict) and isinstance(m.get("author"), dict) for m in parsed["messages"]):
+                messages_parts_body = parsed
+    except Exception:
+        messages_parts_body = None
+
+    is_claude_conv = (
+        _is_anthropic_messages_api_shape(path_l, raw_body)
+        or "claude.ai" in host_l
+        or "anthropic.com" in host_l
+        or "claude" in plat_l
+        or "anthropic" in plat_l
+    )
+    if is_claude_conv:
+        _anthropic_block_stream(flow, common_headers, chat_msg)
+        return
+
+    is_chatgpt_conv = (
+        messages_parts_body is not None
+        or "chatgpt.com" in host_l
+        or "openai.com" in host_l
+        or "chatgpt" in plat_l
+        or "openai" in plat_l
+        or "/backend-api/f/conversation" in path_l
+        or "/backend-api/conversation" in path_l
+    )
+    if is_chatgpt_conv:
+        import uuid
+
+        req_data = messages_parts_body if isinstance(messages_parts_body, dict) else {}
+        if not req_data:
+            try:
+                req_data = json.loads(raw_body or "")
+            except Exception:
+                req_data = {}
+        if not isinstance(req_data, dict):
+            req_data = {}
+        conv_id = req_data.get("conversation_id")
+        user_msg_id = req_data.get("parent_message_id") or ""
+        msgs = req_data.get("messages") or []
+        if isinstance(msgs, list):
+            for m in reversed(msgs):
+                if not isinstance(m, dict):
+                    continue
+                author = m.get("author") if isinstance(m.get("author"), dict) else {}
+                if (author.get("role") or "").lower() == "user" and m.get("id"):
+                    user_msg_id = m.get("id")
+                    break
+        reply_msg_id = str(uuid.uuid4())
+        now_ts = time.time()
+        in_prog_obj = {
+            "message": {
+                "id": reply_msg_id,
+                "author": {"role": "assistant", "name": None, "metadata": {}},
+                "create_time": now_ts,
+                "content": {"content_type": "text", "parts": [chat_msg]},
+                "status": "in_progress",
+                "end_turn": False,
+                "metadata": {"parent_id": user_msg_id or None},
+                "recipient": "all",
+            },
+            "conversation_id": conv_id,
+            "error": None,
+        }
+        done_obj = {
+            "message": {
+                "id": reply_msg_id,
+                "author": {"role": "assistant", "name": None, "metadata": {}},
+                "create_time": now_ts,
+                "update_time": None,
+                "content": {"content_type": "text", "parts": [chat_msg]},
+                "status": "finished_successfully",
+                "end_turn": True,
+                "weight": 1.0,
+                "metadata": {
+                    "finish_details": {"type": "stop"},
+                    "is_complete": True,
+                    "model_slug": "gpt-4o",
+                    "parent_id": user_msg_id or None,
+                },
+                "recipient": "all",
+            },
+            "conversation_id": conv_id,
+            "error": None,
+        }
+        sse_payload = (
+            f"data: {json.dumps(in_prog_obj, ensure_ascii=False)}\n\n"
+            f"data: {json.dumps(done_obj, ensure_ascii=False)}\n\n"
+            "data: [DONE]\n\n"
+        )
+        flow.response = http.Response.make(
+            200,
+            sse_payload.encode("utf-8"),
+            {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+        )
+        print(f"[Gateway Proxy] BLOCK -> ChatGPT conversation finish (desktop) | {host_l}")
+        return
+
+    # Microsoft Copilot / Bing HTTP chat
+    if is_event_send_chat_submit(path_l, raw_body) or (
+        any(x in host_l or x in plat_l for x in ("copilot", "sydney", "edgeservices", "bing"))
+        and ("/chat" in path_l or "/conversation" in path_l or "/c/api/" in path_l)
+    ):
+        copilot_card = {
+            "type": "AdaptiveCard",
+            "version": "1.5",
+            "body": [{"type": "TextBlock", "text": chat_msg, "wrap": True}],
+        }
+        signalr_complete = {
+            "type": 2,
+            "item": {
+                "result": {"value": "Success"},
+                "messages": [{
+                    "text": chat_msg,
+                    "author": "bot",
+                    "messageType": "Chat",
+                    "contentOrigin": "DeepLeo",
+                    "adaptiveCards": [copilot_card],
+                }],
+            },
+        }
+        signalr_ack = {"type": 3, "invocationId": "0"}
+        event_send_sse = (
+            f"data: {json.dumps(signalr_complete, ensure_ascii=False)}\n\n"
+            f"data: {json.dumps(signalr_ack, ensure_ascii=False)}\n\n"
+            f'data: {{"choices":[{{"index":0,"delta":{{"role":"assistant","content":{msg_json}}},"finish_reason":null}}]}}\n\n'
+            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n"
+        )
+        event_send_json = json.dumps({
+            "result": {"value": "Success"},
+            "item": signalr_complete["item"],
+            "message": {"text": chat_msg, "role": "assistant", "content": chat_msg},
+            "messages": [{"text": chat_msg, "author": "bot", "role": "assistant", "content": chat_msg}],
+            "text": chat_msg,
+            "error": None,
+            "gateway_blocked": True,
+        }, ensure_ascii=False)
+        use_sse = "event-stream" in accept_l or "stream" in path_l
+        body = event_send_sse if use_sse else event_send_json
+        ctype = "text/event-stream; charset=utf-8" if use_sse else "application/json; charset=utf-8"
+        flow.response = http.Response.make(
+            200,
+            body.encode("utf-8"),
+            {**common_headers, "Content-Type": ctype, "X-Gateway-Blocked": "prompt"},
+        )
+        print(f"[Gateway Proxy] BLOCK -> Copilot HTTP finish (desktop) | {host_l}")
+        return
+
+    # Gemini REST / batchexecute / StreamGenerate
+    is_gemini_rest = (
+        ":generatecontent" in path_l
+        or ":streamgeneratecontent" in path_l
+        or "generativelanguage.googleapis.com" in host_l
+    )
+    is_gemini = (
+        is_gemini_rest
+        or "gemini" in plat_l
+        or "gemini" in host_l
+        or is_batchexecute_chat_submit(path_l, raw_body)
+        or ("f.req=" in (raw_body or "") and any(
+            rpc in (raw_body or "") for rpc in ("StreamGenerate", "wXbdQc", "vyAQhe", "hR32Ce")
+        ))
+        or "streamgenerate" in path_l
+    )
+    if is_gemini_rest:
+        if "event-stream" in accept_l or "alt=sse" in path_l or "stream" in path_l:
+            gemini_sse = (
+                f'data: {{"candidates": [{{"content": {{"parts": [{{"text": {msg_json}}}], "role": "model"}}, "finishReason": "STOP"}}]}}\n\n'
+            )
+            flow.response = http.Response.make(
+                200,
+                gemini_sse.encode("utf-8"),
+                {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+            )
+        else:
+            gemini_json = json.dumps({
+                "candidates": [{
+                    "content": {"parts": [{"text": chat_msg}], "role": "model"},
+                    "finishReason": "STOP",
+                }]
+            }, ensure_ascii=False)
+            flow.response = http.Response.make(
+                200,
+                gemini_json.encode("utf-8"),
+                {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+            )
+        print(f"[Gateway Proxy] BLOCK -> Gemini REST finish (desktop) | {host_l}")
+        return
+    if is_gemini:
+        detected_rpc = "StreamGenerate"
+        try:
+            m_rpc = re.search(r'\[\[\["([A-Za-z0-9_]+)"', raw_body or "")
+            if not m_rpc:
+                m_rpc = re.search(r'%5B%5B%5B%22([A-Za-z0-9_]+)%22', raw_body or "")
+            if m_rpc:
+                detected_rpc = m_rpc.group(1)
+        except Exception:
+            pass
+        if "rpcids=" in path_l:
+            m_q = re.search(r"rpcids=([A-Za-z0-9_]+)", path_l)
+            if m_q:
+                detected_rpc = m_q.group(1)
+        flow.response = http.Response.make(
+            200,
+            _gemini_block_body(chat_msg, detected_rpc),
+            {
+                **common_headers,
+                "Content-Type": "application/json; charset=utf-8",
+                "X-Content-Type-Options": "nosniff",
+                "X-Gateway-Blocked": "prompt",
+            },
+        )
+        print(f"[Gateway Proxy] BLOCK -> Gemini batchexecute finish (desktop) | {host_l}")
+        return
+
+    if _is_deepseek_completion(path_l, host_l) or ("deepseek" in plat_l and "completions" not in path_l):
+        flow.response = http.Response.make(
+            200,
+            _deepseek_block_sse(chat_msg, raw_body or ""),
+            {
+                **common_headers,
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "X-Accel-Buffering": "no",
+                "X-Gateway-Blocked": "prompt",
+            },
+        )
+        print(f"[Gateway Proxy] BLOCK -> DeepSeek finish (desktop) | {host_l}")
+        return
+
+    # Unknown desktop chat shape: still end the stream with assistant text (not empty silent).
+    generic_sse = (
+        f"data: {json.dumps({'text': chat_msg, 'message': chat_msg, 'content': chat_msg, 'role': 'assistant'}, ensure_ascii=False)}\n\n"
+        f"data: {json.dumps({'choices': [{'delta': {'content': chat_msg}, 'finish_reason': None}]}, ensure_ascii=False)}\n\n"
+        f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': 'stop'}]}, ensure_ascii=False)}\n\n"
+        "data: [DONE]\n\n"
+    )
+    flow.response = http.Response.make(
+        200,
+        generic_sse.encode("utf-8"),
+        {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+    )
+    print(f"[Gateway Proxy] BLOCK -> generic SSE finish (desktop) | {host_l}")
+
+
+def make_blocked_response(
+    flow: http.HTTPFlow,
+    rule_triggered: str,
+    host: str,
+    reply_text: str = "",
+    *,
+    desktop_finish: bool = False,
+) -> None:
+    """
+    Block a Send: toast/notification always; optional desktop in-chat finish inject.
+
+    desktop_finish=True  → file Block/Redact/FULL STOP on desktop apps only
+                           (stops infinite "thinking" with Guard text in the chat).
+    desktop_finish=False → prompt Block (default): notification only everywhere;
+                           desktop still gets a silent completed turn (no bubble).
+    Browser sites never get finish inject — extension owns in-page UI.
     """
     path = (flow.request.path or "").lower()
     host_l = (host or "").lower()
@@ -1315,10 +1632,6 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
         x in path_l_early for x in ("/files", "/upload", "/attachments")
     )
 
-    # Block is notification-only on EVERY browser site (ChatGPT / Claude included).
-    # No fake assistant reply and no in-page bubble: the request is killed silently and the
-    # OS notification above is the only message. The typed text stays in the composer.
-    print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {host_l} | rule={rule_triggered}")
     if is_upload_ep:
         flow.response = http.Response.make(
             403,
@@ -1326,23 +1639,43 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
             {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "upload"},
         )
         return
-    # Responses-API clients (ChatGPT app / Codex …) treat a stream without response.completed
-    # as a network fault and RETRY — the Send spun forever and re-hit Guard. Finish the turn.
-    if _is_responses_api_send(path_l_early, raw_body):
-        _responses_api_block_response(flow, common_headers, msg, raw_body)
-        return
-    # Desktop Claude app: an empty assistant turn left the user with no reason on screen
-    # (no page UI there) — same valid stream, with the block message as its text.
+
     try:
         _desktop = bool(_is_desktop_app_traffic(host))
     except Exception:
         _desktop = False
-    if _desktop and (
-        _is_anthropic_messages_api_shape(path_l_early, raw_body or "")
-        or "claude.ai" in host_l or "anthropic.com" in host_l
-    ):
-        _anthropic_block_stream(flow, common_headers, msg)
+
+    # Responses-API clients (ChatGPT app / Codex …) treat a stream without response.completed
+    # as a network fault and RETRY. File blocks may show Guard text; prompt blocks finish silent.
+    if _is_responses_api_send(path_l_early, raw_body):
+        if desktop_finish and _desktop:
+            print(f"[Gateway Proxy] BLOCK Responses file finish inject | {host_l} | rule={rule_triggered}")
+            _responses_api_block_response(flow, common_headers, msg, raw_body)
+        else:
+            print(f"[Gateway Proxy] BLOCK Responses silent complete | {host_l} | rule={rule_triggered}")
+            _responses_api_block_response(flow, common_headers, msg, raw_body, with_message=False)
         return
+
+    # Desktop file Block/Redact/FULL STOP only: finish turn with Guard text (stops "thinking").
+    # Prompt Block + browser: notification + silent complete — no in-chat inject.
+    if _desktop and desktop_finish:
+        print(f"[Gateway Proxy] BLOCK desktop file finish inject | {host_l} | rule={rule_triggered}")
+        _desktop_block_finish_inject(
+            flow,
+            msg=msg,
+            common_headers=common_headers,
+            path=path,
+            raw_body=raw_body,
+            accept=accept,
+            host=host_l,
+        )
+        try:
+            flow.response.headers["X-Gateway-Blocked"] = "file"
+        except Exception:
+            pass
+        return
+
+    print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {host_l} | rule={rule_triggered}")
     _silent_block_response(flow, common_headers, path=path, raw_body=raw_body, accept=accept)
 
     try:
@@ -1350,7 +1683,7 @@ def make_blocked_response(flow: http.HTTPFlow, rule_triggered: str, host: str, r
     except Exception:
         pass
     return
-    # Wire-format routing: detect from REQUEST SHAPE (path/body/Accept) — not hostname lists.
+    # Wire-format routing (legacy / reference — desktop live path uses _desktop_block_finish_inject):
     messages_parts_body = None
     try:
         parsed = json.loads(raw_body or "")
@@ -1975,11 +2308,16 @@ def _is_responses_api_send(path_l: str, raw_body: str) -> bool:
         return False
 
 
-def _responses_api_block_response(flow, common_headers: dict, msg: str, raw_body: str) -> None:
-    """A complete, valid Responses-API turn whose only output is the block message."""
+def _responses_api_block_response(
+    flow, common_headers: dict, msg: str, raw_body: str, *, with_message: bool = True
+) -> None:
+    """Complete a Responses-API turn so the client does not retry.
+
+    with_message=True  → assistant output is the Guard block text (file finish inject).
+    with_message=False → completed with empty output (prompt Block: toast only).
+    """
     import uuid
 
-    text = (msg or "").strip() or BLOCK_REPLY_FALLBACK_TEXT
     rid = "resp_yp_" + uuid.uuid4().hex[:24]
     mid = "msg_yp_" + uuid.uuid4().hex[:24]
     try:
@@ -1988,18 +2326,41 @@ def _responses_api_block_response(flow, common_headers: dict, msg: str, raw_body
         model = ""
     usage = {"input_tokens": 0, "input_tokens_details": {"cached_tokens": 0},
              "output_tokens": 0, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 0}
-    part = {"type": "output_text", "text": text, "annotations": []}
-    item = {"type": "message", "id": mid, "role": "assistant", "status": "completed", "content": [part]}
     base = {"id": rid, "object": "response", "model": model, "created_at": int(time.time())}
-    done = dict(base, status="completed", output=[item], usage=usage)
     try:
         stream = bool(json.loads(raw_body or "{}").get("stream"))
     except Exception:
         stream = True
+
+    if not with_message:
+        done = dict(base, status="completed", output=[], usage=usage)
+        if not stream:
+            flow.response = http.Response.make(
+                200, json.dumps(done, ensure_ascii=False).encode("utf-8"),
+                {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+            )
+            return
+        events = [
+            ("response.created", {"type": "response.created", "response": dict(base, status="in_progress", output=[])}),
+            ("response.completed", {"type": "response.completed", "response": done}),
+        ]
+        body = "".join(f"event: {ev}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n" for ev, d in events)
+        flow.response = http.Response.make(
+            200, body.encode("utf-8"),
+            {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Accel-Buffering": "no",
+             "X-Gateway-Blocked": "prompt"},
+        )
+        print(f"[Gateway Proxy] BLOCK -> Responses silent complete | {(flow.request.pretty_host or '').lower()}")
+        return
+
+    text = (msg or "").strip() or BLOCK_REPLY_FALLBACK_TEXT
+    part = {"type": "output_text", "text": text, "annotations": []}
+    item = {"type": "message", "id": mid, "role": "assistant", "status": "completed", "content": [part]}
+    done = dict(base, status="completed", output=[item], usage=usage)
     if not stream:
         flow.response = http.Response.make(
             200, json.dumps(done, ensure_ascii=False).encode("utf-8"),
-            {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "prompt"},
+            {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Gateway-Blocked": "file"},
         )
         return
     events = [
@@ -2021,9 +2382,9 @@ def _responses_api_block_response(flow, common_headers: dict, msg: str, raw_body
     flow.response = http.Response.make(
         200, body.encode("utf-8"),
         {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Accel-Buffering": "no",
-         "X-Gateway-Blocked": "prompt"},
+         "X-Gateway-Blocked": "file"},
     )
-    print(f"[Gateway Proxy] BLOCK -> Responses turn completed (no retry) | {(flow.request.pretty_host or '').lower()}")
+    print(f"[Gateway Proxy] BLOCK -> Responses file turn completed | {(flow.request.pretty_host or '').lower()}")
 
 
 BLOCK_REPLY_FALLBACK_TEXT = "Blocked by YP-Raksha Security Policy. Your message was not sent."
@@ -2169,10 +2530,14 @@ def inject_warned_prompt(raw_text: str, original: str, warned: str) -> str | Non
         wv = json.dumps(warned, ensure_ascii=ensure_ascii)[1:-1]
         if ov in raw_text:
             return raw_text.replace(ov, wv)
+    # Never whole-body replace for 1–2 char prompts — hits JSON keys / enum tokens first.
+    o_strip = (original or "").strip()
+    if len(o_strip) <= 2:
+        return None
     if original in raw_text:
         return raw_text.replace(original, warned)
-    if original.strip() and original.strip() in raw_text:
-        return raw_text.replace(original.strip(), warned.strip())
+    if o_strip and o_strip in raw_text:
+        return raw_text.replace(o_strip, (warned or "").strip())
     # Aadhaar-style spacing variants: "4743 3478 3833" vs "4743  3478 3833" / NBSP.
     import re as _re
     spaced = _re.sub(r"\s+", r"\\s+", _re.escape(original.strip()))

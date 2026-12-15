@@ -406,10 +406,10 @@
   // Legacy flag (masked-file swap path removed). Kept so concurrent Send events stay gated if ever set.
   var _sendGuardSwapping = false;
   var EXCLUDE_TTL_MS = 60000;       // blocked/removed file name memory (was 120s)
-  // File predict wait ceiling — never strand Send forever; then fail-closed (Safari parity).
-  // 12 min: generous for big scanned PDFs / OCR / STT, but finite. Must stay > content.js
-  // GUARD_FILE_CHECK_TIMEOUT_MS (10 min) so the EXE-side timeout fires first and returns a clean decision.
-  var _FILE_PREDICT_WAIT_MS = 12 * 60 * 1000;
+  // File predict: wait until Guard finishes extract (all pages / all files). Do NOT cut
+  // mid-extract on a short timer — incomplete OCR/STT caused missing content + false VF.
+  // Practical upper bound only for a truly hung agent (24h), not a normal extract budget.
+  var _FILE_PREDICT_WAIT_MS = 24 * 60 * 60 * 1000;
   // A name that was never staged (no File object reached the guard: library/storage file) is not "still
   // extracting" — it never started. Short bound, then fail-closed (visible Blocked), never a silent hang.
   var _UNSTAGED_WAIT_MS = 5000;

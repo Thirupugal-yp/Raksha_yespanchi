@@ -1926,6 +1926,36 @@ def _path_looks_like_upload(path: str) -> bool:
     )
 
 
+def should_redact_rewrite_request(
+    path: str,
+    raw_text: str,
+    raw_bytes: bytes,
+    host: str,
+    domain: str,
+    prompt: str,
+    *,
+    confident_send: bool | None = None,
+) -> bool:
+    """Whether REDACT may replace prompt text in this live request body.
+
+    ChatGPT / Claude / Copilot / Gemini desktop apps (and several web UIs) POST or
+    WebSocket-sync every keystroke. Rewriting those in-flight bodies makes the
+    composer briefly show a shorter or redacted string — often only the first
+    typed letter vanishes. Predict/log on typing pauses; mutate wire bytes only on
+    finished Sends.
+    """
+    _ = (prompt or "").strip()
+    if is_unsubmitted_chat_body(path, raw_text or ""):
+        return False
+    if _is_typing_or_draft_path(path, raw_text or ""):
+        return False
+    if is_typeahead_channel(host or domain or "", path or ""):
+        return False
+    if confident_send is not None:
+        return bool(confident_send)
+    return bool(_is_confident_chat_send(path, raw_text or "", raw_bytes or b""))
+
+
 def is_unsubmitted_chat_body(path: str, body: str) -> bool:
     """True only for prepare/draft/in-progress — finished Send must predict."""
     path_l = (path or "").lower()
@@ -4387,6 +4417,87 @@ def is_control_handshake_request(path: str, body: str = "") -> bool:
     return False
 
 
+_GEMINI_UPLOAD_API_HOST_SUFFIXES = (
+    "generativelanguage.googleapis.com",
+    "googleapis.com",
+    "clients6.google.com",
+    "alkalimakersuite-pa.clients6.google.com",
+    "content-alkalicore-pa.googleapis.com",
+    "aitk.googleapis.com",
+)
+
+
+def _host_is_gemini_upload_api(host: str) -> bool:
+    h = (host or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    return any(h == s or h.endswith("." + s) for s in _GEMINI_UPLOAD_API_HOST_SUFFIXES)
+
+
+_MICROSOFT_FILE_UPLOAD_HOST_SUFFIXES = (
+    "my.microsoftpersonalcontent.com",
+    "microsoftpersonalcontent.com",
+)
+
+
+def _host_is_microsoft_file_upload_api(host: str) -> bool:
+    h = (host or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    if any(h == s or h.endswith("." + s) for s in _MICROSOFT_FILE_UPLOAD_HOST_SUFFIXES):
+        return True
+    # Copilot desktop personal/work library uploads (tenant-my.sharepoint.com).
+    return h.endswith("-my.sharepoint.com")
+
+
+def request_must_buffer_microsoft_file_upload(flow: http.HTTPFlow) -> bool:
+    """Never stream Copilot OneDrive / SharePoint file PUT bodies (cache miss → VF)."""
+    method = (flow.request.method or "").upper()
+    if method not in ("POST", "PUT", "PATCH"):
+        return False
+    host = (flow.request.pretty_host or "").lower()
+    if not _host_is_microsoft_file_upload_api(host):
+        hdrs = flow.request.headers
+        if not (hdrs.get("x-ms-blob-type") or hdrs.get("x-ms-blob-content-type")):
+            return False
+        if "personalcontent" not in host and "sharepoint" not in host:
+            return False
+    path = (flow.request.path or "").lower()
+    if method == "POST" and "/uploadsession" in path:
+        return True
+    if method in ("PUT", "PATCH") and _path_looks_like_upload(path):
+        return True
+    ct = (flow.request.headers.get("content-type") or "").lower()
+    if method in ("PUT", "PATCH"):
+        if "octet-stream" in ct or not ct or "json" not in ct:
+            return True
+        if len(flow.request.content or b"") >= 1:
+            return True
+    return False
+
+
+def request_must_buffer_google_file_upload(flow: http.HTTPFlow) -> bool:
+    """Never stream Gemini / Google resumable upload bodies (cache miss → Verification Failed)."""
+    method = (flow.request.method or "").upper()
+    if method not in ("POST", "PUT", "PATCH"):
+        return False
+    hdrs = flow.request.headers
+    host = (flow.request.pretty_host or "").lower()
+    path = (flow.request.path or "").lower()
+    cmd = (hdrs.get("x-goog-upload-command") or "").lower()
+    if cmd and any(x in cmd for x in ("start", "upload", "finalize", "append")):
+        return True
+    if hdrs.get("x-goog-upload-file-name") or hdrs.get("x-goog-upload-header-content-disposition"):
+        return True
+    if _host_is_gemini_upload_api(host):
+        if _path_looks_like_upload(path) or "/upload" in path:
+            return True
+        ct = (hdrs.get("content-type") or "").lower()
+        if "octet-stream" in ct or "multipart" in ct:
+            return True
+    return False
+
+
 def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str]:
     """Detect real file upload attempts — not chat JSON / + menu / Gemini prompt posts."""
     headers = flow.request.headers
@@ -4441,25 +4552,30 @@ def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str
     # A signed blob PUT / AI-CDN upload IS the file, however small (a 10-byte "pin 613002" .txt
     # is a real attachment). The old >=32-byte floor dropped tiny files -> cache miss -> bogus
     # "content not captured" Send block loop. Only the loose "/file-" path hint keeps a floor.
+    _ms_file_host = _host_is_microsoft_file_upload_api(host)
     _blob_cdn = bool(
-        ms_blob or "oaiusercontent.com" in host or "claudeusercontent.com" in host
+        ms_blob
+        or "oaiusercontent.com" in host
+        or "claudeusercontent.com" in host
+        or _ms_file_host
     ) and method in ("PUT", "POST", "PATCH")
     if (_blob_cdn and body_len >= 1) or ("/file-" in path_only and body_len >= 32):
         return True, f"Cloud Blob Storage Upload ({host})"
 
-    # Google resumable: only real byte transfer / finalize — not session "start"/"query"
+    # Google resumable: byte transfer / finalize (any size) — not session "start"/"query"
     goog_cmd = (headers.get("x-goog-upload-command", "") or "").lower()
     if goog_cmd:
-        if any(x in goog_cmd for x in ("upload", "finalize", "append")) and body_len >= 64:
+        if any(x in goog_cmd for x in ("upload", "finalize", "append")) and body_len >= 1:
             return True, f"Google Resumable Upload ({goog_cmd})"
         return False, ""  # start / query / cancel = not a file
     for hk, hv in headers.items():
         hk_l = (hk or "").lower()
         hv_l = (hv or "").lower()
-        if hk_l.startswith("x-goog-upload") and body_len >= 2048:
+        if hk_l.startswith("x-goog-upload") and body_len >= 1:
             if "start" in hv_l or "query" in hv_l or "cancel" in hv_l:
                 continue
-            return True, f"Google Resumable Upload ({hk}={hv_l[:40]})"
+            if any(x in hv_l for x in ("upload", "finalize", "append")):
+                return True, f"Google Resumable Upload ({hk}={hv_l[:40]})"
 
     # Real multipart with an actual filename= part (picker-open empty multipart ≠ upload)
     if "multipart/form-data" in content_type or "webkitformboundary" in raw[:300].lower():
@@ -4509,20 +4625,48 @@ def detect_file_upload(flow: http.HTTPFlow, raw_content: str) -> tuple[bool, str
     if not chat_submit:
         for prefix in UPLOAD_CONTENT_TYPES:
             if prefix in content_type and body_len >= 32:
-                # Skip generic application/json or text/plain mistaken as upload unless on upload endpoint/cdn
-                if prefix == "application/json" and not ("/file" in path_only or "oaiusercontent" in host or "claudeusercontent" in host):
-                    continue
-                if prefix.startswith("text/plain") and not ("/file" in path_only or "upload" in path_only or "filename=" in raw.lower()):
+                # Skip generic application/json mistaken as upload unless upload/CDN/filename evidence.
+                if prefix == "application/json":
+                    _json_uploadish = (
+                        "/file" in path_only
+                        or "/upload" in path_only
+                        or "/attachment" in path_only
+                        or "/convert" in path_only
+                        or "usercontent" in host
+                        or "blob.core" in host
+                        or "storage.googleapis" in host
+                        or "amazonaws" in host
+                        or "cloudfront" in host
+                        or "filename=" in (raw or "").lower()
+                    )
+                    try:
+                        _cd = (flow.request.headers.get("content-disposition") or "").lower()
+                        if "filename=" in _cd or "filename*=" in _cd:
+                            _json_uploadish = True
+                    except Exception:
+                        pass
+                    if not _json_uploadish:
+                        continue
+                if prefix.startswith("text/plain") and not (
+                    "/file" in path_only
+                    or "upload" in path_only
+                    or "filename=" in raw.lower()
+                ):
                     continue
                 if (
                     prefix in (
                         "application/pdf", "image/", "audio/", "video/", "application/octet-stream",
                         "application/msword", "application/vnd.", "text/csv", "text/tab-separated-values", "application/csv",
                         "text/", "application/javascript", "application/x-javascript", "application/sql",
-                        "application/xml", "text/xml", "application/zip", "application/x-zip-compressed",
-                        "application/x-tar", "application/gzip", "application/x-7z-compressed"
+                        "application/xml", "text/xml", "application/json", "application/ld+json",
+                        "application/zip", "application/x-zip", "application/x-zip-compressed",
+                        "application/x-tar", "application/gzip", "application/x-gzip",
+                        "application/x-7z-compressed", "application/x-rar", "application/vnd.rar",
+                        "application/rtf",
                     )
                     or "text/" in prefix
+                    or "zip" in prefix
+                    or "json" in prefix
                 ):
                     return True, f"File content-type ({content_type.split(';')[0]})"
 

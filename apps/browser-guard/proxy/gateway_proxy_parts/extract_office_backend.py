@@ -100,6 +100,7 @@ try:
         _extract_ole_office_text,
         _extract_rtf_text,
         _extract_html_text,
+        _extract_svg_text,
         _extract_opendocument_text,
     )
 except Exception:
@@ -110,6 +111,8 @@ except Exception:
 
     def _looks_like_image(data: bytes, content_type: str = "", file_name: str = "") -> bool:  # type: ignore
         ct = (content_type or "").lower(); fn = (file_name or "").lower()
+        if "svg" in ct or fn.endswith(".svg"):
+            return False
         if ct.startswith("image/") or fn.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff")):
             return True
         return bool(data) and (
@@ -172,6 +175,15 @@ except Exception:
         except Exception:
             return ""
 
+    def _extract_svg_text(data: bytes) -> str:  # type: ignore
+        try:
+            raw = data.decode("utf-8", errors="ignore")
+            if "<svg" not in raw.lower():
+                return ""
+            return re.sub(r"<[^>]+>", " ", raw)
+        except Exception:
+            return ""
+
     def _extract_opendocument_text(data: bytes) -> str:  # type: ignore
         return ""
 
@@ -203,10 +215,9 @@ def _run_async(coro):
 
     t = threading.Thread(target=runner, daemon=True)
     t.start()
-    # Keep OCR bounded — long hangs made file predict feel stuck on Send.
-    t.join(timeout=12)
-    if t.is_alive():
-        raise TimeoutError("ocr timed out")
+    # Wait until OCR finishes — never abort mid-page on a short timer
+    # (multi-page / large scans must extract completely).
+    t.join()
     if "e" in exc:
         raise exc["e"]
     return result.get("v")
@@ -376,6 +387,29 @@ def _extract_image_windows_ocr(data: bytes) -> str:
         return ""
 
 
+def _resolve_tesseract_cmd() -> str:
+    """Locate tesseract binary: PATH, then common Homebrew / Program Files installs."""
+    import shutil as _shutil
+
+    candidates: list[str] = []
+    found = _shutil.which("tesseract")
+    if found:
+        candidates.append(found)
+    if sys.platform == "win32":
+        candidates.extend(
+            (
+                r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+            )
+        )
+    else:
+        candidates.extend(("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"))
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return ""
+
+
 def _extract_image_tesseract(data: bytes) -> str:
     """OCR via pytesseract when installed on the laptop."""
     if not data or len(data) < 32:
@@ -388,6 +422,9 @@ def _extract_image_tesseract(data: bytes) -> str:
     if img is None:
         return ""
     try:
+        _cmd = _resolve_tesseract_cmd()
+        if _cmd:
+            pytesseract.pytesseract.tesseract_cmd = _cmd
         # PSM 6 = assume a uniform block of text; good default for screenshots/docs
         text = (pytesseract.image_to_string(img, config="--psm 6") or "").strip()
         if not text:
@@ -554,7 +591,7 @@ def _audio_to_wav_path(data: bytes, content_type: str = "", file_name: str = "")
         if ffmpeg:
             proc = _run_hidden(
                 [ffmpeg, "-y", "-i", path, "-ac", "1", "-ar", "16000", wav_path],
-                timeout=15,
+                timeout=None,  # long voice files: finish convert, no time-cut
             )
             if proc.returncode == 0 and os.path.isfile(wav_path) and os.path.getsize(wav_path) > 64:
                 try:
@@ -620,7 +657,7 @@ try {{
     try:
         proc = _run_hidden(
             ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
-            timeout=18,
+            timeout=None,  # long dictation: wait for STT to finish
             text=True,
             encoding="utf-8",
             errors="ignore",
@@ -699,6 +736,16 @@ def _whisper_stt(path: str) -> str:
             segments, _info = model.transcribe(path, beam_size=1, condition_on_previous_text=False)
             parts = [s.text.strip() for s in segments if getattr(s, "text", None)]
         text = " ".join(parts).strip()
+        # VAD can drop short clips with no error — retry full audio without VAD before other backends.
+        if not text:
+            try:
+                segments, _info = model.transcribe(
+                    path, beam_size=1, condition_on_previous_text=False
+                )
+                parts = [s.text.strip() for s in segments if getattr(s, "text", None)]
+                text = " ".join(parts).strip()
+            except Exception:
+                pass
         if text:
             return text
     except Exception as e:
@@ -837,9 +884,9 @@ def _extract_audio_text(data: bytes, content_type: str = "", file_name: str = ""
     if meta:
         return meta
 
-    # Fallback 2: Audio media content tag so DLP rule can match filename and audio presence
-    label = file_name or "audio"
-    return f"[AUDIO_MEDIA: {label}] (Spoken Audio Media File)"
+    # Fallback 2: generic audio presence tag — never embed the upload filename
+    # (Guard Rules must not Block/Warn on the file name alone).
+    return "[AUDIO_MEDIA] (Spoken Audio Media File)"
 
 
 def _plain_text_score(text: str) -> float:
@@ -1322,6 +1369,16 @@ def _classify_upload_kind(data: bytes, content_type: str = "", file_name: str = 
     # the first 4KB for "%PDF-" — that false-hits ZIP members stored uncompressed.
     if data[:5] == b"%PDF-" or ((ext == ".pdf" or "pdf" in ct) and data[:2] != b"PK"):
         return "pdf"
+    # SVG is XML/text — extract tags, never raster OCR.
+    if ext == ".svg" or "svg" in ct or (
+        data.lstrip()[:256].lower().startswith((b"<?xml", b"<svg")) and b"<svg" in data[:4096].lower()
+    ):
+        return "html"
+    # 7z / RAR are real archives (member extract), not unknown binary.
+    if data[:6] == b"7z\xbc\xaf\x27\x1c" or ext == ".7z" or "7z" in ct:
+        return "zip"
+    if data.startswith(b"Rar!\x1a\x07") or ext == ".rar" or "rar" in ct:
+        return "zip"
     if _looks_like_image(data, content_type, file_name):
         return "image"
     if _looks_like_video(data, content_type, file_name):
@@ -1739,7 +1796,7 @@ def _extract_archive_via_system_tar(data: bytes, file_name: str = "", max_chars:
             _tar_bin = shutil.which("bsdtar") or shutil.which("tar") or "tar"
         proc = _run_hidden(
             [_tar_bin, "-xf", archive_path, "-C", out_dir],
-            timeout=120,
+            timeout=None,  # large archives: finish unpack, no time-cut
         )
         items: list[tuple[str, bytes]] = []
         queued = 0
@@ -1784,6 +1841,14 @@ def _extract_rar_archive_text(data: bytes, file_name: str = "", max_chars: int =
     """Best-effort extract for RAR archives using system tar or RAR member header scan + binary strings."""
     if not data or len(data) < 16:
         return ""
+    # Never treat PNG/PDF/ZIP/etc as RAR — old path ran system-tar + strings on any bytes
+    # and emergency fallback returned binary junk as "extract OK" (false PASS / wrong text).
+    is_rar = data.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00", b"Rar!\x1a\x07"))
+    fn_l = (file_name or "").lower()
+    if not is_rar and not fn_l.endswith(".rar"):
+        return ""
+    if not is_rar:
+        return ""
     # 1. Try system tar (some Windows bsdtar builds handle RAR)
     try:
         res = _extract_archive_via_system_tar(data, file_name or ".rar", max_chars=max_chars)
@@ -1794,12 +1859,10 @@ def _extract_rar_archive_text(data: bytes, file_name: str = "", max_chars: int =
     # 2. Parse RAR member filenames from archive headers
     files_found: list[str] = []
     try:
-        is_rar = data.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00", b"Rar!"))
-        if is_rar:
-            for m in re.finditer(rb'[\w\.-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|png|jpg|json|py|md|log|sql|xml|html)', data[:131072], re.I):
-                fn_str = m.group(0).decode("utf-8", errors="ignore").strip()
-                if fn_str and fn_str.lower() not in [x.lower() for x in files_found]:
-                    files_found.append(fn_str)
+        for m in re.finditer(rb'[\w\.-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|png|jpg|json|py|md|log|sql|xml|html)', data[:131072], re.I):
+            fn_str = m.group(0).decode("utf-8", errors="ignore").strip()
+            if fn_str and fn_str.lower() not in [x.lower() for x in files_found]:
+                files_found.append(fn_str)
     except Exception:
         pass
     # 3. String extraction
@@ -1875,44 +1938,80 @@ def _extract_members_parallel(items: list[tuple[str, bytes]], max_chars: int = 1
 
 
 def _extract_7z_members_text(data: bytes, max_chars: int = 1 << 40) -> str:
-    """.7z via py7zr (pure Python, identical on Mac + Windows; no dependency on tar/7-Zip binaries)."""
+    """.7z via py7zr (pure Python, identical on Mac + Windows; no dependency on tar/7-Zip binaries).
+
+    py7zr 1.x removed SevenZipFile.read(); use extractall into a temp dir instead.
+    """
     if not data or data[:6] != b"7z\xbc\xaf\x27\x1c":
         return ""
     try:
         import py7zr  # type: ignore
     except Exception:
         return ""
+    import tempfile
+
+    tmp = None
+    szf = None
     try:
         szf = py7zr.SevenZipFile(io.BytesIO(data))
-    except Exception as e:
-        if "password" in str(e).lower() or "encrypt" in str(e).lower():
-            return "[ENCRYPTED_FILE: Password-Protected 7z Archive]"
-        return ""
-    try:
         if szf.needs_password():
             return "[ENCRYPTED_FILE: Password-Protected 7z Archive]"
-        infos = [i for i in szf.list() if not i.is_directory and 0 < (i.uncompressed or 0) <= (1 << 40)]
-        if sum(i.uncompressed or 0 for i in infos) > (1 << 40) or len(infos) > (1 << 31):
-            infos = infos
-        wanted = [i.filename for i in infos]
-        if not wanted:
+        infos = [
+            i for i in szf.list()
+            if not getattr(i, "is_directory", False) and 0 < int(getattr(i, "uncompressed", 0) or 0) <= (1 << 40)
+        ]
+        if not infos:
             return ""
-        members = szf.read(wanted) or {}
+        tmp = tempfile.mkdtemp(prefix="guard7z_")
+        # Prefer extractall (py7zr 1.x); fall back to older read() if present.
+        if hasattr(szf, "extractall"):
+            szf.extractall(path=tmp)
+            items: list[tuple[str, bytes]] = []
+            for root, _dirs, files in os.walk(tmp):
+                for fn in files:
+                    path = os.path.join(root, fn)
+                    low = path.replace("\\", "/").lower()
+                    if "__macosx" in low or fn.startswith("."):
+                        continue
+                    try:
+                        with open(path, "rb") as fh:
+                            blob = fh.read()
+                    except Exception:
+                        continue
+                    if blob:
+                        items.append((fn, blob))
+            return _extract_members_parallel(items, max_chars) if items else ""
+        wanted = [i.filename for i in infos]
+        members = szf.read(wanted) or {}  # type: ignore[attr-defined]
         items = []
         for name, bio in members.items():
             base = name.replace("\\", "/").rsplit("/", 1)[-1]
             if not base or base.startswith(".") or "__macosx" in name.lower():
                 continue
-            items.append((base, bio.read()))
+            try:
+                blob = bio.read() if hasattr(bio, "read") else bytes(bio or b"")
+            except Exception:
+                continue
+            if blob:
+                items.append((base, blob))
         return _extract_members_parallel(items, max_chars)
     except Exception as e:
+        if "password" in str(e).lower() or "encrypt" in str(e).lower():
+            return "[ENCRYPTED_FILE: Password-Protected 7z Archive]"
         print(f"[Gateway Proxy] py7zr extract failed: {e}")
         return ""
     finally:
         try:
-            szf.close()
+            if szf is not None:
+                szf.close()
         except Exception:
             pass
+        if tmp:
+            try:
+                import shutil
+                shutil.rmtree(tmp, ignore_errors=True)
+            except Exception:
+                pass
 
 
 def _zip_has_encrypted_members(data: bytes) -> bool:
@@ -2431,6 +2530,10 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
 
         elif kind == "html":
             found = _try_file_extract_chain(data, ct, fn, kind, [
+                ("svg-text", lambda: _extract_svg_text(data) if (
+                    (fn or "").lower().endswith(".svg") or "svg" in (ct or "").lower()
+                    or b"<svg" in (data or b"").lstrip()[:512].lower()
+                ) else ""),
                 ("html", lambda: _extract_html_text(data)),
                 ("eml-mhtml", lambda: _extract_eml_mhtml_text(data, fn)),
                 ("plain-decode", lambda: _extract_plain_text_bytes(data)),
@@ -2441,9 +2544,11 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
                 ("psd-layers", lambda: _extract_psd_text(data)),
                 ("image-windows-ocr", lambda: _extract_image_windows_ocr(data)),
                 ("image-tesseract", lambda: _extract_image_tesseract(data)),
-                ("pdf-pypdf", lambda: _extract_pdf_pypdf(data)),
-                ("plain-decode", lambda: _extract_plain_text_bytes(data)),
+                # Never plain-decode / strings raster PNG/JPEG — that yields IDAT junk.
             ])
+            if not found and data:
+                label = (fn or "image").strip() or "image"
+                found = f"[IMAGE:{label}] OCR complete — no readable text."
 
         elif kind == "audio":
             found = _try_file_extract_chain(data, ct, fn, kind, [
@@ -3635,6 +3740,10 @@ def classify_client_monitor(domain: str = "") -> str:
                     "m365copilotapp.svc.cloud.microsoft",
                     "gemini.google.com",
                     "bard.google.com",
+                    "generativelanguage.googleapis.com",
+                    "clients6.google.com",
+                    "googleapis.com",
+                    "alkalimakersuite-pa.clients6.google.com",
                     "chatgpt.com",
                     "chat.openai.com",
                     "claude.ai",
@@ -3662,6 +3771,18 @@ def classify_client_monitor(domain: str = "") -> str:
                 )
                 if _sticky_app() and d_wk and any(
                     d_wk == h or d_wk.endswith("." + h) for h in _copilot_wire
+                ):
+                    return "app"
+                _gem_wire = (
+                    "gemini.google.com",
+                    "bard.google.com",
+                    "generativelanguage.googleapis.com",
+                    "clients6.google.com",
+                    "googleapis.com",
+                    "alkalimakersuite-pa.clients6.google.com",
+                )
+                if (_ua_desktop() or _sticky_app()) and d_wk and any(
+                    d_wk == h or d_wk.endswith("." + h) for h in _gem_wire
                 ):
                     return "app"
                 if _ua_browser_tab():

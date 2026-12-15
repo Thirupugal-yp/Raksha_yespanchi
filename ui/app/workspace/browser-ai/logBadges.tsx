@@ -31,9 +31,13 @@ export function logActionBadge(log: LogActionBadgeFields) {
 	if (act === "Bot Answered") {
 		return chip("bg-sky-950/80 text-sky-300 border-sky-700/60", <Bot className="h-3 w-3 shrink-0" />, "Bot");
 	}
+	// Sibling file blocked the Send — clean file held (not a WARN rule match).
+	if (act === "Held") {
+		return chip("bg-amber-950/80 text-amber-300 border-amber-700/60", <AlertTriangle className="h-3 w-3 shrink-0" />, "Held");
+	}
 	if (act === "Warned") {
 		const st = `${log.status || ""} ${log.user_prompt_preview || ""}`.toLowerCase();
-		// Sibling file blocked the Send — this file was clean but not delivered.
+		// Legacy rows stored as Warned + held status before Held action existed.
 		if (st.includes("held") || st.includes("not sent")) {
 			return chip("bg-amber-950/80 text-amber-300 border-amber-700/60", <AlertTriangle className="h-3 w-3 shrink-0" />, "Held");
 		}

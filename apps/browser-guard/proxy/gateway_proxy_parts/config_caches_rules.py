@@ -344,14 +344,26 @@ UPLOAD_CONTENT_TYPES = (
     "application/csv",
     "text/plain",
     "text/x-",
+    "text/markdown",
+    "text/xml",
+    "text/html",
+    "application/xml",
+    "application/json",
+    "application/ld+json",
+    "application/x-ndjson",
     "application/sql",
     "application/javascript",
     "application/x-javascript",
+    "application/rtf",
     "application/zip",
+    "application/x-zip",
     "application/x-zip-compressed",
     "application/x-tar",
     "application/gzip",
+    "application/x-gzip",
     "application/x-7z-compressed",
+    "application/x-rar",
+    "application/vnd.rar",
     "image/",
     "video/",
     "audio/",
@@ -887,6 +899,10 @@ def _apply_targets_from_data(data: dict) -> None:
         "cr.m365copilotapp.svc.cloud.microsoft", "m365copilotapp.svc.cloud.microsoft",
         "res.public.onecdn.static.microsoft", "onecdn.static.microsoft",
         "login.microsoftonline.com", "graph.microsoft.com",
+        # Copilot file attach → OneDrive PUT bytes (parent walk also matches tenant hosts).
+        "my.microsoftpersonalcontent.com",
+        "microsoftpersonalcontent.com",
+        "sharepoint.com",
     )
     _GEMINI_COMPANIONS = (
         "generativelanguage.googleapis.com", "www.googleapis.com",  # no bare googleapis.com (all Google APIs)
@@ -932,6 +948,13 @@ def _apply_targets_from_data(data: dict) -> None:
         for h in _COPILOT_CHAT_APPS:
             new_apps.add(h)
             new_apps_plat.setdefault(h, new_apps_plat.get(_cop_app, _cop_app))
+        _cop_plat = new_apps_plat.get(_cop_app, _cop_app)
+        for h in (
+            "my.microsoftpersonalcontent.com",
+            "microsoftpersonalcontent.com",
+            "sharepoint.com",
+        ):
+            new_apps_plat.setdefault(h, _cop_plat)
     # Gemini Ask chat APIs + oauth2 — do not pull Antigravity cloudcode hosts here.
     gemini_plat = _target_hit(("gemini.google.com", "bard.google.com"))
     if gemini_plat:
@@ -2293,6 +2316,9 @@ def get_extension_eval_record(domain: str, prompt: str = "", file_name: str = ""
                     "onecdn.static.microsoft",
                     "login.microsoftonline.com",
                     "graph.microsoft.com",
+                    "my.microsoftpersonalcontent.com",
+                    "microsoftpersonalcontent.com",
+                    "sharepoint.com",
                 )
                 cd_is_copilot = any(clean_d == cf or clean_d.endswith("." + cf) for cf in copilot_family)
                 ih_is_copilot = any(item_host == cf or item_host.endswith("." + cf) for cf in copilot_family)

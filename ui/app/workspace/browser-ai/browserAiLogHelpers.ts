@@ -9,6 +9,7 @@ const CANONICAL_LOG_ACTIONS: Record<string, string> = {
 	redacted: "Redacted",
 	warn: "Warned",
 	warned: "Warned",
+	held: "Held",
 	allow: "Allowed",
 	allowed: "Allowed",
 	"verification failed": "Verification Failed",

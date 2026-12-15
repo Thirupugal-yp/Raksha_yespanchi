@@ -534,6 +534,8 @@ def _expand_ai_companion_hosts(hosts: list[str], *, desktop_apps: bool = False) 
             # PDF/DOCX bytes went DIRECT and every Copilot file Send was "Verify Fail".
             "my.microsoftpersonalcontent.com",
             "microsoftpersonalcontent.com",
+            # Parent walk in softMap routes tenant-my.sharepoint.com file PUTs through MitM.
+            "sharepoint.com",
             # graph.microsoft.com stays DIRECT — MitM breaks Teams/Office (certificate unknown)
             # and cuts connections. Copilot prompts stay covered by Desktop Apps Monitor.
         ):
