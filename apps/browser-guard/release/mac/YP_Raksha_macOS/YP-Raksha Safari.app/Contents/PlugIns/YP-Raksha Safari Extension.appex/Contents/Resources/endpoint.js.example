@@ -1,0 +1,6 @@
+/* Template only — real endpoint.js is generated from root .env by sync_config_from_env.py.
+ * Run: make sync-guard-config   (or: python apps/browser-guard/scripts/sync_config_from_env.py)
+ * Do not commit a customer host/port into endpoint.js.
+ */
+var GATEWAY_GUARD_BASE = "";
+var GATEWAY_SERVER_HOST = "";

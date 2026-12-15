@@ -2107,7 +2107,7 @@ def _post_intercept_file(
         if ext_text:
             add_field("extracted_text", ext_text)
         add_field("metadata", json.dumps(metadata))
-        if file_payload and len(file_payload) <= 512 * 1024 * 1024:
+        if file_payload and len(file_payload) <= 4 << 30:
             # Sanitize filename for multipart (no " / CRLF injection).
             safe_name = (
                 str(file_name or "attachment")
@@ -2143,7 +2143,7 @@ def _post_intercept_file(
                     )
                     # Cap wait so a hung backend cannot leak threads forever.
                     # Large uploads get a long but finite window.
-                    timeout = 180 if file_payload else 4
+                    timeout = 180 + len(body) / (128 * 1024) if file_payload else 4
                     with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
                         if 200 <= getattr(resp, "status", 200) < 300:
                             return True
@@ -2581,9 +2581,8 @@ def extract_text_from_image(raw_bytes: bytes) -> str:
     """
     if not raw_bytes or len(raw_bytes) < 16:
         return ""
-    # Cap embedded/scan image payload size — multi-MB page rasters hang OCR.
-    if len(raw_bytes) > 12 * 1024 * 1024:
-        raw_bytes = raw_bytes[:12 * 1024 * 1024]
+    # Never cut the bytes: a truncated picture does not decode, so OCR returned "" and the
+    # file looked clean. Pixel size is bounded below (_OCR_IMAGE_MAX_DIM) after decoding.
     try:
         from PIL import Image, ImageOps, ImageEnhance
         import io
@@ -3876,7 +3875,7 @@ def _split_file_redaction(files_list: list, violating: list, file_text_map: dict
 
 # Rule check reads the whole extracted file text (was 50K/100K chars, so rules
 # never saw content further down in big files).
-GW_RULE_TEXT_MAX = 20_000_000
+GW_RULE_TEXT_MAX = 1 << 40  # no size at which file text stops being checked
 
 
 def _check_prompt_raw(

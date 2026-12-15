@@ -20,7 +20,13 @@ import (
 	"github.com/gateway/gateway/framework/logstore"
 )
 
-const browserAIAttachmentMaxBytes = 20 << 20 // 20 MiB
+// browserAIAttachmentMaxBytes bounds the temporary View copy only; the Guard scans the whole
+// file before it is posted here.
+const browserAIAttachmentMaxBytes = 4 << 30
+
+// browserAIAttachmentBlobMaxBytes: PostgreSQL cannot hold a larger value in one column, so
+// bigger copies live only on this server's disk (lost on restart, not shared between nodes).
+const browserAIAttachmentBlobMaxBytes = 1000 << 20
 
 // browserAIAttachmentTTL — temp View/Download window; log + filename stay forever.
 const browserAIAttachmentTTL = 10 * time.Minute
@@ -164,7 +170,7 @@ func lastIndexBytes(haystack, needle []byte) int {
 }
 
 func sniffAttachmentContentType(data []byte, name, hint string) string {
-	if looksLikeJSONOnly(data) {
+	if looksLikeJSONOnly(data) && !plainTextExt(name) {
 		return "application/json"
 	}
 	if len(data) >= 5 && string(data[:5]) == "%PDF-" {
@@ -221,6 +227,15 @@ func sniffAttachmentContentType(data []byte, name, hint string) string {
 	return "application/octet-stream"
 }
 
+// plainTextExt lists text files that may start with '[' or '{' without being JSON.
+func plainTextExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".txt", ".log", ".md", ".csv", ".tsv", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml":
+		return true
+	}
+	return false
+}
+
 func looksMostlyText(data []byte) bool {
 	if len(data) == 0 {
 		return false
@@ -273,12 +288,13 @@ func extractAttachmentPayload(data []byte) []byte {
 	if len(data) == 0 {
 		return nil
 	}
+	// Image / zip / office at start of body. Checked before the PDF search: a zip with an
+	// uncompressed PDF inside must stay the zip.
+	if looksLikeBinaryFile(data) && data[0] != '%' {
+		return data
+	}
 	if pdf := extractPDFBytes(data); len(pdf) > 0 {
 		return pdf
-	}
-	// Image / zip / office at start of body
-	if looksLikeBinaryFile(data) {
-		return data
 	}
 	// Multipart: prefer part with filename=
 	if part := extractMultipartFilePart(data); len(part) > 0 {
@@ -388,6 +404,19 @@ func indexBytes(haystack, needle []byte) int {
 	return -1
 }
 
+// textAttachmentName reports whether a file with this name can legitimately contain text.
+func textAttachmentName(name string) bool {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(name)))
+	switch ext {
+	case "", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico",
+		".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm", ".doc", ".xls", ".ppt", ".odt", ".ods", ".odp", ".pages", ".numbers", ".key",
+		".zip", ".rar", ".7z", ".gz", ".tgz", ".bz2", ".xz", ".tar", ".epub", ".exe", ".dll", ".msi", ".dmg", ".pkg", ".apk", ".jar",
+		".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".mp4", ".mov", ".avi", ".mkv", ".webm", ".sqlite", ".db":
+		return false
+	}
+	return true
+}
+
 // storeBrowserAIAttachment stores any intercepted upload (PDF, image, office, etc.).
 func storeBrowserAIAttachment(logID, originalName string, data []byte, contentTypeHint string) (storedName string, contentType string, err error) {
 	if len(data) == 0 {
@@ -396,14 +425,18 @@ func storeBrowserAIAttachment(logID, originalName string, data []byte, contentTy
 	if len(data) > browserAIAttachmentMaxBytes {
 		return "", "", fmt.Errorf("file too large (max %d bytes)", browserAIAttachmentMaxBytes)
 	}
-	payload := extractAttachmentPayload(data)
-	if len(payload) == 0 {
-		if looksLikeJSONOnly(data) {
+	payload := data
+	if looksLikeJSONOnly(data) {
+		// A .json, .log ("[INFO] ...") or source file may start with { or [. Only a name that
+		// promises binary content, or no file name at all, means this is upload-API metadata.
+		if !textAttachmentName(originalName) {
 			return "", "", fmt.Errorf("json metadata is not a file")
 		}
-		payload = data
-	} else if looksLikeJSONOnly(payload) {
-		return "", "", fmt.Errorf("json metadata is not a file")
+	} else if part := extractAttachmentPayload(data); len(part) > 0 {
+		if looksLikeJSONOnly(part) && !textAttachmentName(originalName) {
+			return "", "", fmt.Errorf("json metadata is not a file")
+		}
+		payload = part
 	}
 	if len(payload) > browserAIAttachmentMaxBytes {
 		return "", "", fmt.Errorf("file too large (max %d bytes)", browserAIAttachmentMaxBytes)
@@ -435,7 +468,7 @@ func storeBrowserAIAttachment(logID, originalName string, data []byte, contentTy
 	fileErr := os.WriteFile(path, payload, 0o600)
 	// Write-through to the database so the upload survives restarts and is shared by all nodes.
 	var dbErr error
-	if mgr := browserAIBlobManager.Load(); mgr != nil {
+	if mgr := browserAIBlobManager.Load(); mgr != nil && (fileErr != nil || len(payload) <= browserAIAttachmentBlobMaxBytes) {
 		dbErr = mgr.SaveAttachmentBlob(context.Background(), storedName, ctype, payload)
 	}
 	if fileErr != nil && (dbErr != nil || browserAIBlobManager.Load() == nil) {

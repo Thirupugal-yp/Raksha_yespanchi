@@ -1,7 +1,7 @@
 YP Raksha — Windows Install Guide
 =================================
 
-Company server: https://raksha.yespanchi.com
+Company server: http://localhost:6000
 
 Supported PCs (all OEM brands)
 ------------------------------

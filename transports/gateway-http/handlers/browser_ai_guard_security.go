@@ -108,10 +108,32 @@ const guardKeyHeader = "X-Gateway-Guard-Key"
 // X-<Brand>-Guard-Key header. Older Guard builds use a different brand in the header
 // name; accepting any brand lets them authenticate and auto-update to the current build.
 func guardKeyHeaderPrefix(ctx *fasthttp.RequestCtx) (prefix, key string) {
-	if v := strings.TrimSpace(string(ctx.Request.Header.Peek(guardKeyHeader))); v != "" {
+	return guardKeyFromHeader(&ctx.Request.Header)
+}
+
+// GuardUploadBodyLimit returns the request body limit for one request. File uploads from an
+// authenticated Guard may be as large as the View store accepts; everything else, including an
+// upload without a valid Guard key, keeps the configured limit.
+func GuardUploadBodyLimit(h *fasthttp.RequestHeader, configured int) int {
+	const uploadLimit = browserAIAttachmentMaxBytes + 64<<20 // file + extracted text and form fields
+	if h == nil || configured >= uploadLimit || !h.IsPost() {
+		return configured
+	}
+	path, _, _ := strings.Cut(string(h.RequestURI()), "?")
+	if path != "/api/browser-ai/intercept-file" {
+		return configured
+	}
+	if _, key := guardKeyFromHeader(h); !guardSecretMatches(key, configuredGuardSecret()) {
+		return configured
+	}
+	return uploadLimit
+}
+
+func guardKeyFromHeader(h *fasthttp.RequestHeader) (prefix, key string) {
+	if v := strings.TrimSpace(string(h.Peek(guardKeyHeader))); v != "" {
 		return "X-Gateway-", v
 	}
-	for name, value := range ctx.Request.Header.All() {
+	for name, value := range h.All() {
 		n := string(name)
 		if len(n) <= len("X--Guard-Key") || !strings.EqualFold(n[:2], "X-") || !strings.EqualFold(n[len(n)-len("-Guard-Key"):], "-Guard-Key") {
 			continue

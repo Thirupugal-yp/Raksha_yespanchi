@@ -158,3 +158,12 @@ apps/browser-guard/models/
 # Too large for GitHub (>100MB)
 /gateway-http
 /gateway-http.bak
+
+# Nested release packages / apps (not only mac/*.pkg — also mac/YP_Raksha_macOS/*)
+apps/browser-guard/release/mac/**/*.pkg
+apps/browser-guard/release/mac/**/*.dmg
+apps/browser-guard/release/mac/**/*.zip
+apps/browser-guard/release/mac/**/YP_Raksha.app/
+apps/browser-guard/release/mac-intel/**/*.pkg
+apps/browser-guard/release/mac-intel/**/*.dmg
+apps/browser-guard/release/mac-intel/**/*.zip

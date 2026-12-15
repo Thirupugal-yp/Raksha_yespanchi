@@ -267,6 +267,56 @@ def _file_logged_recently(name: str, ttl: float = 1.5) -> bool:
     return False
 
 
+_FILE_POST_POOL = None
+_FILE_POST_POOL_LOCK = threading.Lock()
+
+
+def _run_file_post(post, label: str = "") -> None:
+    """Send one log row + View copy without holding the user's Send.
+
+    The verdict is already decided. Posting inline made the chat request wait for every copy
+    to reach the server, so many or large files ended in a browser timeout.
+    """
+    global _FILE_POST_POOL
+    job = (globals().get("wrap_client_ctx") or (lambda fn: fn))(post)
+
+    def _safe() -> None:
+        try:
+            job()
+        except Exception as e:
+            print(f"[Gateway Proxy WARNING] File log failed | {label}: {e}")
+
+    with _FILE_POST_POOL_LOCK:
+        if _FILE_POST_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _FILE_POST_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gateway-file-log")
+        _FILE_POST_POOL.submit(_safe)
+
+
+def _post_file_copy(request, size: int, opener=None) -> bool:
+    """POST one file row. The wait grows with the file; a busy server is retried, not skipped."""
+    timeout = 180 + size / (128 * 1024)  # still completes on a 1 Mbit/s uplink
+    for attempt in range(8):
+        try:
+            with (opener or urllib.request.urlopen)(request, timeout=timeout) as resp:
+                return 200 <= getattr(resp, "status", 200) < 300
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 502, 503, 504):
+                print(f"[Gateway Proxy WARNING] file copy rejected by server: HTTP {e.code}")
+                return False
+            reason = f"HTTP {e.code}"
+        except TimeoutError as e:
+            # The server may have stored it already; sending again would duplicate the row.
+            print(f"[Gateway Proxy WARNING] file copy timed out: {e}")
+            return False
+        except OSError as e:
+            reason = str(e)
+        print(f"[Gateway Proxy] file copy retry {attempt + 1}/8 in {min(30, 2 ** attempt)}s | {reason}")
+        time.sleep(min(30, 2 ** attempt))
+    return False
+
+
 def _claim_file_row_post(name: str, has_caption: bool, ttl: float = 1.5) -> bool:
     """One Prompt Log row per filename burst. Real captions replace caption-less claims."""
     key = (name or "").strip().lower()
@@ -465,10 +515,7 @@ def _coalesce_file_log(domain: str, file_label: str, *, has_caption: bool, is_bl
 
     # Immediately fire for blocked files or files that already have caption attached
     if is_blocked or has_caption:
-        try:
-            post()
-        except Exception as e:
-            print(f"[Gateway Proxy WARNING] Immediate file log failed | {key}: {e}")
+        _run_file_post(post, key)
         return
 
     def _fire(k=key) -> None:
@@ -815,7 +862,7 @@ def enforce_file_send_policy(
     except Exception:
         _recent_cap = expected_n if expected_n > 0 else 5000
     if not cached_list and wire_attach and is_chat_path(path or "", host, raw_text or ""):
-        cached_list = take_recent_confident_caches_for_send(domain, max_files=_recent_cap)
+        cached_list = take_recent_confident_caches_for_send(domain, max_files=_recent_cap, raw_text=raw_text or "")
     # Claude/Gemini/…: only bind recent upload when THIS Send carries attachment markers.
     if not cached_list and wire_attach and has_pending:
         if _is_persistent_chat_websocket(path) and ("\x1e" in (raw_text or "") or '"target":' in (raw_text or "").lower() or '"invocationid"' in (raw_text or "").lower()) and not (
@@ -826,7 +873,7 @@ def enforce_file_send_policy(
         else:
             cached_list = take_all_cached_uploads_for_send(domain, raw_text or "", allow_latest=True)
             if not cached_list:
-                cached_list = take_recent_confident_caches_for_send(domain, max_files=_recent_cap)
+                cached_list = take_recent_confident_caches_for_send(domain, max_files=_recent_cap, raw_text=raw_text or "")
             if cached_list:
                 has_attach = True
 
@@ -981,7 +1028,7 @@ def enforce_file_send_policy(
                 )
                 if not cached_list:
                     cached_list = take_recent_confident_caches_for_send(
-                        domain, max_files=max(1, len(real_hints))
+                        domain, max_files=max(1, len(real_hints)), raw_text=raw_text or ""
                     )
         except Exception as _hyd_exc:
             print(f"[Gateway Proxy WARNING] local file hydrate failed: {_hyd_exc}", flush=True)
@@ -2981,8 +3028,9 @@ def post_upload_intercept(
         print(f"[Gateway Proxy] upload payload prepare failed (log without file): {e}")
         file_payload = b""
 
-    # Site upload limit applies; 512 MB is only a local View-store safety ceiling.
-    max_attach = 512 * 1024 * 1024
+    # The check above already read the whole file. This only bounds the copy kept for View,
+    # matching the server (browserAIAttachmentMaxBytes).
+    max_attach = 4 << 30
     if len(file_payload) > max_attach:
         print(
             f"[Gateway Proxy] upload file too large for temp View store "
@@ -3029,9 +3077,11 @@ def post_upload_intercept(
                     headers=_backend_headers({"Content-Type": f"multipart/form-data; boundary={boundary}"}),
                     method="POST",
                 )
-                # Match agent: large file View uploads need a long window (not 12s cut).
-                timeout = 180 if file_payload else 4
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if file_payload:
+                    if _post_file_copy(req, len(body)):
+                        return True
+                    continue
+                with urllib.request.urlopen(req, timeout=4) as resp:
                     if 200 <= getattr(resp, "status", 200) < 300:
                         return True
             except Exception:
@@ -4250,8 +4300,7 @@ def _extract_binary_string_runs(data: bytes, *, min_chars: int = 4) -> str:
     """Harvest printable ASCII + UTF-16LE runs from binary office blobs (DLP-oriented)."""
     if not data:
         return ""
-    # Cap work on huge uploads
-    blob = data[: 12 * 1024 * 1024]
+    blob = data
     parts: list[str] = []
     seen: set[str] = set()
 
@@ -4271,28 +4320,10 @@ def _extract_binary_string_runs(data: bytes, *, min_chars: int = 4) -> str:
             add(m.group(0).decode("ascii", errors="ignore"))
         except Exception:
             continue
-        if len(parts) >= 4000:
-            break
 
     # UTF-16LE printable runs (common in .doc/.xls/.ppt)
-    i = 0
-    n = len(blob)
-    while i + (min_chars * 2) <= n and len(parts) < 5000:
-        if blob[i + 1] != 0 or not (0x20 <= blob[i] <= 0x7E):
-            i += 1
-            continue
-        chars: list[str] = []
-        j = i
-        while j + 1 < n and blob[j + 1] == 0 and 0x20 <= blob[j] <= 0x7E:
-            chars.append(chr(blob[j]))
-            j += 2
-            if len(chars) >= 800:
-                break
-        if len(chars) >= min_chars:
-            add("".join(chars))
-            i = j
-        else:
-            i += 1
+    for m in re.finditer(rb"(?:[\x20-\x7e]\x00){%d,}" % min_chars, blob):
+        add(m.group(0)[::2].decode("ascii", errors="ignore"))
 
     # Skip OLE/CFB structural noise tokens
     noise = (

@@ -307,8 +307,6 @@ def _prepare_ocr_image(data: bytes):
     """Load + lightly enhance image for OCR (contrast/sharpen/upscale tiny scans). Returns PIL Image or None."""
     if not data or len(data) < 32:
         return None
-    if len(data) > 15 * 1024 * 1024:
-        data = data[: 15 * 1024 * 1024]
     try:
         from PIL import Image, ImageOps, ImageFilter, ImageEnhance
     except Exception:
@@ -2260,7 +2258,7 @@ def _extract_sqlite_text(data: bytes, file_name: str = "") -> str:
     # Schema / CREATE TABLE statements often sit as ASCII in the first pages
     for m in re.finditer(
         rb"(CREATE\s+TABLE\s+[^\x00]{3,400}|INSERT\s+INTO\s+[^\x00]{3,200})",
-        data[: min(len(data), 2 * 1024 * 1024)],
+        data,
         re.I,
     ):
         try:
@@ -2295,12 +2293,12 @@ def _extract_sqlite_text(data: bytes, file_name: str = "") -> str:
                     if row and row[0]:
                         tables.append(str(row[0]))
                 if tables:
-                    parts.append("[SQLITE_TABLES: " + ", ".join(tables[:80]) + "]")
-                for tname in tables[:40]:
+                    parts.append("[SQLITE_TABLES: " + ", ".join(tables) + "]")
+                for tname in tables:
                     try:
                         # Quote identifier safely
                         safe = tname.replace('"', '""')
-                        rows = cur.execute(f'SELECT * FROM "{safe}" LIMIT 80').fetchall()
+                        rows = cur.execute(f'SELECT * FROM "{safe}"').fetchall()
                         cols = [d[0] for d in (cur.description or [])]
                         if cols:
                             parts.append(f"[TABLE:{tname}] " + " | ".join(str(c) for c in cols))
@@ -2312,13 +2310,13 @@ def _extract_sqlite_text(data: bytes, file_name: str = "") -> str:
                                 if isinstance(v, bytes):
                                     if len(v) < 8:
                                         continue
-                                    s = _extract_plain_text_bytes(v) or _extract_binary_strings(v, min_len=4, max_chars=4000)
+                                    s = _extract_plain_text_bytes(v) or _extract_binary_strings(v, min_len=4, max_chars=1 << 40)
                                     if s:
-                                        cells.append(s[:2000])
+                                        cells.append(s)
                                 else:
                                     s = str(v).strip()
                                     if s:
-                                        cells.append(s[:2000])
+                                        cells.append(s)
                             if cells:
                                 parts.append("\t".join(cells))
                     except Exception:
@@ -2339,7 +2337,7 @@ def _extract_sqlite_text(data: bytes, file_name: str = "") -> str:
 
     if not parts:
         # Fallback: printable harvest only
-        s = _extract_binary_strings(data, min_len=5, max_chars=200_000)
+        s = _extract_binary_strings(data, min_len=5, max_chars=1 << 40)
         if s:
             parts.append(s)
     return "\n".join(parts)
@@ -2373,7 +2371,8 @@ def _extract_json_structured_text(data: bytes, file_name: str = "") -> str:
     values: list[str] = []
 
     def walk(obj, depth: int = 0) -> None:
-        if depth > 12 or len(values) > 5000:
+        if depth > 200:  # deeper than this json.loads itself gives up; keep the text anyway
+            values.append(str(obj))
             return
         if isinstance(obj, dict):
             for k, v in obj.items():
@@ -2381,7 +2380,7 @@ def _extract_json_structured_text(data: bytes, file_name: str = "") -> str:
                     values.append(str(k))
                 walk(v, depth + 1)
         elif isinstance(obj, list):
-            for it in obj[:2000]:
+            for it in obj:
                 walk(it, depth + 1)
         elif isinstance(obj, (str, int, float, bool)):
             s = str(obj).strip()

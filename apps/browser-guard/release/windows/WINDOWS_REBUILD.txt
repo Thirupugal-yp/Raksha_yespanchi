@@ -1,4 +1,4 @@
-Company server: https://raksha.yespanchi.com
+Company server: http://localhost:6000
 
 YP Raksha — rebuild Setup EXE (Windows PC only)
 ===============================================

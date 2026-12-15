@@ -278,6 +278,18 @@ function pptxSlideImagePaths(relsXml: string): string[] {
 	return out;
 }
 
+/** List what is inside a .zip; the members' text is on the Extracted text tab. */
+async function buildZipListing(buf: ArrayBuffer): Promise<AttachmentPreviewResult> {
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	const JSZipMod: any = await import("jszip");
+	const JSZip = JSZipMod.default ?? JSZipMod;
+	const zip = await JSZip.loadAsync(buf);
+	const names = Object.keys(zip.files).filter(
+		(n) => !zip.files[n].dir && !n.startsWith("__MACOSX/") && !n.endsWith(".DS_Store"),
+	);
+	return { kind: "text", text: `${names.length} file(s) in this ZIP:\n\n${names.join("\n")}`, totalRows: names.length };
+}
+
 async function buildPptxPreview(buf: ArrayBuffer, showAll: boolean): Promise<AttachmentPreviewResult> {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const JSZipMod: any = await import("jszip");
@@ -403,6 +415,24 @@ export async function buildAttachmentPreview(
 		: new Blob([buf], { type: blob.type || contentType || "application/octet-stream" });
 
 	const looksJson = first === 0x7b || first === 0x5b;
+	// A real .json / .log / source file may start with { or [: show it as the file it is.
+	const isBinaryName = kind === "image" || kind === "pdf" || ext === "" || [".docx", ".xlsx", ".xlsm", ".pptx"].includes(ext);
+	if (looksJson && !isBinaryName) {
+		let text = new TextDecoder().decode(bytes);
+		if (ext === ".json") {
+			try {
+				text = JSON.stringify(JSON.parse(text), null, 2);
+			} catch {
+				// Not strict JSON: keep the text as stored.
+			}
+		}
+		return {
+			kind: "text",
+			text: showAll ? text : text.slice(0, 50_000),
+			truncated: !showAll && text.length > 50_000,
+			totalRows: text.length,
+		};
+	}
 	if (looksJson) {
 		const text = new TextDecoder().decode(bytes);
 		let pretty = text;
@@ -444,6 +474,13 @@ export async function buildAttachmentPreview(
 
 	// Office/ZIP containers are binary: never dump them as text.
 	if (isZipBytes(bytes) && ![".docx", ".xlsx", ".xlsm"].includes(ext)) {
+		if (ext === ".zip") {
+			try {
+				return await buildZipListing(buf);
+			} catch {
+				return { kind: "unsupported" };
+			}
+		}
 		return { kind: "unsupported" };
 	}
 

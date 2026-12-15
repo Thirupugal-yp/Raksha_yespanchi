@@ -2279,8 +2279,8 @@ func (s *GatewayHTTPServer) Bootstrap(ctx context.Context) error {
 		// fasthttp copies MaxRequestBodySize once per connection. This callback
 		// runs on every request so a saved Performance Tuning value applies on
 		// the next request, including keep-alive connections, with no restart.
-		HeaderReceived: func(_ *fasthttp.RequestHeader) fasthttp.RequestConfig {
-			return fasthttp.RequestConfig{MaxRequestBodySize: s.currentMaxRequestBodyBytes()}
+		HeaderReceived: func(h *fasthttp.RequestHeader) fasthttp.RequestConfig {
+			return fasthttp.RequestConfig{MaxRequestBodySize: handlers.GuardUploadBodyLimit(h, s.currentMaxRequestBodyBytes())}
 		},
 	}
 	startSkillsOrphanCleanupWorker(s.Ctx, s.Config)

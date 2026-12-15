@@ -666,7 +666,7 @@ _cached_controls: dict = {
 _UPLOAD_FILE_CACHE: dict[str, dict] = {}
 _UPLOAD_FILE_QUEUES: dict[str, list[dict]] = {}
 _UPLOAD_FILE_CACHE_LOCK = threading.Lock()
-_UPLOAD_FILE_CACHE_TTL = 15 * 60  # 15 minutes — keep bytes for View/Download
+_UPLOAD_FILE_CACHE_TTL = 60 * 60  # an attached file waits this long for its Send
 
 
 def _env_int(name: str, default: int, *, lo: int = 1, hi: int = 50_000) -> int:
@@ -3296,21 +3296,53 @@ from guard_regex import (  # noqa: E402  shared Guard Rule regex engine
 _compile_guard_regex = compile_guard_regex
 
 
+_RULE_WINDOW_CHARS = 300_000   # one regex run stays bounded (admin patterns can be slow)
+_RULE_WINDOW_OVERLAP = 2_000   # a match across a window edge is whole in the next window
+
+
+def _rule_hit_whole_text(regex, text: str) -> bool:
+    """rule_hit over ALL of `text`, window by window.
+
+    Only the first 300,000 characters used to be checked, so anything further down a large
+    file was never compared with the rules. Windows start and end on whitespace: cutting
+    inside a number would create hits (and misses) that are not in the file.
+    """
+    n = len(text)
+    if n <= _RULE_WINDOW_CHARS:
+        return rule_hit(regex, text)
+
+    def _space_before(pos: int, floor: int) -> int:
+        for i in range(pos, max(floor, pos - _RULE_WINDOW_OVERLAP), -1):
+            if text[i].isspace():
+                return i
+        return pos
+
+    start = 0
+    while start < n:
+        end = start + _RULE_WINDOW_CHARS
+        if end >= n:
+            return rule_hit(regex, text[start:])
+        end = _space_before(end, start)
+        if rule_hit(regex, text[start:end]):
+            return True
+        start = _space_before(end - _RULE_WINDOW_OVERLAP, start)
+    return False
+
+
 def rule_matches_prompt(rule: dict, prompt: str) -> bool:
     """True only when the admin-configured regex has a real (non-empty, non-exempt) match.
     Same semantics as agent/guard_regex.rule_hit, also on the " -- caption" split part."""
     regex = rule.get("regex")
     if regex is None or not prompt:
         return False
-    # Cap matching prompt length to 300,000 chars to avoid CPU denial of service
-    eval_text = prompt if len(prompt) <= 300000 else prompt[:300000]
-    if rule_hit(regex, eval_text):
+    eval_text = prompt
+    if _rule_hit_whole_text(regex, eval_text):
         return True
     # If prompt has "<filename> -- <caption/prompt>", also check caption part individually
     if " -- " in eval_text:
         parts = eval_text.split(" -- ", 1)
         if len(parts) > 1 and parts[1].strip():
-            return rule_hit(regex, parts[1].strip())
+            return _rule_hit_whole_text(regex, parts[1].strip())
     return False
 
 

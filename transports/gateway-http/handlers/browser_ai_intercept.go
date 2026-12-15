@@ -1403,7 +1403,7 @@ func (h *BrowserAIHandler) getAttachment(ctx *fasthttp.RequestCtx) {
 	ctype := sniffAttachmentContentType(data, name, logEntry.AttachmentContentType)
 	if len(data) >= 5 && string(data[:5]) == "%PDF-" {
 		ctype = "application/pdf"
-	} else if len(data) > 0 && (data[0] == '{' || data[0] == '[') {
+	} else if len(data) > 0 && (data[0] == '{' || data[0] == '[') && !plainTextExt(name) {
 		ctype = "application/json; charset=utf-8"
 	}
 	if ctype == "" {

@@ -1078,7 +1078,7 @@ def _nested_json_send_names(raw_text: str) -> list[str]:
                     _add(v, str(k))
                 _walk(v, nested, depth + 1)
         elif isinstance(obj, list):
-            for v in obj[:400]:
+            for v in obj:
                 if nested and isinstance(v, str) and _POSITIONAL_NAME_RE.match(v.strip()):
                     _add(v.strip())
                 _walk(v, nested, depth + 1)
@@ -1204,7 +1204,7 @@ def _drop_partial_names(names: list[str]) -> list[str]:
 # file_id → real filename (ChatGPT often nameless at upload).
 _FILE_ID_NAME_REGISTRY: dict[str, str] = {}
 _FILE_ID_NAME_REGISTRY_LOCK = threading.Lock()
-_FILE_ID_NAME_REGISTRY_MAX = 400
+_FILE_ID_NAME_REGISTRY_MAX = 20_000  # two keys per file; one Send may carry thousands
 
 
 def remember_upload_filename(file_id: str, name: str) -> None:
@@ -1241,8 +1241,8 @@ def lookup_upload_filename(file_id: str) -> str:
 # Per-domain pending real names (ChatGPT create-file → nameless CDN PUT).
 _DOMAIN_PENDING_NAMES: dict[str, list[str]] = {}
 _DOMAIN_PENDING_NAMES_LOCK = threading.Lock()
-_DOMAIN_PENDING_NAMES_MAX = 40
-_DOMAIN_PENDING_TTL = 15 * 60.0  # = upload cache lifetime: a slow upload's name must survive until Send
+_DOMAIN_PENDING_NAMES_MAX = 5_000
+_DOMAIN_PENDING_TTL = 60 * 60.0  # = upload cache lifetime: a slow upload's name must survive until Send
 _DOMAIN_PENDING_TS: dict[tuple[str, str], float] = {}
 
 
@@ -1251,7 +1251,7 @@ _DOMAIN_PENDING_TS: dict[tuple[str, str], float] = {}
 # (an invoice's bytes logged as "Logo Document.pdf"). The exact byte size pins each name.
 _PENDING_NAME_SIZES: dict[str, tuple[int, float, str]] = {}
 _PENDING_NAME_SIZES_LOCK = threading.Lock()
-_PENDING_NAME_SIZE_TTL = 30 * 60.0
+_PENDING_NAME_SIZE_TTL = 60 * 60.0
 _SIZE_KEYS = ("file_size", "filesize", "fileSize", "size", "num_bytes", "byte_size", "byteSize", "content_length")
 _NAME_KEYS = (
     "file_name", "filename", "fileName", "original_name", "originalName",
@@ -1266,7 +1266,7 @@ def _remember_name_size(name: str, size: int) -> None:
     now = time.time()
     with _PENDING_NAME_SIZES_LOCK:
         _PENDING_NAME_SIZES[n] = (int(size), now, (name or "").strip())
-        if len(_PENDING_NAME_SIZES) > 400:
+        if len(_PENDING_NAME_SIZES) > 10_000:
             for k, (_s, ts, _o) in list(_PENDING_NAME_SIZES.items()):
                 if now - ts > _PENDING_NAME_SIZE_TTL:
                     _PENDING_NAME_SIZES.pop(k, None)
@@ -1312,7 +1312,7 @@ def _learn_name_sizes_from_json(raw_text: str) -> None:
                 if isinstance(v, (dict, list)):
                     _walk(v, depth + 1)
         elif isinstance(o, list):
-            for v in o[:50]:
+            for v in o:
                 _walk(v, depth + 1)
 
     _walk(data)
@@ -1738,7 +1738,17 @@ def rename_recent_nameless_caches(domain: str, name: str, file_id: str = "") -> 
             if nameless:
                 targets = [nameless[0]]
         if not targets and candidates and fid:
-            no_fid = [e for e in candidates if not (e.get("file_id") or "").strip()]
+            # Last resort for bytes that still have no name of their own. A file that already has
+            # a different real name IS a different file: renaming it made an older clean upload
+            # pass as the new attachment.
+            no_fid = [
+                e for e in candidates
+                if not (e.get("file_id") or "").strip()
+                and (
+                    _send_name_key(e.get("file_name") or "") == _send_name_key(got)
+                    or (not _has_own_upload_name(e) and e.get("upload_reason") != "retained_safe_file")
+                )
+            ]
             no_fid.sort(key=lambda e: float(e.get("ts") or 0), reverse=True)
             if no_fid:
                 targets = [no_fid[0]]
@@ -1791,7 +1801,7 @@ def rename_recent_nameless_caches(domain: str, name: str, file_id: str = "") -> 
 # Content hash → filename for nameless re-uploads.
 _CONTENT_HASH_NAME_REGISTRY: dict[str, str] = {}
 _CONTENT_HASH_NAME_LOCK = threading.Lock()
-_CONTENT_HASH_NAME_MAX = 400
+_CONTENT_HASH_NAME_MAX = 10_000
 
 
 def _bytes_name_fingerprint(raw: bytes) -> str:
@@ -1927,7 +1937,7 @@ def _walk_json_file_id_names(obj, out: dict[str, str] | None = None, depth: int 
             if isinstance(v, (dict, list)):
                 _walk_json_file_id_names(v, out, depth + 1)
     elif isinstance(obj, list):
-        for v in obj[:400]:
+        for v in obj:
             if isinstance(v, (dict, list)):
                 _walk_json_file_id_names(v, out, depth + 1)
     return out
@@ -2930,9 +2940,6 @@ def extract_pdf_bytes(raw: bytes) -> bytes | None:
     else:
         if not raw.startswith(b"%PDF-"):
             return None
-    # Site decides upload size; 512 MB is Guard extract safety only (never reject for size).
-    if len(data) > 512 * 1024 * 1024:
-        data = data[: 512 * 1024 * 1024]
     return data
 
 
@@ -3344,8 +3351,6 @@ def extract_upload_file_payload(raw: bytes, content_type: str = "", file_name: s
                                 name = f"{name}.pdf"
                         return pdf2, "application/pdf", name
                     ctype = _sniff_upload_content_type(part, name, part_ct or content_type)
-                    if len(part) > 512 * 1024 * 1024:
-                        part = part[: 512 * 1024 * 1024]
                     # Do not invent document.pdf here — that becomes a fake "prompt" in logs.
                     return part, ctype, name
 
@@ -3356,7 +3361,7 @@ def extract_upload_file_payload(raw: bytes, content_type: str = "", file_name: s
         stripped = raw.lstrip()
         if stripped[:1] in (b"{", b"[") and len(raw) < 50_000 and ctype == "application/octet-stream":
             return None, "", name
-        data = raw if len(raw) <= 512 * 1024 * 1024 else raw[: 512 * 1024 * 1024]
+        data = raw
         # Keep placeholder — inventing document.pdf creates fake Prompt Log rows
         # that never get replaced by the real name from create-file / Send.
         if _is_fake_upload_name(name):
@@ -3787,7 +3792,7 @@ def _queue_rows_same_upload(a: bytes, b: bytes) -> bool:
 # so it judges each upload right away and writes the verdict here. The EXE reads it
 # on the Send press and full-stops BEFORE the app shows the message as sent.
 _UPLOAD_VERDICTS_LOCK = threading.Lock()
-_UPLOAD_VERDICT_TTL = 15 * 60.0
+_UPLOAD_VERDICT_TTL = 60 * 60.0
 
 
 def _upload_verdicts_path() -> str:
@@ -3835,7 +3840,7 @@ def _judge_upload_now(entry: dict) -> None:
     try:
         evt = entry.get("_extract_evt")
         if evt is not None:
-            evt.wait(180)
+            evt.wait()  # always set by the extract thread, however long the file takes
         time.sleep(1.2)  # let create-file / retro-bind give the real name first
         raw = entry.get("raw_bytes") or b""
         raw = bytes(raw) if isinstance(raw, (bytes, bytearray)) else b""
@@ -3895,6 +3900,26 @@ def _judge_upload_now(entry: dict) -> None:
               + (f" ({rule_name})" if rule_name else ""))
     except Exception as exc:
         print(f"[Gateway Proxy WARNING] upload-time judge failed: {exc}")
+
+
+_BG_EXTRACT_POOL = None
+_BG_EXTRACT_POOL_LOCK = threading.Lock()
+
+
+def _submit_bg_extract(job) -> None:
+    """Queue one upload's extract. A shared pool keeps 1000 files from running 1000 OCRs at once."""
+    global _BG_EXTRACT_POOL
+    try:
+        with _BG_EXTRACT_POOL_LOCK:
+            if _BG_EXTRACT_POOL is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                _BG_EXTRACT_POOL = ThreadPoolExecutor(
+                    max_workers=min(16, max(4, (os.cpu_count() or 4) * 2)), thread_name_prefix="upload-extract"
+                )
+            _BG_EXTRACT_POOL.submit(job)
+    except RuntimeError:  # interpreter shutting down
+        threading.Thread(target=job, daemon=True, name="upload-extract").start()
 
 
 def cache_upload_file(
@@ -3973,13 +3998,6 @@ def cache_upload_file(
     stored = payload if payload else fallback
     if not stored:
         return
-    if len(stored) > 512 * 1024 * 1024:
-        print(
-            f"[Gateway Proxy WARNING] FILE over 512 MB safety ceiling — "
-            f"only the first 512 MB is checked | "
-            f"{domain} | {file_name or name or 'attachment'} | {len(stored)} bytes"
-        )
-        stored = stored[: 512 * 1024 * 1024]
     final_ct = ctype or content_type or "application/octet-stream"
     final_name = (name or file_name or "").strip()
     # Prefer remembered real name (ChatGPT often uploads bytes with only file_id).
@@ -4094,7 +4112,7 @@ def cache_upload_file(
             finally:
                 _evt.set()
 
-        threading.Thread(target=_bg_extract, daemon=True, name="upload-extract").start()
+        _submit_bg_extract(_bg_extract)
     if stored and len(stored) >= 32 and not str(upload_reason or "").startswith("retained"):
         try:
             threading.Thread(
@@ -4817,7 +4835,7 @@ def extract_all_inline_attachment_bytes(raw_text: str) -> list[tuple[bytes, str,
             fname = fname_base or ""
             if fname and "." not in fname:
                 fname = f"{fname}.{ext}"
-            out.append((data[:512 * 1024 * 1024], mime, fname))
+            out.append((data, mime, fname))
             if len(out) >= _UPLOAD_FILE_QUEUE_MAX:
                 return out
         if out and pi == 0:
@@ -5213,6 +5231,100 @@ def _file_policy_applies_on_send(
     return False
 
 
+_SEND_COPY_SUFFIX_RE = re.compile(r"\s*(?:\(\d{1,3}\)|_\d{1,3}_)$")
+
+
+def _send_name_key(name: str) -> tuple[str, str]:
+    """(stem, extension) for comparing a cached name with a Send name ("X.pdf" == "X(4).pdf")."""
+    n = " ".join((name or "").replace("\\", "/").rsplit("/", 1)[-1].split()).lower()
+    stem, dot, ext = n.rpartition(".")
+    if not dot:
+        stem, ext = n, ""
+    return _SEND_COPY_SUFFIX_RE.sub("", stem).strip(), ext
+
+
+_INVENTED_UPLOAD_NAME_RE = re.compile(r"^(?:document|image|attachment|file|audio|video|photo|picture|upload)(?:\.\w{1,8})?$", re.I)
+
+
+def _has_own_upload_name(entry: dict) -> bool:
+    """True when the cached name came from the user, not from Guard ("document.txt", "image.png")."""
+    name = (entry.get("file_name") or "").strip()
+    return bool(name) and not _needs_real_upload_filename(name) and not _INVENTED_UPLOAD_NAME_RE.match(name)
+
+
+def _send_declared_files(active_text: str) -> list[tuple[str, int]]:
+    """(name, size) of every file this Send names; size 0 when the site does not send it."""
+    out: dict[str, int] = {}
+    try:
+        for n in extract_all_attachment_filenames_from_send(active_text or ""):
+            if n and _is_real_user_upload_name(n):
+                out.setdefault(n, 0)
+    except Exception:
+        pass
+
+    def _walk(o, depth: int = 0) -> None:
+        if depth > 12:
+            return
+        if isinstance(o, dict):
+            name = next((o[k] for k in _NAME_KEYS if isinstance(o.get(k), str) and o.get(k)), "")
+            size = 0
+            for k in _SIZE_KEYS:
+                v = o.get(k)
+                if isinstance(v, (int, str)) and not isinstance(v, bool) and str(v).isdigit():
+                    size = int(v)
+                    break
+            if name and size > 0 and _is_real_user_upload_name(name):
+                out[name] = size
+            for v in o.values():
+                if isinstance(v, (dict, list)):
+                    _walk(v, depth + 1)
+        elif isinstance(o, list):
+            for v in o:
+                _walk(v, depth + 1)
+
+    try:
+        _walk(json.loads(active_text or ""))
+    except Exception:
+        pass
+    return list(out.items())
+
+
+def _entry_is_other_file(entry: dict, declared: list[tuple[str, int]], send_fids: list[str]) -> bool:
+    """True when cached bytes are provably NOT one of the files this Send names.
+
+    "Newest cached upload" is only a fallback for nameless wires. Without this check a clean
+    file held back from an earlier blocked Send was scanned in place of a new attachment whose
+    upload was not captured, and the new file was logged Allowed without being read.
+    """
+    fid = (entry.get("file_id") or "").strip()
+    bare = fid[5:] if fid.startswith("file-") else fid
+    if bare and any(bare == (f[5:] if f.startswith("file-") else f) for f in send_fids or []):
+        return False
+    retained = (entry.get("upload_reason") or "") == "retained_safe_file"
+    if not declared:
+        return bool(retained and bare and send_fids)
+    raw = entry.get("raw_bytes") or b""
+    raw = bytes(raw) if isinstance(raw, (bytes, bytearray)) else b""
+    name = (entry.get("file_name") or "").strip()
+    real = _has_own_upload_name(entry)
+    images = {"png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "avif", "bmp", "tif", "tiff"}
+    if name:
+        stem, ext = _send_name_key(name)
+        for dn, _size in declared:
+            ds, de = _send_name_key(dn)
+            if ds == stem and (de == ext or (de in images and ext in images)):
+                return False
+    if raw and any(size == len(raw) for _n, size in declared):
+        return False
+    if retained:
+        return True
+    if raw and not any(_name_matches_sniffed_type(dn, raw) for dn, _s in declared):
+        # Sites re-encode pictures, so one image type standing in for another is fine.
+        is_img = raw[:3] == b"\xff\xd8\xff" or raw[:4] in (b"\x89PNG", b"GIF8") or raw[8:12] == b"WEBP"
+        return not (is_img and any(_send_name_key(dn)[1] in images for dn, _s in declared))
+    return real and all(size > 0 for _n, size in declared)
+
+
 def take_all_cached_uploads_for_send(
     domain: str,
     raw_text: str = "",
@@ -5249,6 +5361,7 @@ def take_all_cached_uploads_for_send(
         found.append(entry)
 
     active_text = _isolate_active_send_message(raw_text or "")
+    declared = _send_declared_files(active_text)
 
     with _UPLOAD_FILE_CACHE_LOCK:
         _purge_upload_file_cache()
@@ -5292,8 +5405,10 @@ def take_all_cached_uploads_for_send(
                 for qe in q_entries:
                     if len(found) >= target_fids:
                         break
+                    if _entry_is_other_file(qe, declared, send_fids):
+                        continue
                     age = now - float(qe.get("ts") or 0)
-                    if age > 120.0:
+                    if age > _UPLOAD_LATEST_MATCH_TTL:
                         continue
                     ets = float(qe.get("ts") or 0)
                     if found and anchor_ts > 0 and abs(anchor_ts - ets) > burst_w:
@@ -5373,7 +5488,10 @@ def take_all_cached_uploads_for_send(
             now = time.time()
             for alias in aliases:
                 qkey = _upload_queue_key(alias, surface)
-                q_entries = list(_UPLOAD_FILE_QUEUES.get(qkey, []))
+                q_entries = [
+                    e for e in _UPLOAD_FILE_QUEUES.get(qkey, [])
+                    if not _entry_is_other_file(e, declared, send_fids)
+                ]
                 q_entries.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
                 # ChatGPT desktop / CDN: Send often under-counts (expected_n=1 while N
                 # Azure PUTs already queued). Peek contiguous high-evidence burst first
@@ -5435,6 +5553,7 @@ def take_all_cached_uploads_for_send(
                     if (
                         latest
                         and _entry_matches_surface(latest, surface)
+                        and not _entry_is_other_file(latest, declared, send_fids)
                         and (now - float(latest.get("ts") or 0)) <= _UPLOAD_LATEST_MATCH_TTL
                     ):
                         add_entry(latest)
@@ -5828,7 +5947,7 @@ _LOCAL_SEARCH_SKIP_DIRS = frozenset({
 _LOCAL_SEARCH_CACHE: dict = {}
 
 
-def _search_local_file_anywhere(base: str, home: str, budget_s: float = 4.0) -> list:
+def _search_local_file_anywhere(base: str, home: str, budget_s: float = 30.0) -> list:
     """Locate an attached file by exact basename anywhere user-readable (bounded, cached)."""
     key = (base or "").lower()
     now = time.time()
@@ -5852,7 +5971,7 @@ def _search_local_file_anywhere(base: str, home: str, budget_s: float = 4.0) -> 
 
             out = subprocess.run(
                 ["/usr/bin/mdfind", "-onlyin", home, "-name", base],
-                capture_output=True, text=True, timeout=min(3.0, budget_s),
+                capture_output=True, text=True, timeout=min(10.0, budget_s),
             ).stdout
             for line in (out or "").splitlines():
                 line = line.strip()
@@ -5973,7 +6092,7 @@ def _send_body_data_urls(active_text: str) -> list[tuple[bytes, str, str]]:
     out: list[tuple[bytes, str, str]] = []
 
     def walk(node, depth: int = 0, inherited_name: str = "") -> None:
-        if depth > 40 or len(out) >= 64:
+        if depth > 40:
             return
         if isinstance(node, dict):
             nm = ""
@@ -6043,7 +6162,7 @@ def seed_upload_cache_from_send_body(domain: str, raw_text: str) -> int:
             if size <= 0:
                 continue
             with open(path, "rb") as fh:
-                raw = fh.read(min(size, 512 * 1024 * 1024))
+                raw = fh.read()
         except Exception as exc:
             print(f"[Gateway Proxy] send-path read failed | {base_l} | {exc}", flush=True)
             continue
@@ -6186,7 +6305,7 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
             continue
         try:
             with open(path, "rb") as fh:
-                raw = fh.read(min(size, 512 * 1024 * 1024))
+                raw = fh.read()
         except Exception as exc:
             print(f"[Gateway Proxy] local hydrate read failed | {name} | {exc}")
             continue
@@ -6225,7 +6344,7 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
     return seeded
 
 
-def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> list[dict]:
+def take_recent_confident_caches_for_send(domain: str, max_files: int = 0, raw_text: str = "") -> list[dict]:
     """Bind recent real uploads on Send when attachment markers are weak.
 
     Returns the newest contiguous attach batch (gap-chained), never every file left
@@ -6238,6 +6357,9 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
     now = time.time()
     out: list[dict] = []
     seen: set[str] = set()
+    active_text = _isolate_active_send_message(raw_text) if raw_text else ""
+    declared = _send_declared_files(active_text) if active_text else []
+    send_fids = _extract_file_ids_from_chat(active_text) if active_text else []
     single_only = max_files == 1
     cap = max_files if max_files > 0 else int(_UPLOAD_FILE_QUEUE_MAX or 5000)
     with _UPLOAD_FILE_CACHE_LOCK:
@@ -6262,6 +6384,8 @@ def take_recent_confident_caches_for_send(domain: str, max_files: int = 0) -> li
                 name = (entry.get("file_name") or "").strip()
                 raw = entry.get("raw_bytes") or b""
                 if _is_desktop_ide_config_noise(name):
+                    continue
+                if _entry_is_other_file(entry, declared, send_fids):
                     continue
                 # ChatGPT often caches as "attachment" — still bind real bytes on Send.
                 if not isinstance(raw, (bytes, bytearray)) or len(raw) < 1:
