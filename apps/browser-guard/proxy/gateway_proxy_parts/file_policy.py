@@ -197,6 +197,17 @@ def strip_blocked_files_from_responses_body(raw_text: str, dropped_rows: list) -
     return json.dumps(data, ensure_ascii=False)
 
 
+FILE_NOT_READ_MESSAGE = (
+    "Guard could not read the attached file, so nothing was sent. "
+    "Remove the file, attach it again, wait for the upload to finish, then send."
+)
+# Admin-side detail for the Prompt Log row.
+FILE_NOT_READ_REASON = (
+    "File Verification Failed - Guard received no file bytes "
+    "(attached before Guard started, upload still running, or uploaded another way)"
+)
+
+
 def _send_shape_sketch(raw_text: str) -> str:
     """Diagnostics only: the active message's part types/keys — never any content."""
     try:
@@ -1030,6 +1041,7 @@ def enforce_file_send_policy(
 
     # Cache miss but Send clearly carries file/voice — never fail-open for Block Upload.
     all_hints: list[str] = []
+    guessed_hint = ""
     if not cached_list and has_attach:
         get_control_settings()
         for n in extract_all_attachment_filenames_from_send(raw_text or ""):
@@ -1049,6 +1061,7 @@ def enforce_file_send_policy(
                 p = peek_pending_upload_name_for_domain(domain)
                 if p and _is_real_user_upload_name(p):
                     all_hints.append(p)
+                    guessed_hint = p
             except Exception:
                 pass
         if not all_hints:
@@ -1063,7 +1076,9 @@ def enforce_file_send_policy(
         try:
             from uploads_detect import hydrate_upload_cache_from_local_files
 
-            real_hints = [h for h in all_hints if _is_real_user_upload_name(h)]
+            # Only names THIS Send states. A guessed name (last announced upload) loaded an old
+            # screenshot from disk and judged it in place of the zip that was really attached.
+            real_hints = [h for h in all_hints if _is_real_user_upload_name(h) and h != guessed_hint]
             if real_hints and hydrate_upload_cache_from_local_files(domain or host or "", real_hints):
                 cached_list = take_all_cached_uploads_for_send(
                     domain, raw_text or "", allow_latest=True
@@ -1108,7 +1123,7 @@ def enforce_file_send_policy(
                 f"{client_ip} -> {host} {path[:120]!r}",
                 flush=True,
             )
-            vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
+            vf_msg = FILE_NOT_READ_MESSAGE
             prompt_log = _user_prompt_log_text(voice=False, file_label="attachment", caption="", index=1, total=1)
             post_upload_intercept(
                 platform=platform,
@@ -1119,7 +1134,7 @@ def enforce_file_send_policy(
                 method=method,
                 file_name="attachment",
                 is_blocked=True,
-                blocked_reason="File Verification Failed",
+                blocked_reason=FILE_NOT_READ_REASON,
                 scan_guard={
                     "cache_miss": True,
                     "scan_guard_decided": True,
@@ -1289,7 +1304,7 @@ def enforce_file_send_policy(
             # Voice/transcript: caption/transcript scan is the content — Allowed log OK.
             # Real file attach without bytes: fail-closed VF (must not miss extract→rules).
             if not is_voice:
-                vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
+                vf_msg = FILE_NOT_READ_MESSAGE
                 for idx, h_item in enumerate(all_hints):
                     print(f"[Gateway Proxy] FILE SEND VF (cache miss + caption) | {h_item} | {client_ip} -> {host} ({idx + 1}/{n_files})"
                           f" | path={(path or '')[:100]} | shape={_send_shape_sketch(raw_text or '')}")
@@ -1309,7 +1324,7 @@ def enforce_file_send_policy(
                                 method=method,
                                 file_name=_hint,
                                 is_blocked=True,
-                                blocked_reason="File Verification Failed",
+                                blocked_reason=FILE_NOT_READ_REASON,
                                 extracted_text=scan_text[:50_000],
                                 scan_guard={
                                     "cache_miss": True,
@@ -1370,7 +1385,7 @@ def enforce_file_send_policy(
         except Exception:
             pass
 
-        vf_msg = "Security checking failed for attached file(s) — content not captured. Not allowed."
+        vf_msg = FILE_NOT_READ_MESSAGE
         for idx, h_item in enumerate(all_hints):
             print(f"[Gateway Proxy] FILE SEND VF (cache miss, no bytes) | {h_item} | {client_ip} -> {host} ({idx + 1}/{n_files})")
             prompt_log = _user_prompt_log_text(voice=is_voice, file_label=h_item, caption="", index=idx + 1, total=n_files)
@@ -1388,7 +1403,7 @@ def enforce_file_send_policy(
                         method=method,
                         file_name=_hint,
                         is_blocked=True,
-                        blocked_reason="File Verification Failed",
+                        blocked_reason=FILE_NOT_READ_REASON,
                         scan_guard={
                             "cache_miss": True,
                             "scan_guard_decided": True,
@@ -1820,6 +1835,10 @@ def enforce_file_send_policy(
         unique_prep.append(p)
     if unique_prep:
         prepared = [p for p in unique_prep if _keep_logged_upload(p)]
+        if not prepared and has_attach:
+            # This Send does carry a file and these are the only bytes for it (a few bytes, no
+            # extension). Dropping the row lost the capture and failed the Send as unread.
+            prepared = [p for p in unique_prep if p.get("cached_bytes")]
         n_cached = len(prepared)
 
     def _scan_one(prep: dict) -> dict:

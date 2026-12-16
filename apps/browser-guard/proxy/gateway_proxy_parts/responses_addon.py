@@ -1172,6 +1172,121 @@ def _search_browser_label(user_agent: str, sec_ch_ua: str, headers: dict | None 
     return "Browser"
 
 
+def _install_request_body_gate() -> None:
+    """Let requestheaders() alone decide which request bodies skip inspection.
+
+    ``stream_large_bodies=1m`` is needed for replies, but mitmproxy applies it to requests
+    too, and it does so BEFORE the requestheaders hook (and again while buffering). Every
+    upload or Send above 1 MB went out unread: no log line, no scan, then the chat Send
+    failed with "content not captured". Replies keep the option unchanged.
+    """
+    try:
+        from mitmproxy.proxy.layers.http import HttpStream
+
+        orig = HttpStream.check_body_size
+        if getattr(orig, "_gateway_request_gate", False):
+            return
+
+        def check_body_size(self, request: bool):
+            if request and not self.context.options.body_size_limit:
+                return False
+            return (yield from orig(self, request))
+
+        check_body_size._gateway_request_gate = True  # type: ignore[attr-defined]
+        HttpStream.check_body_size = check_body_size  # type: ignore[method-assign]
+    except Exception as exc:
+        print(f"[Gateway Proxy WARNING] request body gate not installed - uploads over 1 MB may go unread: {exc}", flush=True)
+
+
+_FILE_BODY_CT_TOKENS = (
+    "multipart/form-data", "octet-stream", "application/pdf", "application/zip", "application/x-zip",
+    "image/", "audio/", "video/", "officedocument", "msword", "application/vnd.ms-", "application/gzip",
+    "application/x-7z", "application/x-rar", "application/x-tar",
+)
+
+
+def _headers_look_like_file_body(flow: http.HTTPFlow) -> bool:
+    """A file is being sent, judged by headers only (any site, any URL path)."""
+    h = flow.request.headers
+    ct = (h.get("content-type") or "").lower()
+    disp = (h.get("content-disposition") or "").lower()
+    return any(t in ct for t in _FILE_BODY_CT_TOKENS) or "filename" in disp
+
+
+def _log_uninspected_upload(flow: http.HTTPFlow) -> None:
+    """Say so when a large body on a Target host is passed on without being read."""
+    try:
+        n = (flow.request.headers.get("content-length") or "").strip()
+        host = flow.request.pretty_host or ""
+        if not n.isdigit() or int(n) < 64 * 1024 or not detect_target(host)[0]:
+            return
+        print(
+            f"[Gateway Proxy] UPLOAD NOT INSPECTED (passed through by path rule) | {host} | "
+            f"{(flow.request.path or '').split('?', 1)[0][:120]} | {n} bytes | "
+            f"ct={(flow.request.headers.get('content-type') or '')[:40]}",
+            flush=True,
+        )
+    except Exception:
+        pass
+
+
+_UNINSPECTED_SEEN: dict[str, float] = {}
+
+
+def _log_uninspected_chat_post(flow: http.HTTPFlow) -> None:
+    """Name each chat-like POST on a Target that a path rule passes on unread (once per 5 min).
+
+    Without this a Send on a renamed endpoint left no trace at all in the log.
+    """
+    try:
+        if (flow.request.method or "").upper() not in ("POST", "PUT", "PATCH"):
+            return
+        path = (flow.request.path or "").split("?", 1)[0]
+        if not re.search(r"conversation|chat|message|completion|prompt|/send|/steer|/turn", path, re.I):
+            return
+        host = flow.request.pretty_host or ""
+        if not detect_target(host)[0]:
+            return
+        key = host + re.sub(r"[0-9a-f]{8}-[0-9a-f-]{20,}|[0-9a-zA-Z_]{24,}", "*", path)
+        now = time.time()
+        if now - _UNINSPECTED_SEEN.get(key, 0.0) < 300:
+            return
+        if len(_UNINSPECTED_SEEN) > 500:
+            _UNINSPECTED_SEEN.clear()
+        _UNINSPECTED_SEEN[key] = now
+        print(
+            f"[Gateway Proxy] CHAT POST NOT INSPECTED (path rule) | {key[:160]} | "
+            f"{flow.request.headers.get('content-length') or '?'} bytes",
+            flush=True,
+        )
+    except Exception:
+        pass
+
+
+def _log_unevaluated_ws_send(flow: http.HTTPFlow) -> None:
+    """One line when a WebSocket frame on a Target carries a file or user message but nothing checked it."""
+    try:
+        if getattr(_send_eval_state, "evaluated", False):
+            return
+        msg = flow.websocket.messages[-1] if flow.websocket and flow.websocket.messages else None
+        if msg is None or not msg.from_client or getattr(msg, "dropped", False):
+            return
+        host = flow.request.pretty_host or ""
+        if len(msg.content or b"") < 40 or not detect_target(host)[0]:
+            return
+        text = websocket_frame_text(msg) or ""
+        has_file = _send_carries_attachment(text)
+        if not has_file and not re.search(r'"role"\s*:\s*"user"', text):
+            return
+        print(
+            f"[Gateway Proxy] WS SEND NOT EVALUATED | {host} {(flow.request.path or '').split('?', 1)[0][:100]} | "
+            f"{len(text)} chars | file={has_file} | shape={_send_shape_sketch(text)}",
+            flush=True,
+        )
+    except Exception:
+        pass
+
+
 def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
     """True when this request is page/script/settings traffic, not a send.
 
@@ -1288,6 +1403,9 @@ def _should_stream_without_inspection(flow: http.HTTPFlow) -> bool:
         if "gemini.google.com" in host or "bard.google.com" in host:
             if not _path_looks_like_upload(path) and not _path_has_chat_marker(path) and not is_batchexecute_chat_submit(full_path, ""):
                 return True
+        # A file body is always read, whatever the URL is called (new upload endpoints).
+        if _headers_look_like_file_body(flow):
+            return False
         # Settings / auth / static POSTs on ANY Target host — stream unless chat/upload
         # marked. Path-based only: no per-site host list (Websites are admin-driven).
         if not _path_looks_like_upload(path) and not _path_has_chat_marker(path):
@@ -2544,8 +2662,18 @@ class BrowserAIInterceptor:
                 pass
             if _should_stream_without_inspection(flow):
                 flow.request.stream = True
+                _log_uninspected_upload(flow)
+                _log_uninspected_chat_post(flow)
+            elif _headers_look_like_file_body(flow):
+                host_u = flow.request.pretty_host or ""
+                is_t, dom, _p = detect_target(host_u)
+                note_upload_started(flow.id, dom if is_t else (_resolve_upload_bind_domain(flow, host_u) or ""))
         except Exception:
             return
+
+    def error(self, flow: http.HTTPFlow) -> None:
+        """Upload cancelled / connection lost: a Send must not keep waiting for it."""
+        note_upload_finished(flow.id)
 
     def __init__(self):
         print(f"[Gateway Proxy] Started. Backend: {GATEWAY_BACKEND_URL}")
@@ -4203,6 +4331,7 @@ class BrowserAIInterceptor:
                 _log_skipped_chat_send(flow)
             except Exception:
                 pass
+            note_upload_finished(flow.id)
 
     def _rescue_predict_http(self, flow: http.HTTPFlow) -> None:
         """Predict a finished chat Send on a Target host that no normal path evaluated.
@@ -5138,8 +5267,10 @@ class BrowserAIInterceptor:
         # (Claude/Gemini/custom AIs often use opaque /api/.../uuid upload URLs).
         # A JSON chat Send shares its Content-Type with a raw .json file. When the body is a
         # real Send, the type alone must not turn it into a "file" — that skipped the prompt.
+        # Files sent with no typed text have no prompt either: judged by the prompt alone, that
+        # Send was taken for File-API metadata and its files went out unchecked and unlogged.
         is_json_chat_send = bool(
-            has_prompt
+            (has_prompt or (attachment_send and not is_upload_endpoint))
             and raw_text.lstrip()[:1] in ("{", "[")
             and (
                 is_chat_path(path, host, raw_text)
@@ -5831,6 +5962,7 @@ class BrowserAIInterceptor:
             self._rescue_predict_ws(flow)
         except Exception as _wr_exc:
             print(f"[Gateway Proxy WARNING] ws predict rescue skipped | {_wr_exc}", flush=True)
+        _log_unevaluated_ws_send(flow)
 
     def _websocket_message_impl(self, flow: http.HTTPFlow) -> None:
         if not flow.websocket or not flow.websocket.messages:
@@ -6411,6 +6543,7 @@ def _tls_clienthello_guarded(data) -> None:
 
 
 def _make_addon() -> BrowserAIInterceptor:
+    _install_request_body_gate()
     addon = BrowserAIInterceptor()
     addon.tls_clienthello = _off_event_loop(_tls_clienthello_guarded)
     addon.tls_failed_client = _off_event_loop(_tls_failed_client)

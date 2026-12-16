@@ -1,4 +1,4 @@
-import { pickBestExtractedText } from "./attachmentPreview";
+import { isZipListingText, pickBestExtractedText } from "./attachmentPreview";
 import type { SecurityVerdict, SiteBlockLogFields } from "./browserAiTypes";
 import type { BrowserAILogEntry } from "@/lib/store/apis/browserAiApi";
 
@@ -252,6 +252,9 @@ export function logExtractedText(log: BrowserAILogEntry, attachmentText = ""): s
 	}
 	const fromMeta = typeof meta.extracted_text === "string" ? meta.extracted_text.trim() : "";
 	const legacy = logExtractedTextFromPrompt(log);
+	// A zip's preview is only its member names. Guard's text is the content that was scanned, so
+	// the names must never replace it (one run of symbols in a long document made it look unreadable).
+	if (isZipListingText(attachmentText)) return fromMeta || legacy;
 	// Prefer client-side PDF parse (pdfjs) over regex garbage stored in metadata.
 	return pickBestExtractedText(attachmentText, fromMeta, legacy);
 }

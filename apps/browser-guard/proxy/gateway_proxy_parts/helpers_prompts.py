@@ -4070,7 +4070,52 @@ def responses_api_user_prompt(raw_text: str) -> tuple[str, str]:
     return "user", text
 
 
+_FILE_ONLY_CT = (
+    "application/pdf", "application/zip", "application/x-zip", "image/", "audio/", "video/",
+    "officedocument", "application/msword", "application/vnd.ms-", "application/gzip",
+    "application/x-7z", "application/x-rar", "application/x-tar",
+)
+_BINARY_PROMPT_SCAN_MAX = 1024 * 1024
+
+
+def _body_for_prompt_search(body: bytes, content_type: str = "") -> bytes:
+    """The part of a request body that can hold typed text; file bytes are left out.
+
+    Looking for a prompt inside file bytes cost 5-13 s per MB, and the upload was cached only
+    afterwards, so the chat Send arrived first and failed as "content not captured". Files are
+    extracted and rule-checked by the file policy, not here.
+    """
+    if not body:
+        return body
+    ct = (content_type or "").lower()
+    if "multipart/" in ct:
+        m = re.search(r'boundary="?([^";]+)"?', content_type or "", re.I)
+        if not m:
+            return body
+        delim = b"--" + m.group(1).strip().encode("latin-1", errors="ignore")
+        kept, dropped = [], False
+        for part in body.split(delim):
+            head = part[:2048].split(b"\r\n\r\n", 1)[0].lower()
+            if b"filename" in head:
+                # Some sites send the chat JSON itself as a Blob part (filename="blob").
+                if not (b'filename="blob"' in head and b"json" in head and len(part) <= 256 * 1024):
+                    dropped = True
+                    continue
+            kept.append(part)
+        if not dropped:
+            return body
+        if not any(b"content-disposition" in p[:2048].lower() for p in kept):
+            return b""
+        return delim.join(kept)
+    if any(t in ct for t in _FILE_ONLY_CT):
+        return b""
+    if "octet-stream" in ct and len(body) > _BINARY_PROMPT_SCAN_MAX:
+        return b""
+    return body
+
+
 def extract_prompt_universal(body_bytes: bytes, content_type: str = "", host: str = "", url: str = "") -> str | None:
+    body_bytes = _body_for_prompt_search(body_bytes, content_type)
     got = _extract_prompt_universal_core(body_bytes, content_type, host, url)
     if got:
         try:

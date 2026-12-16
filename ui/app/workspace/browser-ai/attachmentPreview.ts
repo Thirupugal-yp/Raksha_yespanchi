@@ -278,6 +278,13 @@ function pptxSlideImagePaths(relsXml: string): string[] {
 	return out;
 }
 
+const ZIP_LISTING_HEADER = " file(s) in this ZIP:";
+
+/** True for the Preview tab's list of member names, which is not text extracted from the files. */
+export function isZipListingText(text?: string | null): boolean {
+	return /^\d+ file\(s\) in this ZIP:/.test((text || "").trim());
+}
+
 /** List what is inside a .zip; the members' text is on the Extracted text tab. */
 async function buildZipListing(buf: ArrayBuffer): Promise<AttachmentPreviewResult> {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -287,7 +294,7 @@ async function buildZipListing(buf: ArrayBuffer): Promise<AttachmentPreviewResul
 	const names = Object.keys(zip.files).filter(
 		(n) => !zip.files[n].dir && !n.startsWith("__MACOSX/") && !n.endsWith(".DS_Store"),
 	);
-	return { kind: "text", text: `${names.length} file(s) in this ZIP:\n\n${names.join("\n")}`, totalRows: names.length };
+	return { kind: "text", text: `${names.length}${ZIP_LISTING_HEADER}\n\n${names.join("\n")}`, totalRows: names.length };
 }
 
 async function buildPptxPreview(buf: ArrayBuffer, showAll: boolean): Promise<AttachmentPreviewResult> {

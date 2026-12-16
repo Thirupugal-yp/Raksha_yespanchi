@@ -4120,6 +4120,12 @@ def cache_upload_file(
             ).start()
         except Exception:
             pass
+    # Bytes are here, so this name is no longer waiting for an upload. Left in the queue it
+    # became the name of the next file whose bytes were missed.
+    if stored and _is_real_user_upload_name(entry["file_name"] or ""):
+        _consume_pending_name(domain, entry["file_name"])
+        if file_name and file_name != entry["file_name"]:
+            _consume_pending_name(domain, file_name)
     fname_key = (entry["file_name"] or "").lower()
     entry["cache_uid"] = f"{entry['ts']:.6f}|{fname_key}|{len(stored)}"
     surface = _current_monitor_surface(domain)
@@ -5633,6 +5639,36 @@ def take_all_cached_uploads_for_send(
 
 
 
+# Uploads whose body is still arriving at Guard: flow id -> (site, started). A Send waits for
+# these however long they take (GB files, many files, slow links) instead of failing after 5 s.
+_UPLOADS_IN_FLIGHT: dict[str, tuple[str, float]] = {}
+_UPLOADS_IN_FLIGHT_LOCK = threading.Lock()
+_UPLOAD_IN_FLIGHT_MAX_SEC = 6 * 3600.0  # only drops entries whose end was never reported
+
+
+def note_upload_started(flow_id: str, domain: str) -> None:
+    if flow_id and domain:
+        with _UPLOADS_IN_FLIGHT_LOCK:
+            _UPLOADS_IN_FLIGHT[flow_id] = (_host_key(domain), time.time())
+
+
+def note_upload_finished(flow_id: str) -> None:
+    with _UPLOADS_IN_FLIGHT_LOCK:
+        _UPLOADS_IN_FLIGHT.pop(flow_id, None)
+
+
+def uploads_in_flight(domain: str) -> int:
+    with _UPLOADS_IN_FLIGHT_LOCK:
+        if not _UPLOADS_IN_FLIGHT:
+            return 0
+        now = time.time()
+        for k in [k for k, v in _UPLOADS_IN_FLIGHT.items() if now - v[1] > _UPLOAD_IN_FLIGHT_MAX_SEC]:
+            _UPLOADS_IN_FLIGHT.pop(k, None)
+        hosts = [v[0] for v in _UPLOADS_IN_FLIGHT.values()]
+    family = {_host_key(a) for a in (upload_domain_aliases(domain) or [])} | {_host_key(domain)}
+    return sum(1 for h in hosts if h in family)
+
+
 def wait_for_cached_uploads_for_send(
     domain: str,
     raw_text: str = "",
@@ -5677,9 +5713,26 @@ def wait_for_cached_uploads_for_send(
 
     retries = max(1, min(int(retries or 20), 40))
     delay = max(0.05, min(float(delay or 0.25), 1.0))
-    for i in range(retries):
+    i = -1
+    idle = 0  # polls with no upload running; only these count towards giving up
+    announced = False
+    while idle < retries:
+        i += 1
         if i > 0:
             time.sleep(delay)
+        # Read before looking in the cache: an upload that ends in between is found next poll.
+        running = uploads_in_flight(domain)
+        if running:
+            idle = 0
+            if not announced:
+                announced = True
+                print(
+                    f"[Gateway Proxy] FILE SEND waiting for {running} upload(s) to finish | {domain} | "
+                    f"have={_byte_n(found)}/{want}",
+                    flush=True,
+                )
+        else:
+            idle += 1
         try:
             more = take_all_cached_uploads_for_send(domain, raw_text or "", allow_latest=True)
         except Exception:
@@ -5729,7 +5782,7 @@ def wait_for_cached_uploads_for_send(
             return found
     print(
         f"[Gateway Proxy] FILE bytes wait exhausted | {domain} | "
-        f"have={_byte_n(found)}/{want} | polls={retries}",
+        f"have={_byte_n(found)}/{want} | polls={i + 1}",
         flush=True,
     )
     return found
