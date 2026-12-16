@@ -3624,7 +3624,83 @@ def _warning_forward(prompt: str, warning_message: str = "") -> str:
     return prompt or ""
 
 
-_PROMPT_EXT_WAIT_S = 3.0  # extension eval record can land a second after the wire request
+_PROMPT_APP_WAIT_S = 3.0  # desktop app traffic: the agent's own record can land late
+# This browser has a connected extension: its record can land about a second after the wire request.
+# A later one is still merged by the backend (10 s window across extension + proxy).
+_PROMPT_EXT_WAIT_S = 1.2
+
+
+def _client_browser_keys() -> set[str]:
+    """Extension browser keys the current request can belong to (empty = unknown browser).
+
+    Brave / Vivaldi / Arc send a plain Chrome UA, so the client process decides when it is known.
+    """
+    try:
+        from extract_office_backend import _client_ua_tls, _process_name_for_local_port, current_client_ua
+
+        ua = current_client_ua().lower()
+        if "edg/" in ua:
+            return {"edge"}
+        if "opr/" in ua or "opera" in ua:
+            return {"opera"}
+        if "vivaldi" in ua:
+            return {"vivaldi"}
+        if "firefox/" in ua:
+            return {"firefox"}
+        if "chrome/" in ua or "chromium/" in ua:
+            proc = ""
+            if str(getattr(_client_ua_tls, "peer_ip", "") or "") in ("127.0.0.1", "::1", "localhost"):
+                proc = _process_name_for_local_port(int(getattr(_client_ua_tls, "port", 0) or 0)).lower()
+            if not proc:
+                return {"chrome", "brave", "vivaldi"}
+            for key in ("brave", "vivaldi"):
+                if key in proc:
+                    return {key}
+            return {"chrome"}
+        if "safari/" in ua:
+            return {"safari"}
+    except Exception:
+        pass
+    return set()
+
+
+def _prompt_log_wait_seconds(domain: str) -> float:
+    """How long the proxy's Prompt Log row waits for the extension's own row.
+
+    No connected extension in the browser that sent the prompt → 0 (Guard logs at once).
+    """
+    try:
+        from extract_office_backend import classify_client_monitor
+
+        if classify_client_monitor(domain) == "app":
+            return _PROMPT_APP_WAIT_S
+    except Exception:
+        pass
+    try:
+        from guard_platform import data_dir
+
+        # Read the agent's file, not agent_ext_instances: that module caches per process.
+        with open(os.path.join(data_dir(), "extension_instances.json"), "r", encoding="utf-8") as f:
+            rows = json.load(f)
+        copies = [r for r in rows.values() if isinstance(r, dict)]
+    except FileNotFoundError:
+        copies = []
+    except Exception:
+        return _PROMPT_EXT_WAIT_S  # unreadable (mid-write) → keep the duplicate protection
+    if not copies:
+        # Older extension builds send no install ID → only the laptop-wide status exists.
+        return _PROMPT_EXT_WAIT_S if is_guard_extension_active() else 0.0
+    connected = {
+        str(r.get("browser") or "").strip().lower()
+        for r in copies
+        if str(r.get("status") or "").strip().lower() == "connected"
+    }
+    if not connected:
+        return 0.0
+    keys = _client_browser_keys()
+    if not keys or "" in connected or keys & connected:
+        return _PROMPT_EXT_WAIT_S
+    return 0.0
 
 
 def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> None:
@@ -3647,10 +3723,11 @@ def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, ur
 
     def _run() -> None:
         # The extension's own Prompt Log record for this Send can be written AFTER the proxy sees the
-        # wire request (race: proxy row first, extension row 1 s later = duplicate). Wait a bounded
-        # time in this background thread (never blocks the Send), then post only if still unhandled.
+        # wire request (race: proxy row first, extension row 1 s later = duplicate). Only when that
+        # browser has a connected extension, wait a bounded time in this background thread (never
+        # blocks the Send), then post only if still unhandled.
         try:
-            deadline = time.monotonic() + _PROMPT_EXT_WAIT_S
+            deadline = time.monotonic() + _prompt_log_wait_seconds(domain)
             while True:
                 if is_already_handled_by_extension(domain, prompt):
                     return
