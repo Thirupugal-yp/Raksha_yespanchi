@@ -43,6 +43,7 @@ try:
         is_batchexecute_chat_submit,
         _path_looks_like_upload,
         _is_anthropic_messages_api_shape,
+        _completion_turn_shape,
         is_event_send_chat_submit,
         is_rest_sse_ask_submit,
         websocket_frame_text,
@@ -50,6 +51,7 @@ try:
 except Exception:
     is_batchexecute_chat_submit = lambda p, b: ("batchexecute" in (p or "").lower() or "streamgenerate" in (p or "").lower())
     _path_looks_like_upload = lambda p: any(x in (p or "").lower() for x in ("/upload", "/files", "/attachment", "/convert_document"))
+    _completion_turn_shape = lambda p, b: ("chat_conversations" in (p or "").lower() and "completion" in (p or "").lower())
     _is_anthropic_messages_api_shape = lambda p, b: any(x in (p or "").lower() for x in ("claude", "anthropic", "messages"))
     is_event_send_chat_submit = lambda p, b: any(x in (p or "").lower() for x in ("eventsend", "chathub", "sydney", "signalr"))
     is_rest_sse_ask_submit = lambda p, b: any(x in (p or "").lower() for x in ("perplexity", "ask", "query"))
@@ -405,6 +407,38 @@ def _deepseek_block_sse(msg: str, raw_body: str = "") -> bytes:
     return "".join(parts).encode("utf-8")
 
 
+def _close_blocked_stream(flow) -> None:
+    """End the HTTP body so the page's fetch reader can leave generating."""
+    resp = getattr(flow, "response", None)
+    if resp is None:
+        return
+    raw = resp.content or b""
+    try:
+        resp.headers["Content-Length"] = str(len(raw))
+        resp.headers["Connection"] = "close"
+        resp.headers["Cache-Control"] = "no-cache"
+    except Exception:
+        pass
+
+
+def _request_text(flow) -> str:
+    raw = b""
+    try:
+        raw = flow.request.content or b""
+    except Exception:
+        raw = b""
+    if not isinstance(raw, (bytes, bytearray)):
+        return str(raw or "")
+    data = bytes(raw)
+    if data[:2] == b"\x1f\x8b":
+        try:
+            import gzip
+            data = gzip.decompress(data)
+        except Exception:
+            pass
+    return data.decode("utf-8", errors="ignore")
+
+
 def _silent_block_response(flow: http.HTTPFlow, common_headers: dict, *, path: str, raw_body: str, accept: str) -> None:
     """Kill a duplicate blocked request without adding another in-chat bubble."""
     path_l = (path or "").lower()
@@ -433,6 +467,7 @@ def _silent_block_response(flow: http.HTTPFlow, common_headers: dict, *, path: s
             _gemini_block_body("", "StreamGenerate"),
             {**common_headers, "Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff"},
         )
+        _close_blocked_stream(flow)
         return
     if _is_deepseek_completion(path_l, host_l):
         flow.response = http.Response.make(
@@ -440,30 +475,24 @@ def _silent_block_response(flow: http.HTTPFlow, common_headers: dict, *, path: s
             b'event: close\ndata: {"click_behavior":"none","auto_resume":false}\n\n',
             {**common_headers, "Content-Type": "text/event-stream; charset=utf-8"},
         )
+        _close_blocked_stream(flow)
         return
-    # Claude / Anthropic: empty turn (no text delta).
+    # Completion-turn / messages shape: empty finished turn (no text delta).
     if (
-        _is_anthropic_messages_api_shape(path_l, raw_body or "")
+        _completion_turn_shape(path_l, raw_body or "")
+        or _is_anthropic_messages_api_shape(path_l, raw_body or "")
         or "claude.ai" in host_l
         or "anthropic.com" in host_l
         or "claude" in plat_l
         or "anthropic" in plat_l
     ):
-        silent = (
-            'event: message_start\n'
-            'data: {"type":"message_start","message":{"id":"msg_gateway_block_dup","type":"message",'
-            '"role":"assistant","content":[],"model":"gateway-guard","stop_reason":null}}\n\n'
-            'event: message_delta\n'
-            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},'
-            '"usage":{"output_tokens":0}}\n\n'
-            'event: message_stop\n'
-            'data: {"type":"message_stop"}\n\n'
-        )
+        raw = _anthropic_block_sse("", path_l, raw_body or "", with_message=False)
         flow.response = http.Response.make(
             200,
-            silent.encode("utf-8"),
+            raw,
             {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Accel-Buffering": "no"},
         )
+        _close_blocked_stream(flow)
         return
     # ChatGPT-shaped / generic SSE: DONE with no assistant content.
     if (
@@ -479,12 +508,14 @@ def _silent_block_response(flow: http.HTTPFlow, common_headers: dict, *, path: s
             b"data: [DONE]\n\n",
             {**common_headers, "Content-Type": "text/event-stream; charset=utf-8"},
         )
+        _close_blocked_stream(flow)
         return
     flow.response = http.Response.make(
         200,
         b'{"id":"gateway-block-dup","object":"chat.completion","choices":[]}',
         {**common_headers, "Content-Type": "application/json; charset=utf-8"},
     )
+    _close_blocked_stream(flow)
 
 
 def _warning_for_rule_name(rule_name: str) -> str:
@@ -1170,6 +1201,13 @@ def notify_if_no_inpage_ui(host: str, title: str, message: str, prompt: str = ""
         return False
     if _guard_hud_recent():
         return False  # Guard popup already on screen — one warning per Send
+    try:
+        from guard_platform import guard_popups_enabled
+
+        if not guard_popups_enabled():
+            return False
+    except Exception:
+        pass
     _show_desktop_notification(title, message, host)
     return True
 
@@ -1177,6 +1215,13 @@ def notify_if_no_inpage_ui(host: str, title: str, message: str, prompt: str = ""
 def _show_desktop_notification(title: str, message: str, host: str = "") -> None:
     """Display non-blocking native OS notification (Windows balloon / macOS Notification Center)."""
     import sys, subprocess, threading
+    try:
+        from guard_platform import guard_popups_enabled
+
+        if not guard_popups_enabled():
+            return
+    except Exception:
+        pass
     # Same Send often hits Guard 2–3 times — one popup per message.
     # Stamp is shared with the agent EXE on Windows (was Mac-only → stacked MessageBoxes).
     if _guard_hud_recent(4.0):
@@ -1286,6 +1331,13 @@ def _show_guard_dialog(title: str, message: str, body_prefix: str, icon: str = "
     import sys, subprocess, threading
     if sys.platform != "darwin":
         return
+    try:
+        from guard_platform import guard_popups_enabled
+
+        if not guard_popups_enabled():
+            return
+    except Exception:
+        pass
     if _guard_hud_recent():
         return  # Guard popup already on screen — one warning per Send
     key = (("dialog:" + (title or "").strip()), (message or "").strip())
@@ -1390,15 +1442,17 @@ def _file_block_finish_inject(
         messages_parts_body = None
 
     is_claude_conv = (
-        _is_anthropic_messages_api_shape(path_l, raw_body)
+        _completion_turn_shape(path_l, raw_body)
+        or _is_anthropic_messages_api_shape(path_l, raw_body)
         or "claude.ai" in host_l
         or "anthropic.com" in host_l
         or "claude" in plat_l
         or "anthropic" in plat_l
     )
     if is_claude_conv:
-        _anthropic_block_stream(flow, common_headers, chat_msg)
-        print(f"[Gateway Proxy] BLOCK -> Claude file finish | {_client} | {host_l}")
+        _anthropic_block_stream(flow, common_headers, chat_msg, path=path_l, raw_body=raw_body)
+        _close_blocked_stream(flow)
+        print(f"[Gateway Proxy] BLOCK -> completion turn file finish | {_client} | {host_l}")
         return
 
     is_chatgpt_conv = (
@@ -1689,6 +1743,7 @@ def _file_block_finish_inject(
         generic_sse.encode("utf-8"),
         {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Gateway-Blocked": "file"},
     )
+    _close_blocked_stream(flow)
     print(f"[Gateway Proxy] BLOCK -> generic SSE file finish | {_client} | {host_l}")
 
 
@@ -1754,7 +1809,7 @@ def make_blocked_response(
         "Vary": "Origin",
     }
 
-    raw_body = (flow.request.content or b"").decode("utf-8", errors="ignore")
+    raw_body = _request_text(flow)
     path_l_early = (path or "").lower().split("?", 1)[0]
     is_upload_ep = _path_looks_like_upload(path_l_early) or any(
         x in path_l_early for x in ("/files", "/upload", "/attachments")
@@ -1787,6 +1842,7 @@ def make_blocked_response(
         else:
             print(f"[Gateway Proxy] BLOCK Responses silent complete | {_client} | {host_l} | rule={rule_triggered}")
             _responses_api_block_response(flow, common_headers, msg, raw_body, with_message=False)
+        _close_blocked_stream(flow)
         return
 
     # File Block/Redact/FULL STOP (browser + desktop): finish turn with Guard text.
@@ -1808,6 +1864,7 @@ def make_blocked_response(
             flow.response.headers["X-Gateway-Blocked"] = "file"
         except Exception:
             pass
+        _close_blocked_stream(flow)
         return
 
     print(f"[Gateway Proxy] BLOCK (notification only, no page UI) | {_client} | {host_l} | rule={rule_triggered}")
@@ -1817,6 +1874,7 @@ def make_blocked_response(
         flow.response.headers["X-Gateway-Blocked"] = "prompt"
     except Exception:
         pass
+    _close_blocked_stream(flow)
     return
     # Wire-format routing (legacy / reference — desktop live path uses _desktop_block_finish_inject):
     messages_parts_body = None
@@ -2408,27 +2466,136 @@ def make_blocked_response(
 
 
 
-def _anthropic_block_stream(flow, common_headers: dict, msg: str) -> None:
-    text = (msg or "").strip() or BLOCK_REPLY_FALLBACK_TEXT
-    ev = [
-        ("message_start", {"type": "message_start", "message": {"id": "msg_yp_block", "type": "message",
-                                                                 "role": "assistant", "content": [], "model": "yp-raksha",
-                                                                 "stop_reason": None, "stop_sequence": None,
-                                                                 "usage": {"input_tokens": 0, "output_tokens": 0}}}),
-        ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
-        ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
-        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
-        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-                           "usage": {"output_tokens": 0}}),
-        ("message_stop", {"type": "message_stop"}),
-    ]
-    body = "".join(f"event: {e}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n" for e, d in ev)
+def _json_body_dict(raw_body: str) -> dict:
+    text = raw_body or ""
+    if isinstance(raw_body, (bytes, bytearray)):
+        data = bytes(raw_body)
+        if data[:2] == b"\x1f\x8b":
+            try:
+                import gzip
+                data = gzip.decompress(data)
+            except Exception:
+                pass
+        text = data.decode("utf-8", "ignore")
+    elif text and not text.lstrip()[:1] in "{[":
+        try:
+            import gzip
+            text = gzip.decompress(text.encode("latin1", "ignore")).decode("utf-8")
+        except Exception:
+            pass
+    if not text or text.lstrip()[:1] != "{":
+        return {}
+    try:
+        data = json.loads(text)
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _thinking_mode_open(data: dict, path_l: str, body_readable: bool) -> bool:
+    """Completion turns that opened thinking must receive a closed thinking block."""
+    if "thinking_mode" in data:
+        mode = data.get("thinking_mode")
+        if mode in (None, False, "", "off", "none", "disabled", "Off"):
+            return False
+        return True
+    # Gzip/unreadable body on a completion path: current web turns open thinking.
+    return (not body_readable) and "chat_conversations" in (path_l or "") and "completion" in (path_l or "")
+
+
+def _anthropic_block_sse(msg: str, path: str = "", raw_body: str = "", *, with_message: bool = True) -> bytes:
+    """Finished messages stream for one blocked turn.
+
+    Completion-turn shape (chat_conversations/.../completion, turn_message_uuids,
+    thinking_mode) gets the events that UI waits on: conversation_ready, the
+    request's assistant uuid, a closed thinking block when thinking is open,
+    message_limit, message_stop, and CRLF framing. Messages API shape keeps the
+    Anthropic event sequence and ends on message_stop. Block text is written once.
+    """
+    text = (msg or "").strip()
+    if with_message and not text:
+        text = BLOCK_REPLY_FALLBACK_TEXT
+    path_l = (path or "").lower().split("?", 1)[0]
+    data = _json_body_dict(raw_body or "")
+    body_readable = bool(data) or (raw_body or "").lstrip()[:1] == "{"
+    completion = _completion_turn_shape(path_l, raw_body or "")
+    turn = data.get("turn_message_uuids") if isinstance(data.get("turn_message_uuids"), dict) else {}
+    assistant_uuid = str(turn.get("assistant_message_uuid") or "").strip()
+    human_uuid = str(turn.get("human_message_uuid") or "").strip()
+    parent_uuid = str(data.get("parent_message_uuid") or human_uuid or "").strip()
+    model = str(data.get("model") or "yp-raksha")
+    msg_id = assistant_uuid or "msg_yp_block"
+    nl = "\r\n" if completion else "\n"
+    events: list[tuple[str, dict]] = []
+    if completion:
+        events.append(("conversation_ready", {"type": "conversation_ready"}))
+    message = {
+        "id": msg_id,
+        "type": "message",
+        "role": "assistant",
+        "content": [],
+        "model": model,
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {"input_tokens": 0, "output_tokens": 0},
+    }
+    if completion:
+        message["uuid"] = msg_id
+        if parent_uuid:
+            message["parent_uuid"] = parent_uuid
+    events.append(("message_start", {"type": "message_start", "message": message}))
+    index = 0
+    if completion and _thinking_mode_open(data, path_l, body_readable):
+        events.append(("content_block_start", {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": "", "summaries": [], "cut_off": False, "truncated": True},
+        }))
+        events.append(("content_block_stop", {"type": "content_block_stop", "index": 0}))
+        index = 1
+    if with_message:
+        events.append(("content_block_start", {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "text", "text": ""},
+        }))
+        events.append(("content_block_delta", {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "text_delta", "text": text},
+        }))
+        events.append(("content_block_stop", {"type": "content_block_stop", "index": index}))
+    events.append(("message_delta", {
+        "type": "message_delta",
+        "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+        "usage": {"output_tokens": max(1, len(text) // 4) if with_message else 0},
+    }))
+    if completion:
+        events.append(("message_limit", {
+            "type": "message_limit",
+            "message_limit": {"type": "within_limit", "resetsAt": None, "remaining": None},
+        }))
+    events.append(("message_stop", {"type": "message_stop"}))
+    body = "".join(
+        f"event: {name}{nl}data: {json.dumps(payload, ensure_ascii=False)}{nl}{nl}"
+        for name, payload in events
+    )
+    return body.encode("utf-8")
+
+
+def _anthropic_block_stream(flow, common_headers: dict, msg: str, path: str = "", raw_body: str = "") -> None:
+    if not path:
+        path = getattr(flow.request, "path", "") or ""
+    if not raw_body:
+        raw_body = _request_text(flow)
+    raw = _anthropic_block_sse(msg, path, raw_body, with_message=True)
     flow.response = http.Response.make(
-        200, body.encode("utf-8"),
+        200, raw,
         {**common_headers, "Content-Type": "text/event-stream; charset=utf-8", "X-Accel-Buffering": "no",
          "X-Gateway-Blocked": "file"},
     )
-    print(f"[Gateway Proxy] BLOCK -> Claude turn with reason | {(flow.request.pretty_host or '').lower()}")
+    _close_blocked_stream(flow)
+    print(f"[Gateway Proxy] BLOCK -> completion turn with reason | {(flow.request.pretty_host or '').lower()}")
 
 
 def _is_responses_api_send(path_l: str, raw_body: str) -> bool:

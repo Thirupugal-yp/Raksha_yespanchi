@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bytedance/sonic"
@@ -218,10 +219,16 @@ func (h *BrowserAIHandler) RegisterRoutes(r *router.Router, middlewares ...schem
 	r.POST("/api/browser-ai/rules/generate-regex", lib.ChainMiddlewares(h.generateRegexFromPolicy, middlewares...))
 }
 
+var promptLogAutoDeleteAt atomic.Int64
+
 func (h *BrowserAIHandler) getLogs(ctx *fasthttp.RequestCtx) {
 	h.ensureDB(ctx)
 	if h.manager != nil {
-		go h.manager.ApplyPromptLogAutoDelete(context.Background())
+		now := time.Now().Unix()
+		prev := promptLogAutoDeleteAt.Load()
+		if now-prev >= 60 && promptLogAutoDeleteAt.CompareAndSwap(prev, now) {
+			go h.manager.ApplyPromptLogAutoDelete(context.Background())
+		}
 	}
 
 	platform := string(ctx.QueryArgs().Peek("platform"))

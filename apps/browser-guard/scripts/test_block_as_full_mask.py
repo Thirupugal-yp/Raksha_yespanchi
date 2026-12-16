@@ -309,7 +309,7 @@ _key = ccr._prompt_decision_key("repeat.test", "hello repeat")
 with ccr._dedupe_lock:
     ccr._recent_decisions[_key] = (time.time() - 1.2, _dec)
 test("same prompt 1.2 s later is not reused", ccr.get_remembered_guard_decision("repeat.test", "hello repeat") is None)
-_rec = {"time": time.time(), "host": "chatgpt.com", "eval_id": "t_repeat_1", "preview": "613002"}
+_rec = {"time": time.time(), "host": "chatgpt.com", "eval_id": "t_repeat_1", "preview": "613002", "logged": True, "phase": "send"}
 test("first request claims the eval record", ccr._text_eval_claim_ok(_rec) is True)
 test("retry of the same send still matches", ccr._text_eval_claim_ok(_rec) is True)
 ccr._TEXT_EVAL_CLAIMS[(round(float(_rec["time"]), 3), "chatgpt.com", "t_repeat_1")] = time.monotonic() - 1.0

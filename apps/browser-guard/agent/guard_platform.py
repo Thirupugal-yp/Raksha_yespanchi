@@ -48,6 +48,25 @@ def data_dir() -> str:
 # ---------------------------------------------------------------------------
 GUARD_POPUP_SECONDS = 4.0
 
+
+def guard_popups_enabled() -> bool:
+    """Real Guard toasts stay on. Offline test scripts must not paint the desktop.
+
+    Tests load the proxy in-process and block with sample rules such as Codename.
+    Those blocks are checks, not a user Send, so the HUD must stay quiet.
+    """
+    flag = (os.environ.get("GATEWAY_GUARD_NO_POPUP") or "").strip().lower()
+    if flag in ("1", "true", "yes", "on"):
+        return False
+    if (os.environ.get("PYTEST_CURRENT_TEST") or "").strip():
+        return False
+    for arg in sys.argv:
+        raw = str(arg or "").replace("\\", "/")
+        base = os.path.basename(raw)
+        if base.startswith("test_") and base.endswith(".py"):
+            return False
+    return True
+
 _MAC_HUD_JS = r"""
 ObjC.import('Cocoa');
 function run(argv) {
@@ -608,6 +627,9 @@ def show_guard_popup(title: str, message: str, kind: str = "block", secs: float 
     Replaces any popup still on screen from ANY Guard process — never a stack.
     True when shown. Never raises.
     """
+    # True = handled. Test callers then skip the osascript / MessageBox fallback.
+    if not guard_popups_enabled():
+        return True
     if not (IS_MAC or IS_WIN):
         return False
     try:

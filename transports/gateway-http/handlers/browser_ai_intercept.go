@@ -24,7 +24,17 @@ import (
 type promptDedupeCacheEntry struct {
 	responseBytes []byte
 	timestamp     time.Time
+	sendID        string
 }
+
+const (
+	// Same-instant browser/proxy packet retry of ONE send.
+	promptPacketRetryWindow = 300 * time.Millisecond
+	// Extension row can land after the proxy already wrote the same send.
+	promptCrossSourceWindow = 3 * time.Second
+	// Same eval_id / send_id is always the same send.
+	promptSameSendWindow = 15 * time.Second
+)
 
 var (
 	promptDedupeLock sync.RWMutex
@@ -81,8 +91,97 @@ func getDedupeKeys(agentID, clientIP, platform, prompt string) []string {
 		keys = append(keys, fmt.Sprintf("ip:%s:%s", cip, hashStr))
 	}
 	keys = append(keys, fmt.Sprintf("p:%s:%s", plat, hashStr))
-	keys = append(keys, fmt.Sprintf("ghash:%s", hashStr))
 	return keys
+}
+
+func promptSendID(metadata map[string]any) string {
+	if metadata == nil {
+		return ""
+	}
+	for _, key := range []string{"eval_id", "send_id"} {
+		if s, ok := metadata[key].(string); ok {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func promptLogKeys(agentID, clientIP, platform, prompt, sendID string) []string {
+	keys := getDedupeKeys(agentID, clientIP, platform, prompt)
+	sendID = strings.TrimSpace(sendID)
+	if sendID == "" {
+		return keys
+	}
+	idKeys := []string{"eid:" + sendID}
+	if aid := strings.TrimSpace(agentID); aid != "" {
+		idKeys = append(idKeys, "eid:"+aid+":"+sendID)
+	}
+	return append(idKeys, keys...)
+}
+
+func lookupPromptDedupe(keys []string) (promptDedupeCacheEntry, bool) {
+	if len(keys) == 0 {
+		return promptDedupeCacheEntry{}, false
+	}
+	promptDedupeLock.RLock()
+	defer promptDedupeLock.RUnlock()
+	var best promptDedupeCacheEntry
+	found := false
+	for _, k := range keys {
+		cached, exists := promptDedupeMap[k]
+		if !exists {
+			continue
+		}
+		if !found || cached.timestamp.After(best.timestamp) {
+			best = cached
+			found = true
+		}
+	}
+	return best, found
+}
+
+// collapseIncomingPrompt decides whether this intercept is the same send as a recent row.
+// A new eval_id / send_id is a new user Send, even when the prompt text is identical.
+func collapseIncomingPrompt(keys []string, sendID string) ([]byte, bool) {
+	entry, hit := lookupPromptDedupe(keys)
+	if !hit || len(entry.responseBytes) == 0 {
+		return nil, false
+	}
+	age := time.Since(entry.timestamp)
+	sendID = strings.TrimSpace(sendID)
+	if sendID != "" {
+		if entry.sendID == sendID && age < promptSameSendWindow {
+			return entry.responseBytes, true
+		}
+		if entry.sendID == "" && age < promptCrossSourceWindow {
+			return entry.responseBytes, true
+		}
+		return nil, false
+	}
+	if age < promptPacketRetryWindow {
+		return entry.responseBytes, true
+	}
+	return nil, false
+}
+
+func rememberPromptSendID(keys []string, sendID string) {
+	sendID = strings.TrimSpace(sendID)
+	if sendID == "" || len(keys) == 0 {
+		return
+	}
+	promptDedupeLock.Lock()
+	defer promptDedupeLock.Unlock()
+	for _, k := range keys {
+		cached, exists := promptDedupeMap[k]
+		if !exists || cached.sendID != "" {
+			continue
+		}
+		cached.sendID = sendID
+		promptDedupeMap[k] = cached
+	}
 }
 
 func getFileDedupeKeys(agentID, clientIP, platform, fileName, prompt string) []string {
@@ -125,6 +224,10 @@ func checkPromptDedupe(keys []string, maxAge time.Duration) ([]byte, bool) {
 }
 
 func savePromptDedupe(keys []string, responseBytes []byte) {
+	savePromptDedupeSend(keys, responseBytes, "")
+}
+
+func savePromptDedupeSend(keys []string, responseBytes []byte, sendID string) {
 	if len(keys) == 0 || len(responseBytes) == 0 {
 		return
 	}
@@ -141,6 +244,7 @@ func savePromptDedupe(keys []string, responseBytes []byte) {
 	entry := promptDedupeCacheEntry{
 		responseBytes: responseBytes,
 		timestamp:     now,
+		sendID:        strings.TrimSpace(sendID),
 	}
 	for _, k := range keys {
 		promptDedupeMap[k] = entry
@@ -449,29 +553,39 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 	// reuse the previous verdict without writing a duplicate log to logstore!
 	var dedupeKeys []string
 	if !uploadScan && !evalOnly {
-		dedupeKeys = getDedupeKeys(payload.AgentID, payload.ClientIP, payload.Platform, payload.Prompt)
-		// Tight 1.2s window: deduplicate ONLY near-instant race between extension & proxy on a SINGLE send click.
-		// Deliberate 2nd Enter press (>1.2s) must ALWAYS be logged as a separate prompt!
-		if cachedBytes, hit := checkPromptDedupe(dedupeKeys, 1200*time.Millisecond); hit {
+		sendID := promptSendID(payload.Metadata)
+		dedupeKeys = promptLogKeys(payload.AgentID, payload.ClientIP, payload.Platform, payload.Prompt, sendID)
+		// Same eval_id / send_id, or a same-instant packet retry: reuse the verdict, no 2nd row.
+		// A new eval_id is a new user Send — log it even when the prompt text is identical.
+		if cachedBytes, hit := collapseIncomingPrompt(dedupeKeys, sendID); hit {
+			rememberPromptSendID(dedupeKeys, sendID)
 			ctx.SetStatusCode(fasthttp.StatusOK)
 			ctx.SetContentType("application/json; charset=utf-8")
 			ctx.SetBody(cachedBytes)
 			return
 		}
-		waitCh, isFirst := reservePromptInFlight(dedupeKeys)
+		waitKeys := dedupeKeys
+		if sendID != "" {
+			waitKeys = promptLogKeys(payload.AgentID, payload.ClientIP, payload.Platform, "", sendID)
+			if len(waitKeys) == 0 {
+				waitKeys = []string{"eid:" + sendID}
+			}
+		}
+		waitCh, isFirst := reservePromptInFlight(waitKeys)
 		if !isFirst && waitCh != nil {
 			select {
 			case <-waitCh:
-				if cachedBytes, hit := checkPromptDedupe(dedupeKeys, 1200*time.Millisecond); hit {
+				if cachedBytes, hit := collapseIncomingPrompt(dedupeKeys, sendID); hit {
+					rememberPromptSendID(dedupeKeys, sendID)
 					ctx.SetStatusCode(fasthttp.StatusOK)
 					ctx.SetContentType("application/json; charset=utf-8")
 					ctx.SetBody(cachedBytes)
 					return
 				}
-			case <-time.After(1200 * time.Millisecond):
+			case <-time.After(400 * time.Millisecond):
 			}
 		} else if isFirst {
-			defer releasePromptInFlight(dedupeKeys)
+			defer releasePromptInFlight(waitKeys)
 		}
 	}
 
@@ -715,7 +829,7 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 	respBytes, err := sonic.Marshal(respMap)
 	if err == nil {
 		if len(dedupeKeys) > 0 {
-			savePromptDedupe(dedupeKeys, respBytes)
+			savePromptDedupeSend(dedupeKeys, respBytes, promptSendID(payload.Metadata))
 		}
 		ctx.SetStatusCode(fasthttp.StatusOK)
 		ctx.SetContentType("application/json; charset=utf-8")
@@ -1184,9 +1298,14 @@ func (h *BrowserAIHandler) interceptFile(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	fileSendID := promptSendID(metadata)
 	fileDedupeKeys := getFileDedupeKeys(agentID, clientIP, platform, fileName, prompt)
-	// Tight 1.2s window for multi-part file packet race on the same submit.
-	if cachedBytes, hit := checkPromptDedupe(fileDedupeKeys, 1200*time.Millisecond); hit {
+	if fileSendID != "" {
+		fileDedupeKeys = append([]string{"feid:" + fileSendID + ":" + strings.ToLower(strings.TrimSpace(fileName))}, fileDedupeKeys...)
+	}
+	// Same send_id, or a same-instant packet retry. A new send_id logs again.
+	if cachedBytes, hit := collapseIncomingPrompt(fileDedupeKeys, fileSendID); hit {
+		rememberPromptSendID(fileDedupeKeys, fileSendID)
 		ctx.SetStatusCode(fasthttp.StatusOK)
 		ctx.SetContentType("application/json; charset=utf-8")
 		ctx.SetBody(cachedBytes)
@@ -1196,13 +1315,14 @@ func (h *BrowserAIHandler) interceptFile(ctx *fasthttp.RequestCtx) {
 	if !isFirstF && waitChF != nil {
 		select {
 		case <-waitChF:
-			if cachedBytes, hit := checkPromptDedupe(fileDedupeKeys, 1200*time.Millisecond); hit {
+			if cachedBytes, hit := collapseIncomingPrompt(fileDedupeKeys, fileSendID); hit {
+				rememberPromptSendID(fileDedupeKeys, fileSendID)
 				ctx.SetStatusCode(fasthttp.StatusOK)
 				ctx.SetContentType("application/json; charset=utf-8")
 				ctx.SetBody(cachedBytes)
 				return
 			}
-		case <-time.After(1200 * time.Millisecond):
+		case <-time.After(400 * time.Millisecond):
 		}
 	} else if isFirstF {
 		defer releasePromptInFlight(fileDedupeKeys)
@@ -1347,7 +1467,7 @@ func (h *BrowserAIHandler) interceptFile(ctx *fasthttp.RequestCtx) {
 	}
 	if respBytes, err := sonic.Marshal(respMap); err == nil {
 		if len(fileDedupeKeys) > 0 {
-			savePromptDedupe(fileDedupeKeys, respBytes)
+			savePromptDedupeSend(fileDedupeKeys, respBytes, fileSendID)
 		}
 		ctx.SetStatusCode(fasthttp.StatusOK)
 		ctx.SetContentType("application/json; charset=utf-8")

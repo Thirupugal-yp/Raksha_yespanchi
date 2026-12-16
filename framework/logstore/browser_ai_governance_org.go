@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/gateway/gateway/framework/configstore/tables"
 )
@@ -61,6 +62,28 @@ func userMatchesAgentNeedles(u tables.TableUser, needles map[string]struct{}) bo
 // ResolveAgentOrgContext maps Guard identity → governance user → team → BU → customer.
 // Missing membership is OK: returns empty slices (Common + direct user-assign still work).
 func (m *BrowserAIManager) ResolveAgentOrgContext(ctx context.Context, agentEmail, agentUsername, agentUPN string) *AgentOrgContext {
+	key := strings.ToLower(strings.TrimSpace(agentEmail) + "\x1f" + strings.TrimSpace(agentUsername) + "\x1f" + strings.TrimSpace(agentUPN))
+	m.mu.RLock()
+	if hit, ok := m.orgCache[key]; ok && hit.org != nil && time.Since(hit.at) < 10*time.Second {
+		cp := *hit.org
+		m.mu.RUnlock()
+		return &cp
+	}
+	m.mu.RUnlock()
+	org := m.resolveAgentOrgContextUncached(ctx, agentEmail, agentUsername, agentUPN)
+	m.mu.Lock()
+	if m.orgCache == nil {
+		m.orgCache = map[string]orgCacheEntry{}
+	}
+	if len(m.orgCache) > 128 {
+		m.orgCache = map[string]orgCacheEntry{}
+	}
+	m.orgCache[key] = orgCacheEntry{org: org, at: time.Now()}
+	m.mu.Unlock()
+	return org
+}
+
+func (m *BrowserAIManager) resolveAgentOrgContextUncached(ctx context.Context, agentEmail, agentUsername, agentUPN string) *AgentOrgContext {
 	org := &AgentOrgContext{}
 	db := m.GetDB()
 	if db == nil {

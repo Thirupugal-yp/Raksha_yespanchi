@@ -1853,6 +1853,7 @@ def _extract_tar_archive_members_text(
     total = 0
     n_files = 0
     import tarfile, io
+    leaf_items: list[tuple[str, bytes]] = []
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
             for member in tf.getmembers():
@@ -1913,16 +1914,12 @@ def _extract_tar_archive_members_text(
                     chunks.append(piece)
                     total += len(piece)
                     continue
-                try:
-                    t = _extract_text_from_file_bytes(inner, "", base)
-                except Exception as exc:
-                    t = f"[UNSCANNED:{base}] extract error: {str(exc)[:120]}"
-                if t and t.strip():
-                    piece = f"[FILE:{base}]\n{t.strip()}"
-                else:
-                    piece = f"[UNSCANNED:{base}|type:{inner_kind or 'unknown'}] no extractable text"
-                chunks.append(piece)
-                total += len(piece)
+                leaf_items.append((base, inner))
+        if leaf_items:
+            parallel = _extract_members_parallel(leaf_items, max_chars)
+            if parallel:
+                chunks.append(parallel)
+                total += len(parallel)
     except Exception as e:
         # If it's a standalone .gz, .bz2, or .xz file (not tar archive), decompress directly
         if data.startswith(b"\x1f\x8b"):
@@ -4110,6 +4107,14 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
             **_agent_metadata_fields(),
             "evaluation_only": bool(evaluation_only),
         }
+        try:
+            from config_caches_rules import current_prompt_send_id
+
+            _sid = current_prompt_send_id()
+            if _sid:
+                metadata["send_id"] = _sid
+        except Exception:
+            pass
         if "[REDACTED]" in prompt.upper() or (extracted_text and "[REDACTED]" in str(extracted_text).upper()):
             metadata["action"] = "Redacted"
             metadata["is_redacted"] = True
@@ -4138,20 +4143,37 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
                     method="POST"
                 )
                 try:
-                    default_to = "20" if is_ollama_inspection_enabled(domain) else "5"
-                    eval_timeout = float(os.getenv("GATEWAY_EVAL_TIMEOUT", default_to))
+                    # Prompt Log writes can outlive a 5s budget when the API is busy.
+                    # A short timeout dropped the row and printed a proxy error.
+                    eval_timeout = float(os.getenv("GATEWAY_EVAL_TIMEOUT", "20"))
                 except Exception:
-                    eval_timeout = 20.0 if is_ollama_inspection_enabled(domain) else 5.0
+                    eval_timeout = 20.0
                 eval_timeout = max(2.0, min(eval_timeout, 30.0))
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                with opener.open(req, timeout=eval_timeout) as response:
-                    if response.status == 200:
-                        res_data = json.loads(response.read().decode("utf-8"))
-                        break
-                    print(
-                        f"[Gateway Proxy] Prompt Log POST status={response.status} url={base}/api/browser-ai/intercept",
-                        flush=True,
-                    )
+                last_exc = None
+                for attempt in range(2):
+                    try:
+                        with opener.open(req, timeout=eval_timeout) as response:
+                            if response.status == 200:
+                                res_data = json.loads(response.read().decode("utf-8"))
+                                last_exc = None
+                                break
+                            print(
+                                f"[Gateway Proxy] Prompt Log POST status={response.status} url={base}/api/browser-ai/intercept",
+                                flush=True,
+                            )
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt == 0:
+                            continue
+                        print(
+                            f"[Gateway Proxy] Prompt Log POST failed ({type(exc).__name__}: {exc}) → {base}/api/browser-ai/intercept",
+                            flush=True,
+                        )
+                if res_data is not None:
+                    break
+                if last_exc is not None:
+                    continue
             except Exception as exc:
                 print(
                     f"[Gateway Proxy] Prompt Log POST failed ({type(exc).__name__}: {exc}) → {base}/api/browser-ai/intercept",
@@ -4185,9 +4207,8 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
     # Backend / evaluator miss — regex already ran locally above.
     # When backend is down/unreachable, if prompt did not violate any local DLP rules,
     # allow safe passthrough so browsers never get proxy network errors!
+    # The caller already owns this Prompt Log post. Do not queue send_to_backend again.
     backend_miss = "backend unreachable or AI Guard Bot could not evaluate"
-    if not evaluation_only:
-        log_prompt_async(platform, domain, prompt, client_ip, url, method)
     return True, "", "Allowed", prompt, "", backend_miss
 
 

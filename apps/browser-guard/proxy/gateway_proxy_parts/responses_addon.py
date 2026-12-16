@@ -2795,6 +2795,10 @@ class BrowserAIInterceptor:
         prompt = (prompt or "").strip()
         if not prompt:
             return
+        try:
+            begin_prompt_send()
+        except Exception:
+            pass
         # Responses-API wire (ChatGPT app / Codex, any client on it): only the user's own
         # typed words are a prompt. Agent loop steps resend the whole history ending in a
         # tool output, and the app writes its own turns (titles, injected skills) — those
@@ -2924,9 +2928,18 @@ class BrowserAIInterceptor:
         except Exception:
             pass
         client_ip = get_client_ip(flow)
-        if is_duplicate_event(domain, full_prompt, ttl=DEDUPE_TTL, mark=False):
-            # Retransmit of the same send: never log twice, but still enforce below.
+        try:
+            begin_prompt_send()
+        except Exception:
             pass
+        if is_duplicate_event(domain, full_prompt, ttl=DEDUPE_TTL, mark=False):
+            # Retransmit of the same send still enforces. A later identical Send logs again.
+            try:
+                log_repeat_prompt_if_new_send(
+                    platform, domain, full_prompt, client_ip, req.url, req.method,
+                )
+            except Exception:
+                pass
         _log_full_prompt("PROMPT", req.url or domain, full_prompt, f"via={platform} | protobuf")
         allowed, rule_triggered, action, redacted_prompt, reply_text = evaluate_prompt_coalesced(
             platform=platform,
@@ -3270,6 +3283,12 @@ class BrowserAIInterceptor:
                 method=flow.request.method,
             )
         allowed, rule_triggered, action, redacted_prompt, reply_text = decision
+        try:
+            log_repeat_prompt_if_new_send(
+                platform, domain, prompt, client_ip, flow.request.url, flow.request.method,
+            )
+        except Exception:
+            pass
         if not allowed:
             print(f"[Gateway Proxy] BLOCKED duplicate prompt to {domain} -> Rule: {rule_triggered}")
             make_blocked_response(flow, rule_triggered, host, reply_text=reply_text)
@@ -4506,6 +4525,10 @@ class BrowserAIInterceptor:
         if is_duplicate_event(domain, prompt, ttl=DEDUPE_TTL, mark=False):
             return
         _record_predict_skip("WS", domain, ws_path, prompt, "not_evaluated_by_normal_path", rescued=True)
+        try:
+            begin_prompt_send()
+        except Exception:
+            pass
         _log_full_prompt("PROMPT", flow.request.url or domain, prompt, f"via={platform} rescue=ws")
         allowed, rule_triggered, action, redacted_prompt, reply_text = evaluate_prompt_coalesced(
             platform=platform,
@@ -5111,7 +5134,8 @@ class BrowserAIInterceptor:
                         pass
                     file_ids = _extract_upload_flow_file_ids(flow, raw_text_n)
                     if file_ids and fname_n and _is_real_user_upload_name(fname_n):
-                        remember_upload_filename(file_ids[0], fname_n)
+                        for _fid in file_ids:
+                            remember_upload_filename(_fid, fname_n)
                     cache_upload_file(
                         bind,
                         file_name=fname_n or "",
@@ -5119,6 +5143,7 @@ class BrowserAIInterceptor:
                         content_type=content_type_n,
                         upload_reason=upload_reason_n or "",
                         file_id=file_ids[0] if file_ids else "",
+                        file_ids=file_ids,
                         extracted_text=ext_txt_n,
                     )
                     print(
@@ -5258,7 +5283,8 @@ class BrowserAIInterceptor:
                     if bind and (confident_nt or payload_ok_nt):
                         file_ids = _extract_upload_flow_file_ids(flow, raw_text_nt)
                         if file_ids and fname_nt and _is_real_user_upload_name(fname_nt):
-                            remember_upload_filename(file_ids[0], fname_nt)
+                            for _fid in file_ids:
+                                remember_upload_filename(_fid, fname_nt)
                         cache_upload_file(
                             bind,
                             file_name=fname_nt or "",
@@ -5266,6 +5292,7 @@ class BrowserAIInterceptor:
                             content_type=content_type_nt,
                             upload_reason=upload_reason_nt or "",
                             file_id=file_ids[0] if file_ids else "",
+                            file_ids=file_ids,
                             extracted_text=ext_txt_nt,
                         )
                         print(
@@ -5475,8 +5502,11 @@ class BrowserAIInterceptor:
                 return
 
             file_ids = _extract_upload_flow_file_ids(flow, raw_text)
-            if file_ids and fname and _is_real_user_upload_name(fname):
+            if file_ids and fname and _is_real_user_upload_name(fname) and len(file_ids) == 1:
                 remember_upload_filename(file_ids[0], fname)
+            elif file_ids and fname and _is_real_user_upload_name(fname):
+                for _fid in file_ids:
+                    remember_upload_filename(_fid, fname)
             cache_domains = [domain]
             # File CDN Target (e.g. files.claudeusercontent.com) must also land in the
             # chat Target queue so Send can extract + rule-check quickly.
@@ -5510,7 +5540,9 @@ class BrowserAIInterceptor:
                             content_type=pct or "application/octet-stream",
                             upload_reason=upload_reason or "upload_endpoint",
                             file_id=fid_part,
+                            file_ids=[fid_part] if fid_part else [],
                             extracted_text=ext_txt,
+                            _split_ok=False,
                         )
                     cached_label = ", ".join(p[0] or f"attachment {k + 1}" for k, p in enumerate(multi_parts))
                 else:
@@ -5521,6 +5553,7 @@ class BrowserAIInterceptor:
                         content_type=content_type,
                         upload_reason=upload_reason or "upload_endpoint",
                         file_id=file_ids[0] if file_ids else "",
+                        file_ids=file_ids,
                         extracted_text=ext_txt,
                     )
             file_text = (ext_txt or "").strip()
@@ -6270,32 +6303,43 @@ class BrowserAIInterceptor:
                     url=flow.request.url,
                     method="WS",
                 )
-                allowed, rule_triggered, action, redacted_prompt, reply_text = decision
-                if not allowed:
-                    # 2nd socket: drop ask, skip another inject if block UI already painted.
+            allowed, rule_triggered, action, redacted_prompt, reply_text = decision
+            if not _is_pplx:
+                try:
+                    log_repeat_prompt_if_new_send(
+                        platform, domain, ws_prompt, client_ip, flow.request.url, "WS",
+                    )
+                except Exception:
+                    pass
+            if not allowed:
+                # 2nd socket: drop ask, skip another inject if block UI already painted.
+                _drop_websocket_outbound(msg)
+                if not _is_pplx:
+                    inject_websocket_reply(flow, host, (reply_text or "").strip())
+            elif action == "Warned":
+                if _is_pplx:
                     _drop_websocket_outbound(msg)
-                    if not _is_pplx:
-                        inject_websocket_reply(flow, host, (reply_text or "").strip())
-                elif action == "Warned":
-                    if _is_pplx:
-                        _drop_websocket_outbound(msg)
-                    else:
-                        _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
-                elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
-                    if _is_pplx:
-                        # Drop duplicate ask entirely — first socket already forwarded redacted text.
-                        _drop_websocket_outbound(msg)
-                    else:
-                        self._maybe_rewrite_redacted_ws(
-                            flow, msg, host, domain, action, rule_triggered,
-                            content, ws_prompt, redacted_prompt, reply_text,
-                            confident_send=confident_ws,
-                        )
-                elif _is_pplx:
-                    # Allowed duplicate on 2nd socket — drop to avoid twin threads/bubbles.
+                else:
+                    _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
+            elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
+                if _is_pplx:
+                    # Drop duplicate ask entirely — first socket already forwarded redacted text.
                     _drop_websocket_outbound(msg)
-                return
+                else:
+                    self._maybe_rewrite_redacted_ws(
+                        flow, msg, host, domain, action, rule_triggered,
+                        content, ws_prompt, redacted_prompt, reply_text,
+                        confident_send=confident_ws,
+                    )
+            elif _is_pplx:
+                # Allowed duplicate on 2nd socket — drop to avoid twin threads/bubbles.
+                _drop_websocket_outbound(msg)
+            return
 
+            try:
+                begin_prompt_send()
+            except Exception:
+                pass
             _log_full_prompt("PROMPT", flow.request.url or domain, ws_prompt, f"via={platform}")
             mark_duplicate_event(domain, ws_prompt)
             allowed, rule_triggered, action, redacted_prompt, reply_text = evaluate_prompt_coalesced(
@@ -6416,6 +6460,13 @@ class BrowserAIInterceptor:
                     method="WS",
                 )
             allowed, rule_triggered, action, redacted_prompt, reply_text = decision
+            if not _is_pplx2:
+                try:
+                    log_repeat_prompt_if_new_send(
+                        platform, domain, prompt, get_client_ip(flow), flow.request.url, "WS",
+                    )
+                except Exception:
+                    pass
             if not allowed:
                 _drop_websocket_outbound(msg)
                 if not _is_pplx2:
@@ -6444,6 +6495,10 @@ class BrowserAIInterceptor:
             return
 
         client_ip = get_client_ip(flow)
+        try:
+            begin_prompt_send()
+        except Exception:
+            pass
         print(f"[Gateway Proxy] WebSocket prompt | {client_ip} -> {platform} ({domain}) | {prompt[:80]!r}")
         allowed, rule_triggered, action, redacted_prompt, reply_text = evaluate_prompt_coalesced(
             platform=platform,

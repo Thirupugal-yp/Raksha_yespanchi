@@ -248,6 +248,35 @@ def lookup_mitm_upload_verdict(
         time.sleep(0.12)
 
 
+def lookup_mitm_upload_extract(sha256_hex: str) -> str:
+    """Reuse MitM's type-based extract for the same file bytes, if the sidecar is still fresh."""
+    digest = str(sha256_hex or "").strip().lower()
+    if len(digest) != 64:
+        return ""
+    path = os.path.join(os.path.dirname(_upload_verdicts_path()), "upload_extracts", digest + ".txt")
+    try:
+        if not os.path.isfile(path):
+            return ""
+        if time.time() - os.path.getmtime(path) > 60 * 60:
+            return ""
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            text = (fh.read() or "").strip()
+        if not text or text.startswith("[UNSCANNED") or "[EXTRACT FAILED]" in text:
+            return ""
+        return text
+    except Exception:
+        return ""
+
+
+def _reuse_mitm_extract(raw_b: bytes) -> str:
+    if not raw_b:
+        return ""
+    try:
+        return lookup_mitm_upload_extract(hashlib.sha256(raw_b).hexdigest())
+    except Exception:
+        return ""
+
+
 def _normalize_host_domain(value: str) -> str:
     """Normalize a hostname, URL, or host:port while preserving IPv6 literals."""
     from urllib.parse import urlsplit
@@ -1764,8 +1793,14 @@ def _publish_extension_predict_logs(
             cap_meta = row[4] if len(row) > 4 else ""
             # Hash of the FULL row text: long file names sharing a 120-char prefix must not collide
             # (a collided row was silently dropped from the Prompt Log).
-            dedupe = f"{clean_h}|{(f_act or '').lower()}|{hashlib.sha1(body.encode('utf-8', 'ignore')).hexdigest()}"
-            if now - float(_ext_predict_log_at.get(dedupe) or 0) < _EXT_PREDICT_LOG_TTL:
+            eid_key = str(eval_id or "").strip()
+            dedupe = (
+                f"{clean_h}|{eid_key}|{(f_act or '').lower()}|{hashlib.sha1(body.encode('utf-8', 'ignore')).hexdigest()}"
+                if eid_key
+                else f"{clean_h}|{(f_act or '').lower()}|{hashlib.sha1(body.encode('utf-8', 'ignore')).hexdigest()}"
+            )
+            retry_ttl = 0.25 if eid_key else _EXT_PREDICT_LOG_TTL
+            if now - float(_ext_predict_log_at.get(dedupe) or 0) < retry_ttl:
                 continue
             _ext_predict_log_at[dedupe] = now
             meta = {
@@ -4201,13 +4236,20 @@ def _check_prompt_raw(
             f["detected_real_type"] = detect_real_file_type(raw_b or b"", ftext, fname, ctype) if (raw_b or ftext) else ""
         except Exception:
             f["detected_real_type"] = ""
-        # Always re-extract when bytes are present — never trust a prior extracted_text
-        # (same name/type can carry different content). Skip only when we have no bytes
-        # and client already sent a non-empty extract.
+        # Reuse MitM extract when the same bytes were already extracted at upload.
+        # Re-extract only when bytes are new or the prior extract is empty/failed.
         prior_ext = str(f.get("extracted_text") or "").strip()
         if prior_ext and not raw_b:
             continue
-        if prior_ext and raw_b:
+        if raw_b:
+            reused = _reuse_mitm_extract(raw_b)
+            if reused:
+                f["extracted_text"] = reused
+                f["extract_ok"] = True
+                f["extract_pct"] = 100
+                f["extract_chars"] = len(reused)
+                f["extract_ms"] = 0
+                continue
             f["extracted_text"] = ""  # force fresh extract for this attach
         _extract_jobs.append((_fi, fname, ctype, ftext, raw_b))
 
@@ -4221,7 +4263,7 @@ def _check_prompt_raw(
 
         try:
             from config_caches_rules import bulk_extract_workers as _bulk_workers
-            workers = _bulk_workers(len(_extract_jobs), floor=4, ceiling=32)
+            workers = _bulk_workers(len(_extract_jobs), floor=4, ceiling=64)
         except Exception:
             try:
                 _cpu = int(os.cpu_count() or 4)
@@ -5140,6 +5182,9 @@ def _check_prompt_raw(
         "file_count": len(files_list),
         "image_count": len(images_list),
     }
+    if str(eval_id or "").strip():
+        meta["eval_id"] = str(eval_id).strip()
+        meta["id"] = str(eval_id).strip()
     _ai_email = (user_email or "").strip().lower()
     if _ai_email and "@" in _ai_email:
         meta["user_email"] = _ai_email
@@ -6095,6 +6140,15 @@ def extract_files_only(
             out_files.append(f)
             continue
         if raw_b:
+            reused = _reuse_mitm_extract(raw_b)
+            if reused:
+                f["extracted_text"] = reused
+                f["extract_ok"] = True
+                f["extract_pct"] = 100
+                f["extract_chars"] = len(reused)
+                f["extract_ms"] = 0
+                out_files.append(f)
+                continue
             f["extracted_text"] = ""
             _extract_jobs.append((_fi, fname, ctype, ftext, raw_b))
         else:
@@ -6127,7 +6181,7 @@ def extract_files_only(
 
         try:
             from config_caches_rules import bulk_extract_workers as _bulk_workers
-            workers = _bulk_workers(len(_extract_jobs), floor=4, ceiling=32)
+            workers = _bulk_workers(len(_extract_jobs), floor=4, ceiling=64)
         except Exception:
             workers = min(8, max(2, len(_extract_jobs)))
         print(

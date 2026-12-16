@@ -78,10 +78,10 @@ def run(rows, record_after=None):
 
 got = run(None)
 print("Guard only: posted after", got); check("Guard only posts at once", len(got) == 1 and got[0] < 0.3, True)
-got = run([("chrome", "connected")], record_after=0.6)
-check("extension logged it -> Guard does not log again", got, [])
+got = run([("chrome", "connected")], record_after=0.0)
+check("extension already logged -> Guard does not log again", got, [])
 got = run([("chrome", "connected")])
-print("extension silent: posted after", got); check("extension silent -> Guard still logs", len(got) == 1 and got[0] < W + 0.4, True)
+print("extension silent: posted after", got); check("extension silent -> Guard still logs at once", len(got) == 1 and got[0] < 0.3, True)
 
 print("ALL OK" if not failed else f"{failed} FAILED")
 sys.exit(bool(failed))

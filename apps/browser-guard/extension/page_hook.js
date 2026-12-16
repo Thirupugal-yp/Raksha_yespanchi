@@ -11149,22 +11149,51 @@
     pushStagedFile(stagedItem);
     try { startFileProcessingWatch(); } catch (_) {}
 
+    function stagedAttachReadsPending() {
+      for (var pi = 0; pi < stagedFiles.length; pi++) {
+        var pit = stagedFiles[pi];
+        if (pit && pit.scan_pending && !pit._attach_ready && !pit._read_failed) return true;
+      }
+      return false;
+    }
+
+    function flushStagedAttachBatch() {
+      var batch = [];
+      for (var bi = 0; bi < stagedFiles.length; bi++) {
+        var bit = stagedFiles[bi];
+        if (!bit || bit._attach_asked || bit._read_failed || !bit._attach_ready) continue;
+        bit._attach_asked = true;
+        batch.push(bit);
+      }
+      if (!batch.length) return;
+      askSilently("", batch).then(function (dec) {
+        for (var bj = 0; bj < batch.length; bj++) {
+          var item = batch[bj];
+          if (item && item._read_failed) {
+            setFileVerdict(item, "blocked", "File Verification Failed", "Could not read this file. Not allowed.");
+            try { pushStagedFile(item); } catch (_) {}
+            continue;
+          }
+          applyFileImportDecision(item, dec);
+        }
+      }).catch(function () {
+        for (var bk = 0; bk < batch.length; bk++) {
+          setFileVerdict(batch[bk], "blocked", "File Verification Failed", "Security checking failed for this file. Not allowed.");
+        }
+      });
+    }
+
     function finishAsk(item) {
       // Read/local hard-fail must stay Blocked — never let a later Allowed overwrite.
       if (item && (item._read_failed || String(item.verdict || "").toLowerCase() === "blocked" && item.verdict_rule === "File Verification Failed")) {
         try { pushStagedFile(item); } catch (_) {}
+        if (!stagedAttachReadsPending()) flushStagedAttachBatch();
         return;
       }
-      askSilently("", [item]).then(function (dec) {
-        if (item && item._read_failed) {
-          setFileVerdict(item, "blocked", "File Verification Failed", "Could not read this file. Not allowed.");
-          try { pushStagedFile(item); } catch (_) {}
-          return;
-        }
-        applyFileImportDecision(item, dec);
-      }).catch(function () {
-        setFileVerdict(item, "blocked", "File Verification Failed", "Security checking failed for this file. Not allowed.");
-      });
+      if (item) item._attach_ready = true;
+      // One Guard check for the whole attach batch once every sibling has bytes.
+      if (stagedAttachReadsPending()) return;
+      flushStagedAttachBatch();
     }
 
     function routeByMagic(magic) {
@@ -15299,7 +15328,7 @@
     }
   }
 
-  function createBlockedFetchResponse(decision, reqUrl, wantsJson) {
+  function createBlockedFetchResponse(decision, reqUrl, wantsJson, reqBody) {
 
     var blockMsg = (decision && decision.message) || "Blocked by security policy.";
 
@@ -15316,11 +15345,25 @@
     }
 
     var u = String(reqUrl || (typeof location !== "undefined" ? location.href : "") || "").toLowerCase();
+    var bodyText = (typeof reqBody === "string") ? reqBody : "";
+    var bodyObj = null;
+    if (bodyText && bodyText.charAt(0) === "{") {
+      try { bodyObj = JSON.parse(bodyText); } catch (_) { bodyObj = null; }
+    }
 
-    // Path heuristics only — no AI site domain hardcodes.
-    var isChatGpt = u.includes("/conversation") || u.includes("backend-api");
+    // Path/body shape only — no AI site domain hardcodes.
+    // chat_conversations contains "/conversation"; decide the completion turn first.
+    var isCompletionTurn = (u.indexOf("chat_conversations") >= 0 && u.indexOf("completion") >= 0)
+      || u.indexOf("/v1/messages") >= 0
+      || u.indexOf("append_message") >= 0
+      || u.indexOf("completion_sse") >= 0
+      || !!(bodyObj && bodyObj.turn_message_uuids)
+      || !!(bodyObj && bodyObj.completion_request_id && typeof bodyObj.prompt === "string")
+      || !!(bodyObj && "thinking_mode" in bodyObj && typeof bodyObj.prompt === "string" && bodyObj.rendering_mode);
 
-    var isClaude = u.includes("append_message") || u.includes("completion_sse") || u.includes("/api/organizations/");
+    var isChatGpt = !isCompletionTurn && (u.includes("/conversation") || u.includes("backend-api"));
+
+    var isClaude = isCompletionTurn || u.includes("/api/organizations/");
 
 
 
@@ -15388,21 +15431,46 @@
 
     if (isClaude) {
 
-      var cSse =
-
-        'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_blk_' + Date.now().toString(36) + '","type":"message","role":"assistant","content":[],"model":"claude","stop_reason":null}}\n\n' +
-
-        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' +
-
-        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":' + JSON.stringify(blockMsg) + '}}\n\n' +
-
-        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n' +
-
-        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}\n\n' +
-
-        'event: message_stop\ndata: {"type":"message_stop"}\n\n';
-
-
+      var turn = (bodyObj && bodyObj.turn_message_uuids && typeof bodyObj.turn_message_uuids === "object") ? bodyObj.turn_message_uuids : {};
+      var msgUuid = String(turn.assistant_message_uuid || ("msg_blk_" + Date.now().toString(36)));
+      var parentUuid = String((bodyObj && bodyObj.parent_message_uuid) || turn.human_message_uuid || "");
+      var modelName = String((bodyObj && bodyObj.model) || "claude");
+      var thinkingOpen = !!(bodyObj && "thinking_mode" in bodyObj && bodyObj.thinking_mode && bodyObj.thinking_mode !== "off" && bodyObj.thinking_mode !== "none");
+      if (!bodyObj && isCompletionTurn) thinkingOpen = true;
+      var textIndex = thinkingOpen ? 1 : 0;
+      var nl = isCompletionTurn ? "\r\n" : "\n";
+      var cParts = [];
+      if (isCompletionTurn) {
+        cParts.push("event: conversation_ready" + nl + 'data: {"type":"conversation_ready"}' + nl + nl);
+      }
+      var startMsg = {
+        type: "message_start",
+        message: {
+          id: msgUuid,
+          uuid: msgUuid,
+          type: "message",
+          role: "assistant",
+          content: [],
+          model: modelName,
+          stop_reason: null,
+          stop_sequence: null
+        }
+      };
+      if (parentUuid) startMsg.message.parent_uuid = parentUuid;
+      cParts.push("event: message_start" + nl + "data: " + JSON.stringify(startMsg) + nl + nl);
+      if (thinkingOpen) {
+        cParts.push("event: content_block_start" + nl + 'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","summaries":[],"truncated":true}}' + nl + nl);
+        cParts.push("event: content_block_stop" + nl + 'data: {"type":"content_block_stop","index":0}' + nl + nl);
+      }
+      cParts.push("event: content_block_start" + nl + 'data: {"type":"content_block_start","index":' + textIndex + ',"content_block":{"type":"text","text":""}}' + nl + nl);
+      cParts.push("event: content_block_delta" + nl + "data: " + JSON.stringify({ type: "content_block_delta", index: textIndex, delta: { type: "text_delta", text: blockMsg } }) + nl + nl);
+      cParts.push("event: content_block_stop" + nl + 'data: {"type":"content_block_stop","index":' + textIndex + "}" + nl + nl);
+      cParts.push("event: message_delta" + nl + 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}' + nl + nl);
+      if (isCompletionTurn) {
+        cParts.push("event: message_limit" + nl + 'data: {"type":"message_limit","message_limit":{"type":"within_limit","resetsAt":null,"remaining":null}}' + nl + nl);
+      }
+      cParts.push("event: message_stop" + nl + 'data: {"type":"message_stop"}' + nl + nl);
+      var cSse = cParts.join("");
 
       return new Response(cSse, {
 
@@ -15412,7 +15480,9 @@
 
           "Content-Type": "text/event-stream; charset=utf-8",
 
-          "Cache-Control": "no-cache"
+          "Cache-Control": "no-cache",
+
+          "X-Accel-Buffering": "no"
 
         }
 
@@ -16153,7 +16223,7 @@
           var hncRule = hardBlockedNoCaption.verdict_rule || hardBlockedNoCaption.blocked_reason || "File Security Policy";
           var hncMsg = "Request blocked: file '" + hardBlockedNoCaption.name + "' violates security policy. Please remove the file before sending.";
           showBubble(hncMsg, hncRule, "block");
-          return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: hncMsg, rule: hncRule }, url, fetchWantsJson);
+          return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: hncMsg, rule: hncRule }, url, fetchWantsJson, typeof body === "string" ? body : "");
         }
       }
 
@@ -16312,7 +16382,7 @@
 
         }
 
-        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: corpBlockMsg, rule: "Corporate AI Workspace Policy" }, url, fetchWantsJson);
+        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: corpBlockMsg, rule: "Corporate AI Workspace Policy" }, url, fetchWantsJson, typeof body === "string" ? body : "");
 
       }
 
@@ -16322,7 +16392,7 @@
         var hRule = hardBlockedStaged.verdict_rule || hardBlockedStaged.blocked_reason || "File Security Policy";
         var hMsg = "Request blocked: file '" + hardBlockedStaged.name + "' violates security policy. Please remove the file before sending.";
         showBubble(hMsg, hRule, "block");
-        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: hMsg, rule: hRule }, url, fetchWantsJson);
+        return createBlockedFetchResponse({ blocked: true, action: "Blocked", message: hMsg, rule: hRule }, url, fetchWantsJson, typeof body === "string" ? body : "");
       }
 
       // 0b. Same-send race only: re-evaluate THIS request's prompt. Never sticky-block
@@ -16333,7 +16403,7 @@
           if (raceDec && raceDec.blocked) {
             markUiSendBlocked(promptText, raceDec);
             showBubble(raceDec.message, raceDec.rule, "block");
-            return createBlockedFetchResponse(raceDec, url, fetchWantsJson);
+            return createBlockedFetchResponse(raceDec, url, fetchWantsJson, typeof body === "string" ? body : "");
           }
           // New/clean/redactable text on this send — drop race gate and continue.
           clearUiSendBlockGate();
@@ -16350,7 +16420,7 @@
           if (gemPre && gemPre.blocked) {
             markUiSendBlocked(promptText, gemPre);
             showBubble(gemPre.message, gemPre.rule, "block");
-            return createBlockedFetchResponse(gemPre, url, fetchWantsJson);
+            return createBlockedFetchResponse(gemPre, url, fetchWantsJson, typeof body === "string" ? body : "");
           }
           clearUiSendBlockGate();
         }
@@ -16373,7 +16443,7 @@
 
         showBubble(fetchDecision.message, fetchDecision.rule, "block");
 
-        return createBlockedFetchResponse(fetchDecision, url, fetchWantsJson);
+        return createBlockedFetchResponse(fetchDecision, url, fetchWantsJson, typeof body === "string" ? body : "");
 
       }
 
@@ -16554,7 +16624,7 @@
 
           showBubble(bDec.message, bDec.rule, "block");
 
-          return createBlockedFetchResponse(bDec, url, fetchWantsJson);
+          return createBlockedFetchResponse(bDec, url, fetchWantsJson, typeof body === "string" ? body : "");
 
         }
 
@@ -16786,7 +16856,7 @@
 
         });
 
-        if (!sent) return createBlockedFetchResponse(decision, targetUrl, fetchWantsJson);
+        if (!sent) return createBlockedFetchResponse(decision, targetUrl, fetchWantsJson, typeof body === "string" ? body : (typeof _fetchBodyForDraft === "string" ? _fetchBodyForDraft : ""));
 
         return result;
 

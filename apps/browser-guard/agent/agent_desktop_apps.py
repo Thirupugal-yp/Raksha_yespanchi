@@ -477,6 +477,13 @@ def _notify(
     background MitM traffic must not toast.
     """
     try:
+        from guard_platform import guard_popups_enabled
+
+        if not guard_popups_enabled():
+            return
+    except Exception:
+        pass
+    try:
         if not should_show_guard_notice(host):
             return
     except Exception:

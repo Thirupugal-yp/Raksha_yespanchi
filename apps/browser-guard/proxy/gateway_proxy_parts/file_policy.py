@@ -775,8 +775,6 @@ def enforce_file_send_policy(
         if more:
             seen = {str(e.get("cache_uid") or id(e)) for e in cached_list}
             for e in more:
-                if len(cached_list) >= expected_n:
-                    break
                 uid = str(e.get("cache_uid") or id(e))
                 if uid not in seen:
                     cached_list.append(e)
@@ -1839,7 +1837,7 @@ def enforce_file_send_policy(
     else:
         from concurrent.futures import ThreadPoolExecutor, as_completed
         try:
-            workers = bulk_extract_workers(len(prepared), floor=4, ceiling=32)
+            workers = bulk_extract_workers(len(prepared), floor=4, ceiling=64)
         except Exception:
             workers = min(16, max(4, len(prepared)))
         print(f"[Gateway Proxy] FILE bulk extract | files={len(prepared)} | workers={workers}")

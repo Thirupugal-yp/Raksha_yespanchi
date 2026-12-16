@@ -904,10 +904,37 @@ func mergeAgentSeenAIEmails(existing, incoming AgentSeenAIEmails) AgentSeenAIEma
 
 const (
 	promptDedupCrossWriterWindow = 10 * time.Second
-	promptDedupSameWriterWindow  = 1500 * time.Millisecond
+	// Same writer packet retry. A real second Send of the same text after this
+	// gap is a new Prompt Log row, even when the employee presses Send again quickly.
+	promptDedupSameWriterWindow = 300 * time.Millisecond
 )
 
 // promptLogWriter: "extension" (browser extension check) or "proxy" (MitM / desktop).
+func promptLogSendID(metadata map[string]any) string {
+	if metadata == nil {
+		return ""
+	}
+	for _, key := range []string{"eval_id", "send_id"} {
+		if s, ok := metadata[key].(string); ok {
+			if s = strings.TrimSpace(s); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func promptLogSendIDFromJSON(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return ""
+	}
+	return promptLogSendID(meta)
+}
+
 func promptLogWriter(metadata map[string]any) string {
 	if metadata != nil {
 		if src, ok := metadata["source"].(string); ok && strings.EqualFold(strings.TrimSpace(src), "extension") {
@@ -1469,6 +1496,50 @@ type BrowserAIManager struct {
 	// locking remote Postgres for ~10s and starving Guard Target/rules refresh.
 	scopeColumnsOnce   sync.Once
 	targetAppsOnce     sync.Once
+	activeRules        []BrowserGuardRule
+	activeRulesAt      time.Time
+	targetsCache       []BrowserTargetWebsite
+	targetsCacheAt     time.Time
+	targetsLoad        sync.Mutex
+	controlsCache      *BrowserControlSettings
+	controlsCacheAt    time.Time
+	controlsLoad       sync.Mutex
+	controlOverrides   []BrowserControlSettings
+	controlOverridesAt time.Time
+	agentScopeCache    map[string]agentScopeCacheEntry
+	logsCountKey       string
+	logsCountTotal     int64
+	logsCountAt        time.Time
+	// promptPersistMu serializes caption/dedup/create so one Send cannot become two rows
+	// while the remote DB round trip is still in flight.
+	promptPersistMu    sync.Mutex
+	recentPromptLogs   []BrowserAILog
+	recentPromptWarmAt time.Time
+	logsPageMu         sync.RWMutex
+	logsPageKey        string
+	logsPage           []BrowserAILog
+	logsPageTotal      int64
+	logsPageGen        uint64
+	logsPageStamp      uint64
+	logsPageReady      bool
+	agentIdentCache    agentIdentities
+	agentIdentAt       time.Time
+	orgCache           map[string]orgCacheEntry
+}
+
+type agentScopeCacheEntry struct {
+	email     string
+	username  string
+	upn       string
+	adDomain  string
+	domainUser string
+	pinned    bool
+	at        time.Time
+}
+
+type orgCacheEntry struct {
+	org *AgentOrgContext
+	at  time.Time
 }
 
 var (
@@ -1476,7 +1547,7 @@ var (
 )
 
 func NewBrowserAIManager(db *gorm.DB) *BrowserAIManager {
-	m := &BrowserAIManager{db: db}
+	m := &BrowserAIManager{db: db, recentPromptWarmAt: time.Now()}
 	if db != nil {
 		if _, ok := browserAIDBMigrated.Load(db); ok {
 			m.migrated = true
@@ -1801,15 +1872,56 @@ func (m *BrowserAIManager) GetLogsForAgent(ctx context.Context, agentID, hostnam
 		)
 	}
 
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
 	if limit <= 0 {
 		limit = 50
 	}
+	pageKey := strings.Join([]string{agentID, hostname, platform, status, action, search, strconv.Itoa(limit), strconv.Itoa(offset)}, "\x1f")
+	m.logsPageMu.RLock()
+	if m.logsPageReady && m.logsPageKey == pageKey && m.logsPageGen == m.logsPageStamp {
+		logs = append([]BrowserAILog(nil), m.logsPage...)
+		total = m.logsPageTotal
+		m.logsPageMu.RUnlock()
+		return logs, total, nil
+	}
+	startStamp := m.logsPageStamp
+	m.logsPageMu.RUnlock()
 
-	err := query.Order("timestamp DESC").Limit(limit).Offset(offset).Find(&logs).Error
+	countKey := strings.Join([]string{agentID, hostname, platform, status, action, search}, "\x1f")
+	m.mu.RLock()
+	countHit := m.logsCountKey == countKey && time.Since(m.logsCountAt) < 15*time.Second
+	if countHit {
+		total = m.logsCountTotal
+	}
+	m.mu.RUnlock()
+
+	var countErr error
+	var findErr error
+	var wg sync.WaitGroup
+	if !countHit {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			countErr = query.Session(&gorm.Session{}).Count(&total).Error
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		findErr = query.Session(&gorm.Session{}).Order("timestamp DESC").Limit(limit).Offset(offset).Find(&logs).Error
+	}()
+	wg.Wait()
+	if countErr != nil {
+		return nil, 0, countErr
+	}
+	if !countHit {
+		m.mu.Lock()
+		m.logsCountKey = countKey
+		m.logsCountTotal = total
+		m.logsCountAt = time.Now()
+		m.mu.Unlock()
+	}
+
+	err := findErr
 	if err == nil {
 		ids := make([]string, 0, len(logs))
 		hosts := make([]string, 0, len(logs))
@@ -1817,7 +1929,7 @@ func (m *BrowserAIManager) GetLogsForAgent(ctx context.Context, agentID, hostnam
 			ids = append(ids, logs[i].AgentID)
 			hosts = append(hosts, logs[i].AgentHostname)
 		}
-		idents := agentIdentityByID(ctx, db, ids, hosts)
+		idents := m.cachedAgentIdentities(ctx, db, ids, hosts)
 		for i := range logs {
 			ident := idents.lookup(logs[i].AgentID, logs[i].AgentHostname)
 			logs[i].UserEmail = ident.Email
@@ -1846,6 +1958,14 @@ func (m *BrowserAIManager) GetLogsForAgent(ctx context.Context, agentID, hostnam
 					logs[i].Status = "Redacted (Confidential Data Pre-Redacted)"
 				}
 			}
+		}
+	}
+	if err == nil {
+		m.logsPageMu.RLock()
+		unchanged := m.logsPageStamp == startStamp
+		m.logsPageMu.RUnlock()
+		if unchanged {
+			m.storeLogsPage(pageKey, logs, total)
 		}
 	}
 	return logs, total, err
@@ -2796,7 +2916,9 @@ func (m *BrowserAIManager) ClearLogsInRange(ctx context.Context, since, until *t
 	}
 	q := db.WithContext(ctx)
 	if since == nil && until == nil {
-		return q.Exec("DELETE FROM browser_ai_logs").Error
+		err := q.Exec("DELETE FROM browser_ai_logs").Error
+		m.invalidateLogsPage()
+		return err
 	}
 	query := q.Model(&BrowserAILog{})
 	if since != nil {
@@ -2805,7 +2927,9 @@ func (m *BrowserAIManager) ClearLogsInRange(ctx context.Context, since, until *t
 	if until != nil {
 		query = query.Where("timestamp < ?", *until)
 	}
-	return query.Delete(&BrowserAILog{}).Error
+	err := query.Delete(&BrowserAILog{}).Error
+	m.invalidateLogsPage()
+	return err
 }
 
 func (m *BrowserAIManager) RecordSearchLog(ctx context.Context, entry *BrowserAISearchLog) error {
@@ -3063,6 +3187,209 @@ func agentIdentityByID(ctx context.Context, db *gorm.DB, ids, hosts []string) ag
 	return out
 }
 
+func (m *BrowserAIManager) cachedAgentIdentities(ctx context.Context, db *gorm.DB, ids, hosts []string) agentIdentities {
+	m.mu.RLock()
+	if time.Since(m.agentIdentAt) < 10*time.Second && m.agentIdentCache.byID != nil {
+		hit := m.agentIdentCache
+		m.mu.RUnlock()
+		return hit
+	}
+	m.mu.RUnlock()
+	idents := agentIdentityByID(ctx, db, ids, hosts)
+	m.mu.Lock()
+	m.agentIdentCache = idents
+	m.agentIdentAt = time.Now()
+	m.mu.Unlock()
+	return idents
+}
+
+func (m *BrowserAIManager) storeLogsPage(key string, logs []BrowserAILog, total int64) {
+	m.logsPageMu.Lock()
+	m.logsPageKey = key
+	m.logsPage = append([]BrowserAILog(nil), logs...)
+	m.logsPageTotal = total
+	m.logsPageGen = m.logsPageStamp
+	m.logsPageReady = true
+	m.logsPageMu.Unlock()
+}
+
+func (m *BrowserAIManager) invalidateLogsPage() {
+	m.logsPageMu.Lock()
+	m.logsPageStamp++
+	m.logsPageReady = false
+	m.logsPage = nil
+	m.logsPageMu.Unlock()
+	m.mu.Lock()
+	m.logsCountAt = time.Time{}
+	m.mu.Unlock()
+}
+
+func promptLogFitsCachedPage(row BrowserAILog, key string) bool {
+	parts := strings.Split(key, "\x1f")
+	if len(parts) != 8 {
+		return false
+	}
+	agentID, hostname, platform, status, action, search := parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+	offset, _ := strconv.Atoi(parts[7])
+	if offset != 0 || strings.TrimSpace(search) != "" {
+		return false
+	}
+	if agentID != "" && row.AgentID != agentID {
+		if !(row.AgentID == "" && hostname != "" && strings.EqualFold(row.AgentHostname, hostname)) {
+			return false
+		}
+	} else if agentID == "" && hostname != "" && !strings.EqualFold(row.AgentHostname, hostname) {
+		return false
+	}
+	if platform != "" && !strings.EqualFold(platform, "all") {
+		if !strings.EqualFold(row.Platform, platform) && !strings.EqualFold(row.Domain, platform) {
+			return false
+		}
+	}
+	if status != "" && !strings.EqualFold(status, "all") {
+		switch strings.ToLower(status) {
+		case "blocked":
+			if !strings.EqualFold(row.Action, "blocked") {
+				return false
+			}
+		case "allowed":
+			if !strings.EqualFold(row.Action, "allowed") {
+				return false
+			}
+		default:
+			if !strings.Contains(strings.ToLower(row.Status), strings.ToLower(status)) {
+				return false
+			}
+		}
+	}
+	if action != "" && !strings.EqualFold(action, "all") {
+		switch strings.ToLower(strings.TrimSpace(action)) {
+		case "allowed":
+			if !strings.EqualFold(row.Action, "allowed") || strings.Contains(strings.ToUpper(row.UserPromptFull), "[REDACTED]") {
+				return false
+			}
+		case "redacted", "redact":
+			if !strings.EqualFold(row.Action, "redacted") && !strings.EqualFold(row.Action, "redact") && !strings.Contains(strings.ToUpper(row.UserPromptFull), "[REDACTED]") {
+				return false
+			}
+		case "siteblocked", "site_blocked", "site blocked":
+			if !strings.Contains(strings.ToLower(row.UserPromptFull), "[site blocked]") && !strings.EqualFold(row.PredictedCategory, "site_block") {
+				return false
+			}
+		default:
+			if !strings.EqualFold(row.Action, action) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// publishPromptLogPage puts a just-written row on the cached first page so the
+// next Prompt Logs poll returns it without another remote COUNT/Find.
+func (m *BrowserAIManager) publishPromptLogPage(row BrowserAILog, created bool) {
+	m.logsPageMu.Lock()
+	defer m.logsPageMu.Unlock()
+	if !m.logsPageReady || m.logsPageGen != m.logsPageStamp {
+		// A Prompt Logs GET may still be reading the previous page. Drop that
+		// snapshot so the next poll loads the row that was just written.
+		m.logsPageStamp++
+		m.logsPageReady = false
+		return
+	}
+	if row.AgentUser == "" {
+		row.AgentUser = strings.TrimSpace(row.DomainUser)
+		if row.AgentUser == "" {
+			row.AgentUser = strings.TrimSpace(row.ADUpn)
+		}
+	}
+	if !promptLogFitsCachedPage(row, m.logsPageKey) {
+		m.logsPageStamp++
+		m.logsPageReady = false
+		return
+	}
+	limit := 25
+	if parts := strings.Split(m.logsPageKey, "\x1f"); len(parts) == 8 {
+		if n, err := strconv.Atoi(parts[6]); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	replaced := false
+	for i := range m.logsPage {
+		if m.logsPage[i].ID == row.ID {
+			m.logsPage[i] = row
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		m.logsPage = append([]BrowserAILog{row}, m.logsPage...)
+		if len(m.logsPage) > limit {
+			m.logsPage = m.logsPage[:limit]
+		}
+		if created {
+			m.logsPageTotal++
+		}
+	}
+}
+
+func (m *BrowserAIManager) rememberRecentPromptLog(row BrowserAILog) {
+	if row.ID == "" {
+		return
+	}
+	cutoff := time.Now().Add(-16 * time.Minute)
+	next := make([]BrowserAILog, 0, len(m.recentPromptLogs)+1)
+	next = append(next, row)
+	for _, prev := range m.recentPromptLogs {
+		if prev.ID == row.ID {
+			continue
+		}
+		if prev.CreatedAt.Before(cutoff) && prev.Timestamp.Before(cutoff) {
+			continue
+		}
+		next = append(next, prev)
+		if len(next) >= 240 {
+			break
+		}
+	}
+	m.recentPromptLogs = next
+}
+
+func (m *BrowserAIManager) rewindRecentPromptLogs(prompt string, d time.Duration) {
+	m.promptPersistMu.Lock()
+	defer m.promptPersistMu.Unlock()
+	at := time.Now().Add(-d)
+	for i := range m.recentPromptLogs {
+		if m.recentPromptLogs[i].UserPromptFull == prompt {
+			m.recentPromptLogs[i].CreatedAt = at
+			m.recentPromptLogs[i].Timestamp = at
+		}
+	}
+}
+
+func (m *BrowserAIManager) recentPromptCandidates(agentID, hostname, clientIP string, window time.Duration) []BrowserAILog {
+	cutoff := time.Now().Add(-window)
+	out := make([]BrowserAILog, 0, len(m.recentPromptLogs))
+	for _, row := range m.recentPromptLogs {
+		if row.CreatedAt.Before(cutoff) && row.Timestamp.Before(cutoff) {
+			continue
+		}
+		if hostname != "" {
+			if row.AgentHostname != "" && row.AgentHostname != hostname {
+				continue
+			}
+		} else if agentID != "" {
+			if row.AgentID != "" && row.AgentID != agentID && row.ClientIP != clientIP && row.ClientIP != "127.0.0.1" && row.ClientIP != "::1" {
+				continue
+			}
+		} else if clientIP != "" && row.ClientIP != "" && row.ClientIP != clientIP && row.ClientIP != "127.0.0.1" && row.ClientIP != "::1" {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 // agentIDsMatchingIdentity returns agent IDs whose email / user name match a LIKE pattern
 // (already lower-cased and %-wrapped), so log search finds rows by email or laptop user.
 func agentIDsMatchingIdentity(ctx context.Context, db *gorm.DB, likePattern string) []string {
@@ -3110,6 +3437,7 @@ func (m *BrowserAIManager) DeleteLogsByIDs(ctx context.Context, ids []string) (i
 		return 0, nil
 	}
 	res := db.WithContext(ctx).Where("id IN ?", ids).Delete(&BrowserAILog{})
+	m.invalidateLogsPage()
 	return res.RowsAffected, res.Error
 }
 
@@ -3197,7 +3525,29 @@ func (m *BrowserAIManager) ApplyPromptLogAutoDelete(ctx context.Context) *time.T
 	age := parseRetentionDuration(ctrl.PromptLogRetention)
 	cutoff := time.Now().Add(-age)
 	_ = db.WithContext(ctx).Where("timestamp < ?", cutoff).Delete(&BrowserAILog{}).Error
+	m.invalidateLogsPage()
 	return &cutoff
+}
+
+func (m *BrowserAIManager) cachedActiveRules(ctx context.Context) []BrowserGuardRule {
+	m.mu.RLock()
+	if m.activeRules != nil && time.Since(m.activeRulesAt) < 2*time.Second {
+		out := m.activeRules
+		m.mu.RUnlock()
+		return out
+	}
+	m.mu.RUnlock()
+
+	var rules []BrowserGuardRule
+	db := m.GetDB()
+	if db != nil {
+		_ = db.WithContext(ctx).Where("active = ?", true).Find(&rules).Error
+	}
+	m.mu.Lock()
+	m.activeRules = rules
+	m.activeRulesAt = time.Now()
+	m.mu.Unlock()
+	return rules
 }
 
 func (m *BrowserAIManager) GetRules(ctx context.Context) ([]BrowserGuardRule, error) {
@@ -3400,17 +3750,14 @@ func (m *BrowserAIManager) ResolveAgentScopeIdentity(ctx context.Context, agentI
 	if agentID == "" {
 		return email, username, upn
 	}
-	ag, err := m.GetAgent(ctx, agentID)
-	if err != nil || ag == nil {
+	contact, adUpn, regUser, pinned, ok := m.cachedAgentScope(ctx, agentID)
+	if !ok {
 		return email, username, upn
 	}
-	contact := strings.TrimSpace(ag.ContactEmail)
-	adUpn := strings.TrimSpace(ag.ADUpn)
-	regUser := strings.TrimSpace(firstNonEmpty(ag.Username, ag.DomainUser))
 	if strings.EqualFold(regUser, "SYSTEM") || strings.EqualFold(regUser, "LOCAL SERVICE") || strings.EqualFold(regUser, "NETWORK SERVICE") {
 		regUser = ""
 	}
-	if ag.ContactEmailPinned && contact != "" {
+	if pinned && contact != "" {
 		email = contact
 	} else {
 		email = strings.TrimSpace(firstNonEmpty(email, contact, adUpn))
@@ -3421,6 +3768,60 @@ func (m *BrowserAIManager) ResolveAgentScopeIdentity(ctx context.Context, agentI
 	}
 	username = strings.TrimSpace(firstNonEmpty(username, regUser))
 	return email, username, upn
+}
+
+// cachedAgentScope loads only the identity columns Guard prediction needs.
+// GetAgent also reconciles offline state with TCP probes and must not run on the Send path.
+func (m *BrowserAIManager) cachedAgentScope(ctx context.Context, agentID string) (contact, adUpn, regUser string, pinned bool, ok bool) {
+	m.mu.RLock()
+	if m.agentScopeCache != nil {
+		if hit, found := m.agentScopeCache[agentID]; found && time.Since(hit.at) < 2*time.Second {
+			m.mu.RUnlock()
+			return hit.email, hit.upn, hit.username, hit.pinned, true
+		}
+	}
+	m.mu.RUnlock()
+	db := m.GetDB()
+	if db == nil {
+		return "", "", "", false, false
+	}
+	var ag BrowserAIAgent
+	if err := db.WithContext(ctx).Select("id", "contact_email", "contact_email_pinned", "ad_upn", "ad_domain", "username", "domain_user").Where("id = ?", agentID).First(&ag).Error; err != nil {
+		return "", "", "", false, false
+	}
+	entry := agentScopeCacheEntry{
+		email:      strings.TrimSpace(ag.ContactEmail),
+		username:   strings.TrimSpace(firstNonEmpty(ag.Username, ag.DomainUser)),
+		upn:        strings.TrimSpace(ag.ADUpn),
+		adDomain:   strings.TrimSpace(ag.ADDomain),
+		domainUser: strings.TrimSpace(firstNonEmpty(ag.DomainUser, ag.Username)),
+		pinned:     ag.ContactEmailPinned,
+		at:         time.Now(),
+	}
+	m.mu.Lock()
+	if m.agentScopeCache == nil {
+		m.agentScopeCache = map[string]agentScopeCacheEntry{}
+	}
+	if len(m.agentScopeCache) > 256 {
+		m.agentScopeCache = map[string]agentScopeCacheEntry{}
+	}
+	m.agentScopeCache[agentID] = entry
+	m.mu.Unlock()
+	return entry.email, entry.upn, entry.username, entry.pinned, true
+}
+
+func (m *BrowserAIManager) cachedAgentLogIdentity(ctx context.Context, agentID string) (adDomain, adUpn, domainUser string, ok bool) {
+	_, adUpn, _, _, ok = m.cachedAgentScope(ctx, agentID)
+	if !ok {
+		return "", "", "", false
+	}
+	m.mu.RLock()
+	hit, found := m.agentScopeCache[agentID]
+	m.mu.RUnlock()
+	if !found {
+		return "", adUpn, "", false
+	}
+	return hit.adDomain, hit.upn, hit.domainUser, true
 }
 
 func normalizeAgentControlSettings(row *BrowserControlSettings) {
@@ -3457,12 +3858,30 @@ func (m *BrowserAIManager) GetControlsForAgent(ctx context.Context, agentEmail, 
 	if org == nil {
 		org = m.ResolveAgentOrgContext(ctx, agentEmail, agentUsername, agentUPN)
 	}
+	m.mu.RLock()
+	if m.controlOverrides != nil && time.Since(m.controlOverridesAt) < 2*time.Second {
+		rows := append([]BrowserControlSettings(nil), m.controlOverrides...)
+		m.mu.RUnlock()
+		if len(rows) == 0 {
+			return common, nil
+		}
+		return m.resolveControlsForAgent(ctx, common, rows, agentEmail, agentUsername, agentUPN, org)
+	}
+	m.mu.RUnlock()
 	var rows []BrowserControlSettings
 	if err := db.WithContext(ctx).
 		Where("scope_type IN ?", []string{ScopeUser, ScopeTeam, ScopeBusinessUnit, ScopeCustomer}).
 		Find(&rows).Error; err != nil || len(rows) == 0 {
+		m.mu.Lock()
+		m.controlOverrides = []BrowserControlSettings{}
+		m.controlOverridesAt = time.Now()
+		m.mu.Unlock()
 		return common, nil
 	}
+	m.mu.Lock()
+	m.controlOverrides = append([]BrowserControlSettings(nil), rows...)
+	m.controlOverridesAt = time.Now()
+	m.mu.Unlock()
 	return m.resolveControlsForAgent(ctx, common, rows, agentEmail, agentUsername, agentUPN, org)
 }
 
@@ -3474,11 +3893,29 @@ func (m *BrowserAIManager) GetControlsForScope(ctx context.Context, scopeType, s
 		ctrl := defaultBrowserControlSettings(id, st, sid, scopeLabel)
 		return &ctrl, nil
 	}
+	if st == ScopeCommon {
+		m.mu.RLock()
+		if m.controlsCache != nil && time.Since(m.controlsCacheAt) < 2*time.Second {
+			cached := *m.controlsCache
+			m.mu.RUnlock()
+			return &cached, nil
+		}
+		m.mu.RUnlock()
+	}
 	m.ensureGovernanceScopeColumns(ctx)
 	if st != ScopeCommon {
 		// Customer / BU / Team / User: Common + this scope's own overrides only.
 		return m.effectiveControlsForScope(ctx, st, sid, scopeLabel)
 	}
+	m.controlsLoad.Lock()
+	defer m.controlsLoad.Unlock()
+	m.mu.RLock()
+	if m.controlsCache != nil && time.Since(m.controlsCacheAt) < 2*time.Second {
+		cached := *m.controlsCache
+		m.mu.RUnlock()
+		return &cached, nil
+	}
+	m.mu.RUnlock()
 	var ctrl BrowserControlSettings
 	err := db.WithContext(ctx).Where("id = ?", id).First(&ctrl).Error
 	if err != nil {
@@ -3504,6 +3941,11 @@ func (m *BrowserAIManager) GetControlsForScope(ctx context.Context, scopeType, s
 		ctrl.ScopeType = st
 		ctrl.ScopeID = sid
 	}
+	m.mu.Lock()
+	cached := ctrl
+	m.controlsCache = &cached
+	m.controlsCacheAt = time.Now()
+	m.mu.Unlock()
 	if unifySharedLogAutoDelete(&ctrl) {
 		// Persist heal async — never UPDATE on the Guard GET hot path.
 		go func(id string, c BrowserControlSettings, st, sid string) {
@@ -3777,6 +4219,7 @@ func (m *BrowserAIManager) UpdateControlsForScope(ctx context.Context, scopeType
 	if ctrl.PolicyVersion <= 0 {
 		ctrl.PolicyVersion = 1
 	}
+	m.invalidateControlsCache()
 	return &ctrl, nil
 }
 
@@ -4108,6 +4551,22 @@ func (m *BrowserAIManager) GetTargets(ctx context.Context) ([]BrowserTargetWebsi
 	if db == nil {
 		return nil, fmt.Errorf("browser AI database is not connected")
 	}
+	m.mu.RLock()
+	if m.targetsCache != nil && time.Since(m.targetsCacheAt) < 2*time.Second {
+		targets = append([]BrowserTargetWebsite(nil), m.targetsCache...)
+		m.mu.RUnlock()
+		return targets, nil
+	}
+	m.mu.RUnlock()
+	m.targetsLoad.Lock()
+	defer m.targetsLoad.Unlock()
+	m.mu.RLock()
+	if m.targetsCache != nil && time.Since(m.targetsCacheAt) < 2*time.Second {
+		targets = append([]BrowserTargetWebsite(nil), m.targetsCache...)
+		m.mu.RUnlock()
+		return targets, nil
+	}
+	m.mu.RUnlock()
 	if err := db.WithContext(ctx).Order("domain ASC").Find(&targets).Error; err != nil {
 		return targets, err
 	}
@@ -4142,6 +4601,10 @@ func (m *BrowserAIManager) GetTargets(ctx context.Context) ([]BrowserTargetWebsi
 			}
 		}(append([]string(nil), healIDs...), healWant)
 	}
+	m.mu.Lock()
+	m.targetsCache = append([]BrowserTargetWebsite(nil), targets...)
+	m.targetsCacheAt = time.Now()
+	m.mu.Unlock()
 	return targets, nil
 }
 
@@ -4425,17 +4888,29 @@ func (m *BrowserAIManager) BuildProxyPAC(ctx context.Context, proxyAddr string) 
 }
 
 // GetTargetByDomain finds a monitored target matching host or parent domain.
+func (m *BrowserAIManager) invalidateTargetsCache() {
+	m.mu.Lock()
+	m.targetsCache = nil
+	m.targetsCacheAt = time.Time{}
+	m.mu.Unlock()
+}
+
+func (m *BrowserAIManager) invalidateControlsCache() {
+	m.mu.Lock()
+	m.controlsCache = nil
+	m.controlsCacheAt = time.Time{}
+	m.controlOverrides = nil
+	m.controlOverridesAt = time.Time{}
+	m.mu.Unlock()
+}
+
 func (m *BrowserAIManager) GetTargetByDomain(ctx context.Context, host string) (*BrowserTargetWebsite, error) {
-	db := m.GetDB()
-	if db == nil {
-		return nil, nil
-	}
 	host = NormalizeDomain(host)
 	if host == "" {
 		return nil, nil
 	}
-	var targets []BrowserTargetWebsite
-	if err := db.WithContext(ctx).Find(&targets).Error; err != nil {
+	targets, err := m.GetTargets(ctx)
+	if err != nil {
 		return nil, err
 	}
 	for i := range targets {
@@ -4545,6 +5020,7 @@ func (m *BrowserAIManager) CreateTarget(ctx context.Context, target *BrowserTarg
 	if err := db.WithContext(ctx).Create(target).Error; err != nil {
 		return err
 	}
+	m.invalidateTargetsCache()
 	return nil
 }
 
@@ -4723,6 +5199,7 @@ func (m *BrowserAIManager) UpdateTarget(ctx context.Context, id string, updates 
 	if len(child) > 0 {
 		_ = db.WithContext(ctx).Model(&BrowserTargetWebsite{}).Where("parent_id = ?", id).Updates(child).Error
 	}
+	m.invalidateTargetsCache()
 	return nil
 }
 
@@ -4731,7 +5208,11 @@ func (m *BrowserAIManager) DeleteTarget(ctx context.Context, id string) error {
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
-	return db.WithContext(ctx).Where("id = ? OR parent_id = ?", id, id).Delete(&BrowserTargetWebsite{}).Error
+	if err := db.WithContext(ctx).Where("id = ? OR parent_id = ?", id, id).Delete(&BrowserTargetWebsite{}).Error; err != nil {
+		return err
+	}
+	m.invalidateTargetsCache()
+	return nil
 }
 
 // NormalizeHostRole keeps only supported admin labels.
@@ -5068,8 +5549,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 
 	preview := SafePromptPreview(promptFull, 100)
 
-	var rules []BrowserGuardRule
-	_ = db.WithContext(ctx).Where("active = ?", true).Find(&rules).Error
+	rules := m.cachedActiveRules(ctx)
 
 	action := "Allowed"
 	status := "Allowed"
@@ -5441,17 +5921,16 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 	if v, ok := metadata["domain_user"].(string); ok {
 		domainUser = strings.TrimSpace(v)
 	}
-	if (adDomain == "" || adUpn == "") && agentID != "" {
-		var ag BrowserAIAgent
-		if db.WithContext(ctx).Select("ad_domain, ad_upn, domain_user, username").Where("id = ?", agentID).First(&ag).Error == nil {
+	if (adDomain == "" || adUpn == "" || domainUser == "") && agentID != "" {
+		if cachedDomain, cachedUpn, cachedUser, ok := m.cachedAgentLogIdentity(ctx, agentID); ok {
 			if adDomain == "" {
-				adDomain = ag.ADDomain
+				adDomain = cachedDomain
 			}
 			if adUpn == "" {
-				adUpn = ag.ADUpn
+				adUpn = cachedUpn
 			}
 			if domainUser == "" {
-				domainUser = firstNonEmpty(ag.DomainUser, ag.Username)
+				domainUser = cachedUser
 			}
 		}
 	}
@@ -5516,17 +5995,37 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 	cleanAttachmentName := SanitizeDBString(attachmentName)
 	cleanMeta := SanitizeDBString(string(metaBytes))
 
-	// Deduplicate only if file attachment caption arrived in the same send burst (<1.2s).
-	// A deliberate 2nd Enter press with the same caption must create a new log entry.
+	// Caption-only follow-up of a file Send already logged as "filename -- caption".
+	// A plain identical prompt is NOT collapsed here: a second user Send must get its own row.
+	m.promptPersistMu.Lock()
+	defer m.promptPersistMu.Unlock()
 	if cleanAttachmentName == "" && !uploadScan && strings.TrimSpace(cleanPromptFull) != "" {
-		var existingLog BrowserAILog
 		cutoff := time.Now().Add(-1200 * time.Millisecond)
-		captionPattern := "% -- " + strings.TrimSpace(cleanPromptFull)
-		if err := db.WithContext(ctx).Where(
-			"timestamp >= ? AND (domain = ? OR platform = ?) AND (user_prompt_full = ? OR user_prompt_full LIKE ? OR metadata LIKE ?)",
-			cutoff, cleanDomain, cleanPlatform, cleanPromptFull, captionPattern, "%"+cleanPromptFull+"%",
-		).Order("timestamp DESC").First(&existingLog).Error; err == nil && existingLog.ID != "" {
-			return &existingLog, matchedWarning, nil
+		caption := strings.TrimSpace(cleanPromptFull)
+		for i := range m.recentPromptLogs {
+			row := m.recentPromptLogs[i]
+			if row.Timestamp.Before(cutoff) && row.CreatedAt.Before(cutoff) {
+				continue
+			}
+			if row.Domain != cleanDomain && row.Platform != cleanPlatform {
+				continue
+			}
+			if strings.HasSuffix(strings.TrimSpace(row.UserPromptFull), " -- "+caption) {
+				cp := row
+				return &cp, matchedWarning, nil
+			}
+		}
+		// After the process has been up past the caption window, this process already
+		// holds every file row written in the last 1.2s.
+		if time.Since(m.recentPromptWarmAt) < 2*time.Second {
+			var existingLog BrowserAILog
+			captionPattern := "% -- " + caption
+			if err := db.WithContext(ctx).Where(
+				"timestamp >= ? AND (domain = ? OR platform = ?) AND user_prompt_full LIKE ?",
+				cutoff, cleanDomain, cleanPlatform, captionPattern,
+			).Order("timestamp DESC").First(&existingLog).Error; err == nil && existingLog.ID != "" {
+				return &existingLog, matchedWarning, nil
+			}
 		}
 	}
 
@@ -5636,8 +6135,45 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		dedupQuery = dedupQuery.Where("client_ip = ? OR client_ip IN ?", cleanClientIP, []string{"127.0.0.1", "::1"})
 	}
 
-	var recentCandidates []BrowserAILog
-	_ = dedupQuery.Order("created_at DESC").Limit(25).Find(&recentCandidates).Error
+	recentCandidates := m.recentPromptCandidates(cleanAgentID, cleanAgentHostname, cleanClientIP, dedupDuration)
+	if isSiteBlockPrompt || cleanAttachmentName != "" {
+		filtered := recentCandidates[:0]
+		attach := strings.ToLower(cleanAttachmentName)
+		for _, row := range recentCandidates {
+			if isSiteBlockPrompt {
+				if strings.HasPrefix(row.UserPromptFull, "[SITE BLOCKED") || strings.HasPrefix(row.UserPromptPreview, "[SITE BLOCKED") {
+					filtered = append(filtered, row)
+				}
+				continue
+			}
+			full := strings.ToLower(strings.TrimSpace(row.UserPromptFull))
+			prev := strings.ToLower(strings.TrimSpace(row.UserPromptPreview))
+			name := strings.ToLower(row.AttachmentName)
+			if full == trimmedLower || prev == previewLower || name == attach || strings.Contains(name, attach) {
+				filtered = append(filtered, row)
+			}
+		}
+		recentCandidates = filtered
+	}
+	// Site-block rows collapse for 15 minutes, and the first dedup window after
+	// startup can still include rows written by the previous process.
+	if isSiteBlockPrompt || time.Since(m.recentPromptWarmAt) < dedupDuration {
+		var dbCandidates []BrowserAILog
+		_ = dedupQuery.Order("created_at DESC").Limit(25).Find(&dbCandidates).Error
+		seen := make(map[string]bool, len(recentCandidates))
+		for _, row := range recentCandidates {
+			seen[row.ID] = true
+		}
+		for _, row := range dbCandidates {
+			if row.ID == "" || seen[row.ID] {
+				continue
+			}
+			recentCandidates = append(recentCandidates, row)
+		}
+	}
+	incomingSend := promptLogSendID(metadata)
+	incomingWriter := promptLogWriter(metadata)
+	var crossWriter *BrowserAILog
 	for i := range recentCandidates {
 		cand := &recentCandidates[i]
 		if cand.ID == "" {
@@ -5666,13 +6202,36 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		if !matched {
 			continue
 		}
-		if !isSiteBlockPrompt && promptLogAge(cand.CreatedAt) > promptDedupSameWriterWindow &&
-			promptLogWritersFromJSON(cand.Metadata)[promptLogWriter(metadata)] {
+		candSend := promptLogSendIDFromJSON(cand.Metadata)
+		sameSend := incomingSend != "" && incomingSend == candSend
+		candWriters := promptLogWritersFromJSON(cand.Metadata)
+		if incomingSend != "" && candSend != "" && incomingSend != candSend {
+			// Extension eval_id and proxy send_id differ for the SAME user Send.
+			// Merge only across writers, and only onto the oldest row this writer
+			// has not already reported. A new id from the same writer is a new Send.
+			if isSiteBlockPrompt {
+				existing = *cand
+				break
+			}
+			if candWriters[incomingWriter] {
+				continue
+			}
+			if crossWriter == nil || cand.CreatedAt.Before(crossWriter.CreatedAt) {
+				cp := *cand
+				crossWriter = &cp
+			}
+			continue
+		}
+		if !sameSend && !isSiteBlockPrompt && promptLogAge(cand.CreatedAt) > promptDedupSameWriterWindow &&
+			candWriters[incomingWriter] {
 			// This writer already reported that row → the employee really sent it again.
 			continue
 		}
 		existing = *cand
 		break
+	}
+	if existing.ID == "" && crossWriter != nil {
+		existing = *crossWriter
 	}
 
 	if existing.ID != "" {
@@ -5761,6 +6320,8 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		if len(updates) > 0 {
 			_ = db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", existing.ID).Updates(updates).Error
 		}
+		m.rememberRecentPromptLog(existing)
+		m.publishPromptLogPage(existing, false)
 		return &existing, matchedWarning, nil
 	}
 
@@ -5776,15 +6337,25 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 			if domain != "" {
 				_ = db.WithContext(ctx).Model(&BrowserTargetWebsite{}).Where("domain = ?", domain).UpdateColumn("intercepted_count", gorm.Expr("intercepted_count + 1")).Error
 			}
+			m.rememberRecentPromptLog(logEntry)
+			m.publishPromptLogPage(logEntry, true)
 			return &logEntry, matchedWarning, nil
 		}
 		return nil, "", err
 	}
 
 	if domain != "" {
-		db.WithContext(ctx).Model(&BrowserTargetWebsite{}).Where("domain = ?", domain).UpdateColumn("intercepted_count", gorm.Expr("intercepted_count + 1"))
+		go func(domain string) {
+			dbg := m.GetDB()
+			if dbg == nil {
+				return
+			}
+			_ = dbg.WithContext(context.Background()).Model(&BrowserTargetWebsite{}).Where("domain = ?", domain).UpdateColumn("intercepted_count", gorm.Expr("intercepted_count + 1")).Error
+		}(domain)
 	}
 
+	m.rememberRecentPromptLog(logEntry)
+	m.publishPromptLogPage(logEntry, true)
 	return &logEntry, matchedWarning, nil
 }
 

@@ -111,6 +111,45 @@ def _safe_unescape_prompt_str(raw: str) -> str:
     except Exception:
         return raw
 
+def _completion_turn_shape(path: str, body: str) -> bool:
+    """Browser completion turn from path/body shape — not hostname.
+
+    The page opens a generating turn, then waits for this stream to name the
+    turn and end it. conversation path markers are protocol shape only.
+    """
+    path_l = (path or "").lower().split("?", 1)[0]
+    if "chat_conversations" in path_l and "completion" in path_l:
+        return True
+    if not body:
+        return False
+    text = body
+    raw = body.encode("utf-8", "ignore") if isinstance(body, str) else b""
+    if isinstance(body, (bytes, bytearray)):
+        raw = bytes(body)
+        text = raw.decode("utf-8", "ignore")
+    if raw[:2] == b"\x1f\x8b" or (text and not text.lstrip()[:1] in "{["):
+        try:
+            import gzip
+            text = gzip.decompress(raw if raw[:2] == b"\x1f\x8b" else text.encode("latin1", "ignore")).decode("utf-8")
+        except Exception:
+            pass
+    if not text or text.lstrip()[:1] != "{":
+        return False
+    try:
+        data = json.loads(text)
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+    if isinstance(data.get("turn_message_uuids"), dict):
+        return True
+    if data.get("completion_request_id") and isinstance(data.get("prompt"), str):
+        return True
+    if "thinking_mode" in data and isinstance(data.get("prompt"), str) and "rendering_mode" in data:
+        return True
+    return False
+
+
 def _is_anthropic_messages_api_shape(path: str, body: str) -> bool:
     """Claude / Anthropic chat submit from request shape — not hostname.
 

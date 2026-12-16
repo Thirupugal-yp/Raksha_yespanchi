@@ -2120,12 +2120,8 @@ def _text_eval_claim_ok(item: dict) -> bool:
     logged instead of being skipped as "already handled by the extension / Guard".
     """
     try:
-        # The extension already PERSISTED this Send's Prompt Log row (send_log). Every
-        # wire request of that Send (sites fire several over a few seconds: file process,
-        # batch RPC, chat stream) belongs to it — never a 2nd row. A real repeat Send gets
-        # its own fresh extension record, so nothing is lost. Generic for every site.
-        if bool(item.get("logged")) or str(item.get("phase") or "") == "send":
-            return True
+        # logged / phase=send still covers only ONE send. A later identical prompt is a
+        # new Send and must be evaluated and logged again.
         key = (
             round(float(item.get("time") or 0), 3),
             str(item.get("host") or ""),
@@ -2765,6 +2761,11 @@ def _evaluate_prompt_coalesced_raw(
 
     cached = get_remembered_guard_decision(domain, prompt)
     if cached is not None:
+        # Same-text retry reuses the verdict. A later identical Send still gets its own Prompt Log row.
+        try:
+            log_repeat_prompt_if_new_send(platform, domain, prompt, client_ip, url, method)
+        except Exception:
+            pass
         return cached
 
     key = _prompt_decision_key(domain, prompt)
@@ -2911,7 +2912,7 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
                     method="POST",
                 )
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                with opener.open(req, timeout=10) as resp:
+                with opener.open(req, timeout=20) as resp:
                     if resp.status == 200:
                         print(f"[Gateway Proxy] Local block successfully logged to backend: {platform} | Rule: {local_rt}", flush=True)
             except Exception as e:
@@ -3624,10 +3625,9 @@ def _warning_forward(prompt: str, warning_message: str = "") -> str:
     return prompt or ""
 
 
-_PROMPT_APP_WAIT_S = 3.0  # desktop app traffic: the agent's own record can land late
-# This browser has a connected extension: its record can land about a second after the wire request.
-# A later one is still merged by the backend (10 s window across extension + proxy).
-_PROMPT_EXT_WAIT_S = 1.2
+_PROMPT_APP_WAIT_S = 0.0  # Prompt Log posts immediately; backend merges the same send.
+# Prompt Log posts immediately. Backend merges extension + proxy rows of the SAME send.
+_PROMPT_EXT_WAIT_S = 0.0
 
 
 def _client_browser_keys() -> set[str]:
@@ -3703,6 +3703,49 @@ def _prompt_log_wait_seconds(domain: str) -> float:
     return 0.0
 
 
+_PROMPT_LOG_RETRY_S = 0.25
+_prompt_log_at: dict[str, float] = {}
+_prompt_log_at_lock = threading.Lock()
+_prompt_send_tls = threading.local()
+
+
+def begin_prompt_send() -> str:
+    """New send id for this user Send. Packet retries reuse the same id on this thread."""
+    sid = f"px_{int(time.time() * 1000):x}_{id(threading.current_thread()) & 0xFFFF:x}"
+    _prompt_send_tls.send_id = sid
+    return sid
+
+
+def current_prompt_send_id() -> str:
+    return str(getattr(_prompt_send_tls, "send_id", "") or "")
+
+
+def note_prompt_logged(domain: str, prompt: str) -> None:
+    key = _prompt_decision_key(domain, prompt)
+    with _prompt_log_at_lock:
+        _prompt_log_at[key] = time.time()
+        if len(_prompt_log_at) > 4000:
+            cutoff = time.time() - 30.0
+            dead = [k for k, ts in _prompt_log_at.items() if ts < cutoff]
+            for k in dead[:2000]:
+                _prompt_log_at.pop(k, None)
+
+
+def log_repeat_prompt_if_new_send(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> None:
+    """Second user Send of the same text must create its own Prompt Log row.
+
+    Sub-250ms repeats are packet retries of the previous Send and stay one row.
+    """
+    key = _prompt_decision_key(domain, prompt)
+    now = time.time()
+    with _prompt_log_at_lock:
+        prev = float(_prompt_log_at.get(key) or 0)
+    if prev and (now - prev) <= _PROMPT_LOG_RETRY_S:
+        return
+    begin_prompt_send()
+    log_prompt_async(platform, domain, prompt, client_ip, url, method)
+
+
 def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> None:
     # Upload request whose body is just the file name (Gemini ProcessFile): not a prompt.
     if is_recent_extension_file_name(domain, prompt) or (
@@ -3721,22 +3764,21 @@ def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, ur
     except Exception:
         pass
 
+    send_id = current_prompt_send_id()
+
     def _run() -> None:
-        # The extension's own Prompt Log record for this Send can be written AFTER the proxy sees the
-        # wire request (race: proxy row first, extension row 1 s later = duplicate). Only when that
-        # browser has a connected extension, wait a bounded time in this background thread (never
-        # blocks the Send), then post only if still unhandled.
+        # Post immediately so Prompt Logs show the Send at once. If the extension already
+        # persisted this same send, skip the proxy row. Backend also merges the same send_id.
         try:
-            deadline = time.monotonic() + _prompt_log_wait_seconds(domain)
-            while True:
-                if is_already_handled_by_extension(domain, prompt):
-                    return
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(0.15)
+            if send_id:
+                _prompt_send_tls.send_id = send_id
+            if is_already_handled_by_extension(domain, prompt):
+                note_prompt_logged(domain, prompt)
+                return
+            note_prompt_logged(domain, prompt)
             send_to_backend(platform, domain, prompt, client_ip, url, method)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[Gateway Proxy] Prompt Log post failed: {exc}", flush=True)
 
     _wrap = globals().get("wrap_client_ctx")
     threading.Thread(target=_wrap(_run) if _wrap else _run, daemon=True).start()

@@ -130,24 +130,25 @@ def wait_copies(n, limit, prefix=""):
     return have()
 
 
-N = 300
+N = 1000
 print(f"== 1. {N} files in one Send")
 files = [(f"report-{i:03d}.txt", f"team notes part {i} of the weekly project sync\n".encode() * 4, "text/plain") for i in range(N)]
 blocked, took = send(files, 1)
-got = wait_copies(N, 60)
+got = wait_copies(N, 180)
 check("clean batch is sent", not blocked)
 check("every file is logged with its View copy", got == N, f"{got}/{N} missing={[f[0] for f in files if f[0] not in copies][:5]}")
 
 files[N - 1] = (files[N - 1][0], b"delivery area 600042 for the last order in this batch\n" * 2, "text/plain")
 blocked, _ = send(files, 2)
-check("PIN in the last of 300 files blocks the Send", blocked)
+check("PIN in the last of 1000 files blocks the Send", blocked)
 
 print("== 2. Copies do not hold the Send; a busy server loses nothing")
 files = [(f"slow-{i}.txt", f"slow copy number {i} of the notes\n".encode() * 5, "text/plain") for i in range(8)]
 busy.update(left=3, delay=0.6)
 blocked, took = send(files, 3)
 check("Send is released before the copies finish", not blocked and took < 2.0 and wait_copies(8, 0, "slow-") < 8, (blocked, round(took, 1), len(copies)))
-got = wait_copies(8, 60, "slow-")
+# Prior 1000-file Send copies can still be draining when this busy-server batch starts.
+got = wait_copies(8, 180, "slow-")
 check("every copy arrives after HTTP 503 retries", got == 8, got)
 busy.update(left=0, delay=0.0)
 

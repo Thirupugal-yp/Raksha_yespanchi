@@ -37,6 +37,7 @@ func TestInterceptPromptMergesExtensionAndProxyDuplicates(t *testing.T) {
 		at := time.Now().Add(-d)
 		db.Model(&BrowserAILog{}).Where("user_prompt_full = ?", prompt).
 			Updates(map[string]any{"created_at": at, "timestamp": at})
+		m.rewindRecentPromptLogs(prompt, d)
 	}
 	ext := func() map[string]any {
 		return map[string]any{"source": "extension", "monitor": "browser", "domain": "chat.deepseek.com"}
@@ -66,7 +67,7 @@ func TestInterceptPromptMergesExtensionAndProxyDuplicates(t *testing.T) {
 		t.Fatalf("same-writer repeat after 3s: want 2 rows, got %d", got)
 	}
 
-	// 3) same writer retransmit within 1.5s → still merged
+	// 3) same writer packet retry within 300ms → still merged
 	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "retransmit me", "192.168.1.5", proxy()); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +76,53 @@ func TestInterceptPromptMergesExtensionAndProxyDuplicates(t *testing.T) {
 	}
 	if got := count("retransmit me"); got != 1 {
 		t.Fatalf("retransmit: want 1 row, got %d", got)
+	}
+
+	// 3a) extension eval_id and proxy send_id differ, but it is still one user Send.
+	extSend := map[string]any{"source": "extension", "monitor": "browser", "domain": "chat.deepseek.com", "eval_id": "eval-one"}
+	proxySend := map[string]any{"domain": "chat.deepseek.com", "method": "POST", "send_id": "px-one"}
+	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "one send two writers", "127.0.0.1", extSend); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "one send two writers", "192.168.1.5", proxySend); err != nil {
+		t.Fatal(err)
+	}
+	if got := count("one send two writers"); got != 1 {
+		t.Fatalf("extension+proxy different ids: want 1 row, got %d", got)
+	}
+	// Second Send of the same text must stay its own row even when the first proxy report is late.
+	extSend2 := map[string]any{"source": "extension", "monitor": "browser", "domain": "chat.deepseek.com", "eval_id": "eval-two"}
+	proxySend2 := map[string]any{"domain": "chat.deepseek.com", "method": "POST", "send_id": "px-two"}
+	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "one send two writers", "127.0.0.1", extSend2); err != nil {
+		t.Fatal(err)
+	}
+	if got := count("one send two writers"); got != 2 {
+		t.Fatalf("second send before late proxy: want 2 rows, got %d", got)
+	}
+	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "one send two writers", "192.168.1.5", proxySend2); err != nil {
+		t.Fatal(err)
+	}
+	if got := count("one send two writers"); got != 2 {
+		t.Fatalf("second send proxy merge: want 2 rows, got %d", got)
+	}
+
+	// 3b) same prompt, new send id → a real second Send → two rows
+	firstSend := map[string]any{"domain": "chat.deepseek.com", "method": "POST", "send_id": "send-1"}
+	secondSend := map[string]any{"domain": "chat.deepseek.com", "method": "POST", "send_id": "send-2"}
+	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "send twice", "192.168.1.5", firstSend); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "send twice", "192.168.1.5", secondSend); err != nil {
+		t.Fatal(err)
+	}
+	if got := count("send twice"); got != 2 {
+		t.Fatalf("same prompt new send id: want 2 rows, got %d", got)
+	}
+	if _, _, err := m.InterceptPrompt(ctx, "DeepSeek", "send twice", "192.168.1.5", secondSend); err != nil {
+		t.Fatal(err)
+	}
+	if got := count("send twice"); got != 2 {
+		t.Fatalf("same send id retry: want 2 rows, got %d", got)
 	}
 
 	// 4) different prompt is never merged
