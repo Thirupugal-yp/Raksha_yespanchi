@@ -94,6 +94,7 @@ try:
         _extract_pdf_pypdf,
         _extract_pdf_ocr,
         _extract_pdf_regex,
+        _pdf_sound_page_count,
         _extract_docx_text,
         _extract_xlsx_text,
         _extract_pptx_text,
@@ -104,6 +105,9 @@ try:
         _extract_opendocument_text,
     )
 except Exception:
+    def _pdf_sound_page_count(data: bytes) -> int:  # type: ignore
+        return 0
+
     def _office_zip_bytes(data: bytes):  # type: ignore
         if data and data[:2] == b"PK":
             return data
@@ -223,7 +227,7 @@ def _run_async(coro):
     return result.get("v")
 
 
-async def _windows_ocr_pil(img) -> str:
+async def _windows_ocr_result(img, max_side: int = 1600):
     """Windows.Media.Ocr (built into Windows 10+) — no Tesseract install required."""
     from winrt.windows.globalization import Language
     from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
@@ -232,11 +236,9 @@ async def _windows_ocr_pil(img) -> str:
 
     if img.mode != "RGBA":
         img = img.convert("RGBA")
-    # Cap size for OCR latency / memory
-    max_side = 1600
     w, h = img.size
     if w < 8 or h < 8:
-        return ""
+        return None
     if max(w, h) > max_side:
         scale = max_side / float(max(w, h))
         img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))))
@@ -256,7 +258,7 @@ async def _windows_ocr_pil(img) -> str:
             except Exception:
                 continue
     if engine is None:
-        return ""
+        return None
 
     writer = DataWriter()
     writer.write_bytes(bytearray(img.tobytes()))
@@ -266,13 +268,36 @@ async def _windows_ocr_pil(img) -> str:
         img.width,
         img.height,
     )
-    result = await engine.recognize_async(bitmap)
-    text = (getattr(result, "text", None) or "").strip()
-    return text
+    return await engine.recognize_async(bitmap)
 
 
-def _vision_ocr_png_bytes(png: bytes) -> str:
-    """Apple Vision (VNRecognizeTextRequest) on PNG bytes — built into macOS 10.15+, nothing to install."""
+async def _windows_ocr_pil(img) -> str:
+    result = await _windows_ocr_result(img)
+    return (getattr(result, "text", None) or "").strip()
+
+
+async def _windows_ocr_boxes(img) -> list[tuple]:
+    """(text, left, top, right, bottom) per line, in pixels of ``img``."""
+    side = 2500  # below the engine's MaxImageDimension
+    k = min(1.0, side / float(max(img.size)))
+    result = await _windows_ocr_result(img, max_side=side)
+    out: list[tuple] = []
+    for line in (result.lines if result is not None else None) or []:
+        rects = [x.bounding_rect for x in line.words]
+        if rects and (line.text or "").strip():
+            out.append((
+                line.text.strip(),
+                min(r.x for r in rects) / k, min(r.y for r in rects) / k,
+                max(r.x + r.width for r in rects) / k, max(r.y + r.height for r in rects) / k,
+            ))
+    return out
+
+
+def _vision_ocr_boxes(png: bytes) -> list[tuple]:
+    """Apple Vision (VNRecognizeTextRequest) on image bytes — built into macOS 10.15+.
+
+    Returns (text, x, y, width, height) per line; the box is in fractions, origin bottom left.
+    """
     import Foundation  # type: ignore
     import Vision  # type: ignore
 
@@ -290,17 +315,22 @@ def _vision_ocr_png_bytes(png: bytes) -> str:
     ok, err = handler.performRequests_error_([request], None)
     if not ok:
         raise RuntimeError(f"Vision OCR failed: {err}")
-    lines: list[str] = []
+    lines: list[tuple] = []
     for obs in (request.results() or []):
         try:
             cands = obs.topCandidates_(1)
             if cands and len(cands):
                 s = str(cands[0].string() or "").strip()
                 if s:
-                    lines.append(s)
+                    box = obs.boundingBox()
+                    lines.append((s, box.origin.x, box.origin.y, box.size.width, box.size.height))
         except Exception:
             continue
-    return "\n".join(lines)
+    return lines
+
+
+def _vision_ocr_png_bytes(png: bytes) -> str:
+    return "\n".join(t[0] for t in _vision_ocr_boxes(png))
 
 
 def _prepare_ocr_image(data: bytes):
@@ -308,7 +338,7 @@ def _prepare_ocr_image(data: bytes):
     if not data or len(data) < 32:
         return None
     try:
-        from PIL import Image, ImageOps, ImageFilter, ImageEnhance
+        from PIL import Image, ImageOps, ImageEnhance
     except Exception:
         return None
     try:
@@ -334,8 +364,7 @@ def _prepare_ocr_image(data: bytes):
             img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))), resample)
         try:
             img = ImageOps.autocontrast(img, cutoff=1)
-            img = ImageEnhance.Sharpness(img).enhance(1.35)
-            img = img.filter(ImageFilter.MedianFilter(size=3))
+            img = ImageEnhance.Sharpness(img).enhance(1.35)  # no median filter: it erased small digits
         except Exception:
             pass
         return img
@@ -343,29 +372,214 @@ def _prepare_ocr_image(data: bytes):
         return None
 
 
+# OCR engines shrink a large picture internally: on a 4K / Retina screenshot normal-size text then
+# comes back as nothing at all (0 of 90 numbers in tests). Reading it in tiles keeps every glyph at
+# full size; one pass over the whole picture still catches text larger than a tile.
+_OCR_TILE_W, _OCR_TILE_H, _OCR_TILE_OVERLAP = 1200, 800, 240
+_OCR_MAX_FRAMES = 60          # animated pictures: evenly spaced distinct frames
+_OCR_MAX_PAGES = 5000         # multi-page TIFF: every page
+_OCR_POOL = None
+_OCR_POOL_LOCK = threading.Lock()
+
+
+def _ocr_pool():
+    """Shared by all pictures, so 40 images in a zip do not start 160 OCR threads."""
+    global _OCR_POOL
+    with _OCR_POOL_LOCK:
+        if _OCR_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _OCR_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ocr-tile")
+        return _OCR_POOL
+
+
+def _flatten_image(img, dark: bool = False):
+    """RGB picture; see-through areas get the background that makes the drawn part visible."""
+    from PIL import Image
+
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        rgba = img.convert("RGBA")
+        if rgba.getchannel("A").getextrema()[0] < 250:
+            base = Image.new("RGBA", rgba.size, (0, 0, 0, 255) if dark else (255, 255, 255, 255))
+            return Image.alpha_composite(base, rgba).convert("RGB")
+        return rgba.convert("RGB")
+    if img.mode in ("I", "I;16", "I;16B", "I;16L", "F"):  # 16-bit scans: convert() alone clips to white
+        lo, hi = img.getextrema()
+        img = img.convert("F").point(lambda v, k=255.0 / ((hi - lo) or 1), o=lo: (v - o) * k)
+        return img.convert("L").convert("RGB")
+    return img.convert("RGB")
+
+
+def _ocr_pictures(data: bytes) -> list:
+    """Every picture to read in one file: all TIFF pages, distinct animation frames, the largest icon.
+
+    Raises when the bytes cannot be decoded as a picture.
+    """
+    from PIL import Image, ImageOps
+
+    img = Image.open(io.BytesIO(data))
+    n = int(getattr(img, "n_frames", 1) or 1)
+    cap = _OCR_MAX_PAGES if (img.format or "") == "TIFF" else _OCR_MAX_FRAMES
+    idxs = range(n) if n <= cap else sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
+    out, seen = [], set()
+    for i in idxs:
+        if n > 1:
+            img.seek(i)
+        img.load()
+        alpha = img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info
+        variants = [_flatten_image(img)]
+        if alpha:
+            dark = _flatten_image(img, dark=True)
+            if dark.tobytes() != variants[0].tobytes():
+                variants.append(dark)
+        for pic in variants:
+            try:
+                pic = ImageOps.exif_transpose(pic) or pic
+            except Exception:
+                pass
+            if min(pic.size) < 8:
+                continue
+            if n > 1 or alpha:
+                h = hashlib.sha1(pic.tobytes()).digest()
+                if h in seen:
+                    continue
+                seen.add(h)
+            out.append(pic)
+    return out
+
+
+def _tile_cuts(length: int, tile: int, overlap: int) -> list[tuple[int, int]]:
+    if length <= tile * 1.25:
+        return [(0, length)]
+    n = -(-(length - overlap) // (tile - overlap))
+    step = (length - tile) / (n - 1)
+    return [(int(i * step), int(i * step) + tile) for i in range(n)]
+
+
+def _ocr_one_picture(pic, recognize) -> str:
+    """Whole picture + tiles. recognize(PIL) -> [(text, left, top, right, bottom)] in pixels."""
+    from PIL import Image
+
+    w, h = pic.size
+    if max(w, h) < 900:
+        k = min(2.5, 1100.0 / max(w, h))
+        pic = pic.resize((max(8, int(w * k)), max(8, int(h * k))), Image.Resampling.LANCZOS)
+        w, h = pic.size
+    xs = _tile_cuts(w, _OCR_TILE_W, _OCR_TILE_OVERLAP)
+    ys = _tile_cuts(h, _OCR_TILE_H, _OCR_TILE_OVERLAP)
+    whole, k = pic, 1.0
+    if max(w, h) > 4096:
+        k = 4096.0 / max(w, h)
+        whole = pic.resize((max(8, int(w * k)), max(8, int(h * k))), Image.Resampling.LANCZOS)
+    if len(xs) * len(ys) == 1:
+        return "\n".join(t[0] for t in recognize(whole))
+
+    def _tile(box) -> list[tuple]:
+        x0, y0, x1, y1 = box
+        kept = []
+        for text, l, t, r, b in recognize(pic.crop(box)):
+            size = max(1.0, min(b - t, r - l))
+            # Cut by a tile border: half a number must never be reported as a number (a cut
+            # mobile number looks like a 6-digit PIN). The neighbour tile has it complete.
+            if (y0 > 0 and t < 2) or (y1 < h and b > (y1 - y0) - 2):
+                continue
+            words = text.split()
+            # OCR may split the cut number with a space, so digits next to the cut go as well.
+            if x0 > 0 and l < size * 1.5:
+                words = words[1:]
+                while words and words[0][:1].isdigit():
+                    words = words[1:]
+            if x1 < w and r > (x1 - x0) - size * 1.5:
+                words = words[:-1]
+                while words and words[-1][-1:].isdigit():
+                    words = words[:-1]
+            if words:
+                kept.append((y0 + t, x0 + l, " ".join(words)))
+        return kept
+
+    jobs = [_ocr_pool().submit(_tile, (x0, y0, x1, y1)) for y0, y1 in ys for x0, x1 in xs]
+    # Normal text comes from the tiles only: on a very wide line the whole-picture pass breaks
+    # numbers in two by itself. It is used for text too large to fit inside a tile overlap.
+    full = [(t / k, l / k, text, (b - t) / k) for text, l, t, r, b in recognize(whole)]
+    rows = [row for job in jobs for row in job.result()]
+    rows += [x[:3] for x in full if x[3] >= 40 or not rows]
+    rows.sort(key=lambda x: (int(x[0] / 20), x[1]))
+    have: set[str] = set()
+    lines: list[str] = []
+    for _top, _left, line in rows:
+        key = re.sub(r"\W+", "", line).lower()
+        if key and key not in have:
+            have.add(key)
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _ocr_picture_file(data: bytes, recognize) -> str:
+    """OCR every picture in the file, retrying once with stretched contrast when nothing was read."""
+    from PIL import ImageOps
+
+    parts: list[str] = []
+    for pic in _ocr_pictures(data):
+        t = _ocr_one_picture(pic, recognize).strip()
+        if not t:
+            lo_hi = pic.convert("L").getextrema()
+            if lo_hi[1] - lo_hi[0] > 2:  # a blank page has nothing to stretch
+                t = _ocr_one_picture(ImageOps.autocontrast(pic, cutoff=1), recognize).strip()
+        if t and t not in parts:
+            parts.append(t)
+    return "\n".join(parts)
+
+
+_NATIVE_OCR_WORKED = False  # Apple Vision answered at least once in this process
+
+
+def native_ocr_is_enough() -> bool:
+    """Vision works here, so a picture it finds empty is empty: do not spend seconds in tesseract."""
+    return _NATIVE_OCR_WORKED
+
+
+def _vision_recognize(pic) -> list[tuple]:
+    global _NATIVE_OCR_WORKED
+    buf = io.BytesIO()
+    pic.save(buf, format="PNG", compress_level=1)
+    w, h = pic.size
+    boxes = _vision_ocr_boxes(buf.getvalue())
+    _NATIVE_OCR_WORKED = True
+    # Vision boxes are fractions with the origin at the bottom left.
+    return [(s, x * w, (1 - y - bh) * h, (x + bw) * w, (1 - y) * h) for s, x, y, bw, bh in boxes]
+
+
 def _extract_image_vision_ocr(data: bytes) -> str:
-    """macOS OCR via Apple Vision — same role as Windows.Media.Ocr. Any image format PIL can read."""
+    """macOS OCR via Apple Vision — same role as Windows.Media.Ocr. Any format PIL or macOS can read."""
     if sys.platform != "darwin" or not data or len(data) < 32:
         return ""
-    img = _prepare_ocr_image(data)
-    if img is None:
-        return ""
     try:
-        max_side = 1800
-        w, h = img.size
-        if max(w, h) > max_side:
-            scale = max_side / float(max(w, h))
-            img = img.resize((max(8, int(w * scale)), max(8, int(h * scale))))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        png = buf.getvalue()
-    except Exception:
-        return ""
-    try:
-        return _vision_ocr_png_bytes(png).strip()
+        return _ocr_picture_file(data, _vision_recognize)
     except Exception as e:
-        print(f"[Gateway Proxy] Apple Vision OCR unavailable: {e}")
-        return ""
+        # Formats only macOS decodes (camera RAW, JPEG XL …): give Vision the file itself.
+        try:
+            return _vision_ocr_png_bytes(data).strip()
+        except Exception:
+            print(f"[Gateway Proxy] Apple Vision OCR unavailable: {e}")
+            return ""
+
+
+def _image_is_readable(data: bytes) -> bool:
+    """False when no decoder here can open the picture, so "no text found" would be a guess."""
+    try:
+        return _ocr_pictures(data) is not None
+    except Exception:
+        if sys.platform != "darwin":
+            return False
+        try:
+            _vision_ocr_png_bytes(data)
+            return True
+        except Exception:
+            return False
+
+
+def _windows_recognize(pic) -> list[tuple]:
+    return _run_async(_windows_ocr_boxes(pic)) or []
 
 
 def _extract_image_windows_ocr(data: bytes) -> str:
@@ -374,6 +588,10 @@ def _extract_image_windows_ocr(data: bytes) -> str:
         return _extract_image_vision_ocr(data)
     if not data or len(data) < 32:
         return ""
+    try:
+        return _ocr_picture_file(data, _windows_recognize)
+    except Exception as tile_exc:
+        print(f"[Gateway Proxy] tiled OCR unavailable, reading the whole picture: {tile_exc}")
     img = _prepare_ocr_image(data)
     if img is None:
         return ""
@@ -410,7 +628,7 @@ def _resolve_tesseract_cmd() -> str:
 
 def _extract_image_tesseract(data: bytes) -> str:
     """OCR via pytesseract when installed on the laptop."""
-    if not data or len(data) < 32:
+    if not data or len(data) < 32 or native_ocr_is_enough():
         return ""
     try:
         import pytesseract  # type: ignore
@@ -2485,6 +2703,16 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
                 ("pdf-regex", lambda: (lambda t: t if _pdf_text_sufficient(t) else "")(_extract_pdf_regex(data))),
             ])
 
+            if not found and b"%PDF" in data[:1024]:
+                # Never fall through to a raw string dump of a PDF: that is object syntax, not the
+                # document, and it made a damaged file look like a clean one.
+                label = (fn or "file.pdf").strip()
+                pages = _pdf_sound_page_count(data)
+                found = (
+                    f"[PDF:{label}] {pages} page(s) — no readable text." if pages
+                    else f"[UNSCANNED:{label}|type:pdf] damaged PDF, pages could not be read"
+                )
+
         elif kind == "docx":
             steps = _office_extract_steps(data, "docx")
             steps.append(("ole-office", lambda: _extract_ole_office_text(data, ct, fn)))
@@ -2547,7 +2775,10 @@ def _extract_text_from_file_bytes(data: bytes, content_type: str = "", file_name
             ])
             if not found and data:
                 label = (fn or "image").strip() or "image"
-                found = f"[IMAGE:{label}] OCR complete — no readable text."
+                found = (
+                    f"[IMAGE:{label}] OCR complete — no readable text." if _image_is_readable(data)
+                    else f"[UNSCANNED:{label}|type:image] picture could not be opened"
+                )
 
         elif kind == "audio":
             found = _try_file_extract_chain(data, ct, fn, kind, [
@@ -3479,6 +3710,21 @@ def _mac_endpoint_port(ep: str) -> int:
         return 0
 
 
+# client port -> pid of its owner, filled by the process lookups below
+_PORT_OWNER_PID: dict[int, int] = {}
+
+
+def _note_port_owner(port: int, pid: int) -> None:
+    if len(_PORT_OWNER_PID) > 4096:
+        _PORT_OWNER_PID.clear()
+    _PORT_OWNER_PID[int(port)] = int(pid or 0)
+
+
+def process_id_for_local_port(port: int) -> int:
+    """Pid behind a port whose name was just looked up (0 if unknown)."""
+    return _PORT_OWNER_PID.get(int(port or 0), 0)
+
+
 def _process_name_for_local_port_mac(port: int) -> str:
     """macOS: owning process of the CLIENT socket for this proxied connection.
 
@@ -3505,6 +3751,7 @@ def _process_name_for_local_port_mac(port: int) -> str:
                 proc = psutil.Process(int(c.pid))
                 name = _mac_prefer_app_name(proc)
                 if name and not _mac_is_guard_proc_name(name):
+                    _note_port_owner(port, c.pid)
                     return name
             except Exception:
                 continue
@@ -3546,6 +3793,7 @@ def _process_name_for_local_port_mac(port: int) -> str:
                     local = val.split("->", 1)[0]
                     if _mac_endpoint_port(local) != port:
                         continue  # proxy-side socket (remote == port)
+                    _note_port_owner(port, pid)
                     name = ""
                     try:
                         import psutil  # type: ignore
@@ -3605,6 +3853,7 @@ def _process_name_for_local_port(port: int) -> str:
                         pid = int(fields[5])
                         break
                 if pid:
+                    _note_port_owner(port, pid)
                     k32 = ctypes.windll.kernel32
                     h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
                     if h:

@@ -893,7 +893,9 @@ def _isolate_active_send_message(raw_text: str) -> str:
                 and all(isinstance(it, dict) for it in items)
                 and any(("role" in it) or ("type" in it) for it in items)
             ):
-                last = items[-1]
+                from helpers_prompts import responses_turn_tail
+
+                last = responses_turn_tail(items)
                 role = str(last.get("role") or "").lower()
                 ltype = str(last.get("type") or "message").lower()
                 if role == "user" and ltype == "message":

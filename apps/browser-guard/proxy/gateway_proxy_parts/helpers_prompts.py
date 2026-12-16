@@ -4028,6 +4028,27 @@ def is_app_side_prompt(text: str) -> bool:
     return any(rx.search(head) for rx in _APP_SIDE_PROMPT_RES)
 
 
+def responses_turn_tail(items: list) -> dict:
+    """The item that says whose turn a Responses-API request is.
+
+    Apps append control items ("configuration_update", …) and developer notes after the user's
+    message. Taking the plain last item then read a new Send as an agent step, and its attached
+    files were never checked. Tool calls, tool outputs and assistant items still end the search.
+    """
+    for it in reversed(items):
+        if not isinstance(it, dict):
+            continue
+        role = str(it.get("role") or "").lower()
+        kind = str(it.get("type") or ("message" if role else "")).lower()
+        if role in ("developer", "system"):
+            continue
+        if role or kind.endswith(("_call", "_output")) or kind in (
+            "message", "reasoning", "item_reference", "compaction", "compaction_summary",
+        ):
+            return it
+    return items[-1] if items and isinstance(items[-1], dict) else {}
+
+
 def responses_api_user_prompt(raw_text: str) -> tuple[str, str]:
     """Classify an OpenAI Responses-API body ("input": [items]) — any app on that wire.
 
@@ -4047,7 +4068,7 @@ def responses_api_user_prompt(raw_text: str) -> tuple[str, str]:
     items = data.get("input") if isinstance(data, dict) else None
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
         return "", ""
-    last = items[-1]
+    last = responses_turn_tail(items)
     role = str(last.get("role") or "").lower()
     ltype = str(last.get("type") or "message").lower()
     if not (role == "user" and ltype == "message"):

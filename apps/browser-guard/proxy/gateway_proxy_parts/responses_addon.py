@@ -2604,6 +2604,96 @@ def _is_opaque_id_token(s: str) -> bool:
     return any(rx.fullmatch(t) for rx in _OPAQUE_ID_RES)
 
 
+# Desktop apps that send the chat over their own direct connection (Gemini for Mac: native gRPC to
+# Google, proxy settings ignored) while files still upload through Guard. Their files are checked
+# and refused at upload, because there is no later Send to stop.
+_UNSEEN_SEND_APPS = ("gemini", "google gemini")
+_PARTIAL_UPLOADS: dict[str, tuple[float, bytearray]] = {}
+_PARTIAL_UPLOADS_LOCK = threading.Lock()
+_UNSEEN_UPLOAD_NAMES: dict[str, tuple[float, str]] = {}
+
+
+def _unseen_send_app(flow) -> str:
+    try:
+        peer = flow.client_conn.peername
+        if str(peer[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return ""
+        proc = _norm_proc_name(_process_name_for_local_port(int(peer[1])) or "")
+    except Exception:
+        return ""
+    return proc if any(proc == a or proc.startswith((a + " ", a + ".")) for a in _UNSEEN_SEND_APPS) else ""
+
+
+def _note_unseen_upload_start(flow) -> None:
+    """Resumable START request: the only one that names the file."""
+    if "start" not in (flow.request.headers.get("x-goog-upload-command") or "").lower():
+        return
+    app = _unseen_send_app(flow)
+    if not app:
+        return
+    raw = flow.request.content or b""
+    name = _filename_from_multipart_or_headers(b"", flow.request.headers, "") or _upload_start_real_name(
+        raw.decode("utf-8", errors="ignore"), raw)
+    _UNSEEN_UPLOAD_NAMES[app] = (time.time(), name if _is_real_user_upload_name(name or "") else "")
+
+
+def _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, content_type, fname):
+    """(rule, message) when a file from such an app must not be uploaded, else None."""
+    app = _unseen_send_app(flow)
+    cmd = (flow.request.headers.get("x-goog-upload-command") or "").lower()
+    if not app or not raw_bytes or ("start" in cmd and "upload" not in cmd):
+        return None
+    data = bytes(raw_bytes)
+    upload_id = (flow.request.query.get("upload_id") or "") if cmd else ""
+    if upload_id:
+        # A big file arrives in pieces; only the whole file can be read.
+        offset = flow.request.headers.get("x-goog-upload-offset") or "0"
+        offset = int(offset) if offset.isdigit() else 0
+        now = time.time()
+        with _PARTIAL_UPLOADS_LOCK:
+            for k in [k for k, v in _PARTIAL_UPLOADS.items() if now - v[0] > 3600]:
+                _PARTIAL_UPLOADS.pop(k, None)
+            buf = _PARTIAL_UPLOADS.get(upload_id, (now, bytearray()))[1]
+            gap = offset > len(buf)
+            if not gap:
+                buf[offset:] = data
+            _PARTIAL_UPLOADS[upload_id] = (now, buf)
+            if "finalize" in cmd:
+                _PARTIAL_UPLOADS.pop(upload_id, None)
+                data = bytes(buf)
+        if gap:
+            return "File Verification Failed", FILE_NOT_READ_MESSAGE
+        if "finalize" not in cmd:
+            return None
+    name = fname if _is_real_user_upload_name(fname or "") else ""
+    seen = _UNSEEN_UPLOAD_NAMES.get(app)
+    if not name and seen and time.time() - seen[0] < 600:
+        name = seen[1]
+    shown = name or "this file (the app does not tell Guard its name)"
+    name = name or "attachment"
+    content_type = flow.request.headers.get("x-goog-upload-content-type") or content_type
+    text, hit, rule, action, _ex, _im, evaluated, err = _scan_upload_for_rules(
+        data, content_type, "", name, None, platform=platform, domain=domain, skip_backend=True)
+    act = (action or "").upper()
+    # This app's message cannot be masked later either, so Redact is refused like Block.
+    if hit and act in ("BLOCK", "REDACT"):
+        kind, reason = "Blocked", rule or "Guard Rule (file content)"
+    elif err or not evaluated:
+        kind, reason = "Verification Failed", "File Verification Failed"
+    else:
+        print(f"[Gateway Proxy] APP UPLOAD CHECKED | {app} | {name} | {len(data)} bytes | Allowed", flush=True)
+        return None
+    print(f"[Gateway Proxy] APP UPLOAD REFUSED | {app} | {name} | {len(data)} bytes | {kind} ({reason})", flush=True)
+    meta = {"scan_guard_decided": True, "scan_guard_action": kind, "is_blocked": True}
+    if kind != "Blocked":
+        meta["action"] = kind
+    _run_file_post(lambda: post_upload_intercept(
+        platform=platform, prompt=name, client_ip=client_ip, domain=domain, url=flow.request.url,
+        method=flow.request.method, file_name=name, raw_bytes=data, content_type=content_type,
+        is_blocked=True, blocked_reason=reason, extracted_text=text, scan_guard=meta), name)
+    return reason, f"{kind}:\n\u2022 {shown}\n\nThe file was not uploaded. Remove it, then send again."
+
+
 class BrowserAIInterceptor:
 
     def requestheaders(self, flow: http.HTTPFlow) -> None:
@@ -3307,6 +3397,15 @@ class BrowserAIInterceptor:
                 return True, "Restricted File Type", fmsg, ""
         except Exception:
             pass
+
+        # 1c. Apps whose chat Send never reaches Guard: this upload is the only chance to check.
+        try:
+            held = _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, content_type, fname)
+            if held:
+                return True, held[0], held[1], ""
+        except Exception as exc:
+            print(f"[Gateway Proxy WARNING] upload-time check failed - file not allowed | {domain}: {exc}", flush=True)
+            return True, "File Verification Failed", FILE_NOT_READ_MESSAGE, ""
 
         # 2. Upload is NEVER held for extraction / rule checks (any site): the request goes
         # through untouched. Text is extracted in the background right after caching
@@ -4932,6 +5031,7 @@ class BrowserAIInterceptor:
         except Exception as exc:
             print(f"[Gateway Proxy WARNING] proto send handler failed | {host}: {exc}", flush=True)
 
+        _note_unseen_upload_start(flow)
         # CDN / noise hosts (cdn.*, static.*) often carry file uploads. Cache via Referer
         # BEFORE noise early-return — otherwise extract→rules never see the bytes.
         if method in ("POST", "PUT", "PATCH") and is_noise_host(host):
@@ -5263,6 +5363,18 @@ class BrowserAIInterceptor:
         path_lower = (path or "").lower().split("?", 1)[0]
         is_upload_endpoint = _path_looks_like_upload(path_lower)
         is_upload, upload_reason = detect_file_upload(flow, raw_text)
+        # Responses-API turn over HTTP (the ChatGPT app falls back to it whenever its WebSocket
+        # drops). Its JSON content type made the whole Send look like an uploaded .json file, so
+        # neither the prompt nor the attached files were checked.
+        is_responses_turn = (
+            path_lower.rstrip("/").endswith("/responses")
+            and raw_text.lstrip()[:1] == "{"
+            and '"input"' in raw_text
+        )
+        if is_responses_turn:
+            is_upload, upload_reason, is_upload_endpoint = False, "", False
+            if len(raw_bytes) > len(raw_text):  # decoded only in part: the newest message is at the end
+                raw_text = raw_bytes.decode("utf-8", errors="ignore")
         # Monitored domain: catch real file bodies even when URL path is unfamiliar
         # (Claude/Gemini/custom AIs often use opaque /api/.../uuid upload URLs).
         # A JSON chat Send shares its Content-Type with a raw .json file. When the body is a
@@ -5277,7 +5389,7 @@ class BrowserAIInterceptor:
                 or _is_confident_chat_send(path, raw_text, raw_bytes)
             )
         )
-        if not is_upload and not is_upload_endpoint and len(raw_bytes) >= 64:
+        if not is_upload and not is_upload_endpoint and not is_responses_turn and len(raw_bytes) >= 64:
             low_head = raw_bytes[: min(len(raw_bytes), 24 * 1024)].lower()
             ct_l = (content_type or "").lower()
             if (
@@ -6455,18 +6567,18 @@ def _tls_clienthello(data) -> None:
 # NON-browser process for the same host, tunnel that (process, host) untouched for a while.
 # Generic: no host or app list. Browsers are never exempted (a browser rejecting the CA is a
 # broken install, not a reason to skip DLP).
-_UNTRUSTED_FAILS: dict = {}          # (proc, sni) -> [timestamps]
-_UNTRUSTED_PASS: dict = {}           # (proc, sni) -> until_ts
+_UNTRUSTED_FAILS: dict = {}          # (proc, sni, pid) -> [timestamps]
+_UNTRUSTED_PASS: dict = {}           # (proc, sni, pid) -> until_ts
 _UNTRUSTED_LOCK = threading.Lock()
 _UNTRUSTED_THRESHOLD = 3
 _UNTRUSTED_WINDOW_SEC = 300
 _UNTRUSTED_PASS_SEC = 3600
 
 
-_UNTRUSTED_PORT_KEY: dict = {}       # client port -> (proc, sni), noted while the socket is open
+_UNTRUSTED_PORT_KEY: dict = {}       # client port -> (proc, sni, pid), noted while the socket is open
 
 
-def _untrusted_key(data, *, from_hello: bool = False) -> tuple[str, str] | None:
+def _untrusted_key(data, *, from_hello: bool = False) -> tuple[str, str, int] | None:
     try:
         conn = getattr(data, "conn", None) or getattr(getattr(data, "context", None), "client", None)
         sni = (getattr(conn, "sni", "") or getattr(getattr(data, "client_hello", None), "sni", "") or "").lower()
@@ -6483,7 +6595,9 @@ def _untrusted_key(data, *, from_hello: bool = False) -> tuple[str, str] | None:
         proc = _process_name_for_local_port(port) or ""
         if not proc or _proc_is_browser(proc):
             return None
-        key = (proc.lower(), sni)
+        # The pid makes a restarted app a new client: it reads the trust store again, so it must
+        # be checked again and not stay exempt for the rest of the hour.
+        key = (proc.lower(), sni, process_id_for_local_port(port))
         if from_hello:
             with _UNTRUSTED_LOCK:
                 if len(_UNTRUSTED_PORT_KEY) > 2000:
@@ -6513,7 +6627,7 @@ def _tls_failed_client(data) -> None:
                 _UNTRUSTED_FAILS.pop(key, None)
                 print(
                     f"[Gateway Proxy] {key[0]} does not trust the Guard CA for {key[1]} — "
-                    f"tunnelling it untouched for {_UNTRUSTED_PASS_SEC // 60} min",
+                    f"NOT CHECKED until the app is quit and reopened (or {_UNTRUSTED_PASS_SEC // 60} min)",
                     flush=True,
                 )
     except Exception:

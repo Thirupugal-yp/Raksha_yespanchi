@@ -80,7 +80,9 @@ def _responses_user_message_has_file(raw_text: str):
     items = data.get("input") if isinstance(data, dict) else None
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
         return None
-    last = items[-1]
+    from helpers_prompts import responses_turn_tail
+
+    last = responses_turn_tail(items)
     if str(last.get("role") or "").lower() != "user":
         return False  # agent continuation — never a new attachment
     content = last.get("content")
@@ -97,104 +99,6 @@ def _responses_user_message_has_file(raw_text: str):
         if t in ("input_text", "text") and _FILES_HEADING_RE.search(str(c.get("text") or "")):
             return True
     return False
-
-
-def strip_blocked_files_from_responses_body(raw_text: str, dropped_rows: list) -> str | None:
-    """Remove not-sent files from a Responses-API Send and leave a note in their place.
-
-    Each dropped file must be found in THIS user message — by its inline bytes (sha256),
-    its filename field, or its "## name: /path" line. If any one cannot be found, return
-    None so the caller keeps the fail-closed full stop (never send a file we could not remove).
-    """
-    import base64
-    import hashlib
-
-    s = (raw_text or "").lstrip()
-    if not s.startswith("{") or not dropped_rows:
-        return None
-    try:
-        data = json.loads(s)
-    except Exception:
-        return None
-    items = data.get("input") if isinstance(data, dict) else None
-    if not isinstance(items, list) or not items or not isinstance(items[-1], dict):
-        return None
-    last = items[-1]
-    if str(last.get("role") or "").lower() != "user" or not isinstance(last.get("content"), list):
-        return None
-
-    want = []
-    for r in dropped_rows:
-        name = (r.get("file_label") or r.get("store_name") or "").strip()
-        raw = r.get("cached_bytes") or b""
-        sha = hashlib.sha256(bytes(raw)).hexdigest() if raw else ""
-        want.append({"name": name, "low": name.lower(), "sha": sha, "found": False,
-                     "verdict": r.get("_drop_verdict") or "Blocked", "rule": (r.get("rule_name") or "").strip()})
-
-    def _match_part(part: dict):
-        t = str(part.get("type") or "").lower()
-        if t not in ("input_image", "input_file", "image", "file"):
-            return None
-        fname = ""
-        for k in ("filename", "file_name", "name", "title"):
-            v = part.get(k)
-            if isinstance(v, str) and v.strip():
-                fname = os.path.basename(v.strip()).lower()
-                break
-        sha = ""
-        for k in ("image_url", "file_data", "data", "url"):
-            v = part.get(k)
-            if isinstance(v, dict):
-                v = v.get("url") or v.get("data")
-            if isinstance(v, str) and ";base64," in v[:200]:
-                try:
-                    sha = hashlib.sha256(base64.b64decode(v.split(";base64,", 1)[1], validate=False)).hexdigest()
-                except Exception:
-                    sha = ""
-                break
-        for w in want:
-            if (sha and w["sha"] and sha == w["sha"]) or (fname and fname == w["low"]):
-                return w
-        return None
-
-    new_content = []
-    for part in last["content"]:
-        if isinstance(part, dict):
-            w = _match_part(part)
-            if w is not None:
-                w["found"] = True
-                continue  # file part removed
-            if str(part.get("type") or "").lower() in ("input_text", "text") and isinstance(part.get("text"), str):
-                lines = part["text"].split("\n")
-                kept_lines = []
-                for ln in lines:
-                    hit = None
-                    m = re.match(r"^\s*#{1,6}\s+(.+?):\s+(?:/|[A-Za-z]:[\\/]|~/)", ln)
-                    if m:
-                        lname = m.group(1).strip().lower()
-                        hit = next((w for w in want if w["low"] == lname), None)
-                    if hit is not None:
-                        hit["found"] = True
-                        continue  # "## name: /path" line removed — the agent never opens it
-                    kept_lines.append(ln)
-                part = dict(part, text="\n".join(kept_lines))
-        new_content.append(part)
-
-    if not all(w["found"] for w in want):
-        return None
-    note_bits = []
-    for w in want:
-        why = w["verdict"] + (f" — {w['rule']}" if w["rule"] and not w["verdict"].lower().startswith("verification") else "")
-        note_bits.append(f"'{w['name']}' ({why})")
-    note = (
-        "[YP-Raksha] These attached file(s) were removed by the company security policy and were "
-        "NOT sent: " + ", ".join(note_bits) + ". Answer the rest of the message; do not ask for "
-        "or try to open the removed file(s)."
-    )
-    new_content.append({"type": "input_text", "text": note})
-    new_last = dict(last, content=new_content)
-    data["input"] = items[:-1] + [new_last]
-    return json.dumps(data, ensure_ascii=False)
 
 
 FILE_NOT_READ_MESSAGE = (
@@ -2206,19 +2110,6 @@ def enforce_file_send_policy(
                 block_msg = f"Prompt and file(s) {f_str} contain restricted content ({blocking_rule}). Request blocked by security policy."
             else:
                 block_msg = f"Prompt contains restricted content ({blocking_rule}). Request blocked by security policy."
-    elif dropped_rows and rewrite_out is not None and (
-        _stripped_body := strip_blocked_files_from_responses_body(raw_text or "", dropped_rows)
-    ):
-        # Responses-API apps (ChatGPT app / Codex, any /responses client): take ONLY the
-        # Blocked / Redacted / unchecked files out of this Send, leave a short note in their
-        # place and send the rest — the app gets a real answer instead of spinning forever.
-        should_block = False
-        rewrite_out["rewritten_text"] = _stripped_body
-        print(
-            f"[Gateway Proxy] FILE SEND STRIP | {domain} | removed="
-            + ", ".join(f"'{(r.get('file_label') or r.get('store_name') or '').strip()}'" for r in dropped_rows)
-            + f" | sent={len(kept_rows)}"
-        )
     elif dropped_rows:
         # Full stop — do not strip-and-send the rest. Spell out Blocked vs Redacted vs held.
         should_block = True
@@ -3214,6 +3105,12 @@ def _extract_pdf_pypdf(data: bytes) -> str:
         return ""
 
 
+_PDF_SYNTAX_RE = re.compile(
+    r"<<|>>|\b\d+ \d+ (?:R|obj)\b|^\s*(?:endobj|endstream|stream|xref|trailer|startxref)\b|^%|^\d{10} \d{5} [nf]"
+    r"|^[\d.\s-]+$"
+)
+
+
 def _extract_pdf_regex(data: bytes) -> str:
     """PDF text via regex / printable runs (no pypdf) — includes UTF-16BE literal strings."""
     if not data:
@@ -3261,6 +3158,8 @@ def _extract_pdf_regex(data: bytes) -> str:
             texts.append(s.strip())
     for m in re.finditer(r"[ -~]{12,}", raw):
         texts.append(m.group(0))
+    # File structure is not document text: "4 0 R", "<</Type/Catalog", xref rows, producer comments.
+    texts = [t for t in texts if not _PDF_SYNTAX_RE.search(t)]
     # De-dupe while keeping order
     out: list[str] = []
     seen: set[str] = set()
@@ -3661,6 +3560,23 @@ def _extract_pdf_text_smart(data: bytes) -> str:
     return (ocr_t or "").strip()
 
 
+def _pdf_sound_page_count(data: bytes) -> int:
+    """Pages of an intact PDF; 0 when it is damaged (MuPDF had to rebuild it) or cannot be opened."""
+    try:
+        import pymupdf as fitz
+
+        with _PYMUPDF_LOCK:
+            doc = _open_real_pdf(fitz, _normalize_pdf_bytes(data))
+            if doc is None:
+                return 0
+            try:
+                return 0 if getattr(doc, "is_repaired", False) else len(doc)
+            finally:
+                doc.close()
+    except Exception:
+        return 0
+
+
 def _extract_pdf_images(data: bytes, max_images: int = 10) -> list[str]:
     """Extract embedded images from PDF pages as base64 strings (in-memory only)."""
     if not data:
@@ -3853,6 +3769,14 @@ def _ocr_image_bytes(raw: bytes) -> str:
     if not raw or len(raw) < 64:
         return ""
     for fn in (_extract_image_windows_ocr, _extract_image_tesseract):
+        if fn is _extract_image_tesseract:
+            try:
+                from extract_office_backend import native_ocr_is_enough
+
+                if native_ocr_is_enough():
+                    break
+            except Exception:
+                pass
         try:
             t = fn(raw)
             if (t or "").strip():
@@ -4214,6 +4138,14 @@ def _extract_xlsx_text(data: bytes) -> str:
                 total += len(label) + sum(len(r) + 1 for r in rows)
                 if total >= cap:
                     break
+            # A sheet part the workbook does not list is still inside the uploaded file.
+            listed = {p for _n, p, _s in sheets}
+            for path in names:
+                if path.startswith("xl/worksheets/") and path.endswith(".xml") and "/_rels/" not in path and path not in listed:
+                    rows = _xlsx_sheet_rows(zf, path, shared, cap - total)
+                    if rows:
+                        out.append(f"[Sheet: {path.rsplit('/', 1)[-1]} (not listed)]")
+                        out.extend(rows)
             if not any(len(x) > 0 and not x.startswith("[Sheet:") for x in out) and shared:
                 out.extend(s.strip() for s in shared if s and s.strip())  # unusual layouts: dump shared strings
             try:
@@ -4838,11 +4770,18 @@ def _looks_like_image(data: bytes, content_type: str = "", file_name: str = "") 
         return True
     if any(fn.endswith(ext) for ext in (
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
-        ".heic", ".heif", ".avif", ".jfif", ".ico",
+        ".heic", ".heif", ".avif", ".jfif", ".ico", ".jpe", ".dib", ".cur", ".icns",
+        ".jp2", ".j2k", ".jpx", ".jxl", ".tga", ".pcx", ".dds", ".psd",
+        ".ppm", ".pgm", ".pbm", ".pnm",
     )):
         return True
     if not data:
         return False
+    if data.startswith((
+        b"\x00\x00\x00\x0cjP  \r\n", b"\xff\x4f\xff\x51", b"\x00\x00\x00\x0cJXL ", b"8BPS", b"DDS ",
+        b"II*\x00", b"MM\x00*", b"icns",
+    )) or re.match(rb"P[1-6]\s+(?:#[^\n]*\n\s*)?\d{1,6}\s+\d{1,6}\s", data[:200]):
+        return True
     if data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff") or data.startswith(b"GIF8"):
         return True
     if data.startswith(b"BM") and len(data) > 30:
