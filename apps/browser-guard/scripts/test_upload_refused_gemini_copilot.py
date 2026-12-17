@@ -134,6 +134,56 @@ half = len(BAD) - 20  # the PIN is cut in two
 parts = gemini("long.txt", [BAD[:half], BAD[half:]])
 check("file in pieces: first piece passes, last is refused", parts[0].response is None and refused(parts[1]))
 
+print("== Gemini login whose upload never names the file (shapes captured from the live site)")
+TARGETS["clients6.google.com"] = "Gemini"
+
+
+def nameless(pieces, uid, answer=b""):
+    off, f = 0, None
+    for i, p in enumerate(pieces):
+        f = req("POST", G, f"/upload/?upload_id={uid}&upload_protocol=resumable", p, "gemini.google.com", x_goog_upload_offset=str(off),
+                x_goog_upload_command="upload, finalize" if i == len(pieces) - 1 else "upload", content_type="application/x-www-form-urlencoded;charset=utf-8")
+        off += len(p)
+        if f.response is None and answer and i == len(pieces) - 1:
+            f.response = tutils.tresp(status_code=200, content=answer, headers=((b"content-type", b"text/html"),))
+            icept.responseheaders(f)
+            icept.response(f)
+    return f
+
+
+def pick(*files):
+    return req("POST", "gemini.google.com", "/__yp_guard/files", json.dumps([[a, len(b)] for a, b in files]).encode(), "gemini.google.com")
+
+
+big = OK * 60 + PIN
+check("the page helper's report is answered by Guard", pick(("area (2).txt", big), ("notes one.txt", OK + b"1")).response.status_code == 200)
+k = len(rows)
+third = len(big) // 3
+f = nameless([big[:third], big[third:2 * third], big[2 * third:]], "n1")
+nameless([big], "n1")
+wait_rows(k + 1)
+check("blocked file sent in pieces: one row with its name", refused(f) and len(rows) == k + 1 and row_of("area (2).txt")[0] == 1, [r[:200] for r in rows[k:]])
+check("pieces are not kept as files", not any(len(e.get("raw_bytes") or b"") == third for e in ra.take_all_cached_uploads_for_send("gemini.google.com", "", allow_latest=True)))
+nameless([OK + b"1"], "n2")
+wait_rows(k + 2)
+check("allowed file has the picked name", row_of("notes one.txt")[0] == 1)
+token = "/contrib_service/ttl_1d/fm2xo3fl7nuon2qke4sujyyszzgduq1797510512"
+nameless([OK + b"22"], "n3", token.encode())
+inner = json.dumps([[[token, None, 1, "text/plain"], "plan notes (1).txt", None]])
+import urllib.parse  # noqa: E402
+req("POST", "gemini.google.com", "/_/BardChatUi/data/assistant.lamda.BardFrontendService/ProcessFile?bl=x",
+    ("f.req=" + urllib.parse.quote(json.dumps([None, inner]))).encode(), "gemini.google.com", content_type="application/x-www-form-urlencoded")
+wait_rows(k + 3)
+check("no page helper: name taken from the call that registers the file", row_of("plan notes (1).txt")[0] == 1, [r[:200] for r in rows[k:]])
+check("registering a file is not a prompt", not any('"prompt": "plan notes' in r for r in rows))
+
+resp = tutils.tresp(status_code=200, content=b"<html><head></head></html>", headers=(
+    (b"content-security-policy", b"script-src * 'unsafe-inline'; object-src *"), (b"content-security-policy", b"require-trusted-types-for 'script'"),
+    (b"content-security-policy", b"script-src 'nonce-site' 'unsafe-inline' 'strict-dynamic'")))
+shown["_csp_allow_nonce"](resp, "ours")
+policies = resp.headers.get_all("content-security-policy")
+check("our script is allowed by every policy of the page", len(policies) == 3 and "'nonce-ours'" in policies[2] and "nonce" not in policies[0], policies)
+
 print("== Copilot website")
 BD = "----WebKitFormBoundaryAb12"
 
