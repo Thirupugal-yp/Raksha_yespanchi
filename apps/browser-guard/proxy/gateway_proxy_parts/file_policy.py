@@ -2144,17 +2144,17 @@ def enforce_file_send_policy(
         # Full stop — do not strip-and-send the rest. Spell out Blocked vs Redacted vs held.
         should_block = True
         blocked_n = [
-            (r.get("file_label") or r.get("store_name") or "").strip()
+            (r.get("store_name") or r.get("file_label") or "").strip()
             for r in dropped_rows
             if (r.get("_drop_verdict") or "").lower().startswith("block")
         ]
         redacted_n = [
-            (r.get("file_label") or r.get("store_name") or "").strip()
+            (r.get("store_name") or r.get("file_label") or "").strip()
             for r in dropped_rows
             if (r.get("_drop_verdict") or "").lower().startswith("redact")
         ]
         vf_n = [
-            (r.get("file_label") or r.get("store_name") or "").strip()
+            (r.get("store_name") or r.get("file_label") or "").strip()
             for r in dropped_rows
             if (r.get("_drop_verdict") or "").lower().startswith("verification")
         ]
@@ -2162,7 +2162,7 @@ def enforce_file_send_policy(
         redacted_n = [n for n in redacted_n if n]
         vf_n = [n for n in vf_n if n]
         held_n = [
-            (r.get("file_label") or r.get("store_name") or "").strip()
+            (r.get("store_name") or r.get("file_label") or "").strip()
             for r in kept_rows
         ]
         held_n = [n for n in held_n if n]
@@ -2319,7 +2319,7 @@ def enforce_file_send_policy(
         # The typed prompt rides on every file row, so no separate caption row is written.
         prompt_log = _user_prompt_log_text(
             voice=voice,
-            file_label=row["file_label"],
+            file_label=row.get("store_name") or row["file_label"],
             caption=caption_bit or "",
             index=idx + 1,
             total=n_files,

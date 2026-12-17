@@ -215,6 +215,88 @@ check(
     not ra._keep_send_queue_entry(retained_old, declared_one, [], burst_with_old),
     retained_old.get("file_name"),
 )
+prev_shot = {
+    "ts": now - 1,
+    "file_name": "Screenshot 2026-12-15 at 3.17.03 PM.png",
+    "raw_bytes": _tiny_png() + b"prev-shot",
+    "content_type": "image/png",
+    "cache_uid": f"{now}|prev-shot",
+    "upload_reason": "retained_safe_file",
+    "file_id": "prev-shot-id",
+    "monitor": "browser",
+}
+new_zip = {
+    "ts": now + 2,
+    "file_name": "folder.zip",
+    "raw_bytes": b"PK\x03\x04" + b"folder-zip-bytes" * 4,
+    "content_type": "application/zip",
+    "cache_uid": f"{now}|folder.zip",
+    "monitor": "browser",
+}
+new_txt = {
+    "ts": now + 2.1,
+    "file_name": "document.txt",
+    "raw_bytes": b"notes for this send\n",
+    "content_type": "text/plain",
+    "cache_uid": f"{now}|document.txt",
+    "monitor": "browser",
+}
+declared_new = [("folder.zip", len(new_zip["raw_bytes"])), ("document.txt", len(new_txt["raw_bytes"]))]
+burst_new = ra._current_send_burst_uids([prev_shot, new_zip, new_txt], declared_new, [], now + 3)
+check(
+    "previous held screenshot stays out of the next zip and txt Send",
+    not ra._keep_send_queue_entry(prev_shot, declared_new, [], burst_new),
+    prev_shot.get("file_name"),
+)
+check(
+    "this Send zip stays in",
+    ra._keep_send_queue_entry(new_zip, declared_new, [], burst_new),
+    new_zip.get("file_name"),
+)
+check(
+    "this Send txt stays in",
+    ra._keep_send_queue_entry(new_txt, declared_new, [], burst_new),
+    new_txt.get("file_name"),
+)
+same_size_hold = dict(prev_shot)
+same_size_hold["raw_bytes"] = new_txt["raw_bytes"]
+check(
+    "previous held file does not join just because another file has the same size",
+    not ra._keep_send_queue_entry(same_size_hold, declared_new, [], burst_new),
+    same_size_hold.get("file_name"),
+)
+retry_declared = [("old-notes(2).txt", len(b"held notes"))]
+retry_hold = {
+    "file_name": "old-notes.txt",
+    "raw_bytes": b"held notes",
+    "upload_reason": "retained_safe_file",
+    "cache_uid": "retry-hold",
+}
+check(
+    "held file can be retried under the site rename",
+    ra._keep_send_queue_entry(retry_hold, retry_declared, [], set()),
+    retry_hold.get("file_name"),
+)
+turn_body = {
+    "prompt": "vericle",
+    "thinking_mode": "auto",
+    "rendering_mode": "messages",
+    "completion_request_id": "33333333-3333-4333-8333-333333333333",
+    "turn_message_uuids": {
+        "human_message_uuid": "22222222-2222-4222-8222-222222222222",
+        "assistant_message_uuid": "11111111-1111-4111-8111-111111111111",
+    },
+    "attachments": [{"file_name": "folder.zip", "file_size": 12}],
+    "files": ["folder.zip"],
+}
+isolated = ra._isolate_active_send_message(json.dumps(turn_body))
+check("completion turn drops message uuids from file matching", "22222222-2222-4222-8222-222222222222" not in isolated, isolated)
+check("completion turn keeps this Send attachment", "folder.zip" in isolated, isolated)
+check(
+    "zip Send label is the uploaded file name",
+    ra._display_label_for_upload("folder.zip", new_zip["raw_bytes"], "application/zip") == "folder.zip",
+    ra._display_label_for_upload("folder.zip", new_zip["raw_bytes"], "application/zip"),
+)
 for label, raw, ct, name in (
     ("first", mixed[0]["raw_bytes"], mixed[0]["content_type"], mixed[0]["file_name"]),
     ("middle", mixed[500]["raw_bytes"], mixed[500]["content_type"], mixed[500]["file_name"]),

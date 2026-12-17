@@ -2508,9 +2508,10 @@ def _anthropic_block_sse(msg: str, path: str = "", raw_body: str = "", *, with_m
 
     Completion-turn shape (chat_conversations/.../completion, turn_message_uuids,
     thinking_mode) gets the events that UI waits on: conversation_ready, the
-    request's assistant uuid, a closed thinking block when thinking is open,
-    message_limit, message_stop, and CRLF framing. Messages API shape keeps the
-    Anthropic event sequence and ends on message_stop. Block text is written once.
+    request's assistant uuid, message_limit, message_stop, and CRLF framing.
+    An empty thinking block is omitted so the finished turn does not keep a
+    Thought process label. Messages API shape keeps the Anthropic event sequence
+    and ends on message_stop. Block text is written once.
     """
     text = (msg or "").strip()
     if with_message and not text:
@@ -2545,14 +2546,6 @@ def _anthropic_block_sse(msg: str, path: str = "", raw_body: str = "", *, with_m
             message["parent_uuid"] = parent_uuid
     events.append(("message_start", {"type": "message_start", "message": message}))
     index = 0
-    if completion and _thinking_mode_open(data, path_l, body_readable):
-        events.append(("content_block_start", {
-            "type": "content_block_start",
-            "index": 0,
-            "content_block": {"type": "thinking", "thinking": "", "summaries": [], "cut_off": False, "truncated": True},
-        }))
-        events.append(("content_block_stop", {"type": "content_block_stop", "index": 0}))
-        index = 1
     if with_message:
         events.append(("content_block_start", {
             "type": "content_block_start",

@@ -969,6 +969,28 @@ def _isolate_active_send_message(raw_text: str) -> str:
                                 return json.dumps(combined)
         except Exception:
             pass
+    # Completion-turn bodies carry this turn's prompt plus attachments/files.
+    # Message uuids and request ids in the same object are not file ids. Scanning
+    # the whole object re-attached previous conversation files onto the next Send.
+    if s.startswith("{"):
+        try:
+            data = json.loads(s)
+        except Exception:
+            data = None
+        if isinstance(data, dict) and (
+            isinstance(data.get("turn_message_uuids"), dict)
+            or (data.get("completion_request_id") and isinstance(data.get("prompt"), str))
+            or ("thinking_mode" in data and isinstance(data.get("prompt"), str) and "rendering_mode" in data)
+        ):
+            slim = {}
+            for key in (
+                "prompt", "text", "message", "attachments", "files", "file_ids", "file_uuids",
+                "documents", "uploads", "uploaded_files", "media", "assets",
+            ):
+                if key in data and data.get(key) not in (None, ""):
+                    slim[key] = data[key]
+            if slim:
+                return json.dumps(slim, ensure_ascii=False)
     return raw_text
 
 
@@ -2773,20 +2795,12 @@ def _bind_real_filenames_to_cached_uploads(cached_list: list[dict], raw_text: st
 
 
 def _display_label_for_upload(name: str, raw: bytes, content_type: str = "") -> str:
-    """Human label for Prompt Logs — real name + ZIP member preview when useful."""
-    label = (name or "").strip()
-    kind = ""
-    try:
-        kind = _classify_upload_kind(raw or b"", content_type, label)
-    except Exception:
-        kind = ""
-    if kind == "zip" or label.lower().endswith(".zip"):
-        members = _list_zip_member_basenames(raw or b"")
-        if members:
-            preview = ", ".join(members[:4])
-            more = f" +{len(members) - 4} more" if len(members) > 4 else ""
-            return f"{label} [{len(members)} files: {preview}{more}]"
-    return label
+    """Chat and Prompt Logs show the uploaded file name.
+
+    Archive members are still extracted and checked. Their names stay out of the
+    Send label so files inside a zip are not shown as separate chat uploads.
+    """
+    return (name or "").strip()
 
 
 def is_confident_file_upload(
@@ -5795,10 +5809,12 @@ def _entry_is_other_file(entry: dict, declared: list[tuple[str, int]], send_fids
             ds, de = _send_name_key(dn)
             if ds == stem and (de == ext or (de in images and ext in images)):
                 return False
-    if raw and any(size == len(raw) for _n, size in declared):
-        return False
+    # A held file from the previous Send must not join this Send just because
+    # some other declared file happens to have the same byte size.
     if retained:
         return True
+    if raw and any(size == len(raw) for _n, size in declared):
+        return False
     if raw and not any(_name_matches_sniffed_type(dn, raw) for dn, _s in declared):
         # Sites re-encode pictures, so one image type standing in for another is fine.
         is_img = raw[:3] == b"\xff\xd8\xff" or raw[:4] in (b"\x89PNG", b"GIF8") or raw[8:12] == b"WEBP"
@@ -5831,9 +5847,30 @@ def _entry_matches_send_identity(
                 return True
     raw = entry.get("raw_bytes") or b""
     raw = bytes(raw) if isinstance(raw, (bytes, bytearray)) else b""
+    retained = (entry.get("upload_reason") or "") == "retained_safe_file"
+    # Size match re-binds a held file only when this Send is retrying that file.
+    # A new upload on the next Send must not pull the previous held file by size.
     if raw and declared and any(size > 0 and size == len(raw) for _n, size in declared):
-        return True
+        if not retained or not declared_names_conflict_with_retained(entry, declared):
+            return True
     return False
+
+
+def declared_names_conflict_with_retained(entry: dict, declared: list[tuple[str, int]]) -> bool:
+    """True when this Send names real files and none of those names is the held file."""
+    held = (entry.get("file_name") or "").strip()
+    if not held or not declared:
+        return False
+    held_stem, held_ext = _send_name_key(held)
+    named = False
+    for dn, _size in declared:
+        if not _is_real_user_upload_name(dn):
+            continue
+        named = True
+        ds, de = _send_name_key(dn)
+        if ds == held_stem and (de == held_ext or not de or not held_ext):
+            return False
+    return named
 
 
 def _current_send_burst_uids(
@@ -5892,10 +5929,14 @@ def _keep_send_queue_entry(
     uid = str(entry.get("cache_uid") or id(entry))
     in_burst = bool(burst_uids) and uid in burst_uids
     retained = (entry.get("upload_reason") or "") == "retained_safe_file"
-    if in_burst and not retained:
+    if retained:
+        # Held leftovers join this Send only when the Send still names that file.
+        # A later attach of different files must not inherit the previous Send.
+        if declared or send_fids:
+            return _entry_matches_send_identity(entry, declared, send_fids)
+        return not in_burst
+    if in_burst:
         return True
-    if in_burst and retained:
-        return _entry_matches_send_identity(entry, declared, send_fids)
     return not _entry_is_other_file(entry, declared, send_fids)
 
 

@@ -15435,9 +15435,7 @@
       var msgUuid = String(turn.assistant_message_uuid || ("msg_blk_" + Date.now().toString(36)));
       var parentUuid = String((bodyObj && bodyObj.parent_message_uuid) || turn.human_message_uuid || "");
       var modelName = String((bodyObj && bodyObj.model) || "claude");
-      var thinkingOpen = !!(bodyObj && "thinking_mode" in bodyObj && bodyObj.thinking_mode && bodyObj.thinking_mode !== "off" && bodyObj.thinking_mode !== "none");
-      if (!bodyObj && isCompletionTurn) thinkingOpen = true;
-      var textIndex = thinkingOpen ? 1 : 0;
+      var textIndex = 0;
       var nl = isCompletionTurn ? "\r\n" : "\n";
       var cParts = [];
       if (isCompletionTurn) {
@@ -15458,10 +15456,6 @@
       };
       if (parentUuid) startMsg.message.parent_uuid = parentUuid;
       cParts.push("event: message_start" + nl + "data: " + JSON.stringify(startMsg) + nl + nl);
-      if (thinkingOpen) {
-        cParts.push("event: content_block_start" + nl + 'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","summaries":[],"truncated":true}}' + nl + nl);
-        cParts.push("event: content_block_stop" + nl + 'data: {"type":"content_block_stop","index":0}' + nl + nl);
-      }
       cParts.push("event: content_block_start" + nl + 'data: {"type":"content_block_start","index":' + textIndex + ',"content_block":{"type":"text","text":""}}' + nl + nl);
       cParts.push("event: content_block_delta" + nl + "data: " + JSON.stringify({ type: "content_block_delta", index: textIndex, delta: { type: "text_delta", text: blockMsg } }) + nl + nl);
       cParts.push("event: content_block_stop" + nl + 'data: {"type":"content_block_stop","index":' + textIndex + "}" + nl + nl);

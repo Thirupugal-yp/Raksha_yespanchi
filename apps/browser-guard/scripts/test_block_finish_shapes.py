@@ -101,7 +101,7 @@ resp, text = blocked(
 check("completion response exists", resp is not None)
 check("conversation_ready", "event: conversation_ready" in text, text[:240])
 check("assistant uuid from the request", ASSISTANT in text and '"uuid"' in text, text[:400])
-check("thinking block closed", '"type":"thinking"' in text.replace(" ", "") or '"type": "thinking"' in text, text[:500])
+check("empty thinking label stays off", '"type":"thinking"' not in text.replace(" ", "") and '"type": "thinking"' not in text, text[:500])
 check("block text once", text.count("Pin blocked") == 1, text.count("Pin blocked"))
 check("message_delta end_turn", "end_turn" in text)
 check("message_limit", "message_limit" in text)
