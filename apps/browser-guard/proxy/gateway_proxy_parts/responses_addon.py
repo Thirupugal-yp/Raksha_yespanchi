@@ -1547,7 +1547,8 @@ def refuse_send_of_personal_account(domain: str, send_key: str) -> str:
     email, msg = corporate_account_block(flow, domain)
     if email:
         host = flow.request.pretty_host or domain
-        log_corporate_account_block(email, domain or host, domain or host, get_client_ip(flow), host, send_key[:500])
+        platform = detect_target(domain or host)[2] or detect_target(host)[2] or domain or host
+        log_corporate_account_block(email, domain or host, platform, get_client_ip(flow), host, send_key[:500])
         print(f"[Gateway Proxy] BLOCKED personal account | {host} | @{email.rsplit('@', 1)[1]}", flush=True)
     return msg
 
@@ -1783,7 +1784,7 @@ def _handle_claude_code_messages(flow) -> None:
             # App-generated turns: rules still apply (block stays enforced), but
             # evaluation_only keeps them out of Prompt Logs.
             decision = send_to_backend(
-                "claude", "claude.ai", prompt, get_client_ip(flow), flow.request.url, "POST",
+                detect_target("claude.ai")[2] or "Claude", "claude.ai", prompt, get_client_ip(flow), flow.request.url, "POST",
                 evaluation_only=side_request,
             )
         except Exception as e:
@@ -2480,7 +2481,7 @@ def _handle_gemini_webchannel(flow) -> None:
         prev = getattr(_client_ua_tls, "force_monitor", "")
         try:
             decision = send_to_backend(
-                "gemini", "gemini.google.com", prompt, get_client_ip(flow),
+                detect_target("gemini.google.com")[2] or "Gemini", "gemini.google.com", prompt, get_client_ip(flow),
                 "https://gemini.google.com/glic" if ask_panel else "https://gemini.google.com/app", "POST",
                 extracted_text="\n".join(context),
             )
@@ -4792,8 +4793,9 @@ class BrowserAIInterceptor:
         except Exception:
             pass
         try:
-            if answer_browser_controls_request(flow):
+            if answer_signout_request(flow) or answer_browser_controls_request(flow):
                 return
+            note_account_of_token(flow)
             _learn_name_for_waiting_row(flow)
             # A 304 would show the copy cached before the control was switched on, without the helper.
             # Same for the replies that name the signed-in account.
@@ -6207,6 +6209,11 @@ class BrowserAIInterceptor:
         resp = flow.response
         if resp is None or resp.stream or (resp.status_code or 0) == 101:
             return
+        try:
+            bind_client_conn(flow)
+            mark_reply_to_personal_account(flow)
+        except Exception as mark_ex:
+            print(f"[Gateway Proxy WARNING] account mark: {mark_ex}", flush=True)
         # Brave Search /go/v1 → Location: real result URL (extension may not unwrap).
         try:
             go_q = ""
@@ -6315,8 +6322,11 @@ class BrowserAIInterceptor:
             bind_client_conn(flow)  # which browser asks: each one may or may not have the extension
             want_clear = _wants_guard_clear_script(flow, host)
             want_bc = _wants_guard_browser_controls(flow, host)
-            if want_clear or want_bc:
+            want_acc = _is_target_document_html(flow, host) and signout_site(host)
+            if want_clear or want_bc or want_acc:
                 resp.stream = False
+                if want_acc:
+                    flow.metadata["yp_inject_account"] = True
                 if want_clear:
                     flow.metadata["yp_inject_clear"] = True
                 if want_bc:
@@ -6451,6 +6461,18 @@ class BrowserAIInterceptor:
             self._learn_account(flow)
         except Exception as acc_ex:
             print(f"[Gateway Proxy WARNING] account not read: {acc_ex}", flush=True)
+        if flow.metadata.pop("yp_inject_account", False):
+            try:
+                bind_client_conn(flow)
+                personal, why = signout_account(flow)
+                if personal:  # this very page named the user
+                    make_signout_response(flow, personal, why)
+                    return
+                _inject_page_script(flow, _ACCOUNT_JS, "__ypRakshaAccount")
+                if not ("yp_inject_clear" in flow.metadata or "yp_inject_browser_controls" in flow.metadata):
+                    return
+            except Exception as so_ex:
+                print(f"[Gateway Proxy WARNING] sign-out helper: {so_ex}", flush=True)
         want_clear = flow.metadata.pop("yp_inject_clear", False)
         want_bc = flow.metadata.pop("yp_inject_browser_controls", False)
         if want_clear or want_bc:

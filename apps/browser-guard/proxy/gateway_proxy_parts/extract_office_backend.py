@@ -4106,6 +4106,7 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
     Backend handles guard rule matching and returns allowed/blocked decision.
     Returns (allowed, rule_triggered, action, redacted_prompt, reply_text, eval_error)
     """
+    platform = target_platform_name(platform, domain)
     if not GATEWAY_BACKEND_URL:
         # Fail-open / fallback to local rules if backend url is unconfigured
         pass

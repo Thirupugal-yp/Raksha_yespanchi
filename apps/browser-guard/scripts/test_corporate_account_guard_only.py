@@ -47,7 +47,8 @@ from mitmproxy.websocket import WebSocketMessage  # noqa: E402
 
 ra.GATEWAY_BACKEND_URL = URL
 SITES = ("claude.ai", "chatgpt.com", "gemini.google.com", "newai.example")
-ra.detect_target = lambda h, *a, **k: (h in SITES, h, h.split(".")[0])
+NAMES = {"claude.ai": "Claude", "chatgpt.com": "ChatGPT", "gemini.google.com": "Gemini", "newai.example": "New AI"}
+ra.detect_target = lambda h, *a, **k: (h in SITES, h if h in SITES else "", NAMES.get(h, ""))
 CHROME = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 icept = ra.BrowserAIInterceptor()
 failed = n = 0
@@ -145,6 +146,29 @@ time.sleep(0.7)
 got = [r["prompt"] for r in rows if r["prompt"].startswith("--corporate account [UNAUTHORIZED DOMAIN] User: ")]
 check("every refused Send / upload has its own Blocked row", len(got) == 6, got)
 
+check("rows show the site's name, not its address", {r["platform"] for r in rows if r["prompt"].startswith("--corp")} == {"ChatGPT", "Claude", "New AI"},
+      {r["platform"] for r in rows})
+
+
+def page(host, path="/", **h):
+    return call(host, path, reply=b"<html><head></head><body>hi</body></html>", reply_type="text/html", sec_fetch_dest="document", **h)
+
+
+f = page("claude.ai", cookie=cookie("gm"))
+check("page opened with a gmail login: signed out, login cookie removed", f.response.status_code == 403 and '"cookies", "storage"' in f.response.headers["clear-site-data"]
+      and "a@gmail.com" in f.response.text and any(c.startswith("sessionKey=;") for c in f.response.headers.get_all("set-cookie")))
+f = page("claude.ai", cookie=cookie("co"))
+check("company login: page opens, only the helper is added", f.response.status_code == 200 and "__ypRakshaAccount" in f.response.text)
+asks = lambda who: json.loads(call("claude.ai", "/__yp_guard/account", cookie=cookie(who)).response.content)["signout"]  # noqa: E731
+check("helper is told to leave only for the gmail login", asks("gm") and not asks("co") and not asks("nobody"))
+f = call("newai.example", "/api/list", {"a": 1}, authorization="Bearer opaque-token-0123456789abcdef")
+check("login kept outside cookies: the reply is marked for the helper", f.response.headers.get("x-gateway-account") == "personal")
+k = len(rows)
+f = page("newai.example", "/__yp_guard/signout", sec_fetch_site="same-origin")
+time.sleep(0.5)
+check("its sign-out page names the login and makes a row", "ab***@gmail.com" in f.response.text and [r["platform"] for r in rows[k:]] == ["New AI"], rows[k:])
+f = page("gemini.google.com", "/u/1/app", cookie=g)
+check("Google login is not signed out (Gmail uses it too)", f.response.status_code == 200 and "clear-site-data" not in f.response.headers)
 ra._ACCOUNT_BY_CREDENTIAL.clear(); ra._ACCOUNT_STATE["loaded"] = False
 check("still known after a Guard restart", not send("claude.ai", cookie=cookie("gm")))
 saved = Path(TMP, "account_sessions.json")

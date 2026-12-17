@@ -3091,6 +3091,7 @@ def post_upload_intercept(
     Also attaches file bytes (when present, capped) so backend can temp-store
     for ~10 minutes of View/Download, then auto-delete the file only.
     """
+    platform = target_platform_name(platform, domain)
     # A slow database can take over 4s per row. Only background posts may wait that out; an
     # inline post is holding the user's Send.
     row_timeout = 30 if threading.current_thread().name.startswith("gateway-file-log") else 4

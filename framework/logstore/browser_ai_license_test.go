@@ -344,7 +344,6 @@ func TestFloatingEnterpriseLicenseAnyServerAnyDB(t *testing.T) {
 	}
 }
 
-
 // A slow or failing database is not a missing license: the heartbeat must not answer LICENSE_INACTIVE,
 // which switches the Guard off.
 func TestDatabaseErrorIsNotMissingLicense(t *testing.T) {

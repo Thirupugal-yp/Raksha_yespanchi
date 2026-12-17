@@ -1435,6 +1435,14 @@ def get_target_domains() -> dict:
         return dict(_cached_domains)
 
 
+def target_platform_name(platform: str, domain: str) -> str:
+    """The name the admin gave the Target, so every kind of log row shows a site the same way."""
+    try:
+        return detect_target(domain or "")[2] or platform
+    except Exception:
+        return platform
+
+
 def get_target_host_role(domain: str) -> str:
     """Return admin host_role for a monitored domain: ui | chat | file | \"\" (auto).
 

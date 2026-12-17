@@ -285,20 +285,24 @@ def _csp_policy_with_nonce(policy: str, nonce: str) -> str:
 
 def inject_guard_clear_script(flow: http.HTTPFlow) -> bool:
     """Add GUARD_CLEAR_JS to a Target page's HTML (CSP-nonce aware). True when injected."""
+    return _inject_page_script(flow, GUARD_CLEAR_JS, "__ypRakshaClear")
+
+
+def _inject_page_script(flow: http.HTTPFlow, script: str, marker: str) -> bool:
     import secrets as _secrets
     resp = flow.response
     try:
         body = resp.get_text(strict=False) or ""
     except Exception:
         return False
-    if not body or "__ypRakshaClear" in body:
+    if not body or marker in body:
         return False
     pos = _html_inject_pos(body)
     if pos <= 0:
         return False
     nonce = _secrets.token_urlsafe(16)
     _csp_allow_nonce(resp, nonce)
-    tag = f'<script nonce="{nonce}">{GUARD_CLEAR_JS}</script>'
+    tag = f'<script nonce="{nonce}">{script}</script>'
     resp.set_text(body[:pos] + tag + body[pos:])
     return True
 
@@ -487,6 +491,7 @@ def _post_browser_control_row(
 ) -> None:
     if is_duplicate_event(domain, dedupe_key, ttl=ttl):
         return
+    platform = target_platform_name(platform, domain)
 
     def _post() -> None:
         body = json.dumps({
@@ -3295,7 +3300,7 @@ def inject_warned_into_request(flow, raw_text: str, original: str, warned: str) 
 # Only a hash of the cookie / token is kept. A login that was never seen is not blocked.
 
 _ACCOUNT_LOCK = threading.Lock()
-_ACCOUNT_BY_CREDENTIAL: dict[str, list] = {}  # credential hash -> [email, time]
+_ACCOUNT_BY_CREDENTIAL: dict[str, list] = {}  # credential hash -> [email, time, sure]
 _ACCOUNT_STATE = {"loaded": False}
 _ACCOUNT_MAX = 400
 _ACCOUNT_TTL_S = 30 * 86400
@@ -3379,14 +3384,14 @@ def _account_email_in_json(data, path: str) -> str:
     return next(iter(found)) if len(found) == 1 else ""
 
 
-def _account_email_in_page(html: str, host: str) -> str:
-    """The signed-in user's email in a site's own page: the only person's address in it."""
+def _account_email_in_page(html: str, host: str) -> tuple:
+    """(email, sure) of the signed-in user in a site's own page: the only person's address in it."""
     text = html.replace("\\u0040", "@").replace("\\x40", "@").replace("&#64;", "@")
     keyed = {e for e in map(_account_email, _ACCOUNT_KEYED_EMAIL_RE.findall(text)) if e}
     if len(keyed) == 1:
-        return keyed.pop()
+        return keyed.pop(), True
     if keyed:
-        return ""
+        return "", False
     every = set()
     for at in re.finditer("@", text):  # from each "@" outwards: pages hold megabytes of long random strings
         name = re.search(r"[A-Za-z0-9._%+*\-]{1,64}$", text[max(0, at.start() - 64):at.start()])
@@ -3395,7 +3400,7 @@ def _account_email_in_page(html: str, host: str) -> str:
         # Addresses of the site itself and role mailboxes are contact details, not the user.
         if em and em.split("@", 1)[0] not in _ACCOUNT_ROLE_NAMES and not ("." + host).endswith("." + em.rsplit("@", 1)[1]):
             every.add(em)
-    return every.pop() if len(every) == 1 else ""
+    return (every.pop() if len(every) == 1 else ""), False
 
 
 def _account_credentials(flow: http.HTTPFlow, with_new_cookies: bool = False) -> list:
@@ -3434,22 +3439,28 @@ def _load_accounts() -> None:
     try:
         with open(_account_store_path(), "r", encoding="utf-8") as f:
             rows = json.load(f)
-        for key, (email, at) in rows.items():
-            if time.time() - float(at) < _ACCOUNT_TTL_S:
-                _ACCOUNT_BY_CREDENTIAL.setdefault(str(key), [str(email), float(at)])
+        for key, row in rows.items():
+            if time.time() - float(row[1]) < _ACCOUNT_TTL_S:
+                _ACCOUNT_BY_CREDENTIAL.setdefault(str(key), [str(row[0]), float(row[1]), len(row) > 2 and bool(row[2])])
     except FileNotFoundError:
         pass
     except Exception as exc:
         print(f"[Gateway Proxy WARNING] saved logins not read: {exc}", flush=True)
 
 
-def _remember_account(credentials: list, email: str, host: str) -> None:
+def _remember_account(credentials: list, email: str, host: str, sure: bool = True) -> None:
+    """sure: the site or the token named its user; not sure: the only address found in a page."""
     now = time.time()
     with _ACCOUNT_LOCK:
         _load_accounts()
-        changed = [c for c in credentials if (_ACCOUNT_BY_CREDENTIAL.get(c) or [""])[0] != email]
+        changed = False
         for c in credentials:
-            _ACCOUNT_BY_CREDENTIAL[c] = [email, now]
+            old = _ACCOUNT_BY_CREDENTIAL.get(c) or ["", 0.0, False]
+            if old[0] != email and old[2] and not sure:
+                continue  # a guess does not replace what the site said
+            row = [email, now, sure or (old[0] == email and old[2])]
+            changed = changed or [old[0], old[2]] != [row[0], row[2]]
+            _ACCOUNT_BY_CREDENTIAL[c] = row
         if not changed:
             return
         for c in sorted(_ACCOUNT_BY_CREDENTIAL, key=lambda x: _ACCOUNT_BY_CREDENTIAL[x][1])[:-_ACCOUNT_MAX]:
@@ -3467,16 +3478,22 @@ def _remember_account(credentials: list, email: str, host: str) -> None:
 
 def account_email_for_flow(flow: http.HTTPFlow) -> str:
     """Email of the login this request is sent with, "" when not known."""
+    return _account_of_flow(flow)[0]
+
+
+def _account_of_flow(flow: http.HTTPFlow) -> tuple:
+    """(email, sure) of the login this request is sent with."""
     bearer = (flow.request.headers.get("authorization") or "").strip()
     if bearer.lower().startswith("bearer "):
         em = _account_email_in_token(bearer[7:])
         if em:
-            return em
+            return em, True
     with _ACCOUNT_LOCK:
         _load_accounts()
         rows = [_ACCOUNT_BY_CREDENTIAL[c] for c in _account_credentials(flow) if c in _ACCOUNT_BY_CREDENTIAL]
     # Newest wins: a cookie that outlives a logout still carries the previous login.
-    return max(rows, key=lambda r: r[1])[0] if rows else ""
+    best = max(rows, key=lambda r: r[1]) if rows else ["", 0.0, False]
+    return best[0], best[2]
 
 
 def account_reply_wanted(flow: http.HTTPFlow) -> bool:
@@ -3496,11 +3513,11 @@ def learn_account_from_reply(flow: http.HTTPFlow, raw: bytes) -> None:
     """Tie the login of this request to the email the site returned for it."""
     host = (flow.request.pretty_host or "").lower()
     path = (flow.request.path or "").split("?", 1)[0]
-    email = ""
+    email, sure = "", True
     if raw and (b"@" in raw or b"u0040" in raw or b"x40" in raw):
         text = raw.decode("utf-8", errors="ignore")
         if "text/html" in (flow.response.headers.get("content-type") or "").lower():
-            email = _account_email_in_page(text, host)
+            email, sure = _account_email_in_page(text, host)
         else:
             start = re.search(r"[{\[]", text[:64])  # some sites put )]}' in front
             try:
@@ -3508,7 +3525,7 @@ def learn_account_from_reply(flow: http.HTTPFlow, raw: bytes) -> None:
             except ValueError:
                 email = ""
     if email:
-        _remember_account(_account_credentials(flow, with_new_cookies=True), email, host)
+        _remember_account(_account_credentials(flow, with_new_cookies=True), email, host, sure)
 
 
 def carry_account_to_new_cookies(flow: http.HTTPFlow) -> None:
@@ -3519,9 +3536,9 @@ def carry_account_to_new_cookies(flow: http.HTTPFlow) -> None:
         return
     old = set(_account_credentials(flow))
     new = [c for c in _account_credentials(flow, with_new_cookies=True) if c not in old]
-    email = account_email_for_flow(flow) if new else ""
+    email, sure = _account_of_flow(flow) if new else ("", False)
     if email:
-        _remember_account(new, email, flow.request.pretty_host or "")
+        _remember_account(new, email, flow.request.pretty_host or "", sure)
 
 
 def _corporate_rule_applies(host: str, domain: str = "") -> bool:
@@ -3571,3 +3588,176 @@ def log_corporate_account_block(email: str, domain: str, platform: str, client_i
         f"--corporate account [UNAUTHORIZED DOMAIN] User: {email}", "Unauthorized Personal Account",
         f"corporate|{client_ip}|{email}|{send_key}", 3.0, domain, platform, client_ip, host,
     )
+
+
+# ── Signing a personal account out of the browser ────────────────────────────
+# Same steps on every site: the page helper (or the next page load) reaches Guard's sign-out page,
+# whose headers make the browser drop the site's cookies and storage.
+
+# One login for many products: signing out here would also close the user's mail and files.
+# On these a personal account is only kept from sending.
+_SHARED_LOGIN_DOMAINS = (
+    "google.com", "microsoft.com", "microsoftonline.com", "live.com", "office.com", "bing.com", "copilot.com",
+    "cloud.microsoft", "github.com", "githubcopilot.com", "x.com", "facebook.com", "notion.so",
+)
+_SIGNOUT_PATH = "/__yp_guard/signout"
+
+_ACCOUNT_JS = r"""(function(){
+  try { if (window.__ypRakshaAccount) return; window.__ypRakshaAccount = true; } catch (e) { return; }
+  if (window.top !== window) return;
+  var realFetch = window.fetch ? window.fetch.bind(window) : null, leaving = false;
+  function leave(){
+    if (leaving) return;
+    leaving = true;
+    var gone = false;
+    function go(){ if (!gone) { gone = true; location.replace('/__yp_guard/signout'); } }
+    setTimeout(go, 1500);
+    // A service worker would answer the sign-out address with the site's own page.
+    try {
+      navigator.serviceWorker.getRegistrations().then(function(rs){
+        return Promise.all(rs.map(function(r){ return r.unregister(); }));
+      }).then(go, go);
+    } catch (e) { go(); }
+  }
+  function ask(){
+    if (leaving || !realFetch) return;
+    realFetch('/__yp_guard/account', { cache: 'no-store', credentials: 'same-origin' })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(a){ if (a && a.signout === true) leave(); })
+      .catch(function(){});
+  }
+  [700, 2000, 4000, 7000].forEach(function(ms){ setTimeout(ask, ms); });
+  setInterval(function(){ if (!document.hidden) ask(); }, 10000);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) ask(); });
+  // Sites that keep the login outside cookies: Guard marks the replies given to a personal account.
+  try {
+    if (realFetch) {
+      var siteFetch = window.fetch;
+      window.fetch = function(){
+        var p = siteFetch.apply(this, arguments);
+        p.then(function(r){ try { if (r.headers.get('x-gateway-account')) leave(); } catch (e) {} }, function(){});
+        return p;
+      };
+    }
+    var send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function(){
+      this.addEventListener('load', function(){
+        try { if (/^x-gateway-account:/im.test(this.getAllResponseHeaders())) leave(); } catch (e) {}
+      });
+      return send.apply(this, arguments);
+    };
+  } catch (e) {}
+})();"""
+
+
+def signout_account(flow: http.HTTPFlow) -> tuple:
+    """(email, message) when this browser's login must be signed out of the site, else ("", "")."""
+    host = (flow.request.pretty_host or "").lower().strip(".")
+    if not signout_site(host) or not _account_of_flow(flow)[1]:
+        return "", ""
+    return corporate_account_block(flow)
+
+
+def signout_site(host: str) -> bool:
+    h = (host or "").lower().strip(".")
+    return (
+        _corporate_rule_applies(h)
+        and not any(h == d or h.endswith("." + d) for d in _SHARED_LOGIN_DOMAINS)
+        and not extension_connected_in_this_browser()  # the extension signs out itself
+        and not _is_desktop_app_traffic(h)
+    )
+
+
+def note_account_of_token(flow: http.HTTPFlow) -> None:
+    """The cookies sent beside a token that names its user belong to that user as well."""
+    bearer = (flow.request.headers.get("authorization") or "").strip()
+    if not bearer.lower().startswith("bearer eyj") or not _corporate_rule_applies(flow.request.pretty_host or ""):
+        return
+    email = _account_email_in_token(bearer[7:])
+    if email:
+        _remember_account(_account_credentials(flow), email, flow.request.pretty_host or "")
+
+
+def mark_reply_to_personal_account(flow: http.HTTPFlow) -> None:
+    """Tell the page helper that this login must go (readable by the page of another subdomain too)."""
+    email = signout_account(flow)[0]
+    if not email:
+        return
+    # The sign-out page of a site that keeps its login outside cookies cannot see whose it was.
+    page = urllib.parse.urlsplit(flow.request.headers.get("origin") or "").hostname or flow.request.pretty_host
+    _MARKED_ACCOUNTS[(get_client_ip(flow), flow.request.headers.get("user-agent") or "", page.lower())] = (email, time.time())
+    h = flow.response.headers
+    h["X-Gateway-Account"] = "personal"
+    exposed = h.get("Access-Control-Expose-Headers") or ""
+    if exposed.strip() != "*":
+        h["Access-Control-Expose-Headers"] = f"{exposed}, X-Gateway-Account".lstrip(", ")
+
+
+def make_signout_response(flow: http.HTTPFlow, email: str, message: str) -> None:
+    import html as _html
+    import secrets as _secrets
+
+    nonce = _secrets.token_urlsafe(16)
+    host = (flow.request.pretty_host or "").lower()
+    if not email:
+        marked = _MARKED_ACCOUNTS.pop((get_client_ip(flow), flow.request.headers.get("user-agent") or "", host), ("", 0.0))
+        email = marked[0] if time.time() - marked[1] < 60 else ""
+    text = message or get_control_settings().get("corporate_block_message") or (
+        "Personal accounts are not allowed on this site. Sign in with your company account.")
+    who = f"<p class=who>{_html.escape(email)}</p>" if email else ""
+    page = f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width">
+<title>Signed out by company policy</title><style nonce="{nonce}">
+body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f5f7;color:#111827;font:16px/1.5 system-ui,Segoe UI,sans-serif}}
+main{{max-width:440px;margin:24px;padding:32px;background:#fff;border:1px solid #e5e7eb;border-radius:14px;text-align:center}}
+h1{{font-size:21px;margin:0 0 8px}}p{{margin:0 0 16px;color:#4b5563}}.who{{font-weight:600;color:#b91c1c;overflow-wrap:anywhere}}
+a{{display:inline-block;padding:11px 20px;border-radius:9px;background:#111827;color:#fff;text-decoration:none;font-weight:600}}
+</style></head><body><main><h1>This account was signed out</h1>{who}<p>{_html.escape(text)}</p>
+<a href="/" id=again>Sign in with company account</a></main><script nonce="{nonce}">
+try{{localStorage.clear()}}catch(e){{}}try{{sessionStorage.clear()}}catch(e){{}}
+try{{indexedDB.databases().then(function(l){{l.forEach(function(d){{indexedDB.deleteDatabase(d.name)}})}})}}catch(e){{}}
+</script></body></html>"""
+    flow.response = http.Response.make(403, page.encode("utf-8"), {
+        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+        "Content-Security-Policy": f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'",
+        "Clear-Site-Data": '"cookies", "storage"', "X-Gateway-Blocked": "account",
+    })
+    # Browsers without Clear-Site-Data: expire the login cookies by name, on this host and its parents.
+    labels = host.split(".")
+    parents = [".".join(labels[i:]) for i in range(len(labels) - 1)]
+    expired = []
+    for name in dict.fromkeys(k for k, _v in flow.request.cookies.items(multi=True) if _ACCOUNT_COOKIE_RE.search(k)):
+        base = f"{name}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Secure"
+        expired.append(base)
+        if not name.startswith("__Host-"):
+            expired += [f"{base}; Domain={p}" for p in parents]
+    if expired:
+        flow.response.headers.set_all("Set-Cookie", expired[:80])
+    if email and _first_time(_SIGNOUT_ROWS, f"{get_client_ip(flow)}|{host}|{email}", 30.0):
+        _t, domain, platform = detect_target(host)
+        log_corporate_account_block(email, domain or host, platform or host, get_client_ip(flow), host, "signout")
+    print(f"[Gateway Proxy] SIGNED OUT personal account | {host} | @{email.rsplit('@', 1)[-1] or '?'}", flush=True)
+
+
+_SIGNOUT_ROWS: dict[str, float] = {}
+_MARKED_ACCOUNTS: dict[tuple, tuple] = {}  # (client, browser, page host) -> (email, time)
+
+
+def answer_signout_request(flow: http.HTTPFlow) -> bool:
+    """The page helper's question, the sign-out page, and every page opened with a personal login."""
+    path = (flow.request.path or "").split("?", 1)[0]
+    ours = path in ("/__yp_guard/account", _SIGNOUT_PATH)
+    is_page = flow.request.method == "GET" and (flow.request.headers.get("sec-fetch-dest") or "").lower() == "document"
+    if not (ours or is_page) or not signout_site(flow.request.pretty_host or ""):
+        return False
+    email, message = signout_account(flow)
+    if path == "/__yp_guard/account":
+        flow.response = http.Response.make(
+            200, json.dumps({"signout": bool(email)}).encode(), {"Content-Type": "application/json", "Cache-Control": "no-store"})
+        return True
+    if email or (path == _SIGNOUT_PATH and (flow.request.headers.get("sec-fetch-site") or "").lower() == "same-origin"):
+        make_signout_response(flow, email, message)
+        return True
+    if path == _SIGNOUT_PATH:
+        flow.response = http.Response.make(302, b"", {"Location": "/", "Cache-Control": "no-store"})
+        return True
+    return False
