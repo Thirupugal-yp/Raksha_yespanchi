@@ -42,6 +42,7 @@ func TestGuardAgentRoutesRequireGuardKeyOrSession(t *testing.T) {
 	}{
 		{"POST", "/api/browser-ai/intercept"},
 		{"POST", "/api/browser-ai/intercept-file"},
+		{"POST", browserAIFileTextPath},
 		{"POST", "/api/browser-ai/session/authorize"},
 		{"POST", "/api/browser-ai/search-logs"},
 		{"POST", "/api/browser-ai/agents/heartbeat"},

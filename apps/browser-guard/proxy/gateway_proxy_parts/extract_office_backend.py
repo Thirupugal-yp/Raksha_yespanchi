@@ -514,7 +514,44 @@ def _ocr_one_picture(pic, recognize) -> str:
     return "\n".join(lines)
 
 
+_OCR_SHARED_LOCK = threading.Lock()
+_OCR_SHARED: dict = {}  # (sha256, engine) -> Future, oldest first
+_OCR_SHARED_MAX = 500
+
+
 def _ocr_picture_file(data: bytes, recognize) -> str:
+    """OCR of one picture file, done once per content.
+
+    The same upload arrives under its CDN host and its chat site, often with two names, and OCR
+    is the slowest step. A failed read is not remembered.
+    """
+    from concurrent.futures import Future
+
+    key = (hashlib.sha256(data).digest(), getattr(recognize, "__name__", ""))
+    with _OCR_SHARED_LOCK:
+        fut = _OCR_SHARED.get(key)
+        owner = fut is None
+        if owner:
+            fut = _OCR_SHARED[key] = Future()
+            while len(_OCR_SHARED) > _OCR_SHARED_MAX:
+                _OCR_SHARED.pop(next(iter(_OCR_SHARED)))
+    if not owner:
+        return fut.result()
+    try:
+        text = _ocr_picture_file_now(data, recognize)
+    except BaseException as e:
+        with _OCR_SHARED_LOCK:
+            _OCR_SHARED.pop(key, None)
+        fut.set_exception(e)
+        raise
+    if not text:
+        with _OCR_SHARED_LOCK:
+            _OCR_SHARED.pop(key, None)
+    fut.set_result(text)
+    return text
+
+
+def _ocr_picture_file_now(data: bytes, recognize) -> str:
     """OCR every picture in the file, retrying once with stretched contrast when nothing was read."""
     from PIL import ImageOps
 
@@ -1798,6 +1835,7 @@ def _extract_zip_archive_members_text(
                     if kind in ("unknown", "binary") and not _is_plain_text_payload(inner) and not (t or "").strip():
                         return f"[UNSCANNED:{base}] unsupported file type inside archive"
                     if t and t.strip():
+                        report_extracted_text(t)
                         # Encrypted / labeled extracts still count as checked.
                         return f"[FILE:{base}|type:{kind or 'unknown'}]\n{t.strip()}"
                     if kind in ("image", "audio", "video"):
@@ -1819,7 +1857,7 @@ def _extract_zip_archive_members_text(
             except Exception:
                 _zw = min(12, max(4, len(jobs)))
             with ThreadPoolExecutor(max_workers=_zw) as pool:
-                for piece in pool.map(lambda j: j(), jobs):
+                for piece in pool.map(with_extract_progress(lambda j: j()), jobs):
                     if piece and total < max_chars:
                         chunks.append(piece)
                         total += len(piece)
@@ -2133,6 +2171,7 @@ def _extract_members_parallel(items: list[tuple[str, bytes]], max_chars: int = 1
         if kind in ("unknown", "binary", "plain") and not _is_plain_text_payload(raw):
             return f"[UNSCANNED:{name}] unsupported file type inside archive"
         if t and t.strip():
+            report_extracted_text(t)
             return f"[FILE:{name}]\n{t.strip()}"
         return ""
 
@@ -2143,7 +2182,7 @@ def _extract_members_parallel(items: list[tuple[str, bytes]], max_chars: int = 1
     except Exception:
         _mw = min(12, max(4, len(items)))
     with ThreadPoolExecutor(max_workers=_mw) as pool:
-        for piece in pool.map(_one, items):
+        for piece in pool.map(with_extract_progress(_one), items):
             if piece and total < max_chars:
                 chunks.append(piece)
                 total += len(piece)
@@ -4210,6 +4249,34 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
     # The caller already owns this Prompt Log post. Do not queue send_to_backend again.
     backend_miss = "backend unreachable or AI Guard Bot could not evaluate"
     return True, "", "Allowed", prompt, "", backend_miss
+
+
+_extract_progress = threading.local()
+
+
+def report_extracted_text(text: str) -> None:
+    """Hand text to whoever waits for this file, while the rest is still being read."""
+    sink = getattr(_extract_progress, "sink", None)
+    if sink is not None and text and text.strip():
+        try:
+            sink(text)
+        except Exception as e:
+            print(f"[Gateway Proxy] early rule check failed (full check still runs): {e}")
+
+
+def with_extract_progress(fn, sink=None):
+    """Run fn with a progress sink: the given one, or the caller's when fn goes to a pool."""
+    sink = sink or getattr(_extract_progress, "sink", None)
+
+    def _run(*a, **k):
+        before = getattr(_extract_progress, "sink", None)
+        _extract_progress.sink = sink
+        try:
+            return fn(*a, **k)
+        finally:
+            _extract_progress.sink = before
+
+    return _run
 
 
 def wrap_client_ctx(fn):

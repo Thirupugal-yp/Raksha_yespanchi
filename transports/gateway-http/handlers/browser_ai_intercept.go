@@ -1504,6 +1504,12 @@ func (h *BrowserAIHandler) getAttachment(ctx *fasthttp.RequestCtx) {
 	}
 	path, err := resolveBrowserAIAttachmentPath(stored)
 	if err != nil {
+		// The database copy is written in the background, so another node may not see it yet.
+		// Drop the link only once the retention window is over.
+		if time.Since(logEntry.Timestamp) < ttl {
+			SendError(ctx, fasthttp.StatusNotFound, "file copy is not available on this server yet; try again shortly")
+			return
+		}
 		_ = h.manager.ClearLogAttachmentFile(ctx, logEntry.ID)
 		SendError(ctx, fasthttp.StatusGone, expiredMsg)
 		return

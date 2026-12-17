@@ -120,7 +120,7 @@ func GuardUploadBodyLimit(h *fasthttp.RequestHeader, configured int) int {
 		return configured
 	}
 	path, _, _ := strings.Cut(string(h.RequestURI()), "?")
-	if path != "/api/browser-ai/intercept-file" {
+	if path != "/api/browser-ai/intercept-file" && path != browserAIFileTextPath {
 		return configured
 	}
 	if _, key := guardKeyFromHeader(h); !guardSecretMatches(key, configuredGuardSecret()) {

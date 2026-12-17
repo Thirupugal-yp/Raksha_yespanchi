@@ -3159,7 +3159,7 @@ def _multipart_part_is_file(hdr: str, body: bytes) -> bool:
 
 
 def iter_multipart_file_parts(raw: bytes, content_type: str = "") -> list[tuple[str, bytes, str]]:
-    """(name, bytes, part content-type) for every file part when one request carries 2+ files.
+    """(name, bytes, part content-type) for every file part when one request carries 2+ parts.
 
     Every file part is returned, even when its filename is a placeholder: the name can be
     bound later (file_id / Send body), but dropping the part loses the file entirely.
@@ -3214,6 +3214,11 @@ def iter_multipart_file_parts(raw: bytes, content_type: str = "") -> list[tuple[
         if not body or not _multipart_part_is_file(hdr, body):
             continue
         out.append((name, body, part_ct))
+    # A nameless JSON part next to the file is the request's own parameters (path, size …). Kept
+    # as a "file" it took the real file's name and came back with every later Send.
+    files = [p for p in out if p[0] or not is_json_api_metadata_body(p[1])]
+    if files and len(files) < len(out):
+        return files  # even a single one: the whole body would be read as its first part
     return out if len(out) >= 2 else []
 
 
@@ -3285,6 +3290,39 @@ def multipart_text_fields(raw: bytes, content_type: str = "") -> dict[str, str]:
     return out
 
 
+# Formats whose real bytes never start with "{" or "[": such a body is API metadata, not the file.
+_BINARY_ONLY_EXTS = frozenset((
+    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico",
+    ".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm", ".doc", ".xls", ".ppt", ".odt", ".ods", ".odp",
+    ".pages", ".numbers", ".key", ".zip", ".rar", ".7z", ".gz", ".tgz", ".bz2", ".xz", ".tar", ".epub",
+    ".exe", ".dll", ".msi", ".dmg", ".pkg", ".apk", ".jar", ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus",
+    ".flac", ".mp4", ".mov", ".avi", ".mkv", ".webm", ".sqlite", ".db",
+))
+
+
+def _name_can_hold_text(name: str) -> bool:
+    ext = os.path.splitext((name or "").strip().lower())[1]
+    return bool(ext) and ext not in _BINARY_ONLY_EXTS and not _is_fake_upload_name(name)
+
+
+def _is_text_file_not_json(raw: bytes, name: str) -> bool:
+    """A .log ("[INFO] ..."), .ini ("[section]"), .rtf ("{\\rtf1") is a file, not API metadata.
+
+    API bodies are valid JSON, as a whole or line by line, so anything that does not parse is
+    the user's document.
+    """
+    if not raw or not _name_can_hold_text(name):
+        return False
+    text = raw.decode("utf-8", errors="replace").strip()
+    for candidate in (text.split("\n", 1)[0], text):
+        try:
+            json.loads(candidate)
+            return False
+        except (ValueError, RecursionError):
+            continue
+    return True
+
+
 def extract_upload_file_payload(raw: bytes, content_type: str = "", file_name: str = "") -> tuple[bytes | None, str, str]:
     """Best-effort file bytes from upload body. Returns (bytes, content_type, name)."""
     if not raw:
@@ -3324,6 +3362,8 @@ def extract_upload_file_payload(raw: bytes, content_type: str = "", file_name: s
         )
         if is_json_doc and len(raw) >= 32:
             return raw, (ct_l if "json" in ct_l else "application/json"), name
+        if _is_text_file_not_json(raw, name):
+            return raw, _sniff_upload_content_type(raw, name, content_type), name
         return None, "", name
 
     # Multipart: extract part after filename=
@@ -4048,6 +4088,105 @@ def _collect_upload_file_ids(file_id: str = "", file_ids=None) -> list[str]:
     return out
 
 
+# One upload is cached under its CDN host and its chat site, and each copy used to run its own
+# extract (two OCR passes per picture). Same bytes read as the same type = one extract, shared,
+# also when the copies got different names.
+_SHARED_EXTRACT_LOCK = threading.Lock()
+_SHARED_EXTRACT_RUNNING: dict = {}  # key -> _ExtractRun
+_SHARED_EXTRACT_DONE: dict = {}  # key -> (text, name it was read under), oldest first
+_SHARED_EXTRACT_MAX_FILES = 2000
+_SHARED_EXTRACT_MAX_CHARS = 50_000_000
+
+
+def _extract_failed_text(text: str) -> bool:
+    t = (text or "").strip()
+    return not t or any(m in t for m in ("[UNSCANNED", "[EXTRACT FAILED]"))
+
+
+class _ExtractRun:
+    """One running extract. Tells its waiters about the first Block match before it is done."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self._lock = threading.Lock()
+        self._seen: list[str] = []
+        self._listeners: list = []
+        self._hit: tuple | None = None
+
+    def listen(self, on_block) -> None:
+        with self._lock:
+            self._listeners.append(on_block)
+            hit = self._hit
+        if hit:
+            on_block(*hit)
+
+    def feed(self, text: str) -> None:
+        if self._hit:
+            return
+        # Newlines stand in for the neighbouring pages, so "^" and "$" do not match at a cut.
+        matched, rule, action = match_guard_rules_on_text(f"\n{text}\n")
+        with self._lock:
+            if self._hit:
+                return
+            self._seen.append(text.strip())
+            if not matched or (action or "").upper() != "BLOCK":
+                return
+            self._hit = (rule, "\n".join(self._seen))
+            listeners = list(self._listeners)
+        for fn in listeners:
+            fn(*self._hit)
+
+
+def extract_upload_text_shared(raw: bytes, content_type: str, name: str, on_block=None) -> str:
+    """extract_upload_text_for_rules, run once for identical uploads. Failures are not shared.
+
+    on_block(rule, text so far) is called as soon as a Block rule matches; reading goes on.
+    """
+    from extract_office_backend import _classify_upload_kind
+
+    kind = _classify_upload_kind(raw, content_type, name)
+    key = (hashlib.sha256(raw).digest(), kind, os.path.splitext((name or "").lower())[1])
+    # The name itself matches a rule: only the full check can tell name and content apart.
+    if on_block is not None and name and match_guard_rules_on_text(name)[0]:
+        on_block = None
+
+    def _usable(done: tuple) -> bool:
+        text, read_as = done  # text that quotes another copy's name is not this file's text
+        return read_as == (name or "") or not read_as or read_as not in text
+
+    while True:
+        with _SHARED_EXTRACT_LOCK:
+            if key in _SHARED_EXTRACT_DONE and _usable(_SHARED_EXTRACT_DONE[key]):
+                return _SHARED_EXTRACT_DONE[key][0]
+            running = _SHARED_EXTRACT_RUNNING.get(key)
+            if running is None:
+                mine = _SHARED_EXTRACT_RUNNING[key] = _ExtractRun()
+                break
+        if on_block is not None:
+            running.listen(on_block)
+        running.done.wait()
+        with _SHARED_EXTRACT_LOCK:
+            if key in _SHARED_EXTRACT_DONE and _usable(_SHARED_EXTRACT_DONE[key]):
+                return _SHARED_EXTRACT_DONE[key][0]
+    if on_block is not None:
+        mine.listen(on_block)
+    try:
+        text = with_extract_progress(extract_upload_text_for_rules, mine.feed)(raw, content_type, "", name) or ""
+        if not _extract_failed_text(text):
+            with _SHARED_EXTRACT_LOCK:
+                _SHARED_EXTRACT_DONE[key] = (text, name or "")
+                total = sum(len(t) for t, _n in _SHARED_EXTRACT_DONE.values())
+                while len(_SHARED_EXTRACT_DONE) > 1 and (
+                    len(_SHARED_EXTRACT_DONE) > _SHARED_EXTRACT_MAX_FILES or total > _SHARED_EXTRACT_MAX_CHARS
+                ):
+                    total -= len(_SHARED_EXTRACT_DONE.pop(next(iter(_SHARED_EXTRACT_DONE)))[0])
+        return text
+    finally:
+        with _SHARED_EXTRACT_LOCK:
+            _SHARED_EXTRACT_RUNNING.pop(key, None)
+        mine.done.set()
+
+
 def _queue_entry_bg_extract(entry: dict) -> None:
     """Start (or restart) type-based extract for one cached upload."""
     stored = entry.get("raw_bytes") or b""
@@ -4055,15 +4194,25 @@ def _queue_entry_bg_extract(entry: dict) -> None:
         return
     _evt = threading.Event()
     entry["_extract_evt"] = _evt
+    # Set at the first Block match or when the extract ends, whichever comes first.
+    _wake = threading.Event()
+    entry["_wake_evt"] = _wake
+    entry["_early_rule"] = entry["_early_text"] = ""
     entry["extracted_text"] = entry.get("extracted_text") or ""
     entry["_extract_gen"] = int(entry.get("_extract_gen") or 0) + 1
     _gen = entry["_extract_gen"]
 
+    def _on_block(rule: str, so_far: str, _e=entry, _gen=_gen) -> None:
+        if int(_e.get("_extract_gen") or 0) == _gen and not _evt.is_set():
+            _e["_early_text"] = so_far
+            _e["_early_rule"] = rule
+            _wake.set()
+
     def _bg_extract(_e=entry, _evt=_evt, _gen=_gen) -> None:
         try:
-            text = extract_upload_text_for_rules(
-                _e["raw_bytes"], _e["content_type"], "", _e["file_name"] or ""
-            ) or ""
+            text = extract_upload_text_shared(
+                bytes(_e["raw_bytes"]), _e["content_type"], _e["file_name"] or "", on_block=_on_block
+            )
             if int(_e.get("_extract_gen") or 0) != _gen:
                 return
             _e["extracted_text"] = text
@@ -4074,10 +4223,8 @@ def _queue_entry_bg_extract(entry: dict) -> None:
         except Exception as _x:
             print(f"[Gateway Proxy] background extract failed (Send will retry): {_x}")
         finally:
-            if int(_e.get("_extract_gen") or 0) == _gen:
-                _evt.set()
-            else:
-                _evt.set()
+            _evt.set()
+            _wake.set()
 
     _submit_bg_extract(_bg_extract)
 
@@ -4139,7 +4286,7 @@ def cache_upload_file(
                     _split_ok=False,
                 )
             return
-        if len(parts) >= 2:
+        if parts:
             align = len(all_ids) == len(parts)
             for i, (pname, pbytes, pct) in enumerate(parts):
                 cache_upload_file(
@@ -4317,6 +4464,7 @@ def cache_upload_file(
         "file_id": file_id or "",
         "file_ids": all_ids,
         "kind": "",
+        "chat_scope": current_chat_scope(),
     }
     try:
         from extract_office_backend import _classify_upload_kind as _cuk_kind
@@ -5751,6 +5899,53 @@ def _keep_send_queue_entry(
     return not _entry_is_other_file(entry, declared, send_fids)
 
 
+# Which chat a request belongs to, read from its URL: /conversations/<id>/…, /chat/<id>/…
+_CHAT_SCOPE_RE = re.compile(
+    r"/[a-z_-]*(?:conversation|chat|thread)[a-z_-]*/([A-Za-z0-9][A-Za-z0-9_-]{15,})(?:[/?#]|$)", re.I
+)
+_request_scope = threading.local()
+
+
+def chat_scope_from_path(path: str) -> str:
+    for m in _CHAT_SCOPE_RE.finditer((path or "").split("?", 1)[0]):
+        if any(c.isdigit() for c in m.group(1)):
+            return m.group(1).lower()
+    return ""
+
+
+def set_request_chat_scope(path: str) -> None:
+    """Remember the chat of the request this thread is handling ('' when its URL names none)."""
+    _request_scope.chat = chat_scope_from_path(path)
+
+
+def current_chat_scope() -> str:
+    return str(getattr(_request_scope, "chat", "") or "")
+
+
+def _drop_other_chat_uploads(found: list[dict], send_fids: list[str], expected_n: int) -> tuple[list[dict], list[dict]]:
+    """(files of this Send, files attached in another chat).
+
+    A file is moved out only when its own upload URL named a different chat, the Send does not
+    list its id, and the files that stay still cover what the Send declares. Otherwise it is
+    kept: checking one file too many is safe, missing one is not.
+    """
+    scope = current_chat_scope()
+    if not scope or len(found) < 2:
+        return found, []
+    ids = {f.removeprefix("file-") for f in send_fids or []}
+
+    def _other(e: dict) -> bool:
+        theirs = str(e.get("chat_scope") or "")
+        own = {str(i or "").removeprefix("file-") for i in [e.get("file_id"), *(e.get("file_ids") or [])]}
+        return bool(theirs) and theirs != scope and not (own & ids)
+
+    other = [e for e in found if _other(e)]
+    mine = [e for e in found if not _other(e)]
+    if not other or len(mine) < max(1, expected_n):
+        return found, []
+    return mine, other
+
+
 def take_all_cached_uploads_for_send(
     domain: str,
     raw_text: str = "",
@@ -6042,6 +6237,16 @@ def take_all_cached_uploads_for_send(
                 and (_upload_evidence(e) >= 1 or len(e.get("raw_bytes") or b"") >= 32)
             ]
             found = burst if burst else found[:1]
+        found, other_chat = _drop_other_chat_uploads(found, send_fids, expected_n)
+        if other_chat:
+            # Still attached over there: keep them for that chat's own Send.
+            waiting = _UPLOAD_FILE_QUEUES.setdefault(_upload_queue_key(aliases[0] if aliases else domain, surface), [])
+            have = {e.get("cache_uid") for e in waiting}
+            waiting.extend(e for e in other_chat if e.get("cache_uid") not in have)
+            print(
+                f"[Gateway Proxy] FILE of another chat left out | {domain} | "
+                + ", ".join(str(e.get("file_name") or "attachment") for e in other_chat)
+            )
     return _dedupe_cached_uploads_by_bytes(found)
 
 
@@ -6253,20 +6458,30 @@ def clear_desktop_upload_seeds_for_domain(domain: str) -> None:
             pass
 
 
-def clear_domain_upload_caches(domain: str) -> None:
+def clear_domain_upload_caches(domain: str, keep_other_chats: bool = False) -> None:
     """Clear pending upload caches/queues for this domain+surface after Send / site close.
+
+    keep_other_chats: a finished Send must not drop a file still attached in another chat, or
+    that chat's Send finds no bytes and is refused as "not checked".
 
     Surface-scoped: finishing a browser Copilot Send must not wipe desktop Copilot caches
     (and the reverse), even though both share sydney/substrate companion hosts.
     """
     aliases = upload_domain_aliases(domain)
     surface = _current_monitor_surface(domain)
+    scope = current_chat_scope() if keep_other_chats else ""
+
+    def _elsewhere(entry: dict) -> bool:
+        return bool(scope) and str((entry or {}).get("chat_scope") or scope) != scope
+
     with _UPLOAD_FILE_CACHE_LOCK:
         for alias in aliases:
             pref = _upload_surface_prefix(alias, surface)
-            _UPLOAD_FILE_QUEUES.pop(_upload_queue_key(alias, surface), None)
-            _UPLOAD_FILE_CACHE.pop(_upload_cache_key(alias, "latest", surface=surface), None)
-            keys_to_del = [k for k in _UPLOAD_FILE_CACHE if k.startswith(pref + "|")]
+            queue = _UPLOAD_FILE_QUEUES.pop(_upload_queue_key(alias, surface), None) or []
+            waiting = [e for e in queue if _elsewhere(e)]
+            if waiting:
+                _UPLOAD_FILE_QUEUES[_upload_queue_key(alias, surface)] = waiting
+            keys_to_del = [k for k, e in _UPLOAD_FILE_CACHE.items() if k.startswith(pref + "|") and not _elsewhere(e)]
             for k in keys_to_del:
                 _UPLOAD_FILE_CACHE.pop(k, None)
     with _DOMAIN_PENDING_NAMES_LOCK:
@@ -7220,7 +7435,14 @@ def _scan_upload_for_rules(
         _bg = cached.get("_extract_evt") if cached else None
         ready = bool(cached and str(cached.get("extracted_text") or "").strip() and (_bg is None or _bg.is_set()))
         if not ready and _bg is not None and not _bg.is_set():
-            # Wait only while this file's upload extract is still running.
+            # Wait only while this file's upload extract is still running, or until a Block rule
+            # matched in the part read so far: the rest cannot change that verdict.
+            (cached.get("_wake_evt") or _bg).wait()
+            early = str(cached.get("_early_rule") or "")
+            if early and not _bg.is_set():
+                so_far = str(cached.get("_early_text") or "")
+                print(f"[Gateway Proxy] FILE blocked before fully read | {(file_label or '')[:80]} | rule={early}")
+                return so_far, True, early, "BLOCK", re.sub(r"\s+", " ", so_far).strip()[:180], [], True, ""
             _bg.wait()
         if cached and cached.get("extracted_text"):
             scanned = cached["extracted_text"]

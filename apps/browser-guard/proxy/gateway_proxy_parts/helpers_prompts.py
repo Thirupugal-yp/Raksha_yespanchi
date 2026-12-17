@@ -1389,6 +1389,7 @@ _TIMEZONE_RE = re.compile(
     r"^(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|UTC|GMT)(?:/[\w_-]+)+$",
     re.IGNORECASE,
 )
+_LOW_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _SESSION_ID_RE = re.compile(r"^(?:sess|session|sid|device|req|msg)_[0-9a-zA-Z_-]+$", re.IGNORECASE)
 _UUID_LIKE_RE = re.compile(r"(\$a?|\$)?[0-9a-fA-F]{4,16}(?:-[0-9a-fA-F]{4,16}){2,6}", re.I)
 
@@ -1409,7 +1410,7 @@ def _is_chat_metadata_token(text: str) -> bool:
         return True
     if t_l in ("@ upload_attachment", "@upload_attachment", "upload_attachment") or t_l.startswith(("@ upload_attachment", "@upload_attachment", "upload_attachment")):
         return True
-    if any(ord(c) < 32 and c not in "\n\r\t" for c in t):
+    if _LOW_CONTROL_CHAR_RE.search(t):
         return True
     if len(t) == 1 and t in "/.\\|":
         return True

@@ -1758,7 +1758,7 @@ func isPublicBrowserAIRoute(method, path string) bool {
 func isGuardKeyBrowserAIRoute(method, path string) bool {
 	method = strings.ToUpper(strings.TrimSpace(method))
 	switch path {
-	case "/api/browser-ai/intercept", "/api/browser-ai/intercept-file",
+	case "/api/browser-ai/intercept", "/api/browser-ai/intercept-file", browserAIFileTextPath,
 		"/api/browser-ai/session/authorize", "/authorize_ai_session",
 		"/api/browser-ai/search-logs",
 		"/api/browser-ai/agents/heartbeat",

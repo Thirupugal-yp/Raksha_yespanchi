@@ -297,6 +297,7 @@ _rules_refresh_lock = threading.Lock()
 _rules_refresh_inflight = False
 _controls_refresh_lock = threading.Lock()
 _controls_refresh_inflight = False
+_controls_tried_at = 0.0
 
 # No seeded domains — only admin Targets.
 DEFAULT_TARGET_DOMAINS: dict = {}
@@ -2956,7 +2957,7 @@ def _fail_open() -> bool:
 def get_control_settings(force_network: bool = False) -> dict:
     """Fetch browser interaction controls. Request path = memory; bg poller force_network."""
     global _cached_controls, _controls_fetched_at, _controls_from_backend
-    global _controls_refresh_inflight
+    global _controls_refresh_inflight, _controls_tried_at
     _ensure_background_config_refresh()
     if not force_network and _controls_fetched_at > 0:
         return _cached_controls
@@ -2968,6 +2969,11 @@ def get_control_settings(force_network: bool = False) -> dict:
             return _cached_controls
         if not force_network and _controls_fetched_at > 0:
             return _cached_controls
+        # Server down since start: every upload and Send asked it again and waited. The
+        # background poller keeps trying; requests ask at most once per few seconds.
+        if not force_network and time.time() - _controls_tried_at < 5.0:
+            return _cached_controls
+        _controls_tried_at = time.time()
         _controls_refresh_inflight = True
     try:
         return _get_control_settings_unlocked()
@@ -4129,6 +4135,17 @@ def _is_google_wire_blob(text: str) -> bool:
     return False
 
 
+# The checks below run on whole file bodies too. One Python step per character took seconds on
+# a 2 MB log and blocked every other upload, so they use C-speed string and regex calls.
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _count_digits(t: str) -> int:
+    if t.isascii():
+        return sum(map(t.count, "0123456789"))
+    return sum(1 for c in t if c.isdigit())
+
+
 def _is_digit_heavy_user_text(text: str) -> bool:
     """Mostly digits (OTP / ID / number+light separators) — always treat as user prompt."""
     t = (text or "").strip()
@@ -4137,7 +4154,7 @@ def _is_digit_heavy_user_text(text: str) -> bool:
     # Hex UUIDs / action tokens are wire IDs, not user numbers
     if re.fullmatch(r"(\$a?|\$)?[0-9a-fA-F]{4,16}(?:-[0-9a-fA-F]{4,16}){2,6}", t, re.I):
         return False
-    digits = sum(1 for c in t if c.isdigit())
+    digits = _count_digits(t)
     if digits < 1:
         return False
     return digits / len(t) >= 0.55
@@ -4154,7 +4171,7 @@ def _is_typed_numeric_prompt(text: str) -> bool:
         return True
     # Formatted numbers: +91 98765-43210, (555) 123-4567, 12-=-34
     if re.fullmatch(r"[\d\s\-+().=/]{3,200}", t):
-        digits = sum(1 for c in t if c.isdigit())
+        digits = _count_digits(t)
         return digits >= 3
     return False
 
@@ -4334,7 +4351,7 @@ def _is_opaque_wire_blob(text: str) -> bool:
     if " " not in t and "\n" not in t and len(t) >= 20:
         if re.fullmatch(r"\$?[A-Za-z0-9_\-+/=]+", t):
             # Mostly-digit IDs / number+separator prompts are user text.
-            if t.isdigit() or sum(1 for c in t if c.isdigit()) >= int(len(t) * 0.55):
+            if t.isdigit() or _count_digits(t) >= int(len(t) * 0.55):
                 return False
             if "/" in t or "+" in t or t.endswith("="):
                 return True
@@ -4373,32 +4390,19 @@ def _looks_like_binary_or_wire_garbage(text: str) -> bool:
         return True
     # Long *@hex blobs (even without .exe)
     if "*" in t and "@" in t and len(t) >= 40:
-        hexish = sum(1 for c in t if c in "0123456789abcdefABCDEF")
+        hexish = sum(map(t.count, "0123456789abcdefABCDEF"))
         if hexish / len(t) >= 0.5:
             return True
 
     # Control characters (except tab / LF / CR)
-    if any(ord(c) < 9 or (10 < ord(c) < 32 and ord(c) != 13) or ord(c) == 127 for c in t):
+    if _CONTROL_CHAR_RE.search(t):
         return True
     # Replacement-char mojibake only — NEVER treat Tamil/Chinese/Arabic/etc. as garbage.
     # (Previously ord>127 ≥12% silently dropped non-English Prompt Logs on every Target.)
     if "\ufffd" in t and t.count("\ufffd") / max(len(t), 1) >= 0.08:
         return True
 
-    # Any non-ASCII Unicode script (Tamil, Hindi, Chinese, Japanese, Arabic, Russian, emojis, etc.)
-    # is ALWAYS a real user prompt in world languages. Never filter out by language!
-    if any(ord(c) > 127 for c in t):
-        return False
-
-    alnum = sum(1 for c in t if c.isalnum())
-    space = sum(1 for c in t if c.isspace())
-    other = len(t) - alnum - space
-
-    # User-typed symbols of ANY length, emojis, or punctuation (e.g. "!@#$%^%%#$%@#!^", "@$$$%@#$%$%@$%", "$$$", "???")
-    # must ALWAYS stay in Prompt Logs and be evaluated by Guard Rules!
-    if alnum == 0 and other >= 1:
-        return False
-
+    # Everything else is a real prompt: any language, and symbols or punctuation of any length.
     return False
 
 

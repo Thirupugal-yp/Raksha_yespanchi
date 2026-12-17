@@ -223,12 +223,42 @@ def _run_file_post(post, label: str = "") -> None:
         _FILE_POST_POOL.submit(_safe)
 
 
-def _post_file_copy(request, size: int, opener=None) -> bool:
+def _remember_log_id(resp, reply: dict | None) -> None:
+    """Keep the id of the log row the server wrote, so its text can be completed later."""
+    if reply is None:
+        return
+    try:
+        reply["log_id"] = str((json.loads(resp.read() or b"{}").get("log") or {}).get("id") or "")
+    except Exception:
+        reply["log_id"] = ""
+
+
+def _post_rest_of_file_text(cached: dict, log_id: str, label: str) -> None:
+    """Wait for the whole file to be read, then replace the partial text of its log row."""
+    evt = cached.get("_extract_evt")
+    if evt is not None:
+        evt.wait()
+    text = str(cached.get("extracted_text") or "").strip()
+    if not text or not log_id or not GATEWAY_BACKEND_URL:
+        return
+    body = json.dumps({
+        "log_id": log_id, "agent_id": GATEWAY_AGENT_ID or "", "extracted_text": text[:20_000_000],
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{GATEWAY_BACKEND_URL.rstrip('/')}/api/browser-ai/intercept-file-text",
+        data=body, headers=_backend_headers({"Content-Type": "application/json"}), method="POST",
+    )
+    ok = _post_file_copy(req, len(body))
+    print(f"[Gateway Proxy{'' if ok else ' WARNING'}] FILE text {'completed' if ok else 'stays partial'} in log | {label} | {len(text)} chars")
+
+
+def _post_file_copy(request, size: int, opener=None, reply: dict | None = None) -> bool:
     """POST one file row. The wait grows with the file; a busy server is retried, not skipped."""
     timeout = 180 + size / (128 * 1024)  # still completes on a 1 Mbit/s uplink
     for attempt in range(8):
         try:
             with (opener or urllib.request.urlopen)(request, timeout=timeout) as resp:
+                _remember_log_id(resp, reply)
                 return 200 <= getattr(resp, "status", 200) < 300
         except urllib.error.HTTPError as e:
             if e.code not in (429, 502, 503, 504):
@@ -1797,6 +1827,8 @@ def enforce_file_send_policy(
             "rule_action": (local_action or "").upper(),
             "scan_evaluated": bool(scan_evaluated),
             "scan_eval_error": scan_eval_error or "",
+            # Blocked at its first match while the rest is still being read in the background.
+            "partial_text": bool(scanned) and (prep.get("cached") or {}).get("_early_text") == scanned,
             "cache_uid": prep["cache_uid"],
             "cached": prep.get("cached"),
             "file_id": str(((prep.get("cached") or {}).get("file_id") or "")).strip(),
@@ -2354,6 +2386,8 @@ def enforce_file_send_policy(
             _sg=this_scan_guard,
             _dedupe=dedupe_key,
             _label=row["file_label"],
+            _cached=row.get("cached"),
+            _partial=bool(row.get("partial_text")),
         ) -> None:
             # Same FILE (name + content) already logged in this window. Same name with
             # different content is a different file and gets its own row.
@@ -2362,6 +2396,9 @@ def enforce_file_send_policy(
             if not _claim_file_row_post(f"{_label}|{_fp}", False):
                 return
             try:
+                if _partial:
+                    _sg = {**(_sg or {}), "file_text_partial": True}
+                _reply: dict = {}
                 ok = post_upload_intercept(
                     platform=platform,
                     prompt=_prompt_log,
@@ -2377,7 +2414,14 @@ def enforce_file_send_policy(
                     extracted_text=_text,
                     upload_images=_imgs,
                     scan_guard=_sg,
+                    reply=_reply,
                 )
+                if ok and _partial and isinstance(_cached, dict):
+                    # Own thread: a long read must not occupy one of the few log-post workers.
+                    threading.Thread(
+                        target=_post_rest_of_file_text, args=(_cached, _reply.get("log_id") or "", _label),
+                        daemon=True, name="gateway-file-log-rest",
+                    ).start()
                 if ok:
                     mark_duplicate_event(domain, _dedupe)
                 else:
@@ -2504,7 +2548,7 @@ def enforce_file_send_policy(
     else:
         try:
             from uploads_detect import clear_domain_upload_caches
-            clear_domain_upload_caches(domain)
+            clear_domain_upload_caches(domain, keep_other_chats=True)
         except Exception:
             pass
     return should_block, block_msg, redact_notice, n_files, bool(caption) or n_files > 0
@@ -2887,13 +2931,17 @@ def post_upload_intercept(
     extracted_text: str = "",
     upload_images: list[str] | None = None,
     scan_guard: dict | None = None,
+    reply: dict | None = None,
 ) -> bool:
     """
-    Log file event on Send.
+    Log file event on Send. reply (if given) receives the server's log_id.
     Always posts filename + extracted text (permanent in Prompt Logs).
     Also attaches file bytes (when present, capped) so backend can temp-store
     for ~10 minutes of View/Download, then auto-delete the file only.
     """
+    # A slow database can take over 4s per row. Only background posts may wait that out; an
+    # inline post is holding the user's Send.
+    row_timeout = 30 if threading.current_thread().name.startswith("gateway-file-log") else 4
     if not _is_real_user_upload_name(file_name):
         file_name = _invent_upload_log_name(raw_bytes, content_type, file_name)
 
@@ -2972,7 +3020,7 @@ def post_upload_intercept(
             else:
                 # Raw body if it does not look like chat JSON metadata
                 sample = raw_bytes[:64].lstrip()
-                if sample[:1] not in (b"{", b"["):
+                if sample[:1] not in (b"{", b"[") or _name_can_hold_text(safe_name):
                     file_payload = raw_bytes
     except Exception as e:
         print(f"[Gateway Proxy] upload payload prepare failed (log without file): {e}")
@@ -3028,10 +3076,11 @@ def post_upload_intercept(
                     method="POST",
                 )
                 if file_payload:
-                    if _post_file_copy(req, len(body)):
+                    if _post_file_copy(req, len(body), reply=reply):
                         return True
                     continue
-                with urllib.request.urlopen(req, timeout=4) as resp:
+                with urllib.request.urlopen(req, timeout=row_timeout) as resp:
+                    _remember_log_id(resp, reply)
                     if 200 <= getattr(resp, "status", 200) < 300:
                         return True
             except Exception:
@@ -3057,7 +3106,8 @@ def post_upload_intercept(
                     headers=_backend_headers({"Content-Type": "application/json"}),
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=4) as resp:
+                with urllib.request.urlopen(req, timeout=row_timeout) as resp:
+                    _remember_log_id(resp, reply)
                     if 200 <= getattr(resp, "status", 200) < 300:
                         return True
             except Exception:
@@ -3468,10 +3518,18 @@ def _extract_pdf_text_smart(data: bytes) -> str:
 
         n = 0
         texts: list[str] = []
-        ocr_jobs: list[tuple[int, bytes]] = []
+        ocr_pool = None
+        ocr_jobs: dict = {}  # page index -> Future
         extras = ""
-        # MuPDF section: holds the lock. The OCR pool below runs OUTSIDE it, because OCR workers may spawn
-        # subprocesses (tesseract) that also need the lock — waiting on them while holding it would deadlock.
+
+        def _ocr_page(png: bytes) -> str:
+            page_text = _ocr_image_bytes(png)
+            report_extracted_text(page_text)
+            return page_text
+
+        # MuPDF section: holds the lock. Pages go to OCR as soon as they are drawn, but nothing here
+        # WAITS for OCR: workers may spawn subprocesses (tesseract) that also need the lock, and
+        # waiting on them while holding it would deadlock.
         with _PYMUPDF_LOCK:
             doc = _open_real_pdf(fitz, data)
             if doc is None:
@@ -3490,6 +3548,7 @@ def _extract_pdf_text_smart(data: bytes) -> str:
                 page = doc[i]
                 t = (page.get_text() or "").strip()
                 texts[i] = t
+                report_extracted_text(t)
                 compact = len(re.sub(r"\s+", "", t))
                 need_ocr = compact < 25
                 if not need_ocr and compact < 800:
@@ -3506,7 +3565,11 @@ def _extract_pdf_text_smart(data: bytes) -> str:
                         long_edge = max(float(rect.width or 1), float(rect.height or 1))
                         scale = max(0.5, min(2.5, _PDF_OCR_LONG_EDGE / long_edge))
                         pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-                        ocr_jobs.append((i, pix.tobytes("png")))
+                        if ocr_pool is None:
+                            from concurrent.futures import ThreadPoolExecutor
+
+                            ocr_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pdf-ocr")
+                        ocr_jobs[i] = ocr_pool.submit(with_extract_progress(_ocr_page), pix.tobytes("png"))
                     except Exception:
                         pass
             try:
@@ -3515,13 +3578,12 @@ def _extract_pdf_text_smart(data: bytes) -> str:
                 extras = ""
             doc.close()
         ocr_text: dict[int, str] = {}
-        if ocr_jobs:
-            from concurrent.futures import ThreadPoolExecutor
-
-            with ThreadPoolExecutor(max_workers=min(4, len(ocr_jobs))) as pool:
-                for (idx, _png), txt in zip(ocr_jobs, pool.map(lambda j: _ocr_image_bytes(j[1]), ocr_jobs)):
-                    if txt:
-                        ocr_text[idx] = txt
+        for idx, job in ocr_jobs.items():
+            txt = job.result()
+            if txt:
+                ocr_text[idx] = txt
+        if ocr_pool is not None:
+            ocr_pool.shutdown(wait=False)
         pieces: list[str] = []
         for i in range(n):
             if texts[i]:

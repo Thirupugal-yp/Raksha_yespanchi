@@ -2694,6 +2694,156 @@ def _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, cont
     return reason, f"{kind}:\n\u2022 {shown}\n\nThe file was not uploaded. Remove it, then send again."
 
 
+# Products (admin "Platform" of the Target) whose files are judged while they upload, in the app,
+# on the website and in the browser side panel alike: the Gemini app's Send never reaches Guard,
+# and the three surfaces must not behave differently. Every other site is judged on Send.
+_CHECK_AT_UPLOAD_PLATFORMS = ("gemini", "copilot")
+
+
+def _checks_files_at_upload(domain: str) -> bool:
+    try:
+        ok, _dom, platform = detect_target(domain or "")
+    except Exception:
+        return False
+    return bool(ok) and (platform or "").strip().lower() in _CHECK_AT_UPLOAD_PLATFORMS
+
+
+_UPLOAD_ID_NAMES: dict[str, tuple[float, str]] = {}
+_UPLOAD_ID_NAMES_LOCK = threading.Lock()
+
+
+def _note_resumable_start(flow) -> None:
+    """A resumable upload names its file only in the START request; the bytes follow without it."""
+    h = flow.request.headers
+    if "start" not in (h.get("x-goog-upload-command") or "").lower():
+        return
+    raw = flow.request.content or b""
+    name = _filename_from_multipart_or_headers(b"", h, "") or _upload_start_real_name(
+        raw.decode("utf-8", errors="ignore"), raw)
+    if _is_real_user_upload_name(name or ""):
+        flow.metadata["yp_upload_start_name"] = name
+
+
+def _bind_resumable_name(flow) -> None:
+    """START response: the server hands out the upload id the byte requests will carry."""
+    name = flow.metadata.get("yp_upload_start_name")
+    if not name or flow.response is None:
+        return
+    url = flow.response.headers.get("x-goog-upload-url") or flow.response.headers.get("location") or ""
+    m = re.search(r"[?&]upload_id=([^&]+)", url)
+    if m:
+        now = time.time()
+        with _UPLOAD_ID_NAMES_LOCK:
+            for k in [k for k, v in _UPLOAD_ID_NAMES.items() if now - v[0] > 3600]:
+                _UPLOAD_ID_NAMES.pop(k, None)
+            _UPLOAD_ID_NAMES[urllib.parse.unquote(m.group(1))] = (now, name)
+
+
+def _whole_upload_body(flow, raw: bytes) -> bytes | None:
+    """The complete file, or None while more pieces follow or when one was missed."""
+    h = flow.request.headers
+    cmd = (h.get("x-goog-upload-command") or "").lower()
+    ranged = re.match(r"bytes (\d+)-(\d+)/(\d+)", (h.get("content-range") or "").strip().lower())
+    if cmd:
+        if "upload" not in cmd and "finalize" not in cmd:
+            return None
+        key = flow.request.query.get("upload_id") or ""
+        offset = h.get("x-goog-upload-offset") or "0"
+        start, last = (int(offset) if offset.isdigit() else 0), "finalize" in cmd
+    elif ranged:
+        first, end, total = (int(x) for x in ranged.groups())
+        key, start, last = flow.request.url, first, end + 1 >= total
+    else:
+        return raw
+    if not key or (start == 0 and last):
+        return raw if last else None
+    key, now = f"site|{key}", time.time()
+    with _PARTIAL_UPLOADS_LOCK:
+        for k in [k for k, v in _PARTIAL_UPLOADS.items() if now - v[0] > 3600]:
+            _PARTIAL_UPLOADS.pop(k, None)
+        buf = bytearray() if start == 0 else _PARTIAL_UPLOADS.get(key, (now, bytearray()))[1]
+        if start > len(buf):  # a piece Guard never saw: the check on Send decides
+            _PARTIAL_UPLOADS.pop(key, None)
+            return None
+        buf[start:] = raw
+        if not last:
+            _PARTIAL_UPLOADS[key] = (now, buf)
+            return None
+        _PARTIAL_UPLOADS.pop(key, None)
+        return bytes(buf)
+
+
+def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes, content_type, fname):
+    """(rule, message) when a file holds Block/Redact content and must not be uploaded, else None.
+
+    Anything it cannot decide (a piece missing, an unreadable file) is left to the check on Send.
+    """
+    data = _whole_upload_body(flow, bytes(raw_bytes or b""))
+    if not data:
+        return None
+    goog_type = flow.request.headers.get("x-goog-upload-content-type") or ""
+    with _UPLOAD_ID_NAMES_LOCK:
+        started_as = _UPLOAD_ID_NAMES.get(flow.request.query.get("upload_id") or "", (0.0, ""))[1]
+    fname = started_as or fname
+    files = iter_multipart_file_parts(data, content_type)
+    if not files:
+        payload, ctype, name = extract_upload_file_payload(data, goog_type or content_type, fname or "")
+        files = [(name or fname or "", payload or data, ctype or goog_type or content_type)]
+    for name, body, ctype in files:
+        if not _is_real_user_upload_name(name or ""):
+            name = fname if len(files) == 1 and _is_real_user_upload_name(fname or "") else ""
+            waiting = "" if name else peek_pending_upload_name_for_domain(domain) or ""
+            name = name or (waiting if _pending_name_fits(waiting, body, ctype or "") else "")
+        if not body or (not name and is_json_api_metadata_body(body)):
+            continue
+        shown = name or "this file"
+        entry = {"raw_bytes": body, "content_type": ctype, "file_name": name or "attachment"}
+        _queue_entry_bg_extract(entry)
+        text, hit, rule, action, _ex, _im, _ev, _err = _scan_upload_for_rules(
+            body, ctype, "", entry["file_name"], entry, platform=platform, domain=domain, skip_backend=True)
+        act = (action or "").upper()
+        if not hit or act not in ("BLOCK", "REDACT"):
+            continue
+        kind, rule = ("Blocked" if act == "BLOCK" else "Redacted"), rule or "Guard Rule (file content)"
+        print(f"[Gateway Proxy] UPLOAD REFUSED | {domain} | {shown} | {len(body)} bytes | {kind} ({rule})", flush=True)
+        flow.metadata["yp_upload_refused"] = True
+        if name:
+            _consume_pending_name(domain, name)  # or the next Send waits for a file that is gone
+        _log_refused_upload(flow, domain, platform, client_ip, entry, body, ctype, kind, rule, text)
+        return rule, f"{kind}:\n\u2022 {shown}\n\nThe file was not uploaded. Remove it, then send again."
+    return None
+
+
+def _log_refused_upload(flow, domain, platform, client_ip, entry, body, ctype, kind, rule, text) -> None:
+    """One Prompt Log row per refused file, although the page may try the upload again."""
+    import hashlib
+
+    name = entry["file_name"]
+    if is_duplicate_event(domain, f"upload-refused|{name}|{hashlib.sha256(body).hexdigest()}", ttl=60.0, mark=True):
+        return
+    partial = bool(text) and entry.get("_early_text") == text
+    meta = {"scan_guard_decided": True, "scan_guard_action": kind, "is_blocked": True,
+            "status": f"{kind} - not uploaded ({rule})"}
+    if kind != "Blocked":
+        meta["action"] = kind
+    if partial:
+        meta["file_text_partial"] = True
+    url, method = flow.request.url, flow.request.method
+    shown_platform = detect_target(domain)[2] or platform
+
+    def _post() -> None:
+        reply: dict = {}
+        ok = post_upload_intercept(
+            platform=shown_platform, prompt=name, client_ip=client_ip, domain=domain, url=url, method=method,
+            file_name=name, raw_bytes=body, content_type=ctype, is_blocked=True, blocked_reason=rule,
+            extracted_text=text, scan_guard=meta, reply=reply)
+        if ok and partial:
+            threading.Thread(target=_post_rest_of_file_text, args=(entry, reply.get("log_id") or "", name),
+                             daemon=True, name="gateway-file-log-rest").start()
+
+    _run_file_post(_post, name)
+
+
 class BrowserAIInterceptor:
 
     def requestheaders(self, flow: http.HTTPFlow) -> None:
@@ -3421,13 +3571,24 @@ class BrowserAIInterceptor:
         try:
             held = _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, content_type, fname)
             if held:
+                flow.metadata["yp_upload_refused"] = True
                 return True, held[0], held[1], ""
         except Exception as exc:
             print(f"[Gateway Proxy WARNING] upload-time check failed - file not allowed | {domain}: {exc}", flush=True)
             return True, "File Verification Failed", FILE_NOT_READ_MESSAGE, ""
 
-        # 2. Upload is NEVER held for extraction / rule checks (any site): the request goes
-        # through untouched. Text is extracted in the background right after caching
+        # 1d. Gemini and Copilot, app and website alike: a Block/Redact file never leaves.
+        if _checks_files_at_upload(domain) and not _unseen_send_app(flow):
+            try:
+                refused = _check_upload_before_it_leaves(
+                    flow, domain, platform, client_ip, raw_bytes, content_type, fname)
+                if refused:
+                    return True, refused[0], refused[1], ""
+            except Exception as exc:
+                print(f"[Gateway Proxy WARNING] upload-time check failed - checked on Send instead | {domain}: {exc}", flush=True)
+
+        # 2. On every other site an upload is NEVER held for extraction / rule checks: the request
+        # goes through untouched. Text is extracted in the background right after caching
         # (cache_upload_file) and the verdict is decided + logged only on Send.
         return False, "", "", ""
 
@@ -4904,6 +5065,7 @@ class BrowserAIInterceptor:
     def _request_impl(self, flow: http.HTTPFlow) -> None:
         host = flow.request.pretty_host
         method = (flow.request.method or "").upper()
+        set_request_chat_scope(flow.request.path or "")
 
         # Chrome/OS background calls (hints, autofill, UMA metrics) are never user
         # prompts/files — skip ALL DLP before any Gemini-family matching.
@@ -5055,6 +5217,7 @@ class BrowserAIInterceptor:
             print(f"[Gateway Proxy WARNING] proto send handler failed | {host}: {exc}", flush=True)
 
         _note_unseen_upload_start(flow)
+        _note_resumable_start(flow)
         # CDN / noise hosts (cdn.*, static.*) often carry file uploads. Cache via Referer
         # BEFORE noise early-return — otherwise extract→rules never see the bytes.
         if method in ("POST", "PUT", "PATCH") and is_noise_host(host):
@@ -5376,20 +5539,28 @@ class BrowserAIInterceptor:
         if "batchexecute" in (path or "").lower() and not is_batchexecute_chat_submit(path, raw_text):
             return
 
+        is_upload, upload_reason = detect_file_upload(flow, raw_text)
+        # A PUT of raw file bytes (signed blob / CDN upload) has no typed text in it. Reading the
+        # whole file as a chat prompt cost seconds per megabyte and held up every other upload.
+        is_raw_file_put = (
+            method == "PUT"
+            and is_upload
+            and raw_text.lstrip()[:1] not in ("{", "[")
+            and not any(x in content_type.lower() for x in ("json", "multipart/", "form-urlencoded"))
+        )
         # Extract user text first. host_role=file skips pure chat (uploads still handled above/below).
-        peek_prompt = extract_prompt_universal(
+        peek_prompt = "" if is_raw_file_put else extract_prompt_universal(
             raw_bytes, content_type, host=host, url=flow.request.url,
         )
         if peek_prompt and looks_like_user_prompt(peek_prompt):
             note_composer_observation(domain, peek_prompt)
-        has_prompt = _should_intercept_extracted_prompt(
+        has_prompt = not is_raw_file_put and _should_intercept_extracted_prompt(
             peek_prompt, path, raw_text, domain, host=host, raw_bytes=raw_bytes,
         )
-        attachment_send = _send_carries_attachment(raw_text)
+        attachment_send = not is_raw_file_put and _send_carries_attachment(raw_text)
 
         path_lower = (path or "").lower().split("?", 1)[0]
         is_upload_endpoint = _path_looks_like_upload(path_lower)
-        is_upload, upload_reason = detect_file_upload(flow, raw_text)
         # Responses-API turn over HTTP (the ChatGPT app falls back to it whenever its WebSocket
         # drops). Its JSON content type made the whole Send look like an uploaded .json file, so
         # neither the prompt nor the attached files were checked.
@@ -5427,7 +5598,8 @@ class BrowserAIInterceptor:
                 or raw_bytes.startswith((b"Rar!\x1a\x07", b"7z\xbc\xaf\x27\x1c", b"\x1f\x8b"))
                 or _looks_like_audio(raw_bytes, content_type, "")
                 or _looks_like_image(raw_bytes, content_type, "")
-                or (not is_json_chat_send and ct_l.startswith((
+                # json+protobuf is Google's RPC encoding, never a user's file.
+                or (not is_json_chat_send and "json+protobuf" not in ct_l and ct_l.startswith((
                     "audio/", "image/", "video/", "text/",
                     "application/csv", "application/json", "application/xml",
                     "application/zip", "application/x-zip", "application/gzip",
@@ -5524,7 +5696,7 @@ class BrowserAIInterceptor:
                 multi_parts = []
             cached_label = fname or ""
             for cache_dom in cache_domains:
-                if len(multi_parts) >= 2:
+                if multi_parts:
                     # Index-paired file ids are only trusted when the counts agree.
                     ids_align = len(file_ids) == len(multi_parts)
                     for i, (pname, pbytes, pct) in enumerate(multi_parts):
@@ -5995,6 +6167,10 @@ class BrowserAIInterceptor:
         byte PUT and only return {id, filename} after. Request-side cache then
         stays 'attachment' unless we bind here.
         """
+        try:
+            _bind_resumable_name(flow)
+        except Exception as exc:
+            print(f"[Gateway Proxy WARNING] upload name not bound: {exc}", flush=True)
         try:
             self._capture_serp_results(flow)
         except Exception as serp_ex:

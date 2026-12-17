@@ -31,6 +31,8 @@ const browserAIAttachmentBlobMaxBytes = 1000 << 20
 // browserAIAttachmentTTL — temp View/Download window; log + filename stay forever.
 const browserAIAttachmentTTL = 10 * time.Minute
 
+var browserAIBlobRetryDelay = 5 * time.Second
+
 var unsafeAttachmentNameChars = regexp.MustCompile(`[^a-zA-Z0-9._\- ]+`)
 
 var (
@@ -466,15 +468,55 @@ func storeBrowserAIAttachment(logID, originalName string, data []byte, contentTy
 	storedName = id + "_" + safe
 	path := filepath.Join(dir, storedName)
 	fileErr := os.WriteFile(path, payload, 0o600)
-	// Write-through to the database so the upload survives restarts and is shared by all nodes.
-	var dbErr error
-	if mgr := browserAIBlobManager.Load(); mgr != nil && (fileErr != nil || len(payload) <= browserAIAttachmentBlobMaxBytes) {
-		dbErr = mgr.SaveAttachmentBlob(context.Background(), storedName, ctype, payload)
+	mgr := browserAIBlobManager.Load()
+	if fileErr != nil {
+		// No local copy to serve View from, so the database save must succeed first.
+		if mgr == nil || mgr.SaveAttachmentBlob(context.Background(), storedName, ctype, payload) != nil {
+			return "", "", fileErr
+		}
+		return storedName, ctype, nil
 	}
-	if fileErr != nil && (dbErr != nil || browserAIBlobManager.Load() == nil) {
-		return "", "", fileErr
+	// The local file already serves View. The database copy (survives restarts, shared by all
+	// nodes) follows in the background: on a slow link it outlasted the Guard's timeout, and the
+	// log row then never got its View link.
+	if mgr != nil && len(payload) <= browserAIAttachmentBlobMaxBytes {
+		go saveAttachmentBlobFromDisk(mgr.SaveAttachmentBlob, path, storedName, ctype)
 	}
 	return storedName, ctype, nil
+}
+
+// browserAIBlobSaveSlots caps parallel blob saves so they cannot use up the database pool
+// that heartbeats and log rows need.
+var browserAIBlobSaveSlots = make(chan struct{}, 2)
+
+// saveAttachmentBlobFromDisk copies a stored upload into the database. It reads the file only
+// once it has a slot, so waiting uploads do not stay in memory.
+func saveAttachmentBlobFromDisk(save func(context.Context, string, string, []byte) error, path, storedName, ctype string) {
+	browserAIBlobSaveSlots <- struct{}{}
+	defer func() { <-browserAIBlobSaveSlots }()
+	for attempt := 1; attempt <= 3; attempt++ {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return // expired and purged while waiting
+		}
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		err = save(ctx, storedName, ctype, data)
+		cancel()
+		took := time.Since(start).Round(time.Millisecond)
+		if err == nil {
+			if took > 10*time.Second && logger != nil {
+				logger.Info("attachment database copy was slow: %d bytes in %s", len(data), took)
+			}
+			return
+		}
+		if logger != nil {
+			logger.Warn("attachment database copy failed (attempt %d/3, %d bytes, %s): %v", attempt, len(data), took, err)
+		}
+		if attempt < 3 {
+			time.Sleep(time.Duration(attempt) * browserAIBlobRetryDelay)
+		}
+	}
 }
 
 // storeBrowserAIPDF keeps older call sites working — stores via the generic attachment path.
@@ -553,7 +595,7 @@ func browserAIAttachmentExpired(path string, ttl time.Duration) bool {
 
 // startBrowserAIAttachmentCleanup deletes temp upload files older than TTL
 // and triggers search/prompt log auto-deletion periodically.
-// Prompt log rows and attachment_name stay permanent; only disk bytes are removed.
+// Prompt log rows and attachment_name stay; the file bytes and the file's text are removed.
 func startBrowserAIAttachmentCleanup(manager *logstore.BrowserAIManager) {
 	if manager != nil {
 		browserAIBlobManager.Store(manager)
@@ -563,6 +605,7 @@ func startBrowserAIAttachmentCleanup(manager *logstore.BrowserAIManager) {
 		go func() {
 			// Initial sweep shortly after boot
 			purgeExpiredBrowserAIAttachments(manager)
+			purgeExpiredBrowserAIFileText(manager)
 			if manager != nil {
 				_ = manager.ApplyPromptLogAutoDelete(context.Background())
 				_ = manager.ApplySearchLogAutoDelete(context.Background())
@@ -573,6 +616,7 @@ func startBrowserAIAttachmentCleanup(manager *logstore.BrowserAIManager) {
 				select {
 				case <-ticker.C:
 					purgeExpiredBrowserAIAttachments(manager)
+					purgeExpiredBrowserAIFileText(manager)
 					if manager != nil {
 						_ = manager.ApplyPromptLogAutoDelete(context.Background())
 						_ = manager.ApplySearchLogAutoDelete(context.Background())
@@ -583,6 +627,24 @@ func startBrowserAIAttachmentCleanup(manager *logstore.BrowserAIManager) {
 			}
 		}()
 	})
+}
+
+// purgeExpiredBrowserAIFileText removes the file's text from the log when its copy expires.
+func purgeExpiredBrowserAIFileText(manager *logstore.BrowserAIManager) {
+	if manager == nil {
+		return
+	}
+	ttl, _ := getBrowserAIAttachmentTTL(manager)
+	cleaned, err := manager.PurgeFileTextBefore(context.Background(), time.Now().Add(-ttl))
+	if logger == nil {
+		return
+	}
+	if cleaned > 0 {
+		logger.Info("expired file text removed from %d prompt log rows", cleaned)
+	}
+	if err != nil {
+		logger.Warn("expired file text not removed from prompt logs: %v", err)
+	}
 }
 
 func purgeExpiredBrowserAIAttachments(manager *logstore.BrowserAIManager) {

@@ -3659,6 +3659,7 @@ func (m *BrowserAIManager) UpdateLogRuleViolation(ctx context.Context, id, actio
 	if db == nil {
 		return nil
 	}
+	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", id).Updates(map[string]any{
 		"action":             SanitizeDBString(action),
 		"status":             SafePromptPreview(status, 250),
@@ -6393,6 +6394,7 @@ func (m *BrowserAIManager) UpdateLogAttachmentMeta(ctx context.Context, logID, n
 	if len(updates) == 0 {
 		return nil
 	}
+	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", logID).Updates(updates).Error
 }
 
@@ -6493,6 +6495,7 @@ func (m *BrowserAIManager) ClearLogAttachmentFile(ctx context.Context, logID str
 	if db == nil || strings.TrimSpace(logID) == "" {
 		return nil
 	}
+	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", logID).Updates(map[string]any{
 		"attachment_stored_name": "",
 	}).Error
@@ -6505,6 +6508,7 @@ func (m *BrowserAIManager) ClearLogAttachmentFileByStoredName(ctx context.Contex
 	if db == nil || storedName == "" {
 		return nil
 	}
+	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("attachment_stored_name = ?", storedName).Updates(map[string]any{
 		"attachment_stored_name": "",
 	}).Error
@@ -6623,6 +6627,7 @@ func (m *BrowserAIManager) UpdateLogReplyBot(ctx context.Context, logID, provide
 	totalTokens := promptTokens + completionTokens
 	cost := CalculateBrowserAICost(existing.Platform, model, promptTokens, completionTokens, existing.AudioDurationSec)
 
+	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", logID).Updates(map[string]any{
 		"reply_bot_provider": SafePromptPreview(provider, 100),
 		"reply_bot_model":    SafePromptPreview(model, 100),
@@ -6661,6 +6666,7 @@ func (m *BrowserAIManager) UpdateLogTokensAndCost(ctx context.Context, logID str
 	if len(updates) == 0 {
 		return nil
 	}
+	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", logID).Updates(updates).Error
 }
 
@@ -6680,6 +6686,7 @@ func (m *BrowserAIManager) UpdateLogActionStatus(ctx context.Context, logID, act
 	if len(updates) == 0 {
 		return nil
 	}
+	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", logID).Updates(updates).Error
 }
 

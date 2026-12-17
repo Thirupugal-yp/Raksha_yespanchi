@@ -2178,7 +2178,7 @@ def _post_intercept_file(
                     )
                     # Cap wait so a hung backend cannot leak threads forever.
                     # Large uploads get a long but finite window.
-                    timeout = 180 + len(body) / (128 * 1024) if file_payload else 4
+                    timeout = 180 + len(body) / (128 * 1024) if file_payload else 30
                     with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
                         if 200 <= getattr(resp, "status", 200) < 300:
                             return True

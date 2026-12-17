@@ -6860,7 +6860,7 @@ export default function BrowserAiPage() {
 					</Badge>
 				</div>
 				<p className="text-xs text-muted-foreground mt-0.5">
-					Retention period for temporary uploaded files on disk. Metadata in logs is kept permanently.
+					Retention period for uploaded files. The file copy and its extracted text are deleted together; the log entry and file name remain.
 				</p>
 			</div>
 		</div>

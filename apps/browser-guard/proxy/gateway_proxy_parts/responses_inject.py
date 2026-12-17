@@ -1811,7 +1811,7 @@ def make_blocked_response(
 
     raw_body = _request_text(flow)
     path_l_early = (path or "").lower().split("?", 1)[0]
-    is_upload_ep = _path_looks_like_upload(path_l_early) or any(
+    is_upload_ep = bool(flow.metadata.get("yp_upload_refused")) or _path_looks_like_upload(path_l_early) or any(
         x in path_l_early for x in ("/files", "/upload", "/attachments")
     )
 
