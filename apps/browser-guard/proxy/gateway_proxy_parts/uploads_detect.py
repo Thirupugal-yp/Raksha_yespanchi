@@ -3255,6 +3255,28 @@ def _multipart_part_is_file(hdr: str, body: bytes) -> bool:
     return False
 
 
+_DATA_URI_RE = re.compile(rb"\s*data:([\w.+-]+/[\w.+-]+)?(?:;[^,;]{1,80})*;base64,", re.I)
+
+
+def _base64_form_field_file(hdr: str, body: bytes) -> tuple[bytes, str] | None:
+    """(bytes, type) when a plain form field carries a file as base64 text (Copilot images).
+
+    Read as text, the random letters and digits of the encoding match rules such as a PIN.
+    """
+    m = _DATA_URI_RE.match(body[:400])
+    field = re.search(r'\bname="([^"]*)"', hdr or "", re.I)
+    if not m and not (len(body) >= 200 and field and re.search(r"base64|file|image|photo|attachment", field.group(1), re.I)):
+        return None
+    text = b"".join(body[m.end() if m else 0:].split())
+    try:
+        data = base64.b64decode(text + b"=" * (-len(text) % 4), validate=True)
+    except Exception:
+        return None
+    if not data or not (m or _has_known_file_magic(data)):
+        return None
+    return data, (m.group(1) or b"").decode("ascii", "ignore").lower() if m else ""
+
+
 def iter_multipart_file_parts(raw: bytes, content_type: str = "", keep_empty: bool = False) -> list[tuple[str, bytes, str]]:
     """(name, bytes, part content-type) for every file part when one request carries 2+ parts.
 
@@ -3277,6 +3299,8 @@ def iter_multipart_file_parts(raw: bytes, content_type: str = "", keep_empty: bo
         return [(n, b, "") for n, b in _iter_multipart_named_files_legacy(raw)]
     out: list[tuple[str, bytes, str]] = []
     n_parts = 0
+    decoded: list[int] = []  # places in out of files that came as base64 text
+    stated_name = ""
     delim = b"--" + boundary
     for seg in raw.split(delim)[1:]:
         if seg[:2] == b"--":  # closing delimiter
@@ -3313,11 +3337,26 @@ def iter_multipart_file_parts(raw: bytes, content_type: str = "", keep_empty: bo
             body = body[:-2]
         elif body.endswith(b"\n"):
             body = body[:-1]
+        if not hm:
+            as_file = _base64_form_field_file(hdr, body)
+            if as_file:
+                n_parts += 1
+                decoded.append(len(out))
+                out.append(("", as_file[0], as_file[1]))
+                continue
+            if len(body) < 300 and re.search(r'\bname="(?:original)?[ _-]?(?:file)?[ _-]?name"', hdr, re.I):
+                label = _sanitize_upload_filename(body.decode("utf-8", errors="ignore").strip())
+                if os.path.splitext(label)[1] and _is_real_user_upload_name(label):
+                    stated_name = label
         if not _multipart_part_is_file(hdr, body):
             continue
         n_parts += 1
         if body or (keep_empty and name):
             out.append((name, body, part_ct))
+    if decoded:
+        if len(decoded) == 1 and stated_name:
+            out[decoded[0]] = (stated_name, *out[decoded[0]][1:])
+        return [p for i, p in enumerate(out) if p[0] or i in decoded]
     # A nameless JSON part next to the file is the request's own parameters (path, size …). Kept
     # as a "file" it took the real file's name and came back with every later Send.
     files = [p for p in out if p[0] or not is_json_api_metadata_body(p[1])]

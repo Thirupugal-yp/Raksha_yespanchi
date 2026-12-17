@@ -793,6 +793,10 @@ def enforce_file_send_policy(
 
     # Files written inside the Send are complete as they are; only uploads need cache matching.
     inline_rows, upload_text = split_inline_send_files(raw_text or "")
+    if inline_rows or send_file_items(raw_text or ""):
+        refused = refuse_send_of_personal_account(domain, raw_text or "")
+        if refused:
+            return True, refused, "", 0, False
     if inline_rows and not send_file_items(upload_text):
         cached_list = []
         caption = _file_send_caption(domain, host, url, path, upload_text, raw_bytes, content_type, user_prompt_hint)
@@ -804,6 +808,10 @@ def enforce_file_send_policy(
         )
         if early is not None and not inline_rows:
             return early
+        waiting = drop_files_logged_at_upload(domain, cached_list)
+        if cached_list and not waiting and not inline_rows:
+            return False, "", "", 0, False  # every file has its row; the typed message gets its own
+        cached_list = waiting
     return _judge_send_files(
         platform=platform, domain=domain, host=host, client_ip=client_ip, url=url, method=method,
         raw_text=raw_text, content_type=content_type, file_name_hint=file_name_hint, path=path,

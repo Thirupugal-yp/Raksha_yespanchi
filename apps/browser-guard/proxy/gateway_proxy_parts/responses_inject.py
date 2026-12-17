@@ -226,6 +226,36 @@ def _set_block_cookie(flow: http.HTTPFlow, host: str) -> None:
         pass
 
 
+def _html_inject_pos(body: str) -> int:
+    """Index after <head> or <html> open tag, or -1 if not HTML shell."""
+    low = (body or "")[:20000].lower()
+    pos = low.find("<head")
+    if pos >= 0:
+        return low.find(">", pos) + 1
+    if low.find("<html") >= 0:
+        return low.find(">", low.find("<html")) + 1
+    return -1
+
+
+def _csp_allow_nonce(resp, nonce: str) -> None:
+    for hname in ("Content-Security-Policy", "Content-Security-Policy-Report-Only"):
+        csp = resp.headers.get(hname)
+        if not csp:
+            continue
+        parts = [p.strip() for p in csp.split(";") if p.strip()]
+        names = [p.split()[0].lower() for p in parts]
+        target = (
+            "script-src-elem" if "script-src-elem" in names
+            else ("script-src" if "script-src" in names
+                  else ("default-src" if "default-src" in names else ""))
+        )
+        if target:
+            i = names.index(target)
+            if "'unsafe-inline'" not in parts[i] or "'nonce-" in parts[i] or "'sha" in parts[i]:
+                parts[i] = parts[i] + f" 'nonce-{nonce}'"
+            resp.headers[hname] = "; ".join(parts)
+
+
 def inject_guard_clear_script(flow: http.HTTPFlow) -> bool:
     """Add GUARD_CLEAR_JS to a Target page's HTML (CSP-nonce aware). True when injected."""
     import secrets as _secrets
@@ -236,31 +266,275 @@ def inject_guard_clear_script(flow: http.HTTPFlow) -> bool:
         return False
     if not body or "__ypRakshaClear" in body:
         return False
-    low = body[:20000].lower()
-    pos = low.find("<head")
-    if pos >= 0:
-        pos = low.find(">", pos) + 1
-    elif low.find("<html") >= 0:
-        pos = low.find(">", low.find("<html")) + 1
-    else:
-        return False
+    pos = _html_inject_pos(body)
     if pos <= 0:
         return False
     nonce = _secrets.token_urlsafe(16)
-    # Strict CSP: allow exactly this one script via a nonce (do not weaken the policy).
-    for hname in ("Content-Security-Policy", "Content-Security-Policy-Report-Only"):
-        csp = resp.headers.get(hname)
-        if not csp:
-            continue
-        parts = [p.strip() for p in csp.split(";") if p.strip()]
-        names = [p.split()[0].lower() for p in parts]
-        target = "script-src-elem" if "script-src-elem" in names else ("script-src" if "script-src" in names else ("default-src" if "default-src" in names else ""))
-        if target:
-            i = names.index(target)
-            if "'unsafe-inline'" not in parts[i] or "'nonce-" in parts[i] or "'sha" in parts[i]:
-                parts[i] = parts[i] + f" 'nonce-{nonce}'"
-            resp.headers[hname] = "; ".join(parts)
+    _csp_allow_nonce(resp, nonce)
     tag = f'<script nonce="{nonce}">{GUARD_CLEAR_JS}</script>'
+    resp.set_text(body[:pos] + tag + body[pos:])
+    return True
+
+
+# Page helper for clipboard / drag-drop / screenshot when no extension is there. It re-reads its
+# settings from /__yp_guard/controls and reports blocks to /__yp_guard/event; the proxy answers both.
+_BROWSER_CONTROLS_JS = r"""(function(){
+  try { if (window.__ypRakshaBrowserControls) return; window.__ypRakshaBrowserControls = true; } catch (e) { return; }
+  var CFG = __CFG__;
+  var realFetch = window.fetch ? window.fetch.bind(window) : null;
+  // The extension shows its own notice in this page: stand down instead of warning twice.
+  function extensionHere(){
+    try { return !!document.querySelector('script[data-guard-nonce]'); } catch (e) { return false; }
+  }
+  function on(k){ return !!CFG[k] && !extensionHere(); }
+  function refresh(){
+    if (!realFetch || document.hidden) return;
+    realFetch('/__yp_guard/controls', { cache: 'no-store', credentials: 'omit' })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(c){ if (c && typeof c.clip === 'boolean') { CFG = c; printRule(); } })
+      .catch(function(){});
+  }
+  setInterval(refresh, 10000);
+  document.addEventListener('visibilitychange', refresh);
+
+  var last = {};
+  function report(kind){
+    var now = Date.now();
+    if (now - (last[kind] || 0) < 1500) return;
+    last[kind] = now;
+    try {
+      if (realFetch) realFetch('/__yp_guard/event', { method: 'POST', credentials: 'omit', keepalive: true, body: kind }).catch(function(){});
+    } catch (e) {}
+  }
+  // Text nodes only: pages with Trusted Types (Gemini) refuse innerHTML, and the admin's message is not markup.
+  function box(id, css, title, msg){
+    var el = document.createElement('div'), b = document.createElement('b'), s = document.createElement('div');
+    el.id = id; el.setAttribute('role', 'alert'); el.style.cssText = css;
+    b.textContent = title; s.textContent = msg || '';
+    el.appendChild(b); el.appendChild(s);
+    (document.body || document.documentElement).appendChild(el);
+    return el;
+  }
+  var toastEl = null, toastTimer = 0;
+  function toast(title, msg){
+    try {
+      if (toastEl) toastEl.remove();
+      clearTimeout(toastTimer);
+      toastEl = box('yp-rk-bc-toast', 'position:fixed;z-index:2147483646;right:16px;bottom:16px;max-width:360px;'
+        + 'font:14px/1.4 system-ui,Segoe UI,sans-serif;color:#7f1d1d;background:#fff;border:1px solid #fecaca;'
+        + 'border-radius:10px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.18)', title, msg);
+      toastTimer = setTimeout(function(){ try { toastEl.remove(); } catch (e) {} }, 4500);
+    } catch (e) {}
+  }
+  function stop(ev){
+    try { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); } catch (e) {}
+  }
+
+  // Copy / cut / paste: the events cover keys, Edit menu and right-click alike.
+  function clip(kind, ev){
+    if (!on('clip')) return false;
+    if (ev) stop(ev);
+    toast('Clipboard ' + kind.charAt(0).toUpperCase() + kind.slice(1) + ' Restricted', CFG.clipMsg);
+    report(kind);
+    return true;
+  }
+  ['copy', 'cut', 'paste'].forEach(function(t){
+    window.addEventListener(t, function(e){ clip(t, e); }, true);
+  });
+  // "Copy" buttons of the site write through the Clipboard API.
+  try {
+    [['writeText', 'copy'], ['write', 'copy'], ['readText', 'paste'], ['read', 'paste']].forEach(function(m){
+      var proto = window.Clipboard && window.Clipboard.prototype, real = proto && proto[m[0]];
+      if (!real) return;
+      proto[m[0]] = function(){
+        if (clip(m[1])) return Promise.reject(new DOMException('Clipboard blocked', 'NotAllowedError'));
+        return real.apply(this, arguments);
+      };
+    });
+  } catch (e) {}
+
+  ['dragstart', 'dragenter', 'dragover', 'drop'].forEach(function(t){
+    window.addEventListener(t, function(e){
+      if (!on('drag')) return;
+      try { if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; } catch (x) {}
+      stop(e);
+      if (t === 'dragover') return;
+      toast('Drag & Drop Restricted', CFG.dragMsg);
+      report('drag');
+    }, true);
+  });
+
+  // Screenshots. macOS and Windows keep the last key (3/4/5, S) for themselves, so the page only ever
+  // sees Cmd+Shift / Win+Shift go down: hide the page right then, and bring it back at once when the
+  // next key shows it was an ordinary shortcut.
+  var shield = null, shieldTimer = 0, armTimer = 0;
+  function hide(){ clearTimeout(shieldTimer); if (shield) { try { shield.remove(); } catch (e) {} shield = null; } }
+  function cover(ms){
+    try {
+      if (!shield) shield = box('yp-screenshot-shield', 'position:fixed;inset:0;z-index:2147483647;background:#0f172a;color:#fff;'
+        + 'display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;padding:24px;'
+        + 'font:16px/1.45 system-ui,Segoe UI,sans-serif;text-align:center', 'Screen Capture Restricted', CFG.shotMsg);
+      clearTimeout(shieldTimer); shieldTimer = setTimeout(hide, ms);
+    } catch (e) {}
+  }
+  function captured(){ clearTimeout(armTimer); armTimer = 0; cover(8000); report('screenshot'); }
+  window.addEventListener('keydown', function(e){
+    if (!on('shot')) return;
+    var k = e.key || '', c = e.code || '', mod = k === 'Meta' || k === 'Shift' || k === 'Control' || k === 'Alt' || k === 'OS';
+    if (k === 'PrintScreen' || c === 'PrintScreen' || (e.metaKey && e.shiftKey && /^(Digit[345]|KeyS)$/.test(c))) {
+      stop(e); captured(); return;
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (k === 'p' || k === 'P')) { stop(e); toast('Print Restricted', CFG.shotMsg); report('screenshot'); return; }
+    if (mod && e.metaKey && e.shiftKey) {
+      if (!armTimer) { cover(8000); armTimer = setTimeout(captured, 900); }
+      return;
+    }
+    if (armTimer && !mod) { clearTimeout(armTimer); armTimer = 0; hide(); }
+  }, true);
+  window.addEventListener('keyup', function(e){
+    if (on('shot') && (e.key === 'PrintScreen' || e.code === 'PrintScreen')) captured();
+  }, true);
+  try {
+    var realPrint = window.print;
+    window.print = function(){
+      if (!on('shot')) return realPrint.call(window);
+      toast('Print Restricted', CFG.shotMsg); report('screenshot');
+    };
+  } catch (e) {}
+  try {
+    var mp = window.MediaDevices && window.MediaDevices.prototype, realShare = mp && mp.getDisplayMedia;
+    if (realShare) mp.getDisplayMedia = function(){
+      if (!on('shot')) return realShare.apply(this, arguments);
+      captured();
+      return Promise.reject(new DOMException('Screen capture blocked', 'NotAllowedError'));
+    };
+  } catch (e) {}
+  // A constructed sheet is not subject to the page's style CSP.
+  var sheet = null;
+  function printRule(){
+    try {
+      if (!sheet) { sheet = new CSSStyleSheet(); document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]); }
+      sheet.replaceSync(on('shot') ? '@media print{body{visibility:hidden!important}}' : '');
+    } catch (e) {}
+  }
+  printRule();
+})();"""
+
+
+def browser_controls_payload(cfg: dict) -> dict:
+    """browser_page_controls_for_host() in the short shape the page helper reads."""
+    return {
+        "clip": bool(cfg.get("block_clipboard")),
+        "clipMsg": (cfg.get("clipboard_block_message") or "")[:500],
+        "drag": bool(cfg.get("block_drag_drop")),
+        "dragMsg": (cfg.get("drag_drop_block_message") or "")[:500],
+        "shot": bool(cfg.get("block_screenshot")),
+        "shotMsg": (cfg.get("screenshot_block_message") or "")[:500],
+    }
+
+
+def build_guard_browser_controls_js(cfg: dict) -> str:
+    # "</" must not end the <script> element early.
+    raw = json.dumps(browser_controls_payload(cfg), ensure_ascii=True).replace("</", "<\\/")
+    return _BROWSER_CONTROLS_JS.replace("__CFG__", raw, 1)
+
+
+# kind sent by the page -> (Prompt Log text, reason): the wording the extension uses.
+_BROWSER_CONTROL_EVENTS = {
+    "copy": ("--copy paste [CLIPBOARD COPY]", "Clipboard Policy"),
+    "cut": ("--copy paste [CLIPBOARD CUT]", "Clipboard Policy"),
+    "paste": ("--copy paste [CLIPBOARD PASTE]", "Clipboard Policy"),
+    "drag": ("--drag drop [DRAG & DROP BLOCKED]", "Drag & Drop Policy"),
+    "screenshot": ("--screenshot [SCREEN CAPTURE RESTRICTED]", "Screen Capture Policy"),
+}
+
+
+def _log_browser_control_block(kind: str, domain: str, platform: str, client_ip: str, host: str) -> None:
+    text, reason = _BROWSER_CONTROL_EVENTS[kind]
+    _post_browser_control_row(
+        text, reason, f"browser-control|{client_ip}|{kind}", 1.2, domain, platform, client_ip, host)
+
+
+def _post_browser_control_row(
+    text: str, reason: str, dedupe_key: str, ttl: float, domain: str, platform: str, client_ip: str, host: str,
+) -> None:
+    if is_duplicate_event(domain, dedupe_key, ttl=ttl):
+        return
+
+    def _post() -> None:
+        body = json.dumps({
+            "platform": platform, "prompt": text, "client_ip": client_ip, **_agent_wire_fields(),
+            "metadata": {
+                "domain": domain, "url": f"https://{host}/", "method": "POST", "source": "proxy", "monitor": "browser",
+                "is_blocked": True, "blocked_reason": reason, **_agent_metadata_fields(),
+            },
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{str(GATEWAY_BACKEND_URL).rstrip('/')}/api/browser-ai/intercept", data=body,
+            headers=_backend_headers({"Content-Type": "application/json"}), method="POST",
+        )
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=15) as resp:
+                print(f"[Gateway Proxy] BROWSER CONTROL BLOCKED | {domain} | {reason} | log HTTP {resp.status}", flush=True)
+        except Exception as e:
+            print(f"[Gateway Proxy WARNING] browser control log failed | {domain} | {reason}: {e}", flush=True)
+
+    threading.Thread(target=_post, daemon=True, name="browser-control-log").start()
+
+
+def answer_browser_controls_request(flow: http.HTTPFlow) -> bool:
+    """Serve the page helper's own URLs on a Target site. They never reach the site."""
+    path = (flow.request.path or "").split("?", 1)[0]
+    if not path.startswith("/__yp_guard/"):
+        return False
+    from config_caches_rules import browser_page_controls_for_host
+
+    host = (flow.request.pretty_host or "").lower()
+    is_target, domain, platform = detect_target(host)
+    status, out = 404, {}
+    if is_target:
+        cfg = browser_controls_payload(browser_page_controls_for_host(host))
+        if path == "/__yp_guard/controls":
+            status, out = 200, cfg
+        elif path == "/__yp_guard/event" and flow.request.method == "POST":
+            kind = (flow.request.content or b"")[:20].decode("ascii", "ignore")
+            needs = {"drag": "drag", "screenshot": "shot"}.get(kind, "clip")
+            if kind in _BROWSER_CONTROL_EVENTS and cfg[needs]:
+                _log_browser_control_block(kind, domain or host, platform or domain or host, get_client_ip(flow), host)
+            status = 200
+    flow.response = http.Response.make(
+        status, json.dumps(out).encode("utf-8"), {"Content-Type": "application/json", "Cache-Control": "no-store"},
+    )
+    return True
+
+
+def inject_guard_browser_controls(flow: http.HTTPFlow, host: str = "") -> bool:
+    """Inject clipboard/drag/screenshot deterrent when extension is Off. True when injected."""
+    import secrets as _secrets
+    try:
+        from config_caches_rules import browser_page_controls_for_host, browser_page_controls_needed
+    except Exception:
+        return False
+    h = (host or getattr(getattr(flow, "request", None), "pretty_host", "") or "").strip()
+    if not browser_page_controls_needed(h):
+        return False
+    cfg = browser_page_controls_for_host(h)
+    resp = flow.response
+    if resp is None:
+        return False
+    try:
+        body = resp.get_text(strict=False) or ""
+    except Exception:
+        return False
+    if not body or "__ypRakshaBrowserControls" in body:
+        return False
+    pos = _html_inject_pos(body)
+    if pos <= 0:
+        return False
+    js = build_guard_browser_controls_js(cfg)
+    nonce = _secrets.token_urlsafe(16)
+    _csp_allow_nonce(resp, nonce)
+    tag = f'<script nonce="{nonce}">{js}</script>'
     resp.set_text(body[:pos] + tag + body[pos:])
     return True
 
@@ -1778,7 +2052,7 @@ def make_blocked_response(
     msg = (reply_text or "").strip()
     if not msg or "evaluation failed" in msg.lower():
         msg = _security_reply_text(rule_triggered, "")
-    if not _browser_popup_suppressed(host):
+    if not flow.metadata.get("yp_upload_retry") and not _browser_popup_suppressed(host):
         # ONE popup per Send — same title/body as desktop apps (canonical format).
         try:
             from guard_platform import guard_popup_parts
@@ -1823,6 +2097,8 @@ def make_blocked_response(
         )
         if flow.request.headers.get("x-goog-upload-command"):
             flow.response.headers["X-Goog-Upload-Status"] = "final"  # resumable client: do not retry
+            # Another origin's page can only read the header when it is named here.
+            flow.response.headers["Access-Control-Expose-Headers"] = "X-Goog-Upload-Status"
         return
 
     try:
@@ -2953,3 +3229,287 @@ def inject_warned_into_request(flow, raw_text: str, original: str, warned: str) 
 # ─────────────────────────────────────────────
 # mitmproxy Addon Class
 # ─────────────────────────────────────────────
+
+
+# ── Corporate account (Guard alone) ──────────────────────────────────────────
+# Which login a Send belongs to is read from the traffic itself, with no per-site code: a signed
+# token that names the email, or the email the site returned for the same login cookie / token.
+# Only a hash of the cookie / token is kept. A login that was never seen is not blocked.
+
+_ACCOUNT_LOCK = threading.Lock()
+_ACCOUNT_BY_CREDENTIAL: dict[str, list] = {}  # credential hash -> [email, time]
+_ACCOUNT_STATE = {"loaded": False}
+_ACCOUNT_MAX = 400
+_ACCOUNT_TTL_S = 30 * 86400
+_ACCOUNT_EMAIL_KEYS = {"email", "emailaddress", "useremail", "primaryemail", "accountemail", "loginemail"}
+_ACCOUNT_OWNER_KEYS = {
+    "user", "account", "me", "profile", "viewer", "session", "currentuser", "currentaccount", "authuser",
+    "userinfo", "userdata", "useraccount", "identity", "whoami",
+}
+_ACCOUNT_WRAPPER_KEYS = {
+    "data", "bizdata", "result", "response", "json", "payload", "body", "props", "pageprops", "initialstate", "auth",
+}
+_ACCOUNT_PATH_RE = re.compile(
+    r"(?:^|/)(?:me|self|current|whoami|session|account|profile|bootstrap|user|(?:get|current|auth)[-_]?user|user[-_]?info)(?:/|$)", re.I)
+# Pages and replies about other people (shared chats, team lists, invites).
+_ACCOUNT_OTHERS_PATH_RE = re.compile(r"share|invit|member|search|people|contact|directory|team|admin|/s/", re.I)
+# Some sites mask the name ("ab***@gmail.com"); the domain is what counts.
+_ACCOUNT_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+*\-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}")
+_ACCOUNT_KEYED_EMAIL_RE = re.compile(
+    r"(?:email|email_?address|user_?email|primary_?email)\\*[\"']\s*:\s*\\*[\"']([^\"'\\<>\s]{3,120})", re.I)
+_ACCOUNT_ROLE_NAMES = {
+    "support", "help", "info", "sales", "privacy", "legal", "press", "security", "contact", "feedback", "noreply",
+    "no-reply", "donotreply", "notifications", "postmaster", "abuse", "admin", "hello", "team", "you", "name", "user",
+}
+_ACCOUNT_ASSET_ENDINGS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js", ".map", ".woff", ".woff2")
+_ACCOUNT_COOKIE_RE = re.compile(r"sess|sid|auth|token|sso|login|jwt", re.I)
+_ACCOUNT_LOGIN_PATH_RE = re.compile(r"log[-_]?in|log[-_]?out|sign[-_]?in|sign[-_]?out|sign[-_]?up|oauth|callback|verify", re.I)
+
+
+def _account_email(raw: str) -> str:
+    """An email in lower case, or "" (placeholders, image names)."""
+    em = (raw or "").strip().lower()
+    if not _ACCOUNT_EMAIL_RE.fullmatch(em) or em.endswith(_ACCOUNT_ASSET_ENDINGS):
+        return ""
+    if em.rsplit("@", 1)[1] in ("example.com", "example.org", "example.net") or "placeholder" in em:
+        return ""
+    return em
+
+
+def _account_email_in_token(token: str) -> str:
+    """Email named in a JWT ("" when it is not a JWT or names none)."""
+    parts = (token or "").strip().split(".")
+    if len(parts) != 3 or not parts[0].startswith("eyJ"):
+        return ""
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except Exception:
+        return ""
+    if not isinstance(claims, dict):
+        return ""
+    for node in [claims] + [v for v in claims.values() if isinstance(v, dict)]:
+        for k, v in node.items():
+            if isinstance(v, str) and re.sub(r"[_\-]", "", str(k).lower()).rsplit("/", 1)[-1] in _ACCOUNT_EMAIL_KEYS:
+                em = _account_email(v)
+                if em:
+                    return em
+    return ""
+
+
+def _account_email_in_json(data, path: str) -> str:
+    """The signed-in user's email in an API reply; "" when none or not clearly one person's."""
+    identity_url = bool(_ACCOUNT_PATH_RE.search(path))
+    found: dict[str, None] = {}
+
+    def walk(node, owner: bool, depth: int) -> None:
+        if depth > 8 or not isinstance(node, dict):
+            return
+        for k, v in node.items():
+            key = re.sub(r"[_\-]", "", str(k).lower())
+            if isinstance(v, str):
+                if owner and key in _ACCOUNT_EMAIL_KEYS:
+                    em = _account_email(v)
+                    if em:
+                        found[em] = None
+            elif key in _ACCOUNT_OWNER_KEYS:
+                walk(v, True, depth + 1)
+            elif key in _ACCOUNT_WRAPPER_KEYS:
+                walk(v, owner, depth + 1)
+
+    for item in (data[:20] if isinstance(data, list) else [data]):
+        walk(item, identity_url, 0)
+    return next(iter(found)) if len(found) == 1 else ""
+
+
+def _account_email_in_page(html: str, host: str) -> str:
+    """The signed-in user's email in a site's own page: the only person's address in it."""
+    text = html.replace("\\u0040", "@").replace("\\x40", "@").replace("&#64;", "@")
+    keyed = {e for e in map(_account_email, _ACCOUNT_KEYED_EMAIL_RE.findall(text)) if e}
+    if len(keyed) == 1:
+        return keyed.pop()
+    if keyed:
+        return ""
+    every = set()
+    for at in re.finditer("@", text):  # from each "@" outwards: pages hold megabytes of long random strings
+        name = re.search(r"[A-Za-z0-9._%+*\-]{1,64}$", text[max(0, at.start() - 64):at.start()])
+        m = name and _ACCOUNT_EMAIL_RE.match(name.group(0) + text[at.start():at.start() + 200])
+        em = _account_email(m.group(0)) if m else ""
+        # Addresses of the site itself and role mailboxes are contact details, not the user.
+        if em and em.split("@", 1)[0] not in _ACCOUNT_ROLE_NAMES and not ("." + host).endswith("." + em.rsplit("@", 1)[1]):
+            every.add(em)
+    return every.pop() if len(every) == 1 else ""
+
+
+def _account_credentials(flow: http.HTTPFlow, with_new_cookies: bool = False) -> list:
+    """Hashes of what identifies the login of this request, bearer token first."""
+    import hashlib
+
+    req = flow.request
+    # Google keeps several accounts behind the same cookies and tells them apart by /u/N.
+    m = re.search(r"/u/(\d{1,2})(?:/|$)", (req.path or "").split("?", 1)[0])
+    slot = m.group(1) if m else (req.headers.get("x-goog-authuser") or "0").strip()[:2]
+    values = []
+    bearer = (req.headers.get("authorization") or "").strip()
+    if bearer.lower().startswith("bearer ") and len(bearer) > 27:
+        values.append(bearer[7:].strip())
+    cookies = list(req.cookies.items(multi=True))
+    if with_new_cookies and flow.response is not None:
+        cookies += [(k, v[0]) for k, v in flow.response.cookies.items(multi=True)]
+    values += [
+        v for k, v in cookies
+        if len(v or "") >= 16 and _ACCOUNT_COOKIE_RE.search(k) and not re.search(r"csrf|xsrf|stripe", k, re.I)
+    ]
+    return [hashlib.sha256(f"{slot}|{v}".encode("utf-8", "ignore")).hexdigest()[:32] for v in values]
+
+
+def _account_store_path() -> str:
+    from guard_platform import data_dir
+
+    return os.path.join(data_dir(), "account_sessions.json")
+
+
+def _load_accounts() -> None:
+    """Logins seen before a Guard restart: pages already open do not name their account again."""
+    if _ACCOUNT_STATE["loaded"]:
+        return
+    _ACCOUNT_STATE["loaded"] = True
+    try:
+        with open(_account_store_path(), "r", encoding="utf-8") as f:
+            rows = json.load(f)
+        for key, (email, at) in rows.items():
+            if time.time() - float(at) < _ACCOUNT_TTL_S:
+                _ACCOUNT_BY_CREDENTIAL.setdefault(str(key), [str(email), float(at)])
+    except FileNotFoundError:
+        pass
+    except Exception as exc:
+        print(f"[Gateway Proxy WARNING] saved logins not read: {exc}", flush=True)
+
+
+def _remember_account(credentials: list, email: str, host: str) -> None:
+    now = time.time()
+    with _ACCOUNT_LOCK:
+        _load_accounts()
+        changed = [c for c in credentials if (_ACCOUNT_BY_CREDENTIAL.get(c) or [""])[0] != email]
+        for c in credentials:
+            _ACCOUNT_BY_CREDENTIAL[c] = [email, now]
+        if not changed:
+            return
+        for c in sorted(_ACCOUNT_BY_CREDENTIAL, key=lambda x: _ACCOUNT_BY_CREDENTIAL[x][1])[:-_ACCOUNT_MAX]:
+            del _ACCOUNT_BY_CREDENTIAL[c]
+        try:
+            path = _account_store_path()
+            fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(_ACCOUNT_BY_CREDENTIAL, f)
+            os.replace(path + ".tmp", path)
+        except Exception as exc:
+            print(f"[Gateway Proxy WARNING] logins not saved: {exc}", flush=True)
+    print(f"[Gateway Proxy] ACCOUNT seen | {host} | @{email.rsplit('@', 1)[1]}", flush=True)
+
+
+def account_email_for_flow(flow: http.HTTPFlow) -> str:
+    """Email of the login this request is sent with, "" when not known."""
+    bearer = (flow.request.headers.get("authorization") or "").strip()
+    if bearer.lower().startswith("bearer "):
+        em = _account_email_in_token(bearer[7:])
+        if em:
+            return em
+    with _ACCOUNT_LOCK:
+        _load_accounts()
+        rows = [_ACCOUNT_BY_CREDENTIAL[c] for c in _account_credentials(flow) if c in _ACCOUNT_BY_CREDENTIAL]
+    # Newest wins: a cookie that outlives a logout still carries the previous login.
+    return max(rows, key=lambda r: r[1])[0] if rows else ""
+
+
+def account_reply_wanted(flow: http.HTTPFlow) -> bool:
+    """A Target site's reply that may name the signed-in user."""
+    req, resp = flow.request, flow.response
+    if resp is None or resp.status_code != 200 or not _corporate_rule_applies(req.pretty_host or ""):
+        return False
+    if _ACCOUNT_OTHERS_PATH_RE.search((req.path or "").split("?", 1)[0]):
+        return False
+    ct = (resp.headers.get("content-type") or "").lower()
+    if "text/html" in ct:
+        return req.method == "GET" and (req.headers.get("sec-fetch-dest") or "document").lower() == "document"
+    return "json" in ct and "ndjson" not in ct
+
+
+def learn_account_from_reply(flow: http.HTTPFlow, raw: bytes) -> None:
+    """Tie the login of this request to the email the site returned for it."""
+    host = (flow.request.pretty_host or "").lower()
+    path = (flow.request.path or "").split("?", 1)[0]
+    email = ""
+    if raw and (b"@" in raw or b"u0040" in raw or b"x40" in raw):
+        text = raw.decode("utf-8", errors="ignore")
+        if "text/html" in (flow.response.headers.get("content-type") or "").lower():
+            email = _account_email_in_page(text, host)
+        else:
+            start = re.search(r"[{\[]", text[:64])  # some sites put )]}' in front
+            try:
+                email = _account_email_in_json(json.loads(text[start.start():] if start else text), path)
+            except ValueError:
+                email = ""
+    if email:
+        _remember_account(_account_credentials(flow, with_new_cookies=True), email, host)
+
+
+def carry_account_to_new_cookies(flow: http.HTTPFlow) -> None:
+    """A site that renews its login cookie keeps the same user."""
+    if "set-cookie" not in flow.response.headers or _ACCOUNT_LOGIN_PATH_RE.search(flow.request.path or ""):
+        return
+    if not _corporate_rule_applies(flow.request.pretty_host or ""):
+        return
+    old = set(_account_credentials(flow))
+    new = [c for c in _account_credentials(flow, with_new_cookies=True) if c not in old]
+    email = account_email_for_flow(flow) if new else ""
+    if email:
+        _remember_account(new, email, flow.request.pretty_host or "")
+
+
+def _corporate_rule_applies(host: str, domain: str = "") -> bool:
+    if not controls_active("enforce_corporate_domains") or not get_control_settings().get("corporate_email_domains"):
+        return False
+    return any(_control_site_applies(h, "corporate_target_websites") for h in {host, domain} if h)
+
+
+def corporate_domain_allowed(email_domain: str, allowed: list) -> bool:
+    """Same match as the backend: the domain, its subdomains, or a bare name ("acme" = acme.com)."""
+    d = (email_domain or "").lower()
+    return any(
+        d == a or d.endswith("." + a) or ("." not in a and (d.startswith(a + ".") or f".{a}." in d))
+        for a in allowed
+    )
+
+
+def corporate_account_block(flow: http.HTTPFlow, domain: str = "") -> tuple:
+    """(email, message) when this Send's login is not a company account, else ("", "")."""
+    host = (flow.request.pretty_host or "").lower()
+    if not _corporate_rule_applies(host, domain):
+        return "", ""
+    c = get_control_settings()
+    allowed = [d for d in (
+        p.split("://", 1)[-1].split("/", 1)[0].lstrip("*@.").rstrip(".")
+        for p in re.split(r"[,;\s]+", c["corporate_email_domains"].lower())
+    ) if d]
+    if not allowed or extension_connected_in_this_browser():
+        return "", ""  # the extension checks the login itself
+    email = account_email_for_flow(flow)
+    if not email:
+        if not is_duplicate_event(host, "corporate-unknown-account", ttl=60):
+            print(f"[Gateway Proxy] ACCOUNT not known yet - Send allowed | {host}", flush=True)
+        return "", ""
+    email_domain = email.rsplit("@", 1)[1]
+    if corporate_domain_allowed(email_domain, allowed):
+        return "", ""
+    return email, c.get("corporate_block_message") or (
+        f"Corporate policy restricts access to authorized domains (@{', @'.join(allowed)}). "
+        f"Personal account (@{email_domain}) is blocked."
+    )
+
+
+def log_corporate_account_block(email: str, domain: str, platform: str, client_ip: str, host: str, send_key: str) -> None:
+    """One Blocked row per refused Send (sites retry the same one)."""
+    _post_browser_control_row(
+        f"--corporate account [UNAUTHORIZED DOMAIN] User: {email}", "Unauthorized Personal Account",
+        f"corporate|{client_ip}|{email}|{send_key}", 3.0, domain, platform, client_ip, host,
+    )

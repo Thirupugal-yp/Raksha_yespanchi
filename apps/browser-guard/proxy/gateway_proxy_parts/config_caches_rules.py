@@ -662,7 +662,74 @@ _cached_controls: dict = {
     "enabled": False,
     "block_upload": False,
     "upload_warning": "",
+    "upload_target_websites": "",
+    "enable_ollama_inspection": False,
+    "ollama_inspection_target_websites": "",
+    "ollama_block_message": "",
+    "block_download": False,
+    "download_target_websites": "",
+    "download_block_message": "",
+    "block_file_extension": False,
+    "file_extension_mode": "block_listed",
+    "restricted_file_extensions": "",
+    "allowed_file_extensions": "",
+    "file_extension_target_websites": "",
+    "file_extension_block_message": "",
+    "governance_target_websites": "",
+    "governance_block_message": "",
+    # Guard-only MitM inject (extension Off) — clipboard / drag-drop / screenshot
+    "block_clipboard": False,
+    "clipboard_target_websites": "",
+    "clipboard_block_message": "",
+    "block_drag_drop": False,
+    "drag_drop_target_websites": "",
+    "drag_drop_block_message": "",
+    "block_screenshot": False,
+    "screenshot_target_websites": "",
+    "screenshot_block_message": "",
+    # Corporate account: only logins of these email domains may Send
+    "enforce_corporate_domains": False,
+    "corporate_email_domains": "",
+    "corporate_target_websites": "",
+    "corporate_block_message": "",
 }
+
+
+def _controls_dict_from_payload(c: dict, *, default_enabled: bool = False) -> dict:
+    """Normalize /api/browser-ai/controls (or governance disk cache) into MitM cache shape."""
+    return {
+        "enabled": bool(c.get("enabled", default_enabled)),
+        "block_upload": bool(c.get("block_upload", False)),
+        "upload_warning": (c.get("upload_warning") or "").strip(),
+        "upload_target_websites": (c.get("upload_target_websites") or "").strip(),
+        "enable_ollama_inspection": bool(c.get("enable_ollama_inspection", False)),
+        "ollama_inspection_target_websites": (c.get("ollama_inspection_target_websites") or "").strip(),
+        "ollama_block_message": (c.get("ollama_block_message") or "").strip(),
+        "block_download": bool(c.get("block_download", False)),
+        "download_target_websites": (c.get("download_target_websites") or "").strip(),
+        "download_block_message": (c.get("download_block_message") or "").strip(),
+        "block_file_extension": bool(c.get("block_file_extension", False)),
+        "file_extension_mode": (c.get("file_extension_mode") or "block_listed").strip() or "block_listed",
+        "restricted_file_extensions": (c.get("restricted_file_extensions") or "").strip(),
+        "allowed_file_extensions": (c.get("allowed_file_extensions") or "").strip(),
+        "file_extension_target_websites": (c.get("file_extension_target_websites") or "").strip(),
+        "file_extension_block_message": (c.get("file_extension_block_message") or "").strip(),
+        "governance_target_websites": (c.get("governance_target_websites") or "").strip(),
+        "governance_block_message": (c.get("governance_block_message") or "").strip(),
+        "block_clipboard": bool(c.get("block_clipboard", False)),
+        "clipboard_target_websites": (c.get("clipboard_target_websites") or "").strip(),
+        "clipboard_block_message": (c.get("clipboard_block_message") or "").strip(),
+        "block_drag_drop": bool(c.get("block_drag_drop", False)),
+        "drag_drop_target_websites": (c.get("drag_drop_target_websites") or "").strip(),
+        "drag_drop_block_message": (c.get("drag_drop_block_message") or "").strip(),
+        "block_screenshot": bool(c.get("block_screenshot", False)),
+        "screenshot_target_websites": (c.get("screenshot_target_websites") or "").strip(),
+        "screenshot_block_message": (c.get("screenshot_block_message") or "").strip(),
+        "enforce_corporate_domains": bool(c.get("enforce_corporate_domains", False)),
+        "corporate_email_domains": (c.get("corporate_email_domains") or "").strip(),
+        "corporate_target_websites": (c.get("corporate_target_websites") or "").strip(),
+        "corporate_block_message": (c.get("corporate_block_message") or "").strip(),
+    }
 
 _UPLOAD_FILE_CACHE: dict[str, dict] = {}
 _UPLOAD_FILE_QUEUES: dict[str, list[dict]] = {}
@@ -2990,34 +3057,18 @@ def _get_control_settings_unlocked() -> dict:
     if data and isinstance(data.get("controls"), dict):
         c = data["controls"]
         with _cache_lock:
-            _cached_controls = {
-                "enabled": bool(c.get("enabled", False)),
-                "block_upload": bool(c.get("block_upload", False)),
-                "upload_warning": (c.get("upload_warning") or "").strip(),
-                "upload_target_websites": (c.get("upload_target_websites") or "").strip(),
-                "enable_ollama_inspection": bool(c.get("enable_ollama_inspection", False)),
-                "ollama_inspection_target_websites": (c.get("ollama_inspection_target_websites") or "").strip(),
-                "ollama_block_message": (c.get("ollama_block_message") or "").strip(),
-                # Browser Settings → enforced by the EXE proxy too (extension or not).
-                "block_download": bool(c.get("block_download", False)),
-                "download_target_websites": (c.get("download_target_websites") or "").strip(),
-                "download_block_message": (c.get("download_block_message") or "").strip(),
-                "block_file_extension": bool(c.get("block_file_extension", False)),
-                "file_extension_mode": (c.get("file_extension_mode") or "block_listed").strip() or "block_listed",
-                "restricted_file_extensions": (c.get("restricted_file_extensions") or "").strip(),
-                "allowed_file_extensions": (c.get("allowed_file_extensions") or "").strip(),
-                "file_extension_target_websites": (c.get("file_extension_target_websites") or "").strip(),
-                "file_extension_block_message": (c.get("file_extension_block_message") or "").strip(),
-                "governance_target_websites": (c.get("governance_target_websites") or "").strip(),
-                "governance_block_message": (c.get("governance_block_message") or "").strip(),
-            }
+            _cached_controls = _controls_dict_from_payload(c, default_enabled=False)
             _controls_from_backend = True
             _controls_fetched_at = time.time()
         print(
             "[Gateway Proxy] Controls refreshed | "
             f"enabled={_cached_controls['enabled']} "
             f"upload={_cached_controls['block_upload']} "
-            f"download={_cached_controls.get('block_download', False)}"
+            f"download={_cached_controls.get('block_download', False)} "
+            f"clipboard={_cached_controls.get('block_clipboard', False)} "
+            f"drag={_cached_controls.get('block_drag_drop', False)} "
+            f"screenshot={_cached_controls.get('block_screenshot', False)} "
+            f"corporate={_cached_controls.get('enforce_corporate_domains', False)}"
         )
     # Controls fetch failed — fallback to offline governance caches
     if not _controls_from_backend:
@@ -3029,26 +3080,11 @@ def _get_control_settings_unlocked() -> dict:
                     with open(fp, "r", encoding="utf-8") as f:
                         c_gov = json.load(f)
                     with _cache_lock:
-                        _cached_controls = {
-                            "enabled": True,
-                            "block_upload": bool(c_gov.get("block_upload", False)),
-                            "upload_warning": (c_gov.get("upload_warning") or "").strip(),
-                            "upload_target_websites": (c_gov.get("upload_target_websites") or "").strip(),
-                            "enable_ollama_inspection": bool(c_gov.get("enable_ollama_inspection", False)),
-                            "ollama_inspection_target_websites": (c_gov.get("ollama_inspection_target_websites") or "").strip(),
-                            "ollama_block_message": (c_gov.get("ollama_block_message") or "").strip(),
-                            "block_download": bool(c_gov.get("block_download", False)),
-                            "download_target_websites": (c_gov.get("download_target_websites") or "").strip(),
-                            "download_block_message": (c_gov.get("download_block_message") or "").strip(),
-                            "block_file_extension": bool(c_gov.get("block_file_extension", False)),
-                            "file_extension_mode": (c_gov.get("file_extension_mode") or "block_listed").strip() or "block_listed",
-                            "restricted_file_extensions": (c_gov.get("restricted_file_extensions") or "").strip(),
-                            "allowed_file_extensions": (c_gov.get("allowed_file_extensions") or "").strip(),
-                            "file_extension_target_websites": (c_gov.get("file_extension_target_websites") or "").strip(),
-                            "file_extension_block_message": (c_gov.get("file_extension_block_message") or "").strip(),
-                            "governance_target_websites": (c_gov.get("governance_target_websites") or "").strip(),
-                            "governance_block_message": (c_gov.get("governance_block_message") or "").strip(),
-                        }
+                        # Disk cache from agent usually omits master "enabled"; treat as on.
+                        merged = dict(c_gov)
+                        if "enabled" not in merged:
+                            merged["enabled"] = True
+                        _cached_controls = _controls_dict_from_payload(merged, default_enabled=True)
                         _controls_from_backend = True
                     break
                 except Exception:
@@ -3137,6 +3173,86 @@ def _upload_site_applies(host: str) -> bool:
 
 def _file_extension_site_applies(host: str) -> bool:
     return _control_site_applies(host, "file_extension_target_websites")
+
+
+def _clipboard_site_applies(host: str) -> bool:
+    return _control_site_applies(host, "clipboard_target_websites")
+
+
+def _drag_drop_site_applies(host: str) -> bool:
+    return _control_site_applies(host, "drag_drop_target_websites")
+
+
+def _screenshot_site_applies(host: str) -> bool:
+    return _control_site_applies(host, "screenshot_target_websites")
+
+
+def extension_connected_in_this_browser() -> bool:
+    """The browser of the current request has a live extension (one in Edge does not cover Chrome)."""
+    try:
+        if not is_guard_extension_active():
+            return False
+        from guard_platform import data_dir
+
+        with open(os.path.join(data_dir(), "extension_instances.json"), "r", encoding="utf-8") as f:
+            rows = [r for r in json.load(f).values() if isinstance(r, dict)]
+    except FileNotFoundError:
+        return True  # older extension builds: only the laptop-wide status exists
+    except Exception:
+        return False
+    connected = {str(r.get("browser") or "").lower() for r in rows if str(r.get("status") or "").lower() == "connected"}
+    keys = _client_browser_keys()
+    return not rows or "" in connected or (bool(connected) and not keys) or bool(keys & connected)
+
+
+def browser_page_controls_for_host(host: str) -> dict:
+    """Active clipboard/drag-drop/screenshot flags for MitM page inject (Guard-only).
+
+    Extension On → empty (extension owns in-page UX). Extension Off → MitM injects.
+    """
+    out = {
+        "block_clipboard": False,
+        "clipboard_block_message": "",
+        "block_drag_drop": False,
+        "drag_drop_block_message": "",
+        "block_screenshot": False,
+        "screenshot_block_message": "",
+    }
+    if extension_connected_in_this_browser():
+        return out
+    if not _controls_from_backend:
+        get_control_settings()
+    if not _controls_from_backend:
+        return out
+    c = get_control_settings()
+    if not c.get("enabled"):
+        return out
+    h = (host or "").strip().lower()
+    if controls_active("block_clipboard") and _clipboard_site_applies(h):
+        out["block_clipboard"] = True
+        out["clipboard_block_message"] = (
+            (c.get("clipboard_block_message") or c.get("governance_block_message") or "").strip()
+            or "Clipboard copy/paste is restricted by corporate security policy."
+        )
+    if controls_active("block_drag_drop") and _drag_drop_site_applies(h):
+        out["block_drag_drop"] = True
+        out["drag_drop_block_message"] = (
+            (c.get("drag_drop_block_message") or c.get("governance_block_message") or "").strip()
+            or "Drag and drop into this AI tool is restricted by corporate security policy."
+        )
+    if controls_active("block_screenshot") and _screenshot_site_applies(h):
+        out["block_screenshot"] = True
+        out["screenshot_block_message"] = (
+            (c.get("screenshot_block_message") or c.get("governance_block_message") or "").strip()
+            or "Screen capture is restricted on this AI workspace by corporate security policy."
+        )
+    return out
+
+
+def browser_page_controls_needed(host: str) -> bool:
+    """True when Guard-only MitM should inject clipboard/drag/screenshot page helpers."""
+    cfg = browser_page_controls_for_host(host)
+    return bool(cfg.get("block_clipboard") or cfg.get("block_drag_drop") or cfg.get("block_screenshot"))
 
 
 def file_extension_violates(host: str, file_name: str) -> tuple[bool, str]:

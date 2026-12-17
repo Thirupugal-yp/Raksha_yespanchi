@@ -156,7 +156,7 @@ def _safe_decode_body(raw_bytes: bytes, content_type: str = "") -> str:
         return ""
 
 
-def _tee_response_body(flow: http.HTTPFlow):
+def _tee_response_body(flow: http.HTTPFlow, limit: int = _RESPONSE_LEARN_MAX):
     """mitmproxy stream callback: forward each chunk unchanged, keep a capped copy."""
     buf = bytearray()
     over = False
@@ -165,7 +165,7 @@ def _tee_response_body(flow: http.HTTPFlow):
         nonlocal over
         if chunk:
             if not over:
-                if len(buf) + len(chunk) > _RESPONSE_LEARN_MAX:
+                if len(buf) + len(chunk) > limit:
                     over = True
                     flow.metadata.pop(_RESPONSE_LEARN_META, None)
                     buf.clear()
@@ -1519,6 +1519,10 @@ _orig_evaluate_prompt_coalesced = evaluate_prompt_coalesced  # noqa: F821 — de
 
 def evaluate_prompt_coalesced(*args, **kwargs):  # noqa: F811 — marks "this request was evaluated"
     _send_eval_state.evaluated = True
+    prompt = kwargs.get("prompt") or (args[2] if len(args) > 2 else "") or ""
+    refused = refuse_send_of_personal_account(kwargs.get("domain") or (args[1] if len(args) > 1 else "") or "", prompt)
+    if refused:
+        return False, "Corporate AI Workspace Policy", "Blocked", prompt, refused
     dec = _orig_evaluate_prompt_coalesced(*args, **kwargs)
     # WARN leaves text unchanged; REDACT may rewrite later. Toast both here so MitM-owned
     # hits are never silent. Deduped via HUD stamp / extension eval record.
@@ -1533,6 +1537,30 @@ def evaluate_prompt_coalesced(*args, **kwargs):  # noqa: F811 — marks "this re
     except Exception as _e:
         print(f"[Gateway Proxy WARNING] warn/redact notification skipped: {_e}")
     return dec
+
+
+def refuse_send_of_personal_account(domain: str, send_key: str) -> str:
+    """Message to show when the current request's login is not a company account ("" = may Send)."""
+    flow = getattr(_send_eval_state, "flow", None)
+    if flow is None:
+        return ""
+    email, msg = corporate_account_block(flow, domain)
+    if email:
+        host = flow.request.pretty_host or domain
+        log_corporate_account_block(email, domain or host, domain or host, get_client_ip(flow), host, send_key[:500])
+        print(f"[Gateway Proxy] BLOCKED personal account | {host} | @{email.rsplit('@', 1)[1]}", flush=True)
+    return msg
+
+
+_orig_get_remembered_guard_decision = get_remembered_guard_decision  # noqa: F821 — defined in an earlier part
+
+
+def get_remembered_guard_decision(domain, prompt, *args, **kwargs):  # noqa: F811
+    """A verdict given to a company login must not let the same text out from a personal one."""
+    flow = getattr(_send_eval_state, "flow", None)
+    if flow is not None and corporate_account_block(flow, domain)[0]:
+        return None
+    return _orig_get_remembered_guard_decision(domain, prompt, *args, **kwargs)
 
 
 # Target-host Sends that NO normal path evaluated (silent miss) — kept in memory for the
@@ -2562,8 +2590,8 @@ def _is_target_service_worker_script(flow) -> bool:
         return False
 
 
-def _wants_guard_clear_script(flow, host: str) -> bool:
-    """Top-level HTML page of a Target site that Guard handles with popup-only blocks."""
+def _is_target_document_html(flow, host: str) -> bool:
+    """Top-level HTML navigation to a Target site (any AI host including ChatGPT/Claude)."""
     req, resp = flow.request, flow.response
     if (req.method or "").upper() != "GET" or resp is None or int(resp.status_code or 0) != 200:
         return False
@@ -2580,10 +2608,34 @@ def _wants_guard_clear_script(flow, host: str) -> bool:
     h = (host or "").lower().strip(".")
     if h.startswith("www."):
         h = h[4:]
-    if any(h == d or h.endswith("." + d) for d in _INPAGE_UI_HOSTS):
-        return False
     is_target, _dom, _plat = detect_target(h)
     return bool(is_target)
+
+
+def _wants_guard_clear_script(flow, host: str) -> bool:
+    """Top-level HTML page of a Target site that Guard handles with popup-only blocks."""
+    if not _is_target_document_html(flow, host):
+        return False
+    h = (host or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    # ChatGPT/Claude show Guard's message in-chat — skip clear-composer helper there.
+    if any(h == d or h.endswith("." + d) for d in _INPAGE_UI_HOSTS):
+        return False
+    return True
+
+
+def _wants_guard_browser_controls(flow, host: str) -> bool:
+    """Inject clipboard/drag/screenshot helpers on Target HTML when extension is Off."""
+    if not _is_target_document_html(flow, host):
+        return False
+    try:
+        fn = globals().get("browser_page_controls_needed")
+        if not callable(fn):
+            from config_caches_rules import browser_page_controls_needed as fn
+        return bool(fn(host))
+    except Exception:
+        return False
 
 
 _OPAQUE_ID_RES = (
@@ -2672,8 +2724,9 @@ def _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, cont
     shown = name or "this file (the app does not tell Guard its name)"
     name = name or "attachment"
     content_type = flow.request.headers.get("x-goog-upload-content-type") or content_type
-    text, hit, rule, action, _ex, _im, evaluated, err = _scan_upload_for_rules(
+    scan = _scan_upload_for_rules(
         data, content_type, "", name, None, platform=platform, domain=domain, skip_backend=True)
+    text, hit, rule, action, _ex, _im, evaluated, err = scan
     act = (action or "").upper()
     # This app's message cannot be masked later either, so Redact is refused like Block.
     if hit and act in ("BLOCK", "REDACT"):
@@ -2682,6 +2735,7 @@ def _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, cont
         kind, reason = "Verification Failed", "File Verification Failed"
     else:
         print(f"[Gateway Proxy] APP UPLOAD CHECKED | {app} | {name} | {len(data)} bytes | Allowed", flush=True)
+        _log_passed_upload(flow, domain, platform, client_ip, name, data, content_type, scan)
         return None
     print(f"[Gateway Proxy] APP UPLOAD REFUSED | {app} | {name} | {len(data)} bytes | {kind} ({reason})", flush=True)
     meta = {"scan_guard_decided": True, "scan_guard_action": kind, "is_blocked": True}
@@ -2786,9 +2840,11 @@ def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes,
         started_as = _UPLOAD_ID_NAMES.get(flow.request.query.get("upload_id") or "", (0.0, ""))[1]
     fname = started_as or fname
     files = iter_multipart_file_parts(data, content_type)
+    in_form = bool(files)
     if not files:
         payload, ctype, name = extract_upload_file_payload(data, goog_type or content_type, fname or "")
         files = [(name or fname or "", payload or data, ctype or goog_type or content_type)]
+    passed: list = []
     for name, body, ctype in files:
         if not _is_real_user_upload_name(name or ""):
             name = fname if len(files) == 1 and _is_real_user_upload_name(fname or "") else ""
@@ -2796,52 +2852,135 @@ def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes,
             name = name or (waiting if _pending_name_fits(waiting, body, ctype or "") else "")
         if not body or (not name and is_json_api_metadata_body(body)):
             continue
+        name = name or (_invent_upload_log_name(body, ctype or "", "") if in_form else "")
         shown = name or "this file"
         entry = {"raw_bytes": body, "content_type": ctype, "file_name": name or "attachment"}
         _queue_entry_bg_extract(entry)
-        text, hit, rule, action, _ex, _im, _ev, _err = _scan_upload_for_rules(
+        scan = _scan_upload_for_rules(
             body, ctype, "", entry["file_name"], entry, platform=platform, domain=domain, skip_backend=True)
-        act = (action or "").upper()
+        hit, rule, act = scan[1], scan[2], (scan[3] or "").upper()
         if not hit or act not in ("BLOCK", "REDACT"):
+            passed.append((entry["file_name"], body, ctype, scan))
             continue
         kind, rule = ("Blocked" if act == "BLOCK" else "Redacted"), rule or "Guard Rule (file content)"
         print(f"[Gateway Proxy] UPLOAD REFUSED | {domain} | {shown} | {len(body)} bytes | {kind} ({rule})", flush=True)
         flow.metadata["yp_upload_refused"] = True
         if name:
             _consume_pending_name(domain, name)  # or the next Send waits for a file that is gone
-        _log_refused_upload(flow, domain, platform, client_ip, entry, body, ctype, kind, rule, text)
+        if not _log_upload_row(flow, domain, platform, client_ip, entry["file_name"], body, ctype, scan, kind, entry):
+            flow.metadata["yp_upload_retry"] = True
         return rule, f"{kind}:\n\u2022 {shown}\n\nThe file was not uploaded. Remove it, then send again."
+    if extension_connected_in_this_browser():
+        return None  # the extension logs the Send with its files
+    h = flow.request.headers
+    in_pieces = bool(h.get("x-goog-upload-command") or h.get("content-range"))
+    for name, body, ctype, scan in passed:
+        real = _is_real_user_upload_name(name)
+        if not in_pieces and not in_form and (not real or ("json" in (content_type or "").lower() and is_json_api_metadata_body(body))):
+            continue  # a page call that announces or describes a file, not the file
+        _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan)
     return None
 
 
-def _log_refused_upload(flow, domain, platform, client_ip, entry, body, ctype, kind, rule, text) -> None:
-    """One Prompt Log row per refused file, although the page may try the upload again."""
+# Uploads that already have their Prompt Log row: upload key -> time, and content hash -> time.
+_UPLOAD_ROWS: dict[str, float] = {}
+_LOGGED_AT_UPLOAD: dict[str, float] = {}
+_UPLOAD_ROWS_LOCK = threading.Lock()
+
+
+def _first_time(seen: dict, key: str, ttl: float) -> bool:
+    """True once per key until ttl has passed."""
+    now = time.time()
+    with _UPLOAD_ROWS_LOCK:
+        if now - seen.get(key, 0.0) <= ttl:
+            return False
+        for k in [k for k, t in seen.items() if now - t > 86400]:
+            seen.pop(k, None)
+        seen[key] = now
+        return True
+
+
+def _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, kind="", entry=None) -> bool:
+    """One Prompt Log row for a file judged while it uploads. False when this is a retry of it.
+
+    kind: "Blocked" / "Redacted" = the file did not leave; "" = it did (Allowed or Warned).
+    """
     import hashlib
 
-    name = entry["file_name"]
-    if is_duplicate_event(domain, f"upload-refused|{name}|{hashlib.sha256(body).hexdigest()}", ttl=60.0, mark=True):
-        return
-    partial = bool(text) and entry.get("_early_text") == text
-    meta = {"scan_guard_decided": True, "scan_guard_action": kind, "is_blocked": True,
-            "status": f"{kind} - not uploaded ({rule})"}
-    if kind != "Blocked":
-        meta["action"] = kind
+    text, hit, rule, action, _ex, images, evaluated, err = scan
+    rule = rule or ("Guard Rule (file content)" if kind else "")
+    sha = hashlib.sha256(body).hexdigest()
+    # The page sends a refused file again by itself, with the same upload id. A person who picks the
+    # file again gets a new id, and a new row.
+    upload_id = flow.request.query.get("upload_id") or ""
+    key = f"{upload_id or ('' if kind else flow.id)}|{domain}|{name}|{sha}"
+    if not _first_time(_UPLOAD_ROWS, key, 3600.0 if upload_id else 60.0):
+        return False
+    partial = bool(kind and text and entry and entry.get("_early_text") == text)
+    if kind:
+        meta = {"scan_guard_decided": True, "scan_guard_action": kind, "is_blocked": True,
+                "status": f"{kind} - not uploaded ({rule})"}
+        if kind != "Blocked":
+            meta["action"] = kind
+    else:
+        meta = _file_scan_guard_metadata(
+            text, images, hit, rule, (action or "").upper(), scan_evaluated=evaluated, scan_eval_error="")
+        if not hit:
+            meta.update(scan_guard_decided=True, scan_guard_action="Allowed", scan_rule_triggered="")
+        if err:
+            meta["status"] = "Allowed - file could not be read"
+        else:
+            _first_time(_LOGGED_AT_UPLOAD, sha, 0.0)  # an unread file is judged again on Send
     if partial:
         meta["file_text_partial"] = True
+    meta["file_row_id"] = hashlib.sha256(f"upload|{key}|{time.time()}".encode()).hexdigest()[:32]
     url, method = flow.request.url, flow.request.method
     shown_platform = detect_target(domain)[2] or platform
 
-    def _post() -> None:
+    def _send_row() -> bool:
         reply: dict = {}
         ok = post_upload_intercept(
             platform=shown_platform, prompt=name, client_ip=client_ip, domain=domain, url=url, method=method,
-            file_name=name, raw_bytes=body, content_type=ctype, is_blocked=True, blocked_reason=rule,
-            extracted_text=text, scan_guard=meta, reply=reply)
+            file_name=name, raw_bytes=body, content_type=ctype, is_blocked=bool(kind),
+            blocked_reason=rule if kind else "", extracted_text=text, upload_images=images or None,
+            scan_guard=meta, reply=reply)
         if ok and partial:
             threading.Thread(target=_post_rest_of_file_text, args=(entry, reply.get("log_id") or "", name),
                              daemon=True, name="gateway-file-log-rest").start()
+        return ok
+
+    def _post() -> None:
+        if not _send_row():
+            meta["file_row_repost"] = True
+            _retry_file_post_later(_send_row, name)
 
     _run_file_post(_post, name)
+    return True
+
+
+def _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan) -> None:
+    """Row (and warning popup) for a Gemini / Copilot file that may be uploaded.
+
+    Their Send does not always reach Guard with its files, so waiting for it lost these rows.
+    """
+    if not _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan):
+        return
+    hit, rule, action = scan[1], scan[2], (scan[3] or "").upper()
+    print(f"[Gateway Proxy] UPLOAD LOGGED | {domain} | {name} | {len(body)} bytes | "
+          f"{f'Warned ({rule})' if hit else 'Allowed'}", flush=True)
+    if hit and action in ("WARN", "ALERT"):
+        _notify_warn_redact(flow.request.pretty_host or domain, "Warned", rule or "policy", "", prompt=name)
+
+
+def drop_files_logged_at_upload(domain: str, rows: list) -> list:
+    """Files of a Send that still need judging and a row of their own."""
+    import hashlib
+
+    if not rows or not _checks_files_at_upload(domain):
+        return rows
+    with _UPLOAD_ROWS_LOCK:
+        done = set(_LOGGED_AT_UPLOAD)
+    return [r for r in rows if hashlib.sha256(r.get("raw_bytes") or b"").hexdigest() not in done]
 
 
 class BrowserAIInterceptor:
@@ -3553,6 +3692,10 @@ class BrowserAIInterceptor:
                 return False, "", "", ""
         except Exception:
             return False, "", "", ""
+
+        refused_login = refuse_send_of_personal_account(domain, f"upload|{fname}|{len(raw_bytes or b'')}")
+        if refused_login:
+            return True, "Corporate AI Workspace Policy", refused_login, ""
 
         # 1. Master Block Upload — only on upload_target_websites (or ALL Targets)
         if controls_active("block_upload") and _upload_site_applies(domain or ""):
@@ -4550,6 +4693,7 @@ class BrowserAIInterceptor:
         """Run the guard; if a chat-shaped POST on a Target domain was never
         evaluated, say why in the log (no silent Prompt-Log misses)."""
         _send_eval_state.evaluated = False
+        _send_eval_state.flow = flow
         # Site/app closed → drop leftover prompt/file caches before this request.
         try:
             from uploads_detect import drain_site_cache_clear_requests
@@ -4562,6 +4706,21 @@ class BrowserAIInterceptor:
             _bind_gemini_surface(flow)
         except Exception:
             pass
+        try:
+            if answer_browser_controls_request(flow):
+                return
+            # A 304 would show the copy cached before the control was switched on, without the helper.
+            # Same for the replies that name the signed-in account.
+            _bc_host = flow.request.pretty_host or ""
+            _is_doc = (flow.request.headers.get("sec-fetch-dest") or "").lower() == "document"
+            if (_is_doc and browser_page_controls_needed(_bc_host)) or (
+                (_is_doc or _ACCOUNT_PATH_RE.search((flow.request.path or "").split("?", 1)[0]))
+                and _corporate_rule_applies(_bc_host)
+            ):
+                for _h in ("If-None-Match", "If-Modified-Since"):
+                    flow.request.headers.pop(_h, None)
+        except Exception as _bc_exc:
+            print(f"[Gateway Proxy WARNING] browser controls request: {_bc_exc}", flush=True)
         try:
             # Opt-in only — pin/conversation DBG spam broke log signal during live tests.
             import os as _dbg_os
@@ -6057,15 +6216,27 @@ class BrowserAIInterceptor:
             print(f"[Gateway Proxy WARNING] download gate: {dl_ex}")
         host = (flow.request.pretty_host or "").lower()
         path = (flow.request.path or "").lower()
-        # Target page HTML (not ChatGPT/Claude, which show Guard's message in-chat):
-        # buffer it so response() can add the "clear the type box on block" helper.
+        # Target page HTML: buffer so response() can inject Guard-only page helpers
+        # (clear-composer on non-ChatGPT/Claude; clipboard/drag/screenshot on all Targets).
         try:
-            if _wants_guard_clear_script(flow, host):
+            bind_client_conn(flow)  # which browser asks: each one may or may not have the extension
+            want_clear = _wants_guard_clear_script(flow, host)
+            want_bc = _wants_guard_browser_controls(flow, host)
+            if want_clear or want_bc:
                 resp.stream = False
-                flow.metadata["yp_inject_clear"] = True
+                if want_clear:
+                    flow.metadata["yp_inject_clear"] = True
+                if want_bc:
+                    flow.metadata["yp_inject_browser_controls"] = True
                 return
         except Exception:
             pass
+        try:
+            if account_reply_wanted(flow):
+                resp.stream = _tee_response_body(flow, limit=8 * 1024 * 1024)
+                return
+        except Exception as acc_ex:
+            print(f"[Gateway Proxy WARNING] account reply: {acc_ex}", flush=True)
         if "gemini.google.com" in host or "bard.google.com" in host or "streamgenerate" in path:
             resp.stream = True
             return
@@ -6179,12 +6350,27 @@ class BrowserAIInterceptor:
             self._capture_serp_results(flow)
         except Exception as serp_ex:
             print(f"[Gateway Proxy WARNING] SERP index skipped: {serp_ex}")
-        if flow.metadata.pop("yp_inject_clear", False):
-            try:
-                if inject_guard_clear_script(flow):
-                    print(f"[Gateway Proxy] page helper added | {flow.request.pretty_host}")
-            except Exception as inj_ex:
-                print(f"[Gateway Proxy WARNING] page helper inject: {inj_ex}")
+        try:
+            self._learn_account(flow)
+        except Exception as acc_ex:
+            print(f"[Gateway Proxy WARNING] account not read: {acc_ex}", flush=True)
+        want_clear = flow.metadata.pop("yp_inject_clear", False)
+        want_bc = flow.metadata.pop("yp_inject_browser_controls", False)
+        if want_clear or want_bc:
+            bind_client_conn(flow)
+            host_inj = flow.request.pretty_host or ""
+            if want_clear:
+                try:
+                    if inject_guard_clear_script(flow):
+                        print(f"[Gateway Proxy] page helper added | {host_inj}")
+                except Exception as inj_ex:
+                    print(f"[Gateway Proxy WARNING] page helper inject: {inj_ex}")
+            if want_bc:
+                try:
+                    if inject_guard_browser_controls(flow, host_inj):
+                        print(f"[Gateway Proxy] browser controls injected | {host_inj}")
+                except Exception as bc_ex:
+                    print(f"[Gateway Proxy WARNING] browser controls inject: {bc_ex}")
             return
         try:
             host = flow.request.pretty_host
@@ -6271,12 +6457,29 @@ class BrowserAIInterceptor:
         except Exception:
             return
 
+    @staticmethod
+    def _learn_account(flow: http.HTTPFlow) -> None:
+        resp = flow.response
+        if resp is None:
+            return
+        carry_account_to_new_cookies(flow)
+        if not account_reply_wanted(flow):
+            return
+        raw = flow.metadata.get(_RESPONSE_LEARN_META)
+        if raw is not None:
+            enc = (resp.headers.get("content-encoding", "") or "").strip()
+            raw = mitm_encoding.decode(raw, enc) if enc else raw
+        elif not resp.stream:
+            raw = resp.content
+        learn_account_from_reply(flow, raw or b"")
+
     # ── WebSocket Message Interception ─────────
 
     def websocket_message(self, flow: http.HTTPFlow) -> None:
         """Run the WS guard; a hook error never escapes, and a finished Send that no path
         evaluated is predicted by the rescue net (no silent Prompt-Log misses)."""
         _send_eval_state.evaluated = False
+        _send_eval_state.flow = flow
         try:
             self._websocket_message_impl(flow)
         except Exception as _ws_exc:

@@ -107,9 +107,29 @@ f = gemini("area.txt", [BAD])[-1]
 check("file with a PIN is refused", refused(f), f.response)
 check("the page is told not to retry", f.response and f.response.headers.get("X-Goog-Upload-Status") == "final")
 check("logged once with name, rule and Gemini", wait_rows(1) == 1 and "area.txt" in rows[0] and '"Pin"' in rows[0] and "Gemini" in rows[0], len(rows))
+popups: list = []
+shown = ra.make_blocked_response.__globals__
+shown["_show_desktop_notification"] = lambda *a, **k: popups.append(a)
+for _ in range(3):  # Gemini's page sends the refused file again with the same upload id
+    f = req("POST", G, f"/upload/?upload_id=u{n}&upload_protocol=resumable", BAD, "gemini.google.com",
+            x_goog_upload_command="upload, finalize", x_goog_upload_offset="0")
+check("retries of the page are refused without a second row or popup", refused(f) and wait_rows(2, 1.5) == 1 and not popups, (len(rows), popups))
+check("the page may read that it must not retry", "X-Goog-Upload-Status" in f.response.headers.get("access-control-expose-headers", ""))
 gemini("area.txt", [BAD])
-check("a retry is refused without a second row", wait_rows(2, 1.5) == 1, len(rows))
+check("the person picks the file again: a new row", wait_rows(2) == 2, len(rows))
+
+
+def row_of(name):
+    got = [r for r in rows if f'filename="{name}"' in r]
+    return len(got), (got or [""])[0]
+
+
 check("clean file uploads", gemini("plan.txt", [OK])[-1].response is None)
+wait_rows(3)
+check("clean file has one Allowed row", row_of("plan.txt")[0] == 1 and '"scan_guard_action": "Allowed"' in row_of("plan.txt")[1], rows[-1][:600])
+gemini("plan.txt", [OK])
+wait_rows(4)
+check("the same clean file uploaded twice: two rows", row_of("plan.txt")[0] == 2)
 half = len(BAD) - 20  # the PIN is cut in two
 parts = gemini("long.txt", [BAD[:half], BAD[half:]])
 check("file in pieces: first piece passes, last is refused", parts[0].response is None and refused(parts[1]))
@@ -131,6 +151,51 @@ check("clean file uploads", req("POST", C, "/c/api/attachments", form(("c2.txt",
 check("one bad file among two refuses the request",
       refused(req("POST", C, "/c/api/attachments", form(("c3.txt", OK), ("c4.txt", PIN * 3)), C, content_type=MP)))
 
+wait_rows(len(rows) + 1, 1.0)
+check("clean file has one Allowed row", row_of("c2.txt")[0] == 1, row_of("c2.txt")[0])
+k = len(rows)
+req("POST", C, "/c/api/attachments", json.dumps({"fileName": "c5.txt", "size": 9}).encode(), C, content_type="application/json")
+check("announcing a file makes no row", wait_rows(k + 1, 1.0) == k, rows[-1][:300])
+kept = [{"raw_bytes": OK}, {"raw_bytes": b"never uploaded"}]
+check("Send does not log an uploaded file again", shown["drop_files_logged_at_upload"](C, kept) == kept[1:])
+
+
+def image(*lines):
+    """PNG whose base64 text holds a six-digit number, as any large image does by chance."""
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.new("RGB", (1000, 320), "white")
+    for i, t in enumerate(lines):
+        ImageDraw.Draw(im).text((30, 30 + 90 * i), t, fill="black", font=ImageFont.load_default(48))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue() + base64.b64decode("+/600042/+++")
+
+
+def form64(png, *fields):
+    import base64 as b64
+    pairs = [("scenario", "UploadImage"), ("conversationId", "6c773b52-fe83-423e-9f59-e21450ee7397"),
+             ("FileBase64", "data:image/png;base64," + b64.b64encode(png).decode()), *fields]
+    return "".join(f'--{BD}\r\nContent-Disposition: form-data; name="{a}"\r\n\r\n{b}\r\n' for a, b in pairs).encode() + f"--{BD}--\r\n".encode()
+
+
+import base64  # noqa: E402
+
+M365 = "copilot.microsoft.com"
+png = image("team lunch photo")
+png += b"\0" * (-len(png) % 3)
+k = len(rows)
+f = req("POST", M365, "/m365Copilot/UploadFile", form64(png), C, content_type=MP)
+wait_rows(k + 1, 20)
+got = rows[k:]
+check("image sent as base64 text is read as the image, not as text", f.response is None and len(got) == 1
+      and 'filename="image.png"' in got[0] and '"scan_guard_action": "Allowed"' in got[0], [g[:500] for g in got])
+f = req("POST", M365, "/m365Copilot/UploadFile", form64(png + b"123", ("fileName", "lunch.png")), C, content_type=MP)
+wait_rows(k + 2, 20)
+check("its stated name is used", row_of("lunch.png")[0] == 1, [g[:300] for g in rows[k:]])
+f = req("POST", M365, "/m365Copilot/UploadFile", form64(image("delivery area", "pin code 600042")), C, content_type=MP)
+check("image that really shows a PIN is refused", refused(f), f.response)
+
 print("== Copilot app (OneDrive upload session)")
 O, P = "my.microsoftpersonalcontent.com", "/personal/abc/_api/v2.0/drive/items/01X/uploadSession?guid='{}'&path='doc{}.txt'"
 check("file with a PIN is refused", refused(req("PUT", O, P.format(1, 1), BAD, "", content_range=f"bytes 0-{len(BAD) - 1}/{len(BAD)}")))
@@ -144,6 +209,17 @@ rules = live["get_guard_rules"]
 redact = lambda *_a, **_k: [{**env["RULE"][0], "action": "REDACT"}]  # noqa: E731
 ra.get_guard_rules = live["get_guard_rules"] = redact
 check("a Redact match is refused too", refused(gemini("red.txt", [BAD + b"v2"])[-1]))
+ra.get_guard_rules = live["get_guard_rules"] = rules
+
+warn = lambda *_a, **_k: [{**env["RULE"][0], "action": "WARN"}]  # noqa: E731
+ra.get_guard_rules = live["get_guard_rules"] = warn
+notes: list = []
+shown["_notify_warn_redact"] = lambda *a, **k: notes.append(a)
+k = len(rows)
+f = gemini("warn.txt", [BAD + b"v3"])[-1]
+wait_rows(k + 1)
+check("a Warn match uploads, warns once and has a Warned row",
+      f.response is None and len(notes) == 1 and row_of("warn.txt")[0] == 1 and '"scan_guard_action": "Warned"' in row_of("warn.txt")[1], (notes, row_of("warn.txt")))
 ra.get_guard_rules = live["get_guard_rules"] = rules
 
 print("== requests that are not files pass")
