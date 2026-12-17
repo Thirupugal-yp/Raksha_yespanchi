@@ -2,10 +2,13 @@ package lib
 
 import (
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/gateway/gateway/framework/logstore"
+	"github.com/gateway/gateway/framework/postgresconn"
 )
 
 func TestApplyEnvDBTypeOverrideUnrecognizedFailsHard(t *testing.T) {
@@ -103,5 +106,72 @@ func TestValidateEnvDBConnectionOracleOK(t *testing.T) {
 	t.Setenv("DB_SERVICE_NAME", "ORCLPDB1")
 	if err := validateEnvDBConnection("oracle"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestApplyEnvSplitDBNamesOverrides(t *testing.T) {
+	t.Setenv("CONFIG_DB_NAME", "cfg_db")
+	t.Setenv("LOGS_DB_NAME", "logs_db")
+	cfg := &ConfigData{
+		ConfigStoreConfig: &configstore.Config{
+			Enabled: true,
+			Type:    configstore.ConfigStoreTypePostgres,
+			Config: &postgresconn.Config{
+				DBName: schemas.NewSecretVar("shared"),
+			},
+		},
+		LogsStoreConfig: &logstore.Config{
+			Enabled: true,
+			Type:    logstore.LogStoreTypePostgres,
+			Config: &logstore.PostgresConfig{
+				Config: postgresconn.Config{
+					DBName: schemas.NewSecretVar("shared"),
+				},
+			},
+		},
+	}
+	applyEnvSplitDBNames(cfg)
+	cc := cfg.ConfigStoreConfig.Config.(*postgresconn.Config)
+	if cc.DBName.GetValue() != "cfg_db" {
+		t.Fatalf("config db_name=%q want cfg_db", cc.DBName.GetValue())
+	}
+	lc := cfg.LogsStoreConfig.Config.(*logstore.PostgresConfig)
+	if lc.DBName.GetValue() != "logs_db" {
+		t.Fatalf("logs db_name=%q want logs_db", lc.DBName.GetValue())
+	}
+}
+
+func TestValidateEnvDBConnectionAcceptsSplitNames(t *testing.T) {
+	t.Setenv("DB_TYPE", "postgres")
+	t.Setenv("DB_HOST", "127.0.0.1")
+	t.Setenv("DB_PORT", "5432")
+	t.Setenv("DB_USER", "gateway")
+	os.Unsetenv("DB_NAME")
+	t.Setenv("CONFIG_DB_NAME", "cfg")
+	t.Setenv("LOGS_DB_NAME", "logs")
+	if err := validateEnvDBConnection("postgres"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestBuildPersistenceMapWarnsBrowserAIOnConfigDB(t *testing.T) {
+	m := BuildPersistenceMap("postgres", "postgres")
+	if len(m.Warnings) == 0 {
+		t.Fatal("expected Browser AI warning")
+	}
+	found := false
+	for _, w := range m.Warnings {
+		lw := strings.ToLower(w)
+		if strings.Contains(lw, "browser ai") && strings.Contains(lw, "config") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected Browser AI config-DB warning, got %#v", m.Warnings)
+	}
+	holds := strings.ToLower(strings.Join(m.ConfigStore.Holds, " "))
+	if !strings.Contains(holds, "browser ai") {
+		t.Fatalf("config_store holds should mention Browser AI: %#v", m.ConfigStore.Holds)
 	}
 }

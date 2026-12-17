@@ -534,10 +534,19 @@ func (h *HybridLogStore) Close(ctx context.Context) error {
 	return h.inner.Close(ctx)
 }
 
-// DroppedUploads returns the number of S3 uploads that were dropped.
+// DroppedUploadReporter is implemented by HybridLogStore so operators can surface
+// fail-soft object-upload drops alongside the logging plugin write-queue counter.
+type DroppedUploadReporter interface {
+	DroppedUploads() int64
+}
+
+// DroppedUploads returns the number of object-store uploads that were dropped
+// (queue full, closed store, Put failure, or memory limit).
 func (h *HybridLogStore) DroppedUploads() int64 {
 	return h.droppedUploads.Load()
 }
+
+var _ DroppedUploadReporter = (*HybridLogStore)(nil)
 
 // --- Delegated methods (pass through to inner store unchanged) ---
 

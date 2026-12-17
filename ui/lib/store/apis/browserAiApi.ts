@@ -268,6 +268,9 @@ export interface BrowserAISetupInfo {
 	can_rebuild: boolean;
 	proxy_source_available?: boolean;
 	proxy_bundle?: BrowserAIProxyBundle;
+	/** Browser AI rows live on config_store — not logs_store. */
+	persistence_warning?: string;
+	persistence_map_url?: string;
 }
 
 export interface BrowserAIAgentInsightStats {

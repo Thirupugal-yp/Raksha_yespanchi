@@ -1073,15 +1073,25 @@ func (h *LoggingHandler) getLogsDimensionLatencyHistogram(ctx *fasthttp.RequestC
 	SendJSON(ctx, result)
 }
 
-// getDroppedRequests handles GET /api/logs/dropped - Get the number of dropped requests
+// getDroppedRequests handles GET /api/logs/dropped - Get dropped write-queue and
+// hybrid object-upload counts (fail-soft under load; entries are not recoverable).
 func (h *LoggingHandler) getDroppedRequests(ctx *fasthttp.RequestCtx) {
 	// Gateway-wide counter: VK-scoped callers can't be shown other tenants' drops.
 	if _, filter := h.allowedVKs(ctx); filter {
-		SendJSON(ctx, map[string]int64{"dropped_requests": 0})
+		SendJSON(ctx, map[string]int64{"dropped_requests": 0, "dropped_object_uploads": 0})
 		return
 	}
 	droppedRequests := h.logManager.GetDroppedRequests(ctx)
-	SendJSON(ctx, map[string]int64{"dropped_requests": droppedRequests})
+	var droppedUploads int64
+	if h.config != nil && h.config.LogsStore != nil {
+		if reporter, ok := h.config.LogsStore.(logstore.DroppedUploadReporter); ok {
+			droppedUploads = reporter.DroppedUploads()
+		}
+	}
+	SendJSON(ctx, map[string]int64{
+		"dropped_requests":       droppedRequests,
+		"dropped_object_uploads": droppedUploads,
+	})
 }
 
 // getModelRankings handles GET /api/logs/rankings - Get models ranked by usage with trends

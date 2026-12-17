@@ -568,6 +568,9 @@ func guardPackageInfo() map[string]any {
 		"windows_ready": false,
 		"macos_ready":   false,
 		"can_rebuild":   guardRebuildAvailable(),
+		// Operator clarity: Browser AI tables run on config_store, not logs_store.
+		"persistence_warning": "Browser AI data (targets, rules, agents, prompt/search logs, fleet) is stored on the config database — not the logs database. Include the config DB in backups and sizing.",
+		"persistence_map_url": "/api/system/persistence",
 	}
 	if p, ok := findFirstExisting(append(
 		browserAISetupCandidates()["YP_Raksha_Setup.exe"],

@@ -35,9 +35,13 @@ import (
 	"github.com/gateway/gateway/framework/mcp_headers"
 	"github.com/gateway/gateway/framework/mcpcatalog"
 	"github.com/gateway/gateway/framework/modelcatalog"
+	"github.com/gateway/gateway/framework/mysqlconn"
 	"github.com/gateway/gateway/framework/oauth2"
 	"github.com/gateway/gateway/framework/objectstore"
+	"github.com/gateway/gateway/framework/oracleconn"
 	plugins "github.com/gateway/gateway/framework/plugins"
+	"github.com/gateway/gateway/framework/postgresconn"
+	"github.com/gateway/gateway/framework/sqlserverconn"
 	"github.com/gateway/gateway/framework/vectorstore"
 	"github.com/gateway/gateway/plugins/compat"
 	"github.com/gateway/gateway/plugins/governance"
@@ -519,6 +523,11 @@ type Config struct {
 
 	configPath string
 
+	// sourceOfTruth is the normalized startup mode (split | config.json).
+	// When RDB is enabled and this is "split", guardrails/client config stay DB-authoritative
+	// and are not mirrored back into config.json.
+	sourceOfTruth string
+
 	// Stores
 	ConfigStore configstore.ConfigStore
 	VectorStore vectorstore.VectorStore
@@ -815,9 +824,10 @@ func LoadConfig(ctx context.Context, configDirPath string) (*Config, error) {
 	logsDBPath := filepath.Join(configDirPath, "logs.db")
 	// Initialize config
 	config := &Config{
-		configPath: configFilePath,
-		Providers:  make(map[schemas.ModelProvider]configstore.ProviderConfig),
-		LLMPlugins: atomic.Pointer[[]schemas.LLMPlugin]{},
+		configPath:    configFilePath,
+		sourceOfTruth: SourceOfTruthSplit,
+		Providers:     make(map[schemas.ModelProvider]configstore.ProviderConfig),
+		LLMPlugins:    atomic.Pointer[[]schemas.LLMPlugin]{},
 	}
 	// Register feature flags before any file/DB-driven init so the
 	// registry is populated even when config.json is absent. initFeatureFlags
@@ -894,6 +904,7 @@ func LoadConfig(ctx context.Context, configDirPath string) (*Config, error) {
 			applyV1Compat(&configData)
 		}
 	}
+	config.sourceOfTruth = normalizeSourceOfTruth(configData.SourceOfTruth)
 
 	// 1. Encryption (before stores so BeforeSave hooks work correctly)
 	if err := initEncryption(&configData); err != nil {
@@ -1052,6 +1063,61 @@ func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath str
 	return nil
 }
 
+// applyEnvSplitDBNames lets operators point config_store and logs_store at different
+// database names without editing config.json (CONFIG_DB_NAME / LOGS_DB_NAME).
+// When unset, both stores keep env.DB_NAME from config.json as today.
+func applyEnvSplitDBNames(configData *ConfigData) {
+	if configData == nil {
+		return
+	}
+	configName := strings.TrimSpace(os.Getenv("CONFIG_DB_NAME"))
+	logsName := strings.TrimSpace(os.Getenv("LOGS_DB_NAME"))
+	if configName == "" && logsName == "" {
+		return
+	}
+	if configName != "" && configData.ConfigStoreConfig != nil && configData.ConfigStoreConfig.Enabled {
+		if setAnyStoreDBName(configData.ConfigStoreConfig.Config, configName) {
+			if logger != nil {
+				logger.Info("CONFIG_DB_NAME=%s → config_store db_name override", configName)
+			}
+		}
+	}
+	if logsName != "" && configData.LogsStoreConfig != nil && configData.LogsStoreConfig.Enabled {
+		if setAnyStoreDBName(configData.LogsStoreConfig.Config, logsName) {
+			if logger != nil {
+				logger.Info("LOGS_DB_NAME=%s → logs_store db_name override", logsName)
+			}
+		}
+	}
+}
+
+// setAnyStoreDBName replaces the resolved db_name on a typed store config.
+func setAnyStoreDBName(cfg any, name string) bool {
+	if cfg == nil || strings.TrimSpace(name) == "" {
+		return false
+	}
+	sv := schemas.NewSecretVar(name)
+	switch c := cfg.(type) {
+	case *postgresconn.Config:
+		c.DBName = sv
+		return true
+	case *logstore.PostgresConfig:
+		c.DBName = sv
+		return true
+	case *mysqlconn.Config:
+		c.DBName = sv
+		return true
+	case *oracleconn.Config:
+		c.DBName = sv
+		return true
+	case *sqlserverconn.Config:
+		c.DBName = sv
+		return true
+	default:
+		return false
+	}
+}
+
 // validateEnvDBConnection checks required connection env vars for the chosen engine
 // before GORM open, so operators get a clear error instead of a driver DSN failure.
 func validateEnvDBConnection(dbType string) error {
@@ -1060,8 +1126,8 @@ func validateEnvDBConnection(dbType string) error {
 		return nil
 	case "oracle", "oracledb", "ora":
 		missing := missingEnvVars("DB_HOST", "DB_PORT", "DB_USER")
-		if os.Getenv("DB_SERVICE_NAME") == "" && os.Getenv("DB_NAME") == "" {
-			missing = append(missing, "DB_SERVICE_NAME or DB_NAME")
+		if os.Getenv("DB_SERVICE_NAME") == "" && !envDBNameConfigured() {
+			missing = append(missing, "DB_SERVICE_NAME or DB_NAME (or CONFIG_DB_NAME / LOGS_DB_NAME)")
 		}
 		if len(missing) > 0 {
 			return fmt.Errorf("DB_TYPE=%s requires %s (set in .env)", dbType, strings.Join(missing, ", "))
@@ -1069,12 +1135,21 @@ func validateEnvDBConnection(dbType string) error {
 		return nil
 	default:
 		// postgres, mysql/mariadb, sqlserver/mssql
-		missing := missingEnvVars("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER")
+		missing := missingEnvVars("DB_HOST", "DB_PORT", "DB_USER")
+		if !envDBNameConfigured() {
+			missing = append(missing, "DB_NAME (or CONFIG_DB_NAME / LOGS_DB_NAME)")
+		}
 		if len(missing) > 0 {
 			return fmt.Errorf("DB_TYPE=%s requires %s (set in .env)", dbType, strings.Join(missing, ", "))
 		}
 		return nil
 	}
+}
+
+func envDBNameConfigured() bool {
+	return strings.TrimSpace(os.Getenv("DB_NAME")) != "" ||
+		strings.TrimSpace(os.Getenv("CONFIG_DB_NAME")) != "" ||
+		strings.TrimSpace(os.Getenv("LOGS_DB_NAME")) != ""
 }
 
 func missingEnvVars(keys ...string) []string {
@@ -1111,6 +1186,8 @@ func logActiveStoreEngines(config *Config, configData *ConfigData) {
 	host := strings.TrimSpace(os.Getenv("DB_HOST"))
 	port := strings.TrimSpace(os.Getenv("DB_PORT"))
 	name := strings.TrimSpace(os.Getenv("DB_NAME"))
+	configDBName := strings.TrimSpace(os.Getenv("CONFIG_DB_NAME"))
+	logsDBName := strings.TrimSpace(os.Getenv("LOGS_DB_NAME"))
 	service := strings.TrimSpace(os.Getenv("DB_SERVICE_NAME"))
 	target := host
 	if port != "" {
@@ -1120,7 +1197,17 @@ func logActiveStoreEngines(config *Config, configData *ConfigData) {
 			target = ":" + port
 		}
 	}
-	if name != "" {
+	if configDBName != "" || logsDBName != "" {
+		cfgN := configDBName
+		if cfgN == "" {
+			cfgN = name
+		}
+		logN := logsDBName
+		if logN == "" {
+			logN = name
+		}
+		target += fmt.Sprintf(" config_db=%s logs_db=%s", cfgN, logN)
+	} else if name != "" {
 		target += "/" + name
 	}
 	if service != "" {
@@ -1132,7 +1219,95 @@ func logActiveStoreEngines(config *Config, configData *ConfigData) {
 	if logger != nil {
 		logger.Info("active database engines: config_store.type=%s dialector=%s logs_store.type=%s target=%s (DB_TYPE=%s)",
 			configType, configDialector, logsType, target, strings.TrimSpace(os.Getenv("DB_TYPE")))
+		logPersistenceMap(configType, logsType)
 	}
+}
+
+// logPersistenceMap prints an operator-facing summary of what lives where so backups
+// and sizing that only cover the "logs DB" do not miss Browser AI / governance data.
+func logPersistenceMap(configType, logsType string) {
+	if logger == nil {
+		return
+	}
+	m := BuildPersistenceMap(configType, logsType)
+	logger.Info("persistence map: config_store(%s)=%s", configType, strings.Join(m.ConfigStore.Holds, ", "))
+	logger.Info("persistence map: logs_store(%s)=%s", logsType, strings.Join(m.LogsStore.Holds, ", "))
+	logger.Info("persistence map: disk=%s", strings.Join(m.Disk, ", "))
+	logger.Info("persistence map: vector=%s", strings.Join(m.Vector, ", "))
+	for _, w := range m.Warnings {
+		logger.Warn("persistence map: %s", w)
+	}
+}
+
+// PersistenceMap is the operator-facing inventory of where Gateway data lives.
+type PersistenceMap struct {
+	ConfigStore PersistenceStoreGroup `json:"config_store"`
+	LogsStore   PersistenceStoreGroup `json:"logs_store"`
+	Disk        []string              `json:"disk"`
+	Vector      []string              `json:"vector"`
+	Warnings    []string              `json:"warnings"`
+}
+
+// PersistenceStoreGroup describes one SQL store's engine and table groups.
+type PersistenceStoreGroup struct {
+	Engine string   `json:"engine"`
+	Holds  []string `json:"holds"`
+}
+
+// BuildPersistenceMap returns the static operator inventory (engines filled from live config).
+func BuildPersistenceMap(configType, logsType string) PersistenceMap {
+	return PersistenceMap{
+		ConfigStore: PersistenceStoreGroup{
+			Engine: configType,
+			Holds: []string{
+				"providers, keys, models, plugins, client settings, feature-flag overrides",
+				"governance: users, teams, customers, VKs, budgets, rate limits, routing, RBAC, BUs, alerts, audit, workspace settings",
+				"MCP clients/library/OAuth/tokens/tool groups",
+				"prompts/skills metadata (+ blobs in DB or object store)",
+				"auth sessions/temp tokens/SMTP/lockouts",
+				"Browser AI: targets, apps, rules, controls, agents, prompt logs, search logs, attachments, fleet/license/install",
+			},
+		},
+		LogsStore: PersistenceStoreGroup{
+			Engine: logsType,
+			Holds: []string{
+				"LLM request index (logs)",
+				"MCP tool executions (mcp_tool_logs)",
+				"async jobs",
+				"Postgres-only dashboard matviews (when applicable)",
+			},
+		},
+		Disk: []string{
+			".env secrets, ports, bootstrapping DB_* connection fields",
+			"Guard PAC, MITM CA, agent_id (per-endpoint Application Support / mitmproxy)",
+			"Local Guard override JSON (gateway_guard_config.json)",
+			"Setup zips / rebuild binaries under release dirs",
+		},
+		Vector: []string{
+			"Semantic cache entries in Weaviate / Redis / Qdrant / Pinecone (config row only in config_vector_store)",
+			"Optional LLM payload objects in S3/GCS when object storage is configured",
+		},
+		Warnings: []string{
+			"Browser AI data is on the config DB (config_store), not logs_store — include config DB in backups and sizing.",
+		},
+	}
+}
+
+// PersistenceMapForConfig builds the live persistence map from an initialized Config.
+func PersistenceMapForConfig(config *Config) PersistenceMap {
+	configType := ""
+	logsType := ""
+	if config != nil {
+		if config.ConfigStore != nil {
+			if db := config.ConfigStore.DB(); db != nil && db.Dialector != nil {
+				configType = db.Dialector.Name()
+			}
+		}
+		if config.LogsStoreConfig != nil {
+			logsType = string(config.LogsStoreConfig.Type)
+		}
+	}
+	return BuildPersistenceMap(configType, logsType)
 }
 
 // initStores initializes config, logs, and vector stores.
@@ -1141,6 +1316,7 @@ func initStores(ctx context.Context, config *Config, configData *ConfigData, con
 	if err := applyEnvDBTypeOverride(configData, configDBPath, logsDBPath); err != nil {
 		return err
 	}
+	applyEnvSplitDBNames(configData)
 
 	var err error
 	// Initialize config store
@@ -1435,8 +1611,8 @@ func loadClientConfig(ctx context.Context, config *Config, configData *ConfigDat
 				logger.Warn("failed to update client config: %v", err)
 			}
 		}
-	} else {
-		// Full hash mismatch - file changed, sync from file (file takes precedence)
+	} else if forceClientSync {
+		// source_of_truth=config.json: present file section always wins.
 		logger.Info("client config was updated in config.json, syncing. Note that: file config takes precedence.")
 		sanitizeMCPExternalOAuthURLs(configData.Client)
 		config.ClientConfig = configData.Client
@@ -1449,6 +1625,18 @@ func loadClientConfig(ctx context.Context, config *Config, configData *ConfigDat
 				logger.Warn("failed to update client config: %v", err)
 			}
 		}
+	} else if config.ConfigStore != nil {
+		// RDB authoritative (default split mode): keep DB / UI-saved client settings.
+		// File drift is ignored until operators set source_of_truth=config.json.
+		logger.Info("client config hash differs from config.json; keeping DB config (RDB authoritative). Set source_of_truth=config.json to force file sync.")
+	} else {
+		// No config store — file is the only source.
+		logger.Info("client config was updated in config.json, syncing (no config store).")
+		sanitizeMCPExternalOAuthURLs(configData.Client)
+		config.ClientConfig = configData.Client
+		config.ClientConfig.ConfigHash = fileHash
+		applyClientConfigDefaults(config.ClientConfig)
+		applyToolManagerToClientConfig(config.ClientConfig, toolManagerFromFile)
 	}
 }
 
@@ -4706,8 +4894,10 @@ func guardrailsBlobToConfig(blob configstore.GuardrailsBlob) *GuardrailsConfig {
 	return cfg
 }
 
-// PersistGuardrailsConfig saves guardrails to the config store (source of truth) and mirrors
-// it into config.json when that file exists, so file-based deployments stay in sync.
+// PersistGuardrailsConfig saves guardrails to the config store (source of truth).
+// When RDB is enabled and source_of_truth is not config.json, the file is not mirrored
+// so UI/API edits cannot drift against a stale config.json dual write.
+// File-only deployments (no store) and source_of_truth=config.json still write the file.
 func (c *Config) PersistGuardrailsConfig(cfg *GuardrailsConfig) error {
 	savedToStore := false
 	if ws, ok := configstore.AsWorkspaceStore(c.ConfigStore); ok && ws != nil {
@@ -4715,6 +4905,11 @@ func (c *Config) PersistGuardrailsConfig(cfg *GuardrailsConfig) error {
 			return fmt.Errorf("save guardrails config to database: %w", err)
 		}
 		savedToStore = true
+	}
+	mirrorFile := !savedToStore || normalizeSourceOfTruth(c.sourceOfTruth) == SourceOfTruthConfigJSON
+	if !mirrorFile {
+		logger.Debug("guardrails config saved to database only (RDB authoritative; skipping config.json mirror)")
+		return nil
 	}
 	if err := c.persistGuardrailsConfigFile(cfg, savedToStore); err != nil {
 		if savedToStore {

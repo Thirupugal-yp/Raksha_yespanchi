@@ -78,6 +78,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -8554,6 +8555,24 @@ export default function BrowserAiPage() {
 
 				{/* TAB 6: SETUP */}
 				<TabsContent value="setup" className="w-full space-y-6">
+					<Alert variant="warning">
+						<HardDriveDownload className="h-4 w-4" />
+						<AlertTitle>Browser AI data is on the config database</AlertTitle>
+						<AlertDescription>
+							<p>
+								{setupInfo?.persistence_warning ||
+									"Targets, rules, agents, prompt/search logs, and fleet settings live on the config DB (config_store) — not the logs database. Include the config DB in backups and sizing."}
+							</p>
+							{setupInfo?.persistence_map_url ? (
+								<p className="mt-1">
+									Full inventory:{" "}
+									<code className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[11px]">
+										{setupInfo.persistence_map_url}
+									</code>
+								</p>
+							) : null}
+						</AlertDescription>
+					</Alert>
 					{/* Enterprise On-Premise License Card */}
 					<Card className="bg-card border-border w-full">
 						<CardHeader>

@@ -125,6 +125,9 @@ func NewPromptRepoFileHandler(client *gateway.Gateway, config *lib.Config) *Prom
 }
 
 func (h *PromptRepoFileHandler) RegisterRoutes(r *router.Router, middlewares ...schemas.GatewayHTTPMiddleware) {
+	// Ensure DB/object store is ready and kick off one-shot legacy disk → store import
+	// so multi-node deploys share the library without waiting for the first request.
+	_ = h.objects()
 	r.POST("/api/prompt-repo/files/generate", lib.ChainMiddlewares(h.generate, middlewares...))
 	r.GET("/api/prompt-repo/library/files", lib.ChainMiddlewares(h.listLibraryFiles, middlewares...))
 	r.POST("/api/prompt-repo/library/files", lib.ChainMiddlewares(h.uploadLibraryFile, middlewares...))

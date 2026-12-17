@@ -69,6 +69,7 @@ export default function ClientSettingsView() {
 	const hasSettingsUpdateAccess =
 		useRbacAny([RbacResource.ClientSettings, RbacResource.Settings], RbacOperation.Update);
 	const [droppedRequests, setDroppedRequests] = useState<number>(0);
+	const [droppedObjectUploads, setDroppedObjectUploads] = useState<number>(0);
 	const { data: droppedRequestsData, error: droppedRequestsError } = useGetDroppedRequestsQuery();
 	const { data: gatewayConfig, isLoading: isCoreConfigLoading, error: coreConfigError } = useGetCoreConfigQuery({ fromDB: true });
 	const config = gatewayConfig?.client_config;
@@ -94,6 +95,7 @@ export default function ClientSettingsView() {
 	useEffect(() => {
 		if (droppedRequestsData) {
 			setDroppedRequests(droppedRequestsData.dropped_requests);
+			setDroppedObjectUploads(droppedRequestsData.dropped_object_uploads ?? 0);
 		}
 	}, [droppedRequestsData]);
 
@@ -337,6 +339,11 @@ export default function ClientSettingsView() {
 							) : (
 								<></>
 							)}
+							{droppedObjectUploads > 0 ? (
+								<span className="block mt-1">
+									Log object-upload queue dropped <b>{droppedObjectUploads}</b> payloads since last restart (DB index kept; object body missing).
+								</span>
+							) : null}
 						</p>
 					</div>
 					<Switch

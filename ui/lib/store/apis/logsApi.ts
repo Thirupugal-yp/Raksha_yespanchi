@@ -302,8 +302,8 @@ export const logsApi = baseApi.injectEndpoints({
 			providesTags: ["Logs"],
 		}),
 
-		// Get dropped requests count
-		getDroppedRequests: builder.query<{ dropped_requests: number }, void>({
+		// Get dropped write-queue + hybrid object-upload counts
+		getDroppedRequests: builder.query<{ dropped_requests: number; dropped_object_uploads?: number }, void>({
 			query: () => "/logs/dropped",
 			providesTags: ["Logs"],
 		}),

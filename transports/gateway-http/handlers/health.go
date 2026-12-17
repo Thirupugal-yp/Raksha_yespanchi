@@ -32,6 +32,7 @@ func (h *HealthHandler) RegisterRoutes(r *router.Router, middlewares ...schemas.
 	r.GET("/api/governance/debug/health", lib.ChainMiddlewares(h.getHealth, middlewares...))
 	r.GET("/api/branding", lib.ChainMiddlewares(h.getBranding, middlewares...))
 	r.GET("/api/system/branding", lib.ChainMiddlewares(h.getBranding, middlewares...))
+	r.GET("/api/system/persistence", lib.ChainMiddlewares(h.getPersistenceMap, middlewares...))
 }
 
 // getHealth handles GET /api/health - Get the health status of the server.
@@ -100,6 +101,12 @@ func (h *HealthHandler) getHealth(ctx *fasthttp.RequestCtx) {
 			"database": map[string]string{"status": "healthy"},
 		},
 	})
+}
+
+// getPersistenceMap handles GET /api/system/persistence — operator inventory of
+// what lives on config DB vs logs DB vs disk vs vector stores.
+func (h *HealthHandler) getPersistenceMap(ctx *fasthttp.RequestCtx) {
+	SendJSON(ctx, lib.PersistenceMapForConfig(h.config))
 }
 
 // getBranding returns live branding configuration loaded from environment variables.
