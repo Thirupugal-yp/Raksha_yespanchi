@@ -224,7 +224,7 @@ f, out = goog("a4", b"later piece", "upload, finalize", 5000)
 check("a missing first piece is not called clean", f.response is not None, out[-400:])
 proc["name"] = "google chrome"
 f, out = goog("a5", PIN.read_bytes())
-check("browser uploads are still judged at Send", f.response is None, out[-400:])
+check("Gemini in a browser refuses the upload like the app", f.response is not None and f.response.status_code == 403, out[-400:])
 
 print("== 5. an app that rejected the certificate is checked again after a restart")
 from types import SimpleNamespace as NS  # noqa: E402

@@ -6479,38 +6479,38 @@ class BrowserAIInterceptor:
                     url=flow.request.url,
                     method="WS",
                 )
-            allowed, rule_triggered, action, redacted_prompt, reply_text = decision
-            if not _is_pplx:
-                try:
-                    log_repeat_prompt_if_new_send(
-                        platform, domain, ws_prompt, client_ip, flow.request.url, "WS",
-                    )
-                except Exception:
-                    pass
-            if not allowed:
-                # 2nd socket: drop ask, skip another inject if block UI already painted.
-                _drop_websocket_outbound(msg)
+                allowed, rule_triggered, action, redacted_prompt, reply_text = decision
                 if not _is_pplx:
-                    inject_websocket_reply(flow, host, (reply_text or "").strip())
-            elif action == "Warned":
-                if _is_pplx:
+                    try:
+                        log_repeat_prompt_if_new_send(
+                            platform, domain, ws_prompt, client_ip, flow.request.url, "WS",
+                        )
+                    except Exception:
+                        pass
+                if not allowed:
+                    # 2nd socket: drop ask, skip another inject if block UI already painted.
                     _drop_websocket_outbound(msg)
-                else:
-                    _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
-            elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
-                if _is_pplx:
-                    # Drop duplicate ask entirely — first socket already forwarded redacted text.
+                    if not _is_pplx:
+                        inject_websocket_reply(flow, host, (reply_text or "").strip())
+                elif action == "Warned":
+                    if _is_pplx:
+                        _drop_websocket_outbound(msg)
+                    else:
+                        _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=ws_prompt)
+                elif action == "Redacted" and redacted_prompt and redacted_prompt != ws_prompt:
+                    if _is_pplx:
+                        # Drop duplicate ask entirely — first socket already forwarded redacted text.
+                        _drop_websocket_outbound(msg)
+                    else:
+                        self._maybe_rewrite_redacted_ws(
+                            flow, msg, host, domain, action, rule_triggered,
+                            content, ws_prompt, redacted_prompt, reply_text,
+                            confident_send=confident_ws,
+                        )
+                elif _is_pplx:
+                    # Allowed duplicate on 2nd socket — drop to avoid twin threads/bubbles.
                     _drop_websocket_outbound(msg)
-                else:
-                    self._maybe_rewrite_redacted_ws(
-                        flow, msg, host, domain, action, rule_triggered,
-                        content, ws_prompt, redacted_prompt, reply_text,
-                        confident_send=confident_ws,
-                    )
-            elif _is_pplx:
-                # Allowed duplicate on 2nd socket — drop to avoid twin threads/bubbles.
-                _drop_websocket_outbound(msg)
-            return
+                return
 
             try:
                 begin_prompt_send()

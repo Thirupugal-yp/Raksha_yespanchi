@@ -229,6 +229,9 @@ func (h *BrowserAIHandler) clearAgentExtensionStatusHistory(ctx *fasthttp.Reques
 	})
 }
 
+// heartbeatDBTimeout stays below the Guard's own heartbeat timeout (agent_heartbeat.py).
+const heartbeatDBTimeout = 8 * time.Second
+
 func (h *BrowserAIHandler) agentHeartbeat(ctx *fasthttp.RequestCtx) {
 	if !h.verifyGuardSecurity(ctx) {
 		return
@@ -260,7 +263,10 @@ func (h *BrowserAIHandler) agentHeartbeat(ctx *fasthttp.RequestCtx) {
 	if strings.TrimSpace(body.IPAddress) == "" {
 		body.IPAddress = ctx.RemoteIP().String()
 	}
-	agent, err := h.manager.UpsertAgentHeartbeat(ctx, &body)
+	// Answer before the Guard gives up, and never hold a database connection after it has.
+	dbCtx, cancel := context.WithTimeout(ctx, heartbeatDBTimeout)
+	defer cancel()
+	agent, err := h.manager.UpsertAgentHeartbeat(dbCtx, &body)
 	if err != nil {
 		if strings.Contains(err.Error(), "SEAT_LIMIT_REACHED") || strings.Contains(err.Error(), "LICENSE_INACTIVE") {
 			SendError(ctx, fasthttp.StatusForbidden, err.Error())
@@ -269,8 +275,8 @@ func (h *BrowserAIHandler) agentHeartbeat(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return
 	}
-	settings, _ := h.manager.GetAgentSettings(ctx)
-	fleet, _ := h.manager.GetFleetConfig(ctx)
+	settings, _ := h.manager.GetAgentSettings(dbCtx)
+	fleet, _ := h.manager.GetFleetConfig(dbCtx)
 	command := ""
 	if agent != nil && (agent.UninstallRequested || agent.Status == logstore.AgentStatusUninstallPending) {
 		command = "uninstall"

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -99,24 +100,27 @@ func BuildDSN(config *Config) string {
 
 // Open opens a *gorm.DB against the configured Postgres instance.
 func Open(dsn string, config *Config, logger gormlogger.Interface) (*gorm.DB, error) {
-	if config.PasswordCommand == nil {
-		return gorm.Open(postgres.New(postgres.Config{DSN: dsn}), &gorm.Config{
-			Logger: logger,
-		})
-	}
-
 	pgxConfig, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
-	sqlDB := stdlib.OpenDB(*pgxConfig, stdlib.OptionBeforeConnect(func(ctx context.Context, connConfig *pgx.ConnConfig) error {
+	pgxConfig.DialFunc = (&net.Dialer{
+		Timeout: pgxConfig.ConnectTimeout,
+		// Notice a vanished peer within about 25s, also while waiting for a query result.
+		KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 10 * time.Second, Interval: 5 * time.Second, Count: 3},
+	}).DialContext
+	options := livenessOptions()
+	if config.PasswordCommand == nil {
+		return openGormFromSQLDB(stdlib.OpenDB(*pgxConfig, options...), logger)
+	}
+	sqlDB := stdlib.OpenDB(*pgxConfig, append(options, stdlib.OptionBeforeConnect(func(ctx context.Context, connConfig *pgx.ConnConfig) error {
 		password, err := RunPasswordCommand(ctx, config.PasswordCommand)
 		if err != nil {
 			return err
 		}
 		connConfig.Password = password
 		return nil
-	}))
+	}))...)
 	return openGormFromSQLDB(sqlDB, logger)
 }
 

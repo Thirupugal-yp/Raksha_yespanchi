@@ -122,13 +122,13 @@ def _clear_license_expired_standby(agent_id: str) -> None:
 
 def send_heartbeat(agent_id: str, status: str = "active", *, reconnect: bool = False) -> dict | None:
     info = collect_agent_info(agent_id, status=status)
-    # Always short timeout — long hangs flip website Agents → Offline even when Guard is up.
-    # Reconnect path is even tighter so Wi‑Fi return flips Connected in ~1–2s.
+    # Longer than the server's own limit (heartbeatDBTimeout, 8s): giving up earlier threw away
+    # answers that were on their way, worst of all right after sleep, and showed the Guard Offline.
     code, data = _http_json(
         "POST",
         f"{GATEWAY_BACKEND_URL}/api/browser-ai/agents/heartbeat",
         info,
-        timeout=4 if reconnect else 6,
+        timeout=10,
         max_attempts=2,
     )
     if code == 200:
