@@ -7178,6 +7178,9 @@ func (m *BrowserAIManager) UpsertAgentHeartbeat(ctx context.Context, incoming *B
 	now := time.Now()
 	var existing BrowserAIAgent
 	err := db.WithContext(ctx).Where("id = ?", incoming.ID).First(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err // a known laptop must not be registered again because of a slow database
+	}
 	if err != nil {
 		// Enforce enterprise seat quota on new laptop registrations
 		if quotaErr := m.CheckSeatQuotaEnforcement(ctx, incoming.ID, incoming.Hostname, incoming.MacAddress); quotaErr != nil {

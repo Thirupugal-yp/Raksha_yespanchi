@@ -11,13 +11,17 @@ that do not send events.
 from __future__ import annotations
 
 import json
+import random
 import threading
 
 # Admin edits arrive by PUSH (server "policy" event on /agents/wait-command → refresh
-# within ~0.2s). This loop is only the safety net. At 1s it pulled rules + targets
-# every second per device (~2,000 req/s for 1,000 devices) even when nothing changed.
+# after per-agent jitter up to ~15s). This loop is only the safety net. At 1s it pulled
+# rules + targets every second per device (~2,000 req/s for 1,000 devices) even when
+# nothing changed.
 REFRESH_FALLBACK_SECONDS = 60.0  # push channel healthy
 REFRESH_FALLBACK_NO_PUSH_SECONDS = 10.0  # older server without wait-command (404)
+# Extra stagger so fallback polls from a large fleet do not align on the same second.
+REFRESH_FALLBACK_JITTER_SECONDS = 15.0
 push_channel_ok = True
 WAIT_MAX_SECONDS = 20.0  # under the 30s idle limit of an MV3 extension service worker
 
@@ -140,5 +144,6 @@ def refresh_loop(stop_event: threading.Event) -> None:
             refresh_now()
         except Exception as e:
             print(f"[Gateway Guard WARNING] Policy refresh failed: {e}")
-        _refresh_nudge.wait(REFRESH_FALLBACK_SECONDS if push_channel_ok else REFRESH_FALLBACK_NO_PUSH_SECONDS)
+        base = REFRESH_FALLBACK_SECONDS if push_channel_ok else REFRESH_FALLBACK_NO_PUSH_SECONDS
+        _refresh_nudge.wait(base + random.uniform(0.0, REFRESH_FALLBACK_JITTER_SECONDS))
         _refresh_nudge.clear()

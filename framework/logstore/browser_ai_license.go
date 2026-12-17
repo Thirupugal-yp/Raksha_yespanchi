@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // MasterPublicKeyBytes is the built-in 32-byte Ed25519 public key.
@@ -349,9 +352,12 @@ func (m *BrowserAIManager) GetActiveLicense(ctx context.Context) (*LicenseStatus
 	db := m.GetDB()
 	var record BrowserAILicenseRecord
 	var hasRecord bool
+	var readErr error
 	if db != nil {
-		if err := db.WithContext(ctx).Where("id = ?", BrowserAILicenseID).First(&record).Error; err == nil {
-			hasRecord = true
+		err := db.WithContext(ctx).Where("id = ?", BrowserAILicenseID).First(&record).Error
+		hasRecord = err == nil
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			readErr = err
 		}
 	}
 
@@ -397,6 +403,12 @@ func (m *BrowserAIManager) GetActiveLicense(ctx context.Context) (*LicenseStatus
 					return m.finishLicenseStatus(ctx, info, payload)
 				}
 			}
+		}
+
+		// "Could not read" is not "no license": that answer switched every Guard off whenever the
+		// database was slow.
+		if readErr != nil {
+			return nil, fmt.Errorf("could not read the license: %w", readErr)
 		}
 
 		return m.finishLicenseStatus(ctx, &LicenseStatusInfo{
@@ -548,7 +560,10 @@ func (m *BrowserAIManager) ActivateLicense(ctx context.Context, rawLicense []byt
 // - New laptop registration is permitted if currently active laptops < maxSeats.
 func (m *BrowserAIManager) CheckSeatQuotaEnforcement(ctx context.Context, agentID, hostname, mac string) error {
 	lic, err := m.GetActiveLicense(ctx)
-	if err != nil || lic == nil {
+	if err != nil {
+		return fmt.Errorf("LICENSE_CHECK_FAILED: %w", err)
+	}
+	if lic == nil {
 		return fmt.Errorf("LICENSE_CHECK_FAILED: seat check could not read the license")
 	}
 

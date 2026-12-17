@@ -39,8 +39,8 @@
       "ssl_mode": {
         "value": "env.DB_SSL_MODE"
       },
-      "max_open_conns": 5,
-      "max_idle_conns": 2,
+      "max_open_conns": 200,
+      "max_idle_conns": 40,
       "conn_max_lifetime": "5m"
     }
   },
@@ -104,8 +104,8 @@
       "ssl_mode": {
         "value": "env.DB_SSL_MODE"
       },
-      "max_open_conns": 5,
-      "max_idle_conns": 2,
+      "max_open_conns": 200,
+      "max_idle_conns": 40,
       "conn_max_lifetime": "5m"
     }
   }

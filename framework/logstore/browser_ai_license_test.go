@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -343,3 +344,52 @@ func TestFloatingEnterpriseLicenseAnyServerAnyDB(t *testing.T) {
 	}
 }
 
+
+// A slow or failing database is not a missing license: the heartbeat must not answer LICENSE_INACTIVE,
+// which switches the Guard off.
+func TestDatabaseErrorIsNotMissingLicense(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := MasterPublicKeyBytes
+	MasterPublicKeyBytes = pub
+	defer func() { MasterPublicKeyBytes = orig }()
+	t.Chdir(t.TempDir()) // ActivateLicense also writes a backup file, which is a fallback
+	t.Setenv("APP_DIR", t.TempDir())
+
+	m := newLicenseManager(t)
+	ctx := context.Background()
+	if err := m.CheckSeatQuotaEnforcement(ctx, "a1", "h", "m"); err == nil || !strings.Contains(err.Error(), "LICENSE_INACTIVE") {
+		t.Fatalf("a database that really has no license must still say so: %v", err)
+	}
+	installID, err := m.GetOrCreateInstallID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := signLicensePayload(t, priv, EnterpriseLicensePayload{
+		Version: "1.0", LicenseID: "YP-SLOW-1", ClientName: "Client", MaxSeats: 5, InstallID: installID, Revision: 1,
+		IssuedAt: time.Now().UTC().Format(time.RFC3339), ExpiresAt: time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339),
+	})
+	if _, err := m.ActivateLicense(ctx, raw, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove("gateway_license.lic")
+	t.Setenv("APP_DIR", t.TempDir())
+
+	timedOut, cancel := context.WithCancel(ctx)
+	cancel()
+	if lic, err := m.GetActiveLicense(timedOut); err == nil {
+		t.Fatalf("unreadable license reported as %+v", lic)
+	}
+	_, err = m.UpsertAgentHeartbeat(timedOut, &BrowserAIAgent{ID: "a1", Hostname: "h", MacAddress: "m"})
+	if err == nil || strings.Contains(err.Error(), "LICENSE_INACTIVE") || strings.Contains(err.Error(), "SEAT_LIMIT") {
+		t.Fatalf("slow database would switch the Guard off: %v", err)
+	}
+	if lic, err := m.GetActiveLicense(ctx); err != nil || !lic.IsActive {
+		t.Fatalf("license after the database is back = %+v err=%v", lic, err)
+	}
+	if again, _ := m.GetOrCreateInstallID(ctx); again != installID {
+		t.Fatalf("install id changed from %s to %s", installID, again)
+	}
+}

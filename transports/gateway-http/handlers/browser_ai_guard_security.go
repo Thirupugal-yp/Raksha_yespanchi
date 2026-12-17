@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"os"
 	"strings"
@@ -17,10 +18,15 @@ const (
 	browserAIMaxRequestsPerIP = 120 // 120 requests/min per IP (~2 req/sec, plenty for normal employees)
 	// Requests carrying the valid Guard secret: many laptops can share one office NAT IP,
 	// and each Guard sends intercepts + heartbeats + uninstall checks.
-	browserAIMaxKeyedRequestsPerIP = 1200
-	// Guard policy sync (targets/rules/controls/fleet + proxy bundle) polls often per laptop;
-	// kept in its own bucket so it can never starve prompt intercepts.
-	guardSyncMaxRequestsPerIP = 6000
+	// Sized for ~1k agents behind one egress when agent_id is missing.
+	browserAIMaxKeyedRequestsPerIP = 20000
+	// Per-agent intercept budget (prompt floods stay capped even on shared NAT).
+	browserAIMaxKeyedRequestsPerAgent = 600
+	// Guard policy sync / heartbeat / wait-command: prefer per-agent buckets when
+	// agent_id is present so a 1k-seat office NAT is not one shared IP budget.
+	guardSyncMaxRequestsPerAgent = 180
+	// Fallback when agent_id is missing (old clients / GETs without id).
+	guardSyncMaxRequestsPerIP = 60000
 	browserAIMaxPromptChars   = 300000 // 300k chars max to prevent memory exhaustion
 )
 
@@ -79,8 +85,64 @@ func isBrowserAIRateLimited(ip string) bool {
 	return browserAIRateTracker.exceeded(ip, browserAIMaxRequestsPerIP)
 }
 
-func isGuardSyncRateLimited(ip string) bool {
-	return guardSyncRateTracker.exceeded(ip, guardSyncMaxRequestsPerIP)
+func peekJSONStringField(body []byte, field string) string {
+	if len(body) == 0 || field == "" {
+		return ""
+	}
+	key := []byte(`"` + field + `"`)
+	idx := bytes.Index(body, key)
+	if idx < 0 {
+		return ""
+	}
+	rest := body[idx+len(key):]
+	colon := bytes.IndexByte(rest, ':')
+	if colon < 0 || colon > 8 {
+		return ""
+	}
+	rest = bytes.TrimSpace(rest[colon+1:])
+	if len(rest) == 0 || rest[0] != '"' {
+		return ""
+	}
+	rest = rest[1:]
+	end := bytes.IndexByte(rest, '"')
+	if end <= 0 {
+		return ""
+	}
+	return strings.TrimSpace(string(rest[:end]))
+}
+
+// peekAgentID extracts agent_id from query or a small JSON body without failing closed.
+// Heartbeat uses top-level "id"; wait-command / many GETs use "agent_id".
+// Used only for rate-limit bucketing (authenticated Guard secret is already verified).
+func peekAgentID(ctx *fasthttp.RequestCtx) string {
+	if ctx == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(string(ctx.QueryArgs().Peek("agent_id"))); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(string(ctx.QueryArgs().Peek("id"))); v != "" {
+		return v
+	}
+	body := ctx.PostBody()
+	if len(body) == 0 || len(body) > 1<<20 {
+		return ""
+	}
+	if v := peekJSONStringField(body, "agent_id"); v != "" {
+		return v
+	}
+	// Heartbeat payload: {"id":"<uuid>", ...}
+	return peekJSONStringField(body, "id")
+}
+
+func isGuardSyncRateLimited(ctx *fasthttp.RequestCtx, ip string) bool {
+	if id := peekAgentID(ctx); id != "" {
+		return guardSyncRateTracker.exceeded("a:"+id, guardSyncMaxRequestsPerAgent)
+	}
+	if ip == "" {
+		return false
+	}
+	return guardSyncRateTracker.exceeded("ip:"+ip, guardSyncMaxRequestsPerIP)
 }
 
 func configuredGuardSecret() string {
@@ -169,12 +231,19 @@ func extractGuardKey(ctx *fasthttp.RequestCtx) string {
 	return ""
 }
 
-// verifyGuardSecurity checks the per-IP intercept rate limit. Agent routes are
+// verifyGuardSecurity checks the intercept rate limit. Agent routes are
 // authenticated by the middleware before they reach this handler.
 func (h *BrowserAIHandler) verifyGuardSecurity(ctx *fasthttp.RequestCtx) bool {
 	clientIP := clientIPAddress(ctx)
 	if extractGuardKey(ctx) != "" || clientIP == "127.0.0.1" || clientIP == "::1" || strings.HasPrefix(clientIP, "127.") {
-		if browserAIKeyedRateTracker.exceeded(clientIP, browserAIMaxKeyedRequestsPerIP) {
+		// Prefer per-agent bucket when present so office NAT does not share one IP quota.
+		bucket := clientIP
+		limit := browserAIMaxKeyedRequestsPerIP
+		if id := peekAgentID(ctx); id != "" {
+			bucket = "a:" + id
+			limit = browserAIMaxKeyedRequestsPerAgent
+		}
+		if browserAIKeyedRateTracker.exceeded(bucket, limit) {
 			SendError(ctx, fasthttp.StatusTooManyRequests, "Too many requests: Browser AI rate limit exceeded. Please wait a minute.")
 			return false
 		}

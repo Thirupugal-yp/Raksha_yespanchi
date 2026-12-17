@@ -153,14 +153,16 @@ func ApplyPoolTuning(db *gorm.DB, config *Config) error {
 	if err != nil {
 		return err
 	}
+	// Defaults sized for ~1k Guard agents (heartbeat + wait-command + policy sync)
+	// without starving the pool. Explicit config still wins when set.
 	maxIdleConns := config.MaxIdleConns
 	if maxIdleConns == 0 {
-		maxIdleConns = 5
+		maxIdleConns = 40
 	}
 	sqlDB.SetMaxIdleConns(maxIdleConns)
 	maxOpenConns := config.MaxOpenConns
 	if maxOpenConns == 0 {
-		maxOpenConns = 50
+		maxOpenConns = 200
 	}
 	sqlDB.SetMaxOpenConns(maxOpenConns)
 	sqlDB.SetConnMaxIdleTime(1 * time.Minute)

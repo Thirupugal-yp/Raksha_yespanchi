@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 const BrowserAIInstallRowID = "primary"
@@ -65,6 +67,9 @@ func (m *BrowserAIManager) GetOrCreateInstallID(ctx context.Context) (string, er
 	err := db.WithContext(ctx).Where("id = ?", BrowserAIInstallRowID).First(&row).Error
 	if err == nil && strings.TrimSpace(row.InstallID) != "" {
 		return row.InstallID, nil
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", err // a new id here would unbind the license from its own database
 	}
 	now := time.Now().UTC()
 	row = BrowserAIInstallRecord{
@@ -184,6 +189,9 @@ func (m *BrowserAIManager) finishLicenseStatus(ctx context.Context, info *Licens
 	}
 	if payload != nil && info.IsActive {
 		if err := m.assertLicenseBinding(ctx, payload); err != nil {
+			if !strings.HasPrefix(err.Error(), "LICENSE_") {
+				return nil, fmt.Errorf("could not check the license binding: %w", err)
+			}
 			info.IsActive = false
 			info.RemainingSeats = 0
 			info.StatusMessage = err.Error()

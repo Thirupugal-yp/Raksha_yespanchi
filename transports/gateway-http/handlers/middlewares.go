@@ -1819,7 +1819,7 @@ func (m *AuthMiddleware) middleware(shouldSkip func(*configstore.AuthConfig, str
 				clientIP := clientIPAddress(ctx)
 				isLoopback := clientIP == "127.0.0.1" || clientIP == "::1" || strings.HasPrefix(clientIP, "127.")
 				if (secret != "" && guardSecretMatches(extractGuardKey(ctx), secret)) || (isLoopback && (url == "/api/browser-ai/intercept" || url == "/api/browser-ai/intercept-file")) {
-					if isGuardSyncRateLimited(clientIP) {
+					if isGuardSyncRateLimited(ctx, clientIP) {
 						SendError(ctx, fasthttp.StatusTooManyRequests, "Too many requests: Browser AI rate limit exceeded. Please wait a minute.")
 						return
 					}

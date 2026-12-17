@@ -473,9 +473,10 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
             fail_streak += 1
             print(f"[Gateway Guard WARNING] Unexpected error in heartbeat loop: {e}")
         # Network down → retry very fast so SERVER_DOMAIN reconnect is near-instant when net returns.
-        # 1s for first misses, then 2–3s; healthy → HEARTBEAT_SECONDS (12s).
+        # 1s for first misses, then 2–3s; healthy → HEARTBEAT_SECONDS (45s) + small jitter
+        # so a whole fleet does not land heartbeats on the same second.
         if fail_streak <= 0:
-            wait_s = HEARTBEAT_SECONDS
+            wait_s = HEARTBEAT_SECONDS + random.uniform(0.0, 5.0)
         elif fail_streak <= 5:
             wait_s = 1
         else:
@@ -502,8 +503,8 @@ def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
             event = str((data or {}).get("event") or "").strip().lower() if isinstance(data, dict) else ""
             if event == "policy":
                 # Target Websites / rules / controls changed on the website: re-pull now.
-                # Short jitter keeps a whole fleet from hitting the backend in the same instant.
-                stop_event.wait(random.uniform(0.0, 0.2))
+                # Spread ~1k agents over ~15s so policy GETs do not stampede the backend.
+                stop_event.wait(random.uniform(0.0, 15.0))
                 agent_policy_sync.on_server_policy_event()
                 stop_event.wait(0.2)
                 continue
@@ -514,7 +515,7 @@ def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
                     apply_admin_uninstall(agent_id)  # exits on success; on refusal keep listening
                 elif event == "rebuild":
                     # Spread fleet-wide bundle downloads so the server is not hit by every Guard at once.
-                    stop_event.wait(random.uniform(0.0, 3.0))
+                    stop_event.wait(random.uniform(0.0, 30.0))
                 elif event == "pause":
                     pause_guard(agent_id)
                 elif event == "resume":

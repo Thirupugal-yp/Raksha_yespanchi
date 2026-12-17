@@ -60,9 +60,10 @@ def _read_version_file(path: str) -> str:
         return ""
 
 
-# Website Agents "Online" stays green when heartbeats land often; 30s left long
-# offline gaps after Wi‑Fi blips / laptop sleep. 12s keeps Connected + fast commands.
-HEARTBEAT_SECONDS = 12
+# Website Agents "Online" uses a 5-minute live window. 45s is enough for Connected
+# status after Wi‑Fi blips / sleep, while cutting DB write load ~4× vs 12s — sized
+# for ~1k endpoint fleets. Remote commands still arrive via wait-command (~1s).
+HEARTBEAT_SECONDS = 45
 HEALTH_SECONDS = 20
 _HEALTH_WHEN_PROXY_DOWN_SECONDS = 5
 # Overwritten after load_runtime_config() from pac_http_host / listen_host / .env — no port/host invent.
