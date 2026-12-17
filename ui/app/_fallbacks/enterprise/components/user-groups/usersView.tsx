@@ -20,6 +20,7 @@ import {
 	UserX,
 	Ban,
 	Eye,
+	MoreVertical,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { QueryErrorBanner } from "@/components/queryErrorBanner";
@@ -28,6 +29,12 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdownMenu";
 import { DataTablePagination } from "@/components/table/dataTablePagination";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
@@ -218,6 +225,132 @@ function UserVirtualKeysCell({ userId }: { userId: string }) {
 }
 
 export type TabFilter = "allowed" | "all" | "user" | "admin" | "sub_admin" | "pending" | "rejected" | "blocked";
+
+type UserActionsMenuProps = {
+	user: SessionUser;
+	busy: boolean;
+	isSelf: boolean;
+	hasUpdateAccess: boolean;
+	hasDeleteAccess: boolean;
+	mode: "active" | "rejected" | "blocked";
+	onEdit?: (user: SessionUser) => void;
+	onBlock?: (user: SessionUser) => void;
+	onUnblock?: (user: SessionUser) => void;
+	onApprove?: (user: SessionUser) => void;
+	onDelete: (user: SessionUser) => void;
+};
+
+/** Vertical ⋮ menu for row actions (Block / Edit / Delete / …). */
+function UserActionsMenu({
+	user,
+	busy,
+	isSelf,
+	hasUpdateAccess,
+	hasDeleteAccess,
+	mode,
+	onEdit,
+	onBlock,
+	onUnblock,
+	onApprove,
+	onDelete,
+}: UserActionsMenuProps) {
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<Button
+					variant="ghost"
+					size="icon"
+					className="text-muted-foreground hover:text-foreground h-8 w-8 rounded-lg"
+					aria-label={`Actions for ${user.username}`}
+					data-testid={`user-actions-${user.id}`}
+					disabled={busy}
+				>
+					<MoreVertical className="h-4 w-4" />
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="w-44">
+				{mode === "rejected" && onApprove ? (
+					<DropdownMenuItem
+						className="cursor-pointer"
+						disabled={!hasUpdateAccess || busy}
+						data-testid={`user-accept-${user.id}`}
+						onSelect={(e) => {
+							e.preventDefault();
+							onApprove(user);
+						}}
+					>
+						<Check className="h-4 w-4 text-emerald-500" />
+						Accept
+					</DropdownMenuItem>
+				) : null}
+				{mode === "blocked" && onUnblock ? (
+					<DropdownMenuItem
+						className="cursor-pointer"
+						disabled={!hasUpdateAccess || busy}
+						data-testid={`user-unblock-${user.id}`}
+						onSelect={(e) => {
+							e.preventDefault();
+							onUnblock(user);
+						}}
+					>
+						<Check className="h-4 w-4 text-teal-500" />
+						Unblock
+					</DropdownMenuItem>
+				) : null}
+				{mode === "active" && onEdit ? (
+					<DropdownMenuItem
+						className="cursor-pointer"
+						disabled={!hasUpdateAccess}
+						title={!hasUpdateAccess ? "View-only access: editing is disabled" : "Edit user"}
+						data-testid={`user-edit-${user.id}`}
+						onSelect={(e) => {
+							e.preventDefault();
+							onEdit(user);
+						}}
+					>
+						<Edit2 className="h-4 w-4" />
+						Edit
+					</DropdownMenuItem>
+				) : null}
+				{(mode === "active" || mode === "rejected") && onBlock ? (
+					<DropdownMenuItem
+						className="cursor-pointer"
+						disabled={!hasUpdateAccess || isSelf || busy}
+						title={isSelf ? "You cannot block your own account" : "Block user account"}
+						data-testid={`user-block-${user.id}`}
+						onSelect={(e) => {
+							e.preventDefault();
+							onBlock(user);
+						}}
+					>
+						<Ban className="h-4 w-4 text-amber-500" />
+						Block
+					</DropdownMenuItem>
+				) : null}
+				<DropdownMenuItem
+					variant="destructive"
+					className="cursor-pointer"
+					disabled={!hasDeleteAccess || isSelf || busy}
+					title={
+						isSelf
+							? "You cannot delete your own account"
+							: !hasDeleteAccess
+								? "Delete permission is required"
+								: "Delete user account"
+					}
+					data-testid={`user-delete-${user.id}`}
+					onSelect={(e) => {
+						e.preventDefault();
+						onDelete(user);
+					}}
+				>
+					<Trash2 className="h-4 w-4" />
+					Delete
+				</DropdownMenuItem>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
 
 export default function UsersView() {
 	const [searchQuery, setSearchQuery] = useState("");
@@ -1818,48 +1951,18 @@ export default function UsersView() {
 													{user.reviewed_at ? new Date(user.reviewed_at).toLocaleString() : new Date(user.created_at).toLocaleString()}
 												</TableCell>
 												<TableCell className="text-right">
-													<div className="flex justify-end gap-2">
-														<Button
-															size="sm"
-															disabled={actionBusyId === user.id || !hasUpdateAccess}
-															onClick={() => handleApprove(user)}
-															className="h-8 gap-1 bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-															title="Re-accept user and send approval email with login link"
-															data-testid="rejected-user-accept"
-														>
-															<Check className="h-3.5 w-3.5" />
-															Accept
-														</Button>
-														<Button
-															size="sm"
-															variant="outline"
-															disabled={actionBusyId === user.id || !hasUpdateAccess || isSelf}
-															onClick={() => handleBlock(user)}
-															className={cn(
-																"h-8 gap-1 border-amber-500/40 text-amber-400 hover:bg-amber-950/40",
-																isSelf ? "opacity-30 cursor-not-allowed" : "cursor-pointer"
-															)}
-															title={isSelf ? "You cannot block your own account" : "Block user account and send security email"}
-															data-testid="rejected-user-block"
-														>
-															<Ban className="h-3.5 w-3.5" />
-															Block
-														</Button>
-														<Button
-															size="sm"
-															variant="outline"
-															disabled={actionBusyId === user.id || !hasDeleteAccess || isSelf}
-															onClick={() => openDeleteModal(user)}
-															className={cn(
-																"h-8 gap-1 border-rose-500/40 text-rose-400 hover:bg-rose-950/40",
-																isSelf ? "opacity-30 cursor-not-allowed" : "cursor-pointer"
-															)}
-															title={isSelf ? "You cannot delete your own account" : "Permanently delete user record"}
-															data-testid="rejected-user-delete"
-														>
-															<Trash2 className="h-3.5 w-3.5" />
-															Delete
-														</Button>
+													<div className="flex justify-end">
+														<UserActionsMenu
+															user={user}
+															busy={actionBusyId === user.id}
+															isSelf={isSelf}
+															hasUpdateAccess={hasUpdateAccess}
+															hasDeleteAccess={hasDeleteAccess}
+															mode="rejected"
+															onApprove={handleApprove}
+															onBlock={handleBlock}
+															onDelete={openDeleteModal}
+														/>
 													</div>
 												</TableCell>
 											</TableRow>
@@ -1945,30 +2048,17 @@ export default function UsersView() {
 												{new Date(user.updated_at || user.created_at).toLocaleString()}
 											</TableCell>
 											<TableCell className="text-right">
-												<div className="flex justify-end gap-2">
-													<Button
-														size="sm"
-														disabled={actionBusyId === user.id || !hasUpdateAccess}
-														onClick={() => handleUnblock(user)}
-														className="h-8 gap-1 bg-teal-600 hover:bg-teal-500 text-white"
-														title="Unblock account and send notification email"
-														data-testid="blocked-user-unblock"
-													>
-														<Check className="h-3.5 w-3.5" />
-														Unblock
-													</Button>
-													<Button
-														size="sm"
-														variant="outline"
-														disabled={actionBusyId === user.id || !hasDeleteAccess}
-														onClick={() => openDeleteModal(user)}
-														className="h-8 gap-1 border-rose-500/40 text-rose-400 hover:bg-rose-950/40"
-														title="Permanently delete user record"
-														data-testid="blocked-user-delete"
-													>
-														<Trash2 className="h-3.5 w-3.5" />
-														Delete
-													</Button>
+												<div className="flex justify-end">
+													<UserActionsMenu
+														user={user}
+														busy={actionBusyId === user.id}
+														isSelf={false}
+														hasUpdateAccess={hasUpdateAccess}
+														hasDeleteAccess={hasDeleteAccess}
+														mode="blocked"
+														onUnblock={handleUnblock}
+														onDelete={openDeleteModal}
+													/>
 												</div>
 											</TableCell>
 										</TableRow>
@@ -2145,53 +2235,18 @@ export default function UsersView() {
 												</TableCell>
 												<TableCell className="text-muted-foreground text-xs">{new Date(user.created_at).toLocaleDateString()}</TableCell>
 												<TableCell className="text-right">
-													<div className="flex justify-end gap-2">
-														<Button
-															size="icon"
-															variant="ghost"
-															disabled={!hasUpdateAccess || isSelf || actionBusyId === user.id}
-															onClick={() => handleBlock(user)}
-															title={isSelf ? "You cannot block your own account" : "Block user account"}
-															className={cn(
-																"text-muted-foreground h-8 w-8 rounded-lg transition-colors",
-																isSelf ? "opacity-30 cursor-not-allowed" : "hover:text-amber-400 cursor-pointer",
-															)}
-															data-testid={`user-block-${user.id}`}
-														>
-															<Ban className="h-4 w-4" />
-														</Button>
-														<Button
-															size="icon"
-															variant="ghost"
-															disabled={!hasUpdateAccess}
-															onClick={() => openEditModal(user)}
-															title={!hasUpdateAccess ? "View-only access: editing is disabled" : "Edit user"}
-															className={cn(
-																"text-muted-foreground h-8 w-8 rounded-lg transition-colors",
-																!hasUpdateAccess ? "opacity-30 cursor-not-allowed" : "hover:text-teal-400 cursor-pointer",
-															)}
-														>
-															<Edit2 className="h-4 w-4" />
-														</Button>
-														<Button
-															size="icon"
-															variant="ghost"
-															disabled={!hasDeleteAccess || isSelf || actionBusyId === user.id}
-															onClick={() => openDeleteModal(user)}
-															title={
-																isSelf
-																	? "You cannot delete your own account"
-																	: !hasDeleteAccess
-																		? "Delete permission is required"
-																		: "Delete user account"
-															}
-															className={cn(
-																"text-muted-foreground h-8 w-8 rounded-lg transition-colors",
-																isSelf || !hasDeleteAccess ? "opacity-30 cursor-not-allowed" : "hover:text-red-400 cursor-pointer",
-															)}
-														>
-															<Trash2 className="h-4 w-4" />
-														</Button>
+													<div className="flex justify-end">
+														<UserActionsMenu
+															user={user}
+															busy={actionBusyId === user.id}
+															isSelf={isSelf}
+															hasUpdateAccess={hasUpdateAccess}
+															hasDeleteAccess={hasDeleteAccess}
+															mode="active"
+															onEdit={openEditModal}
+															onBlock={handleBlock}
+															onDelete={openDeleteModal}
+														/>
 													</div>
 												</TableCell>
 											</TableRow>
