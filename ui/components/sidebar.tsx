@@ -886,13 +886,6 @@ export default function AppSidebar() {
 				],
 			},
 			{
-				title: "Plugins",
-				url: "/workspace/plugins",
-				icon: Puzzle,
-				description: "Manage custom plugins",
-				hasAccess: hasPluginsAccess,
-			},
-			{
 				title: "Governance",
 				url: "/workspace/governance",
 				icon: Landmark,
@@ -1035,7 +1028,13 @@ export default function AppSidebar() {
 					},
 				]
 				: []),
-
+			{
+				title: "Plugins",
+				url: "/workspace/plugins",
+				icon: Puzzle,
+				description: "Manage custom plugins",
+				hasAccess: hasPluginsAccess,
+			},
 			{
 				title: "Settings",
 				url: "/workspace/config",
