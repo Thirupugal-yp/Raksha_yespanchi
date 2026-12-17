@@ -122,32 +122,55 @@ function setGoogleTransCookie(targetCode: string) {
 	}
 }
 
+/** Map UI codes to values Google's combo may use (e.g. zh-CN vs zh). */
+function languageCodeCandidates(targetCode: string): string[] {
+	const lower = targetCode.toLowerCase();
+	const candidates = new Set<string>([targetCode, lower]);
+	if (lower === "zh-cn" || lower === "zh") {
+		candidates.add("zh-CN");
+		candidates.add("zh");
+		candidates.add("zh-cn");
+	}
+	if (lower === "zh-tw") {
+		candidates.add("zh-TW");
+		candidates.add("zh-tw");
+	}
+	if (lower.includes("-")) {
+		candidates.add(lower.split("-")[0]);
+	}
+	return Array.from(candidates);
+}
+
 function applyComboLanguage(targetCode: string): boolean {
 	if (typeof document === "undefined") return false;
 	const combo = document.querySelector<HTMLSelectElement>(".goog-te-combo");
-	if (!combo) return false;
+	if (!combo || combo.options.length === 0) return false;
 
-	const val = targetCode === "en" ? "" : targetCode;
 	let foundIndex = -1;
-	for (let i = 0; i < combo.options.length; i++) {
-		const optVal = combo.options[i].value;
-		if (targetCode === "en") {
-			if (optVal === "" || optVal.toLowerCase() === "en" || combo.options[i].text.toLowerCase().includes("select")) {
+	if (targetCode === "en") {
+		for (let i = 0; i < combo.options.length; i++) {
+			const optVal = combo.options[i].value;
+			const optText = combo.options[i].text.toLowerCase();
+			if (optVal === "" || optVal.toLowerCase() === "en" || optText.includes("select") || optText.includes("english")) {
 				foundIndex = i;
 				break;
 			}
-		} else if (optVal.toLowerCase() === val.toLowerCase()) {
-			foundIndex = i;
-			break;
+		}
+	} else {
+		const candidates = languageCodeCandidates(targetCode).map((c) => c.toLowerCase());
+		for (let i = 0; i < combo.options.length; i++) {
+			const optVal = combo.options[i].value.toLowerCase();
+			if (candidates.includes(optVal)) {
+				foundIndex = i;
+				break;
+			}
 		}
 	}
 
-	if (foundIndex >= 0) {
-		combo.selectedIndex = foundIndex;
-	} else {
-		combo.value = val;
-	}
+	// Do not pretend success when Google has no matching option
+	if (foundIndex < 0) return false;
 
+	combo.selectedIndex = foundIndex;
 	combo.dispatchEvent(new Event("change", { bubbles: true }));
 	combo.dispatchEvent(new Event("input", { bubbles: true }));
 	if (typeof combo.onchange === "function") {
@@ -160,10 +183,21 @@ function applyComboLanguage(targetCode: string): boolean {
 	return true;
 }
 
+type GatewayTranslateWindow = Window & {
+	__gatewayTranslateReady?: boolean;
+	googleTranslateElementInit?: () => void;
+	google?: { translate?: { TranslateElement: new (opts: unknown, id: string) => void } };
+};
+
+/**
+ * Ensure Google Translate script + container exist.
+ * TranslateElement is initialized once from index.html (window.__gatewayTranslateReady).
+ * This function never constructs TranslateElement when HTML already owns init.
+ */
 export function ensureGoogleTranslateScript() {
 	if (typeof window === "undefined") return;
+	const w = window as GatewayTranslateWindow;
 
-	// Add container if not present
 	if (!document.getElementById("google_translate_element")) {
 		const div = document.createElement("div");
 		div.id = "google_translate_element";
@@ -178,35 +212,29 @@ export function ensureGoogleTranslateScript() {
 		document.body.appendChild(div);
 	}
 
-	// Define global init handler
-	const w = window as unknown as {
-		googleTranslateElementInit?: () => void;
-		google?: { translate?: { TranslateElement: new (opts: unknown, id: string) => void } };
-	};
-	if (!w.googleTranslateElementInit) {
-		let attempts = 0;
-		const initTranslate = () => {
-			if (w.google?.translate?.TranslateElement) {
-				try {
-					new w.google.translate.TranslateElement(
-						{
-							pageLanguage: "en",
-							autoDisplay: false,
-						},
-						"google_translate_element",
-					);
-				} catch (e) {
-					console.warn("TranslateElement init failed:", e);
-				}
-			} else if (attempts < 30) {
-				attempts++;
-				setTimeout(initTranslate, 150);
-			}
-		};
-		w.googleTranslateElementInit = initTranslate;
+	if (w.__gatewayTranslateReady || document.querySelector(".goog-te-combo")) {
+		w.__gatewayTranslateReady = true;
+		return;
 	}
 
+	// Fallback only when index.html did not load the script (e.g. unexpected shell)
 	if (!document.getElementById("google-translate-script")) {
+		if (!w.googleTranslateElementInit) {
+			w.googleTranslateElementInit = () => {
+				if (w.__gatewayTranslateReady) return;
+				if (w.google?.translate?.TranslateElement) {
+					try {
+						new w.google.translate.TranslateElement(
+							{ pageLanguage: "en", autoDisplay: false },
+							"google_translate_element",
+						);
+						w.__gatewayTranslateReady = true;
+					} catch (e) {
+						console.warn("TranslateElement init failed:", e);
+					}
+				}
+			};
+		}
 		const script = document.createElement("script");
 		script.id = "google-translate-script";
 		script.type = "text/javascript";
@@ -260,12 +288,29 @@ export function LanguageSelector({ compact = false, className }: LanguageSelecto
 		ensureGoogleTranslateScript();
 		suppressGoogleTranslateBanner();
 
+		// Narrow observer: only react when Google injects banner frames / body offset
 		let observer: MutationObserver | null = null;
-		if (typeof window !== "undefined" && window.MutationObserver && document.documentElement) {
-			observer = new MutationObserver(() => {
-				suppressGoogleTranslateBanner();
+		if (typeof window !== "undefined" && window.MutationObserver && document.body) {
+			observer = new MutationObserver((mutations) => {
+				for (const m of mutations) {
+					if (m.type === "attributes" && (m.target === document.body || m.target === document.documentElement)) {
+						suppressGoogleTranslateBanner();
+						return;
+					}
+					if (m.type === "childList") {
+						for (const node of Array.from(m.addedNodes)) {
+							if (!(node instanceof HTMLElement)) continue;
+							const id = node.id || "";
+							const cls = typeof node.className === "string" ? node.className : "";
+							if (id.startsWith("goog") || cls.includes("goog-te") || cls.includes("VIpgJd") || node.tagName === "IFRAME") {
+								suppressGoogleTranslateBanner();
+								return;
+							}
+						}
+					}
+				}
 			});
-			observer.observe(document.documentElement, {
+			observer.observe(document.body, {
 				childList: true,
 				subtree: true,
 				attributes: true,
@@ -273,7 +318,7 @@ export function LanguageSelector({ compact = false, className }: LanguageSelecto
 			});
 		}
 
-		let pollTimer: NodeJS.Timeout | null = null;
+		let pollTimer: ReturnType<typeof setInterval> | null = null;
 		if (stored && stored !== "en") {
 			setGoogleTransCookie(stored);
 			let attempts = 0;

@@ -123,7 +123,49 @@
 	</div>
 	<div id="google_translate_element" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden"></div>
 	<script type="text/javascript">
-		// Suppress and annihilate any Google Translate banner/iframe and top offset
+		// React + Google Translate: GT rewrites text nodes; React then throws removeChild/insertBefore.
+		// Patch early (before React mounts) so language changes do not crash every page.
+		(function() {
+			try {
+				var removeChild = Node.prototype.removeChild;
+				Node.prototype.removeChild = function(child) {
+					if (child && child.parentNode !== this) {
+						if (child.parentNode) {
+							try { return removeChild.call(child.parentNode, child); } catch (e) { /* ignore */ }
+						}
+						return child;
+					}
+					try {
+						return removeChild.call(this, child);
+					} catch (e) {
+						return child;
+					}
+				};
+
+				var insertBefore = Node.prototype.insertBefore;
+				Node.prototype.insertBefore = function(newNode, referenceNode) {
+					if (referenceNode && referenceNode.parentNode !== this) {
+						if (!referenceNode.parentNode) {
+							try { return this.appendChild(newNode); } catch (e) { return newNode; }
+						}
+						try {
+							return insertBefore.call(referenceNode.parentNode, newNode, referenceNode);
+						} catch (e) {
+							try { return this.appendChild(newNode); } catch (e2) { return newNode; }
+						}
+					}
+					try {
+						return insertBefore.call(this, newNode, referenceNode);
+					} catch (e) {
+						try { return this.appendChild(newNode); } catch (e2) { return newNode; }
+					}
+				};
+			} catch (e) {
+				console.warn('Google Translate DOM safety patch failed:', e);
+			}
+		})();
+
+		// Suppress Google Translate banner/iframe and top offset (CSS + one observer; no polling)
 		(function() {
 			function removeGoogleBanner() {
 				if (document.body) {
@@ -148,27 +190,46 @@
 					frames[i].style.setProperty('pointer-events', 'none', 'important');
 				}
 			}
-			if (window.MutationObserver) {
-				var obs = new MutationObserver(removeGoogleBanner);
-				window.addEventListener('DOMContentLoaded', function() {
-					obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+			if (window.MutationObserver && document.documentElement) {
+				var obs = new MutationObserver(function(mutations) {
+					for (var i = 0; i < mutations.length; i++) {
+						var t = mutations[i].target;
+						if (!t || !t.className) continue;
+						var cls = typeof t.className === 'string' ? t.className : (t.className.baseVal || '');
+						if (cls.indexOf('goog-te') !== -1 || cls.indexOf('VIpgJd') !== -1 || (t.id && String(t.id).indexOf('goog') === 0)) {
+							removeGoogleBanner();
+							return;
+						}
+					}
+					for (var j = 0; j < mutations.length; j++) {
+						if (mutations[j].type === 'childList' && mutations[j].addedNodes && mutations[j].addedNodes.length) {
+							removeGoogleBanner();
+							return;
+						}
+					}
 				});
-				if (document.documentElement) {
-					obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
-				}
+				obs.observe(document.documentElement, {
+					childList: true,
+					subtree: true,
+					attributes: true,
+					attributeFilter: ['style', 'class']
+				});
 			}
-			setInterval(removeGoogleBanner, 250);
+			window.addEventListener('DOMContentLoaded', removeGoogleBanner);
 		})();
 
 		function googleTranslateElementInit() {
+			if (window.__gatewayTranslateReady) return;
 			var attempts = 0;
 			function tryInit() {
+				if (window.__gatewayTranslateReady) return;
 				if (window.google && window.google.translate && window.google.translate.TranslateElement) {
 					try {
 						new window.google.translate.TranslateElement({
 							pageLanguage: 'en',
 							autoDisplay: false
 						}, 'google_translate_element');
+						window.__gatewayTranslateReady = true;
 					} catch (e) {
 						console.warn('Google translate init error:', e);
 					}
@@ -179,6 +240,7 @@
 			}
 			tryInit();
 		}
+		window.googleTranslateElementInit = googleTranslateElementInit;
 	</script>
 	<script id="google-translate-script" type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" async></script>
 	<script type="module" src="/app/main.tsx"></script>

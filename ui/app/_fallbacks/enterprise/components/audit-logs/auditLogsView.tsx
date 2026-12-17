@@ -36,9 +36,15 @@ import {
 	useDeleteAuditLogMutation,
 } from "@enterprise/lib/store/apis/auditLogsApi";
 import type { AuditLog } from "@enterprise/lib/types/workspace";
-import { Check, Clock, Copy, Eye, Loader2, RefreshCw, ScrollText, Search, Trash2, X } from "lucide-react";
+import { Check, Clock, Copy, Eye, Loader2, MoreVertical, RefreshCw, ScrollText, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DataTablePagination } from "@/components/table/dataTablePagination";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdownMenu";
 import { toast } from "sonner";
 
 function formatAuditDate(ts: string) {
@@ -292,40 +298,38 @@ export default function AuditLogsView() {
 
 	return (
 		<div className="flex h-full w-full flex-col gap-4 p-4">
-			{/* Header */}
-			<div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
-				<div>
+			{/* Header — title left; toolbar one straight row on the right */}
+			<div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+				<div className="min-w-0 flex-1">
 					<h1 className="flex items-center gap-2 text-2xl font-semibold">
-						<ScrollText className="h-6 w-6 text-primary" />
+						<ScrollText className="h-6 w-6 shrink-0 text-primary" />
 						Audit Logs
 					</h1>
-					<p className="text-muted-foreground text-sm">
+					<p className="text-muted-foreground mt-1 max-w-2xl text-sm">
 						Live recording of every administrative mutation across the workspace — roles, permissions, access profiles, virtual keys, users, and logins.
 					</p>
 				</div>
-				<div className="flex items-center gap-2 flex-wrap">
-					{/* Bulk Delete Selected Button */}
+				<div className="flex shrink-0 flex-nowrap items-center gap-2 overflow-x-auto pb-0.5">
 					{hasDeleteAccess && selectedLogIds.size > 0 && (
 						<Button
 							variant="destructive"
 							size="sm"
 							onClick={() => setBulkDeleteDialogOpen(true)}
 							disabled={isBulkDeleting}
-							className="h-8 gap-1.5 text-xs font-medium"
+							className="h-8 shrink-0 gap-1.5 text-xs font-medium"
 						>
 							<Trash2 className="h-3.5 w-3.5" />
 							Delete Selected ({selectedLogIds.size})
 						</Button>
 					)}
 
-					{/* Auto-delete Setting Control */}
 					{hasDeleteAccess && (
 						<div
-							className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1 text-xs"
+							className="flex h-8 shrink-0 items-center gap-2 rounded-lg border border-border/80 bg-muted/40 px-2.5 text-xs"
 							title="Automatically purge audit logs older than the configured retention period"
 						>
-							<Clock className="h-3.5 w-3.5 text-muted-foreground" />
-							<span className="font-medium text-foreground text-xs whitespace-nowrap">Auto-delete:</span>
+							<Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+							<span className="whitespace-nowrap font-medium text-foreground">Auto-delete:</span>
 							<Switch
 								checked={auditSettings?.auto_delete ?? false}
 								disabled={isUpdatingSettings}
@@ -339,7 +343,7 @@ export default function AuditLogsView() {
 									disabled={isUpdatingSettings}
 									onValueChange={handleRetentionPeriodChange}
 								>
-									<SelectTrigger className="h-6 w-[92px] text-[11px] px-1.5 py-0 border-border bg-background">
+									<SelectTrigger className="h-6 w-[92px] border-border bg-background px-1.5 py-0 text-[11px]">
 										<SelectValue />
 									</SelectTrigger>
 									<SelectContent>
@@ -355,10 +359,18 @@ export default function AuditLogsView() {
 						</div>
 					)}
 
+					<ExportFormatsDropdown
+						getPayload={getExportPayload}
+						disabled={!hasDownloadAccess || logs.length === 0}
+						size="sm"
+						className="h-8 shrink-0 gap-1.5 text-xs"
+						testId="audit-logs-export-trigger"
+					/>
+
 					<button
 						type="button"
 						onClick={() => setIsLive(!isLive)}
-						className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
+						className={`flex h-8 shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-all ${
 							isLive
 								? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
 								: "border-border bg-muted/40 text-muted-foreground hover:bg-muted/70"
@@ -381,18 +393,12 @@ export default function AuditLogsView() {
 						size="sm"
 						onClick={() => refetch()}
 						disabled={isFetching}
-						className="h-8 gap-1.5 text-xs"
+						className="h-8 shrink-0 gap-1.5 text-xs"
 						title="Refresh logs immediately"
 					>
 						<RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
 						Refresh
 					</Button>
-
-					<ExportFormatsDropdown
-						getPayload={getExportPayload}
-						disabled={!hasDownloadAccess || logs.length === 0}
-						testId="audit-logs-export-trigger"
-					/>
 				</div>
 			</div>
 
@@ -526,28 +532,44 @@ export default function AuditLogsView() {
 											<TableCell className="font-mono text-xs text-muted-foreground">{log.ip || "—"}</TableCell>
 											<TableCell className="text-xs text-muted-foreground whitespace-nowrap">{log.duration_ms ?? 0}ms</TableCell>
 											<TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
-												<div className="inline-flex items-center gap-1">
-													<Button
-														variant="ghost"
-														size="icon"
-														className="h-7 w-7 text-muted-foreground hover:text-foreground"
-														onClick={() => setSelectedLog(log)}
-														title="Inspect details"
-													>
-														<Eye className="h-3.5 w-3.5" />
-													</Button>
-													{hasDeleteAccess && (
+												<DropdownMenu>
+													<DropdownMenuTrigger asChild>
 														<Button
 															variant="ghost"
 															size="icon"
-															className="h-7 w-7 text-muted-foreground hover:text-rose-500"
-															onClick={() => setLogToDelete(log)}
-															title="Delete this audit log"
+															className="h-7 w-7 text-muted-foreground hover:text-foreground"
+															aria-label="Audit log actions"
+															data-testid={`audit-log-actions-${log.id}`}
 														>
-															<Trash2 className="h-3.5 w-3.5" />
+															<MoreVertical className="h-4 w-4" />
 														</Button>
-													)}
-												</div>
+													</DropdownMenuTrigger>
+													<DropdownMenuContent align="end" className="w-40">
+														<DropdownMenuItem
+															className="cursor-pointer"
+															onSelect={(e) => {
+																e.preventDefault();
+																setSelectedLog(log);
+															}}
+														>
+															<Eye className="h-4 w-4" />
+															View
+														</DropdownMenuItem>
+														{hasDeleteAccess ? (
+															<DropdownMenuItem
+																variant="destructive"
+																className="cursor-pointer"
+																onSelect={(e) => {
+																	e.preventDefault();
+																	setLogToDelete(log);
+																}}
+															>
+																<Trash2 className="h-4 w-4" />
+																Delete
+															</DropdownMenuItem>
+														) : null}
+													</DropdownMenuContent>
+												</DropdownMenu>
 											</TableCell>
 										</TableRow>
 									);

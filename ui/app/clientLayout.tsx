@@ -160,7 +160,10 @@ function AppContent({ children, shell }: { children: React.ReactNode; shell: App
 				<SidebarProvider className="w-full min-w-0">
 					<Sidebar />
 					<div className="content-container my-1 mr-1 md:my-[0.5rem] md:mr-[0.5rem] flex h-[calc(100dvh-1rem)] w-full min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-card px-0">
-						<div className="z-30 flex shrink-0 items-center justify-end px-3 py-2 border-b border-border/40 bg-background/85 backdrop-blur-md">
+						<div
+							className="notranslate z-30 flex shrink-0 items-center justify-end px-3 py-2 border-b border-border/40 bg-background/85 backdrop-blur-md"
+							translate="no"
+						>
 							<LanguageSelector />
 						</div>
 						<TrialExpiryBanner />
@@ -187,7 +190,10 @@ function AppContent({ children, shell }: { children: React.ReactNode; shell: App
 function MinimalShell({ children }: { children: React.ReactNode }) {
 	return (
 		<div className="content-container my-1 md:my-[0.5rem] mx-1 flex h-[calc(100dvh-1rem)] w-full min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card px-0">
-			<div className="z-30 flex shrink-0 items-center justify-end px-3 py-2 border-b border-border/40 bg-background/85 backdrop-blur-md">
+			<div
+				className="notranslate z-30 flex shrink-0 items-center justify-end px-3 py-2 border-b border-border/40 bg-background/85 backdrop-blur-md"
+				translate="no"
+			>
 				<LanguageSelector />
 			</div>
 			<main className="content-container-inner relative flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden overflow-y-auto px-3 py-2 touch-pan-y overscroll-contain">
