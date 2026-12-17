@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import agent_state
 import json
 import os
 
@@ -136,7 +137,8 @@ def set_browser_quic(enable_quic: bool) -> None:
         # Do not wipe PAC policies when re-enabling QUIC.
         if not enable_quic:
             try:
-                write_chrome_mac_proxy_policy(enable=True, pac_url=pac_http_url())
+                # Same URL as the system proxy: two URLs in turn make Chrome re-read its proxy.
+                write_chrome_mac_proxy_policy(enable=True, pac_url=agent_state._LAST_PAC_BUST or pac_http_url())
             except Exception as e:
                 print(f"[Gateway Guard WARNING] Mac QUIC policy update failed: {e}")
         return

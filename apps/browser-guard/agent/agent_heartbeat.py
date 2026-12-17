@@ -340,20 +340,43 @@ def apply_admin_uninstall(agent_id: str) -> None:
         os._exit(0)
 
 
+_WAKE_GAP_S = 20.0
+
+
+def _slept(waited_s: float, asked_s: float, wall_s: float, mono_s: float) -> bool:
+    """True when the laptop slept during one heartbeat round.
+
+    waited_s / asked_s: the pause between rounds, real vs requested. wall_s / mono_s: the whole
+    round on both clocks (the monotonic clock stops during Mac sleep). A slow server makes a
+    round long on BOTH clocks and is not sleep: treating it as sleep reset the system proxy every
+    ~24 s, and browsers opened direct connections past the Guard meanwhile.
+    """
+    return waited_s - asked_s > _WAKE_GAP_S or wall_s - mono_s > _WAKE_GAP_S
+
+
+def _reassert_pac_after_reconnect() -> None:
+    """Server answers again. Touch the proxy only if it was really switched to fail-open."""
+    from agent_pac_orchestration import _mitm_proxy_listening, availability_fail_open_active
+
+    if availability_fail_open_active() and _mitm_proxy_listening():
+        pac_restore_strict_proxy()
+    else:
+        ensure_pac_still_on(silent=True)
+
+
 def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
     ticks = 0
     fail_streak = 0
     last_mono = time.monotonic()
     last_wall = time.time()
-    # Wall clock catches Mac/Windows sleep (monotonic often pauses while asleep).
-    _WAKE_GAP_S = 20.0
+    waited_s = asked_s = 0.0
     while not stop_event.is_set():
         try:
             # Laptop sleep/wake / long stall → force reconnect heartbeat immediately
             # so website Agents do not sit Offline until the next 12s tick.
             now_mono = time.monotonic()
             now_wall = time.time()
-            woke = (now_mono - last_mono > _WAKE_GAP_S) or (now_wall - last_wall > _WAKE_GAP_S)
+            woke = _slept(waited_s, asked_s, now_wall - last_wall, now_mono - last_mono)
             if woke:
                 fail_streak = max(fail_streak, 1)
                 print(
@@ -399,8 +422,7 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
                     agent_policy_sync.pac_nudge.set()
                     if not is_guard_paused():
                         try:
-                            pac_restore_strict_proxy()
-                            ensure_pac_still_on(silent=False)
+                            _reassert_pac_after_reconnect()
                         except Exception as exc:
                             print(f"[Gateway Guard WARNING] Post-reconnect PAC restore failed: {exc}", flush=True)
                     # Immediate second heartbeat so website Agent status flips to Connected fast.
@@ -458,9 +480,10 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
             wait_s = 1
         else:
             wait_s = 3
+        wait_mono, wait_wall = time.monotonic(), time.time()
         stop_event.wait(wait_s)
-        # last_mono stays at loop-start time; after laptop sleep the next iteration
-        # sees a large monotonic gap and forces an immediate reconnect heartbeat.
+        asked_s = wait_s
+        waited_s = max(time.monotonic() - wait_mono, time.time() - wait_wall)
 
 
 COMMAND_WAIT_TIMEOUT = 40  # server holds the request ~25s

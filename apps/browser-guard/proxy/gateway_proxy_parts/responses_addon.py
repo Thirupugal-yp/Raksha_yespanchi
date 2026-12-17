@@ -5632,7 +5632,11 @@ class BrowserAIInterceptor:
         # A signed cloud-blob PUT (files.oaiusercontent.com …) is ALWAYS the user's file bytes —
         # a .json/.jsonl attachment must never be mistaken for File-API metadata and dropped.
         _is_blob_put = (upload_reason or "").lower().startswith("cloud blob storage upload")
-        if is_upload and not _is_blob_put and is_json_api_metadata_body(raw_bytes, host):
+        if (
+            is_upload and not _is_blob_put and is_json_api_metadata_body(raw_bytes, host)
+            # "config.json" sent as the raw request body is the file itself
+            and not is_announced_upload_size(len(raw_bytes or b""))
+        ):
             # File-API metadata (file create / library search / library attach): learn the
             # name binding only — it is not a file to scan and not a user prompt to log.
             try:
@@ -6260,6 +6264,8 @@ class BrowserAIInterceptor:
                     remember_upload_filename(resp_ids[0], req_name)
                     remember_pending_upload_name_for_domain(bind, req_name)
                     rename_recent_nameless_caches(bind, req_name, resp_ids[0])
+                if resp_ids:
+                    bind_upload_id_to_cache(bind, resp_ids[0], req_bytes)
             except Exception:
                 pass
         except Exception:

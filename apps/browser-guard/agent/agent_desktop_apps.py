@@ -1362,15 +1362,11 @@ def _enforce_mac_desktop_proxy_path() -> None:
         return
     # Re-assert system Auto Proxy so Electron apps that re-read settings stay on PAC.
     try:
-        from agent_config import PAC_HTTP_HOST, PAC_HTTP_PORT
-        from guard_platform import set_system_proxy_pac
+        from agent_pac_orchestration import ensure_pac_still_on
 
-        host = (PAC_HTTP_HOST or "").strip()
-        port = int(PAC_HTTP_PORT or 0)
-        # Never invent loopback — PAC host/port come from .env / synced config only.
-        if host and port > 0:
-            pac_url = f"http://{host}:{port}/proxy.pac"
-            set_system_proxy_pac(True, pac_url, silent=True)
+        # The URL in use, with its ?v=. A URL of its own here made this check and the heartbeat
+        # overwrite each other, and browsers re-read the proxy every time.
+        ensure_pac_still_on(silent=True)
     except Exception:
         pass
     # Re-arm NODE_EXTRA_CA_CERTS at most every 5 min (avoid launchctl spam every 20s).

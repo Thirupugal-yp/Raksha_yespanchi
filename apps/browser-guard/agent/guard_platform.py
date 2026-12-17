@@ -2531,10 +2531,30 @@ def _set_windows_proxy_pac(enable: bool, pac_url: str, silent: bool) -> bool:
         return False
 
 
+def _mac_pac_already_set(service: str, pac_url: str) -> bool:
+    """True when this network service already uses exactly this PAC URL."""
+    got = subprocess.run(
+        ["networksetup", "-getautoproxyurl", service],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    lines = {ln.strip() for ln in (got.stdout or "").splitlines()}
+    return f"URL: {pac_url}" in lines and "Enabled: Yes" in lines
+
+
 def _set_mac_proxy_pac(enable: bool, pac_url: str, silent: bool) -> bool:
     ok_any = False
+    changed = False
     for service in _mac_network_services():
         try:
+            # Writing the same value again still makes every browser re-read its proxy.
+            if enable and _mac_pac_already_set(service, pac_url):
+                ok_any = True
+                continue
+            changed = True
             if enable:
                 set_url = subprocess.run(
                     ["networksetup", "-setautoproxyurl", service, pac_url],
@@ -2594,7 +2614,7 @@ def _set_mac_proxy_pac(enable: bool, pac_url: str, silent: bool) -> bool:
                     ok_any = True
         except Exception as e:
             print(f"[Gateway Guard WARNING] PAC on '{service}': {e}")
-    if enable and not silent:
+    if enable and not silent and (changed or not ok_any):
         print(f"[Gateway Guard] macOS auto-proxy PAC {'ENABLED' if ok_any else 'FAILED'} -> {pac_url}")
     elif not enable and not silent:
         print("[Gateway Guard] macOS auto-proxy PAC DISABLED.")

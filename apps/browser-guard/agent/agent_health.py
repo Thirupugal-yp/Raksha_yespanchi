@@ -311,7 +311,8 @@ def health_loop(stop_event: threading.Event, proxy_port: int) -> None:
                         offline_pac_applied = True
                     proxy_was_down = True
             else:
-                if fail_streak > 0 or proxy_was_down:
+                # A failed check or two never changed the PAC, so there is nothing to restore.
+                if proxy_was_down:
                     # Network/proxy back: refresh policy + PAC even if server PAC body is empty.
                     try:
                         from agent_pac_orchestration import pac_restore_strict_proxy

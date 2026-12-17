@@ -907,7 +907,37 @@ const (
 	// Same writer packet retry. A real second Send of the same text after this
 	// gap is a new Prompt Log row, even when the employee presses Send again quickly.
 	promptDedupSameWriterWindow = 300 * time.Millisecond
+	// How long the Guard may keep re-posting one file row after the server did not answer.
+	fileRowRepostWindow = 24 * time.Hour
 )
+
+var fileRowIDPattern = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
+
+// fileRowIDFromMetadata returns the Guard's ID for one uploaded file of one Send ("" if absent).
+func fileRowIDFromMetadata(metadata map[string]any) string {
+	id, _ := metadata["file_row_id"].(string)
+	if !fileRowIDPattern.MatchString(id) {
+		return ""
+	}
+	return id
+}
+
+// differentFileRows is true when a recent row with the same file name is certainly another file:
+// the same writer gave it another row ID, or another position/caption in the Send.
+func differentFileRows(existing *BrowserAILog, prompt, rowID, writer string) bool {
+	if !promptLogWritersFromJSON(existing.Metadata)[writer] {
+		return false // the other writer's view of this file
+	}
+	var meta map[string]any
+	_ = json.Unmarshal([]byte(existing.Metadata), &meta)
+	if prevID := fileRowIDFromMetadata(meta); prevID != "" && rowID != "" {
+		return prevID != rowID
+	}
+	prev := strings.ToLower(strings.TrimSpace(existing.UserPromptFull))
+	cur := strings.ToLower(strings.TrimSpace(prompt))
+	// "a.pdf" then "note (a.pdf)": the caption arrived a moment later for the same file.
+	return !strings.Contains(prev, cur) && !strings.Contains(cur, prev)
+}
 
 // promptLogWriter: "extension" (browser extension check) or "proxy" (MitM / desktop).
 func promptLogSendID(metadata map[string]any) string {
@@ -5450,6 +5480,13 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		strings.HasPrefix(trimmedPrompt, "[DOWNLOAD") ||
 		strings.HasPrefix(trimmedPrompt, "[SCREENSHOT") ||
 		strings.HasPrefix(trimmedPrompt, "[SCREEN CAPTURE")
+	// A file the Guard captured is never "noise", whatever its name or the upload URL looks like:
+	// "app_name.txt" or "Intel(R) spec.pdf" used to be dropped by the typed-prompt filters below.
+	if scanned, _ := metadata["upload_scan"].(bool); scanned {
+		if name, _ := metadata["file_name"].(string); strings.TrimSpace(name) != "" {
+			isUpload = true
+		}
+	}
 
 	// Never persist internal loopback, private networks, or internal portal traffic as Browser AI Prompt Logs
 	metaDom := ""
@@ -5483,7 +5520,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		}, "", nil
 	}
 
-	if strings.Contains(metaURL, "/uc/") || strings.Contains(metaURL, "/lat/") || strings.Contains(metaURL, "/telemetry") || strings.Contains(metaURL, "/beacon") || strings.Contains(metaURL, "/analytics") || strings.Contains(metaURL, "/ces/") {
+	if !isUpload && (strings.Contains(metaURL, "/uc/") || strings.Contains(metaURL, "/lat/") || strings.Contains(metaURL, "/telemetry") || strings.Contains(metaURL, "/beacon") || strings.Contains(metaURL, "/analytics") || strings.Contains(metaURL, "/ces/")) {
 		return &BrowserAILog{
 			ID:                uuid.New().String(),
 			Timestamp:         time.Now(),
@@ -5503,7 +5540,9 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 
 	if !isUpload {
 
-		if trimmedPrompt == "" || lowTrimmed == "ping" || lowTrimmed == "pong" || lowTrimmed == "heartbeat" || strings.HasPrefix(lowTrimmed, "count=") || IsNonPromptWireRequest(promptFull) {
+		// A send ID means a person pressed Send: "what is app_name" is a question, not telemetry.
+		realSend := promptLogSendID(metadata) != ""
+		if trimmedPrompt == "" || (!realSend && (lowTrimmed == "ping" || lowTrimmed == "pong" || lowTrimmed == "heartbeat" || strings.HasPrefix(lowTrimmed, "count=") || IsNonPromptWireRequest(promptFull))) {
 			return &BrowserAILog{
 				ID:                uuid.New().String(),
 				Timestamp:         time.Now(),
@@ -6118,9 +6157,10 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 			"(user_prompt_full LIKE '[SITE BLOCKED]%' OR user_prompt_preview LIKE '[SITE BLOCKED]%')",
 		)
 	} else if cleanAttachmentName != "" {
+		// Exact name only: a "contains" match merged "1.png" into "11.png" and lost the file.
 		dedupQuery = dedupQuery.Where(
-			"(LOWER(TRIM(user_prompt_full)) = ? OR LOWER(TRIM(user_prompt_preview)) = ? OR LOWER(attachment_name) = ? OR attachment_name LIKE ?)",
-			trimmedLower, previewLower, strings.ToLower(cleanAttachmentName), "%"+strings.ToLower(cleanAttachmentName)+"%",
+			"(LOWER(TRIM(user_prompt_full)) = ? OR LOWER(TRIM(user_prompt_preview)) = ? OR LOWER(attachment_name) = ?)",
+			trimmedLower, previewLower, strings.ToLower(cleanAttachmentName),
 		)
 	}
 	// For normal prompts: do NOT filter by exact prompt text in SQL — redacted
@@ -6134,6 +6174,23 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 		dedupQuery = dedupQuery.Where("agent_id = ? OR agent_id = '' OR agent_id IS NULL OR client_ip = ? OR client_ip IN ?", cleanAgentID, cleanClientIP, []string{"127.0.0.1", "::1"})
 	} else if cleanClientIP != "" {
 		dedupQuery = dedupQuery.Where("client_ip = ? OR client_ip IN ?", cleanClientIP, []string{"127.0.0.1", "::1"})
+	}
+
+	// A file row carries its own ID: the Guard posting it again (slow or restarted server)
+	// updates that row. Only a marked re-post needs the database; everything else is in memory.
+	fileRowID := fileRowIDFromMetadata(metadata)
+	if fileRowID != "" {
+		for i := range m.recentPromptLogs {
+			if strings.Contains(m.recentPromptLogs[i].Metadata, fileRowID) {
+				existing = m.recentPromptLogs[i]
+				break
+			}
+		}
+		if repost, _ := metadata["file_row_repost"].(bool); repost && existing.ID == "" {
+			_ = db.WithContext(ctx).
+				Where("created_at >= ? AND metadata LIKE ?", time.Now().Add(-fileRowRepostWindow), `%"file_row_id":"`+fileRowID+`"%`).
+				Order("created_at DESC").First(&existing).Error
+		}
 	}
 
 	recentCandidates := m.recentPromptCandidates(cleanAgentID, cleanAgentHostname, cleanClientIP, dedupDuration)
@@ -6150,7 +6207,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 			full := strings.ToLower(strings.TrimSpace(row.UserPromptFull))
 			prev := strings.ToLower(strings.TrimSpace(row.UserPromptPreview))
 			name := strings.ToLower(row.AttachmentName)
-			if full == trimmedLower || prev == previewLower || name == attach || strings.Contains(name, attach) {
+			if full == trimmedLower || prev == previewLower || name == attach {
 				filtered = append(filtered, row)
 			}
 		}
@@ -6175,6 +6232,9 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 	incomingSend := promptLogSendID(metadata)
 	incomingWriter := promptLogWriter(metadata)
 	var crossWriter *BrowserAILog
+	if existing.ID != "" {
+		recentCandidates = nil // found by its own ID
+	}
 	for i := range recentCandidates {
 		cand := &recentCandidates[i]
 		if cand.ID == "" {
@@ -6201,6 +6261,10 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 				(candPrev != "" && (candPrev == previewLower || candPrev == rawTrimmed))
 		}
 		if !matched {
+			continue
+		}
+		// Before any send-ID rule: files of ONE Send share that ID and may share a name.
+		if !isSiteBlockPrompt && cleanAttachmentName != "" && differentFileRows(cand, cleanPromptFull, fileRowID, incomingWriter) {
 			continue
 		}
 		candSend := promptLogSendIDFromJSON(cand.Metadata)

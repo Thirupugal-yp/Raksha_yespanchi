@@ -208,10 +208,52 @@ _DESKTOP_IDE_PATH_MARKERS = (
 )
 
 
+# Names the site itself gave to a file it attached: the filename of a form part, a create-file
+# request, an item of the Send's attachment list. The name filters below exist for names GUESSED
+# from page traffic (analytics.js, launch.json …); a person may attach a file with any such name,
+# and dropping it lost the file. Attached names skip every name filter.
+_ATTACHED_NAMES: dict[str, float] = {}
+_ATTACHED_NAMES_LOCK = threading.Lock()
+_ATTACHED_NAME_TTL = 60 * 60.0
+# What a script writes when it has no name ("blob" is the FormData default), never a user's file.
+_NO_NAME_LABELS = frozenset({"blob", "file", "files", "upload", "attachment", "document", "image", "data", "unknown", "untitled"})
+
+
+def _plain_base_name(name: str) -> str:
+    n = urllib.parse.unquote((name or "").strip().strip('"'))
+    return n.replace("\\", "/").rsplit("/", 1)[-1].strip()
+
+
+def trust_attached_name(name: str) -> None:
+    """Remember that a site attached a file under exactly this name."""
+    n = _plain_base_name(name)
+    low = n.lower()
+    if not n or len(n) > 255 or low in _NO_NAME_LABELS or re.search(r"[\x00-\x1f]", n):
+        return
+    has_ext = bool(re.search(r"\.[A-Za-z][A-Za-z0-9_+-]{0,15}$", n))
+    if not has_ext and (
+        _GENERATED_UPLOAD_NAME_RE.fullmatch(low)
+        or re.fullmatch(r"(?:file[-_])?[A-Za-z0-9_-]{20,}", n)          # storage id
+        or re.fullmatch(r"[0-9a-f]{8,}(?:-[0-9a-f]{4,})+", low)         # uuid
+    ):
+        return
+    now = time.time()
+    with _ATTACHED_NAMES_LOCK:
+        _ATTACHED_NAMES[low] = now
+        if len(_ATTACHED_NAMES) > 20_000:
+            for k in [k for k, ts in _ATTACHED_NAMES.items() if now - ts > _ATTACHED_NAME_TTL]:
+                _ATTACHED_NAMES.pop(k, None)
+
+
+def is_attached_name(name: str) -> bool:
+    ts = _ATTACHED_NAMES.get(_plain_base_name(name).lower())
+    return bool(ts) and time.time() - ts < _ATTACHED_NAME_TTL
+
+
 def _is_desktop_ide_config_name(name: str) -> bool:
     """True for IDE/agent config basenames that must never be treated as ChatGPT uploads."""
     n = (name or "").strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return bool(n) and n in _DESKTOP_IDE_CONFIG_NAMES
+    return bool(n) and n in _DESKTOP_IDE_CONFIG_NAMES and not is_attached_name(n)
 
 
 def _is_desktop_ide_config_path(path: str) -> bool:
@@ -243,6 +285,8 @@ def _is_generic_vendor_media_label(name: str) -> bool:
 
 def _is_fake_upload_name(name: str) -> bool:
     n = (name or "").strip().lower()
+    if is_attached_name(n):
+        return False
     if not n or n in _FAKE_UPLOAD_NAMES:
         return True
     if _is_desktop_ide_config_name(n):
@@ -259,6 +303,8 @@ def _is_wire_junk_filename(name: str) -> bool:
     n = (name or "").strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
     if not n:
         return True
+    if is_attached_name(n):
+        return False
     if n in _WIRE_JUNK_EXACT or n in _FAKE_UPLOAD_NAMES:
         return True
     if _is_desktop_ide_config_name(n):
@@ -435,6 +481,8 @@ def _is_real_user_upload_name(name: str) -> bool:
     a site host or chat-tab title leaked from ChatGPT wire.
     """
     n = (name or "").strip()
+    if n and is_attached_name(n):
+        return True
     if not n or _is_fake_upload_name(n):
         return False
     if _is_wire_junk_filename(n):
@@ -800,6 +848,7 @@ def _filename_from_multipart_or_headers(raw: bytes = b"", headers=None, raw_text
                         raw_name = m.group(1).decode("utf-8", errors="ignore")
                     except Exception:
                         raw_name = m.group(1).decode("latin-1", errors="ignore")
+                    trust_attached_name(raw_name)
                     got = _sanitize_upload_filename(raw_name)
                     if got:
                         return got
@@ -1126,6 +1175,33 @@ def _nested_json_send_names(raw_text: str) -> list[str]:
     return out
 
 
+def _whole_names_in_send(raw_text: str) -> list[str]:
+    """Names read from their own field, complete. The text patterns used afterwards stop at quotes,
+    semicolons and spaces, so "Bob's notes; v2.txt" came out as "v2.txt"."""
+    text = raw_text or ""
+    found: list[str] = []
+    if text.lstrip()[:2] == "--":
+        for line in re.findall(r"content-disposition:[^\r\n]+", text, re.I):
+            m = re.search(r'filename="([^"\r\n]+)"', line, re.I)
+            if m:
+                trust_attached_name(m.group(1))
+                found.append(_plain_base_name(m.group(1)))
+    elif text.lstrip()[:1] == "{":
+        found = [x["name"] for x in send_file_items(text)]
+        try:
+            obj = json.loads(text)
+            for k in ("file_name", "fileName", "filename"):
+                if isinstance(obj.get(k), str):
+                    found.append(_plain_base_name(obj[k]))
+        except Exception:
+            pass
+    out: list[str] = []
+    for n in found:
+        if _is_real_user_upload_name(n) and n.lower() not in {x.lower() for x in out}:
+            out.append(n)
+    return out
+
+
 def extract_all_attachment_filenames_from_send(raw_text: str) -> list[str]:
     """All real filenames referenced on a chat Send — any wire shape, any AI site."""
     raw_text = _isolate_active_send_message(raw_text)
@@ -1138,7 +1214,8 @@ def extract_all_attachment_filenames_from_send(raw_text: str) -> list[str]:
             raw_text = json.dumps(json.loads(raw_text), ensure_ascii=False)
         except Exception:
             pass
-    names = list(_extract_names_from_one_text(raw_text))
+    names = _whole_names_in_send(raw_text)
+    names += [n for n in _extract_names_from_one_text(raw_text) if n.lower() not in {x.lower() for x in names}]
     # Combine nested / form-encoded wires
     try:
         for n in _nested_json_send_names(raw_text):
@@ -1313,7 +1390,7 @@ def _known_size_for_name(name: str) -> int:
     return got[0]
 
 
-def _learn_name_sizes_from_json(raw_text: str) -> None:
+def _learn_name_sizes_from_json(raw_text: str, attached: bool = False) -> None:
     """Record (name, size) pairs that sit in the same JSON object of a create-file body."""
     try:
         data = json.loads(raw_text or "")
@@ -1335,6 +1412,8 @@ def _learn_name_sizes_from_json(raw_text: str) -> None:
                 except (TypeError, ValueError):
                     continue
             if name and size > 0:
+                if attached:
+                    trust_attached_name(name)
                 got = _sanitize_upload_filename(name)
                 if got:
                     _remember_name_size(got, size)
@@ -2192,11 +2271,23 @@ def _dedupe_cached_uploads_by_bytes(cached_list: list[dict]) -> list[dict]:
             elif unnamed:
                 named = {}  # every name is borrowed: keep the file's own (placeholder) row
         if named:
+            # One file attached twice: one row, but remember the copies (match_uploads_to_send).
+            for i, (k, e) in enumerate(named.items()):
+                same = {str(m.get("cache_uid") or id(m)): m for m in members
+                        if (m.get("file_name") or "").strip().lower() == k or (i == 0 and m in unnamed)}
+                if not same:
+                    continue
+                copies = len(same) - 1 + max(int(m.get("dup_n") or 0) for m in same.values())
+                if copies > int(e.get("dup_n") or 0):
+                    e["dup_n"] = copies
             collapsed_from_bytes.extend(named.values())
         else:
             best = unnamed[0]
             for e in unnamed[1:]:
                 best = _prefer_named_upload(best, e)
+            copies = len({str(m.get("cache_uid") or id(m)) for m in unnamed}) - 1
+            if copies > int(best.get("dup_n") or 0):
+                best["dup_n"] = copies
             collapsed_from_bytes.append(best)
 
     final_candidates = collapsed_from_bytes + no_bytes
@@ -2213,15 +2304,7 @@ def _dedupe_cached_uploads_by_bytes(cached_list: list[dict]) -> list[dict]:
         return bytes(r) if isinstance(r, (bytes, bytearray)) else b""
 
     def _same_file(a: dict, b: dict) -> bool:
-        ra, rb = _rb(a), _rb(b)
-        # Empty / name-only rows belong to the sibling that already has bytes.
-        if not ra or not rb:
-            return True
-        if ra == rb:
-            return True
-        # Tiny files are real attachments. Different bytes = different files.
-        short, long_ = (ra, rb) if len(ra) <= len(rb) else (rb, ra)
-        return long_.startswith(short) or long_.endswith(short)  # chunk of the same upload
+        return _queue_rows_same_upload(_rb(a), _rb(b))
 
     out: list[dict] = []
     name_groups: dict[str, list[dict]] = {}
@@ -3172,11 +3255,12 @@ def _multipart_part_is_file(hdr: str, body: bytes) -> bool:
     return False
 
 
-def iter_multipart_file_parts(raw: bytes, content_type: str = "") -> list[tuple[str, bytes, str]]:
+def iter_multipart_file_parts(raw: bytes, content_type: str = "", keep_empty: bool = False) -> list[tuple[str, bytes, str]]:
     """(name, bytes, part content-type) for every file part when one request carries 2+ parts.
 
     Every file part is returned, even when its filename is a placeholder: the name can be
     bound later (file_id / Send body), but dropping the part loses the file entirely.
+    0-byte files count as parts but are returned only with keep_empty.
     """
     if not raw or len(raw) < 64:
         return []
@@ -3192,6 +3276,7 @@ def iter_multipart_file_parts(raw: bytes, content_type: str = "") -> list[tuple[
     if not boundary:
         return [(n, b, "") for n, b in _iter_multipart_named_files_legacy(raw)]
     out: list[tuple[str, bytes, str]] = []
+    n_parts = 0
     delim = b"--" + boundary
     for seg in raw.split(delim)[1:]:
         if seg[:2] == b"--":  # closing delimiter
@@ -3207,10 +3292,13 @@ def iter_multipart_file_parts(raw: bytes, content_type: str = "") -> list[tuple[
             continue
         hdr = seg[:hdr_end].decode("utf-8", errors="ignore")
         hm = re.search(r'filename\*=(?:UTF-8\'\')?["\']?([^"\';\r\n]+)["\']?', hdr, re.I) or re.search(
+            r'filename="([^"\r\n]+)"', hdr, re.I  # quoted: "Bob's notes; v2.txt" is one name
+        ) or re.search(
             r'filename=["\']?([^"\';\r\n]+)["\']?', hdr, re.I
         )
         name = ""
         if hm:
+            trust_attached_name(hm.group(1))
             try:
                 from urllib.parse import unquote as _unq
                 name = _sanitize_upload_filename(_unq(hm.group(1)))
@@ -3225,15 +3313,17 @@ def iter_multipart_file_parts(raw: bytes, content_type: str = "") -> list[tuple[
             body = body[:-2]
         elif body.endswith(b"\n"):
             body = body[:-1]
-        if not body or not _multipart_part_is_file(hdr, body):
+        if not _multipart_part_is_file(hdr, body):
             continue
-        out.append((name, body, part_ct))
+        n_parts += 1
+        if body or (keep_empty and name):
+            out.append((name, body, part_ct))
     # A nameless JSON part next to the file is the request's own parameters (path, size …). Kept
     # as a "file" it took the real file's name and came back with every later Send.
     files = [p for p in out if p[0] or not is_json_api_metadata_body(p[1])]
     if files and len(files) < len(out):
         return files  # even a single one: the whole body would be read as its first part
-    return out if len(out) >= 2 else []
+    return out if n_parts >= 2 else []
 
 
 def iter_multipart_named_files(raw: bytes) -> list[tuple[str, bytes]]:
@@ -3691,7 +3781,7 @@ def remember_file_create_handshake(raw_text: str, domain: str, raw_bytes: bytes 
     if not _is_file_metadata_handshake(raw_bytes or b"", raw_text or "", path):
         return False
     if domain:
-        _learn_name_sizes_from_json(raw_text or "")
+        _learn_name_sizes_from_json(raw_text or "", attached=True)
         ingest_upload_filenames_from_body(raw_text or "", domain)
         for n in extract_all_attachment_filenames_from_send(raw_text or ""):
             remember_pending_upload_name_for_domain(domain, n)
@@ -3871,11 +3961,12 @@ def wait_bind_real_upload_names(
 
 def _queue_rows_same_upload(a: bytes, b: bytes) -> bool:
     """True when two same-named queue rows are one upload (placeholder or chunk), not two files."""
-    if not a or not b:
-        return True
-    if a == b:
+    if not a or not b or a == b:
         return True
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    if len(short) < 32:
+        # "hi" and "hi there" are two small files; only a name-only field is a placeholder.
+        return short.lstrip()[:10].lower() == b"file name:"
     return long_.startswith(short) or long_.endswith(short)
 
 
@@ -5119,6 +5210,241 @@ def extract_attachment_filename_from_send(raw_text: str) -> str:
     """Best-effort filename from a chat Send JSON body."""
     names = extract_all_attachment_filenames_from_send(raw_text or "")
     return names[0] if names else ""
+
+
+_SEND_FILE_LIST_KEYS = frozenset({
+    "attachments", "files", "documents", "fileattachments", "imageattachments", "file_list", "filelist",
+    "uploadedfiles", "uploaded_files", "uploads", "file_uuids", "fileuuids", "file_ids", "fileids",
+    "attachment_ids", "attachmentids", "document_ids", "documentids", "ref_file_ids", "ref_files",
+})
+_SEND_FILE_NAME_KEYS = ("file_name", "fileName", "filename", "name", "title")
+_SEND_FILE_ID_KEYS = (
+    "file_id", "fileId", "file_uuid", "fileUuid", "uuid", "id", "attachment_id", "attachmentId",
+    "document_id", "documentId", "upload_id", "uploadId",
+)
+
+
+def _send_file_holders(obj) -> list[dict]:
+    """Objects of a decoded chat Send that can list THIS turn's files (never earlier turns)."""
+    if not isinstance(obj, dict):
+        return []
+    holders = [obj]
+    msgs = obj.get("messages")
+    if not msgs and isinstance(obj.get("conversation"), dict):
+        msgs = obj["conversation"].get("messages")
+    if isinstance(msgs, dict):
+        msgs = list(msgs.values())
+    if isinstance(msgs, list):
+        for m in reversed(msgs):
+            if not isinstance(m, dict):
+                continue
+            author = m.get("author") if isinstance(m.get("author"), dict) else {}
+            if str(author.get("role") or m.get("role") or "").lower() in ("user", ""):
+                holders.append(m)
+                if isinstance(m.get("metadata"), dict):
+                    holders.append(m["metadata"])
+                break
+    if isinstance(obj.get("message"), dict):
+        holders.append(obj["message"])
+    return holders
+
+
+def _inline_send_file_text(item) -> str | None:
+    """Text of a file written inside the Send itself, or None when the item only points at an upload."""
+    if not isinstance(item, dict):
+        return None
+    for k in ("extracted_content", "extractedContent"):
+        if isinstance(item.get(k), str):
+            return item[k]
+    if not any(isinstance(item.get(k), str) and item.get(k) for k in _SEND_FILE_NAME_KEYS):
+        return None
+    for k in ("content", "text"):
+        v = item.get(k)
+        if isinstance(v, str) and v.strip():
+            # base64 / data: bodies are decoded by extract_all_inline_attachment_bytes
+            if v.startswith("data:") or re.fullmatch(r"[A-Za-z0-9+/=\s]{80,}", v):
+                return None
+            return v
+    return None
+
+
+def split_inline_send_files(raw_text: str) -> tuple[list[dict], str]:
+    """Take files whose text sits inside the Send out of the body.
+
+    claude.ai uploads some files and writes small text files straight into the Send
+    (attachments[].extracted_content). Mixed with upload-cache matching those files were lost or
+    took an uploaded file's place. Returns (one row per such file, body without them).
+    """
+    text = raw_text or ""
+    if text.lstrip()[:1] != "{":
+        return [], text
+    try:
+        obj = json.loads(text)
+    except Exception:
+        return [], text
+    rows: list[dict] = []
+    send_key = _bytes_name_fingerprint(text.encode("utf-8", errors="ignore"))  # a resend of the same request
+    for holder in _send_file_holders(obj):
+        for key, items in holder.items():
+            if str(key).lower() not in _SEND_FILE_LIST_KEYS or not isinstance(items, list):
+                continue
+            rest = []
+            for it in items:
+                body = _inline_send_file_text(it)
+                if body is None:
+                    rest.append(it)
+                    continue
+                name = next((it[k] for k in _SEND_FILE_NAME_KEYS if isinstance(it.get(k), str) and it.get(k).strip()), "")
+                trust_attached_name(name)
+                name = _sanitize_upload_filename(name) or "pasted-text.txt"
+                ctype = next((it[k] for k in ("file_type", "fileType", "mime_type", "media_type")
+                              if isinstance(it.get(k), str) and "/" in it[k]), "text/plain")
+                now = time.time()
+                rows.append({
+                    "ts": now,
+                    "file_name": name,
+                    "content_type": ctype,
+                    "raw_bytes": body.encode("utf-8", errors="ignore"),
+                    "cache_uid": f"send-inline|{now:.6f}|{len(rows)}|{name.lower()}",
+                    "declared_row": True,
+                    "send_key": send_key,
+                    # only when the site itself says 0 bytes; no text for a bigger file = not read
+                    "known_empty": not body and it.get("file_size", it.get("size")) == 0,
+                })
+            holder[key] = rest
+    if not rows:
+        return [], text
+    return rows, json.dumps(obj, ensure_ascii=False)
+
+
+def send_file_items(raw_text: str) -> list[dict]:
+    """Every file a JSON Send lists, duplicates kept: [{"name", "id", "size"}]. [] when it lists none.
+
+    A site may list the same file under two keys; only a second KEY can repeat a file, two equal
+    entries in one list are two files.
+    """
+    text = raw_text or ""
+    if text.lstrip()[:1] != "{":
+        return []
+    try:
+        obj = json.loads(text)
+    except Exception:
+        return []
+    out: list[dict] = []
+    for holder in _send_file_holders(obj):
+        for key, items in holder.items():
+            if str(key).lower() not in _SEND_FILE_LIST_KEYS or not isinstance(items, list):
+                continue
+            batch: list[dict] = []
+            for it in items:
+                if isinstance(it, str):
+                    v = it.strip()
+                    if not v:
+                        continue
+                    if _is_real_user_upload_name(v) and re.search(r"\.[A-Za-z][A-Za-z0-9]{0,7}$", v):
+                        batch.append({"name": v, "id": "", "size": -1})
+                    elif len(v) >= 4 and not _is_wire_endpoint_file_id(v):
+                        batch.append({"name": "", "id": v, "size": -1})
+                elif isinstance(it, dict):
+                    name = next((it[k] for k in _SEND_FILE_NAME_KEYS if isinstance(it.get(k), str) and it.get(k).strip()), "")
+                    fid = next((str(it[k]) for k in _SEND_FILE_ID_KEYS if it.get(k) and isinstance(it.get(k), (str, int))), "")
+                    size = next((it[k] for k in _SIZE_KEYS if isinstance(it.get(k), int) and not isinstance(it.get(k), bool)), -1)
+                    if name and (fid or size >= 0):
+                        trust_attached_name(name)
+                    name = _sanitize_upload_filename(name) if name else ""
+                    if name or fid:
+                        batch.append({"name": name, "id": fid, "size": size})
+            seen = [(x["name"].lower(), x["id"]) for x in out]
+            for x in batch:
+                twin = next((i for i, (n, f) in enumerate(seen)
+                             if (x["id"] and f == x["id"]) or (x["name"] and n == x["name"].lower() and not (f and x["id"]))), -1)
+                if twin >= 0:
+                    seen.pop(twin)
+                    continue
+                out.append(x)
+    return out
+
+
+def send_real_names_counted(raw_text: str) -> list[str]:
+    """Real file names of a Send, with a name repeated as often as the Send attaches it."""
+    names = [n for n in extract_all_attachment_filenames_from_send(raw_text or "") if _is_real_user_upload_name(n)]
+    listed = [x["name"] for x in send_file_items(raw_text) if _is_real_user_upload_name(x["name"])]
+    out = list(names)
+    for low in dict.fromkeys(n.lower() for n in listed):
+        have = sum(1 for n in out if n.lower() == low)
+        out.extend([n for n in listed if n.lower() == low][have:])
+    return out
+
+
+def _bare_file_id(fid: str) -> str:
+    f = (fid or "").strip().lower()
+    return f[5:] if f.startswith("file-") else f
+
+
+def bind_upload_id_to_cache(domain: str, file_id: str, request_body: bytes) -> bool:
+    """The site answered an upload with its file id: keep it on the cached bytes of that request."""
+    fid = (file_id or "").strip()
+    if not fid or not request_body:
+        return False
+    with _UPLOAD_FILE_CACHE_LOCK:
+        queues = {id(q): q for a in upload_domain_aliases(domain) for k, q in _UPLOAD_FILE_QUEUES.items()
+                  if k == _upload_queue_key(a, _current_monitor_surface(domain))}
+        done = False
+        for q in queues.values():
+            for e in sorted(q, key=lambda x: float(x.get("ts") or 0), reverse=True):
+                raw = e.get("raw_bytes") or b""
+                if raw and not (e.get("file_id") or "").strip() and bytes(raw) in request_body:
+                    e["file_id"] = fid
+                    done = True
+                    break
+        return done
+
+
+def match_uploads_to_send(cached_list: list[dict], raw_text: str, raw_bytes: bytes = b"") -> list[dict]:
+    """Make the uploaded rows agree with the file list written in the Send.
+
+    - The same bytes uploaded twice are one cache row: give every listed copy its own row.
+    - Safe files kept from an earlier blocked Send are dropped when this Send does not list them.
+    Fresh uploads are never dropped: some sites list fewer files than they attach.
+    """
+    items = send_file_items(raw_text)
+    if not items and (raw_bytes or b"").lstrip()[:2] == b"--":  # prompt and files in one form body
+        items = [{"name": n or "", "id": "", "size": len(b or b"")} for n, b, _ct in iter_multipart_file_parts(raw_bytes, "", keep_empty=True)]
+        have = {(e.get("file_name") or "").strip().lower() for e in cached_list}
+        # The request itself shows these files are empty; nothing was missed.
+        cached_list = list(cached_list) + [
+            {"ts": time.time(), "file_name": it["name"], "content_type": "application/octet-stream", "raw_bytes": b"",
+             "cache_uid": f"send-empty|{time.time():.6f}|{i}", "declared_row": True, "known_empty": True}
+            for i, it in enumerate(items) if it["size"] == 0 and it["name"].lower() not in have
+        ]
+    if not items or not cached_list:
+        return cached_list
+    rows = list(cached_list)
+    for src in list(rows):
+        while len(rows) < len(items) and int(src.get("dup_n") or 0) > int(src.get("_dup_used") or 0):
+            src["_dup_used"] = int(src.get("_dup_used") or 0) + 1
+            twin = dict(src)
+            twin.update(dup_n=0, _dup_used=0, declared_row=True,
+                        cache_uid=f"{src.get('cache_uid') or id(src)}|dup{src['_dup_used']}")
+            rows.append(twin)
+    extra = len(rows) - len(items)
+    if extra <= 0:
+        for e in rows:
+            e["declared_row"] = True  # each one is a listed file: never fold equal ones again
+        return rows
+    ids = {_bare_file_id(x["id"]) for x in items if x["id"]}
+    names = {x["name"].lower() for x in items if x["name"]}
+
+    def listed(e: dict) -> bool:
+        fid = _bare_file_id(e.get("file_id") or "")
+        return bool(fid and fid in ids) or (e.get("file_name") or "").strip().lower() in names
+
+    stale = [e for e in rows if (e.get("upload_reason") or "") == "retained_safe_file" and not listed(e)]
+    stale.sort(key=lambda e: float(e.get("ts") or 0))
+    drop = {id(e) for e in stale[:extra]}
+    if drop:
+        print(f"[Gateway Proxy] FILE SEND ignores {len(drop)} file(s) kept from an earlier blocked Send", flush=True)
+    return [e for e in rows if id(e) not in drop]
 
 
 def extract_inline_attachment_bytes(raw_text: str) -> tuple[bytes, str, str]:
@@ -7324,6 +7650,16 @@ _FILENAME_STAMP_RES = [
     re.compile(r"\bWA\d{3,}\b", re.I),
     re.compile(r"\(\d{1,3}\)"),
 ]
+
+
+def is_announced_upload_size(size: int) -> bool:
+    """True when a create-file request just announced a JSON-like file of exactly this size."""
+    now = time.time()
+    with _PENDING_NAME_SIZES_LOCK:
+        return any(
+            want == size and now - ts < _PENDING_NAME_SIZE_TTL and re.search(r"json|ipynb|har|map|webmanifest|lock$", name.rsplit(".", 1)[-1])
+            for name, (want, ts, _orig) in _PENDING_NAME_SIZES.items()
+        )
 
 
 def is_json_api_metadata_body(raw_bytes: bytes, host: str = "") -> bool:

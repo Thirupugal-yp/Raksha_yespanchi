@@ -223,6 +223,51 @@ def _run_file_post(post, label: str = "") -> None:
         _FILE_POST_POOL.submit(_safe)
 
 
+_FAILED_FILE_POSTS: list = []  # (post, label, first failure): rows the server has not accepted yet
+_FAILED_FILE_POSTS_LOCK = threading.Lock()
+_FAILED_FILE_POSTS_RUNNING = False
+_FAILED_FILE_POST_DELAY = 30.0
+_FAILED_FILE_POST_MAX_AGE = 24 * 3600.0  # = fileRowRepostWindow on the server
+
+
+def _retry_file_post_later(post, label: str) -> None:
+    """Keep a file row until the server takes it (the row ID stops duplicates)."""
+    global _FAILED_FILE_POSTS_RUNNING
+    print(f"[Gateway Proxy WARNING] File log not accepted yet, will retry | {label}", flush=True)
+    job = (globals().get("wrap_client_ctx") or (lambda fn: fn))(post)
+    with _FAILED_FILE_POSTS_LOCK:
+        _FAILED_FILE_POSTS.append((job, label, time.time()))
+        if _FAILED_FILE_POSTS_RUNNING:
+            return
+        _FAILED_FILE_POSTS_RUNNING = True
+
+    def _loop() -> None:
+        global _FAILED_FILE_POSTS_RUNNING
+        while True:
+            time.sleep(_FAILED_FILE_POST_DELAY)
+            with _FAILED_FILE_POSTS_LOCK:
+                if not _FAILED_FILE_POSTS:
+                    _FAILED_FILE_POSTS_RUNNING = False
+                    return
+                waiting = list(_FAILED_FILE_POSTS)
+            for item in waiting:  # one refused row must not hold back the others
+                job, label, since = item
+                try:
+                    ok = job()
+                except Exception as e:
+                    print(f"[Gateway Proxy WARNING] File log retry failed | {label}: {e}", flush=True)
+                    ok = False
+                expired = time.time() - since > _FAILED_FILE_POST_MAX_AGE
+                if ok or expired:
+                    with _FAILED_FILE_POSTS_LOCK:
+                        _FAILED_FILE_POSTS.remove(item)
+                        left = len(_FAILED_FILE_POSTS)
+                    state = "accepted on retry" if ok else "given up after 24h"
+                    print(f"[Gateway Proxy] File log {state} | {label} | left={left}", flush=True)
+
+    threading.Thread(target=_loop, daemon=True, name="file-log-retry").start()
+
+
 def _remember_log_id(resp, reply: dict | None) -> None:
     """Keep the id of the log row the server wrote, so its text can be completed later."""
     if reply is None:
@@ -746,6 +791,136 @@ def enforce_file_send_policy(
         print(f"[Gateway Proxy] FILE SEND BLOCKED (repeat after rule hit) | {host}")
         return True, repeat_msg, "", 0, False
 
+    # Files written inside the Send are complete as they are; only uploads need cache matching.
+    inline_rows, upload_text = split_inline_send_files(raw_text or "")
+    if inline_rows and not send_file_items(upload_text):
+        cached_list = []
+        caption = _file_send_caption(domain, host, url, path, upload_text, raw_bytes, content_type, user_prompt_hint)
+    else:
+        early, cached_list, caption = _collect_send_uploads(
+            platform=platform, domain=domain, host=host, client_ip=client_ip, url=url, method=method,
+            raw_text=upload_text, content_type=content_type, file_name_hint=file_name_hint, path=path,
+            raw_bytes=raw_bytes, user_prompt_hint=user_prompt_hint, quiet_miss=bool(inline_rows),
+        )
+        if early is not None and not inline_rows:
+            return early
+    return _judge_send_files(
+        platform=platform, domain=domain, host=host, client_ip=client_ip, url=url, method=method,
+        raw_text=raw_text, content_type=content_type, file_name_hint=file_name_hint, path=path,
+        raw_bytes=raw_bytes, rewrite_out=rewrite_out, cached_list=cached_list + inline_rows, caption=caption,
+    )
+
+
+def _file_send_caption(
+    domain: str, host: str, url: str, path: str, raw_text: str, raw_bytes: bytes, content_type: str,
+    user_prompt_hint: str,
+) -> str:
+    """The note typed beside the files of this Send ("" when there is none)."""
+    caption = ""
+    try:
+        caption = _extract_file_send_user_caption(
+            raw_text or "",
+            content_type or "",
+            host,
+            url,
+        )
+    except Exception:
+        caption = ""
+    composer_caption = ""
+    try:
+        composer_caption = peek_recent_composer_caption(domain, max_age=120.0) or ""
+    except Exception:
+        composer_caption = ""
+    from_body = ""
+    try:
+        from_body = extract_prompt_universal(
+            raw_bytes or (raw_text or "").encode("utf-8", errors="ignore"),
+            content_type or "",
+            host,
+            url,
+        ) or ""
+    except Exception:
+        from_body = ""
+    parts_caption = ""
+    form_caption = ""
+    try:
+        fields = multipart_text_fields(raw_bytes or b"", content_type or "")
+        if fields:
+            form_caption = (
+                fields.get("prompt")
+                or fields.get("message")
+                or fields.get("text")
+                or fields.get("query")
+                or fields.get("q")
+                or ""
+            )
+    except Exception:
+        form_caption = ""
+    if raw_text:
+        for m in re.finditer(
+            r'"parts"\s*:\s*\[[^\]]{0,80000}?"((?:[^"\\]|\\.){1,400})"',
+            raw_text or "",
+            re.I,
+        ):
+            try:
+                t = json.loads(f'"{m.group(1)}"')
+            except Exception:
+                t = (m.group(1) or "").replace("\\n", "\n").replace('\\"', '"')
+            t = (t or "").strip()
+            if not t or len(t) > 500:
+                continue
+            if t.startswith(("file-", "sediment://", "file-service://", "http")):
+                continue
+            if "." in t and len(t) < 180 and re.search(r"\.[A-Za-z0-9]{2,5}$", t):
+                continue
+            if looks_like_user_prompt(t) and not _looks_like_filename_only(t):
+                parts_caption = t
+                break
+    try:
+        extra_caps = _caption_strings_from_body(raw_text or "", raw_bytes or b"")
+    except Exception:
+        extra_caps = []
+    # Caption = typed chat note only. Never scrape file-body / wire leftovers into
+    # the Prompt Log (that looked like random "predict" text next to Allowed rows).
+    caption = _pick_file_caption(
+        form_caption,
+        user_prompt_hint,
+        caption,
+        composer_caption,
+        from_body,
+        parts_caption,
+        extra=None,
+    )
+    _ = extra_caps  # kept for debug callers; not used as Prompt Log caption
+    if caption:
+        print(f"[Gateway Proxy] FILE CAPTION | {domain} | {caption[:80]!r} | path={(path or '')[:120]}")
+        try:
+            consume_composer_caption(domain)
+        except Exception:
+            pass
+    return caption
+
+
+def _collect_send_uploads(
+    *,
+    platform: str,
+    domain: str,
+    host: str,
+    client_ip: str,
+    url: str,
+    method: str,
+    raw_text: str,
+    content_type: str,
+    file_name_hint: str,
+    path: str,
+    raw_bytes: bytes,
+    user_prompt_hint: str,
+    quiet_miss: bool = False,
+) -> tuple[tuple | None, list[dict], str]:
+    """Find the uploaded files of this Send: (final answer or None, upload rows, caption).
+
+    quiet_miss: an upload that was never captured becomes an unread row instead of ending here.
+    """
     has_pending = bool(domain and _domain_has_pending_upload_cache(domain))
     # Pending domain cache alone must NOT mark a Send as "has attachment" — that pulled
     # every old cached file into the next Prompt Log row (1 attach → N old files).
@@ -791,7 +966,7 @@ def enforce_file_send_policy(
     # A pure text prompt (no attachment markers and no cached upload matched by file id)
     # must NEVER be treated as a file upload or consume pending upload cache.
     if not has_attach and not cached_list:
-        return False, "", "", 0, False
+        return (False, "", "", 0, False), [], ""
 
     expected_n = 0
     try:
@@ -865,7 +1040,7 @@ def enforce_file_send_policy(
             pass
 
     if not has_attach and not cached_list:
-        return False, "", "", 0, False
+        return (False, "", "", 0, False), [], ""
 
     if has_attach:
         inlines = extract_all_inline_attachment_bytes(raw_text or "")
@@ -969,7 +1144,7 @@ def enforce_file_send_policy(
                 f"{host} {path[:120]!r}",
                 flush=True,
             )
-            return False, "", "", 0, False
+            return (False, "", "", 0, False), [], ""
 
     # Cache miss but Send clearly carries file/voice — never fail-open for Block Upload.
     all_hints: list[str] = []
@@ -1022,6 +1197,20 @@ def enforce_file_send_policy(
         except Exception as _hyd_exc:
             print(f"[Gateway Proxy WARNING] local file hydrate failed: {_hyd_exc}", flush=True)
 
+    if quiet_miss and not cached_list and has_attach:
+        # The same Send also carries files we did read: keep one unread row per missing upload
+        # so every file is judged and logged together.
+        cached_list = [
+            {
+                "file_name": it["name"] or lookup_upload_filename(it["id"]) or f"unread-file-{i + 1}.bin",
+                "content_type": "application/octet-stream",
+                "raw_bytes": b"",
+                "ts": time.time(),
+                "cache_uid": f"send-unread|{time.time():.6f}|{i}",
+            }
+            for i, it in enumerate(send_file_items(raw_text or "") or [{"name": "", "id": ""}])
+        ]
+
     if not cached_list and has_attach:
         if not all_hints:
             all_hints = ["attachment"]
@@ -1044,7 +1233,7 @@ def enforce_file_send_policy(
                 f"{host} {path[:120]!r}",
                 flush=True,
             )
-            return False, "", "", 0, False
+            return (False, "", "", 0, False), [], ""
         if (
             hint == "attachment"
             and not _extract_file_ids_from_chat(raw_text or "")
@@ -1080,7 +1269,7 @@ def enforce_file_send_policy(
                 ids=[],
                 message=vf_msg,
             )
-            return True, vf_msg, "", 1, False
+            return (True, vf_msg, "", 1, False), [], ""
         is_voice = bool((
             chat_carries_attachment(raw_text) and _extract_transcript_fields_from_json(raw_text or "")
         ) or _looks_like_audio(b"", content_type, hint))
@@ -1114,7 +1303,7 @@ def enforce_file_send_policy(
                 ids=_extract_file_ids_from_chat(raw_text or ""),
                 message=msg,
             )
-            return True, msg, "", 0, False
+            return (True, msg, "", 0, False), [], ""
 
         # Voice/transcript or caption text still get regex+bot even without file bytes.
         transcript = _extract_transcript_fields_from_json(raw_text or "")
@@ -1199,7 +1388,7 @@ def enforce_file_send_policy(
                     ids=_extract_file_ids_from_chat(raw_text or ""),
                     message=msg,
                 )
-                return True, msg, "", 1, cap_done
+                return (True, msg, "", 1, cap_done), [], ""
             if rule_hit and rule_action == "REDACT":
                 notice = _warning_for_rule_name(rule_name) or "Gateway Guard redaction policy."
                 for idx, h_item in enumerate(all_hints):
@@ -1229,7 +1418,7 @@ def enforce_file_send_policy(
                 from config_caches_rules import is_already_handled_by_extension
                 if is_already_handled_by_extension(domain, caption or "", (all_hints[0] if all_hints else "")):
                     print(f"[Gateway Proxy] Extension already handled file/prompt on {domain}. Skipping proxy wire duplicate rows.")
-                    return False, "", "", 1, cap_done
+                    return (False, "", "", 1, cap_done), [], ""
             except Exception:
                 pass
 
@@ -1275,7 +1464,7 @@ def enforce_file_send_policy(
                     ids=_extract_file_ids_from_chat(raw_text or ""),
                     message=vf_msg,
                 )
-                return True, vf_msg, "", 1, cap_done
+                return (True, vf_msg, "", 1, cap_done), [], ""
 
             log_caption = (caption or "")[:500]
             for idx, h_item in enumerate(all_hints):
@@ -1305,7 +1494,7 @@ def enforce_file_send_policy(
                     return _post_nocache
 
                 _coalesce_file_log(domain, h_item, has_caption=bool(log_caption), post=_make_post_nocache())
-            return False, "", "", 1, cap_done
+            return (False, "", "", 1, cap_done), [], ""
 
         # Cache miss + real attachment markers, but bytes were never captured:
         # NEVER Allow / never skip extract+rules. Fail-closed Verification Failed + Prompt Log.
@@ -1313,7 +1502,7 @@ def enforce_file_send_policy(
             from config_caches_rules import is_already_handled_by_extension
             if is_already_handled_by_extension(domain, "", (all_hints[0] if all_hints else "")):
                 print(f"[Gateway Proxy] Extension already handled file (no caption) on {domain}. Skipping proxy wire duplicate rows.")
-                return False, "", "", 1, cap_done
+                return (False, "", "", 1, cap_done), [], ""
         except Exception:
             pass
 
@@ -1355,7 +1544,7 @@ def enforce_file_send_policy(
             ids=_extract_file_ids_from_chat(raw_text or ""),
             message=vf_msg,
         )
-        return True, vf_msg, "", 1, False
+        return (True, vf_msg, "", 1, False), [], ""
 
     # Partial cache: some attachments were captured (or a safe sibling was RETAINED after an
     # earlier blocked Send) but this Send names MORE files than the cache holds. The missing
@@ -1408,88 +1597,7 @@ def enforce_file_send_policy(
     except Exception:
         pass
 
-    caption = ""
-    try:
-        caption = _extract_file_send_user_caption(
-            raw_text or "",
-            content_type or "",
-            host,
-            url,
-        )
-    except Exception:
-        caption = ""
-    composer_caption = ""
-    try:
-        composer_caption = peek_recent_composer_caption(domain, max_age=120.0) or ""
-    except Exception:
-        composer_caption = ""
-    from_body = ""
-    try:
-        from_body = extract_prompt_universal(
-            raw_bytes or (raw_text or "").encode("utf-8", errors="ignore"),
-            content_type or "",
-            host,
-            url,
-        ) or ""
-    except Exception:
-        from_body = ""
-    parts_caption = ""
-    form_caption = ""
-    try:
-        fields = multipart_text_fields(raw_bytes or b"", content_type or "")
-        if fields:
-            form_caption = (
-                fields.get("prompt")
-                or fields.get("message")
-                or fields.get("text")
-                or fields.get("query")
-                or fields.get("q")
-                or ""
-            )
-    except Exception:
-        form_caption = ""
-    if raw_text:
-        for m in re.finditer(
-            r'"parts"\s*:\s*\[[^\]]{0,80000}?"((?:[^"\\]|\\.){1,400})"',
-            raw_text or "",
-            re.I,
-        ):
-            try:
-                t = json.loads(f'"{m.group(1)}"')
-            except Exception:
-                t = (m.group(1) or "").replace("\\n", "\n").replace('\\"', '"')
-            t = (t or "").strip()
-            if not t or len(t) > 500:
-                continue
-            if t.startswith(("file-", "sediment://", "file-service://", "http")):
-                continue
-            if "." in t and len(t) < 180 and re.search(r"\.[A-Za-z0-9]{2,5}$", t):
-                continue
-            if looks_like_user_prompt(t) and not _looks_like_filename_only(t):
-                parts_caption = t
-                break
-    try:
-        extra_caps = _caption_strings_from_body(raw_text or "", raw_bytes or b"")
-    except Exception:
-        extra_caps = []
-    # Caption = typed chat note only. Never scrape file-body / wire leftovers into
-    # the Prompt Log (that looked like random "predict" text next to Allowed rows).
-    caption = _pick_file_caption(
-        form_caption,
-        user_prompt_hint,
-        caption,
-        composer_caption,
-        from_body,
-        parts_caption,
-        extra=None,
-    )
-    _ = extra_caps  # kept for debug callers; not used as Prompt Log caption
-    if caption:
-        print(f"[Gateway Proxy] FILE CAPTION | {domain} | {caption[:80]!r} | path={(path or '')[:120]}")
-        try:
-            consume_composer_caption(domain)
-        except Exception:
-            pass
+    caption = _file_send_caption(domain, host, url, path, raw_text, raw_bytes, content_type, user_prompt_hint)
 
     cached_list = _trim_phantom_upload_caches(
         cached_list,
@@ -1498,10 +1606,7 @@ def enforce_file_send_policy(
     )
     cached_list = _dedupe_cached_uploads_by_bytes(cached_list)
     # Final hard drop: never process bare "attachment" when Send JSON has a real name.
-    send_real_names = [
-        n for n in extract_all_attachment_filenames_from_send(raw_text or "")
-        if _is_real_user_upload_name(n)
-    ]
+    send_real_names = send_real_names_counted(raw_text or "")
     if send_real_names:
         # Same real name cached more than the Send lists it = a STALE copy (a safe file held
         # after an earlier blocked Send, or an old attach). The user may have edited the file and
@@ -1590,6 +1695,7 @@ def enforce_file_send_policy(
                 clone = dict(src)
                 clone["file_name"] = n
                 clone["dup_n"] = 0
+                clone["declared_row"] = True
                 clone["_dup_used"] = 0
                 clone["cache_uid"] = f"{src.get('cache_uid') or id(src)}|dup{src['_dup_used']}"
                 matched.append(clone)
@@ -1663,7 +1769,30 @@ def enforce_file_send_policy(
         cached_list = wait_bind_real_upload_names(cached_list, raw_text or "", domain, retries=8, delay=0.20)
     except Exception as e:
         print(f"[Gateway Proxy WARNING] FILE NAME wait-bind failed: {e}")
+    # Last step: the dedupe passes above would fold these copies again.
+    cached_list = match_uploads_to_send(cached_list, raw_text or "", raw_bytes or b"")
+    return None, cached_list, caption
 
+
+def _judge_send_files(
+    *,
+    platform: str,
+    domain: str,
+    host: str,
+    client_ip: str,
+    url: str,
+    method: str,
+    raw_text: str,
+    content_type: str,
+    file_name_hint: str,
+    path: str,
+    raw_bytes: bytes,
+    rewrite_out: dict | None,
+    cached_list: list[dict],
+    caption: str,
+) -> tuple[bool, str, str, int, bool]:
+    """Extract, rule-check and log every file row of one Send."""
+    has_attach = True
     get_control_settings()
     try:
         cached_list = _repair_names_by_size(cached_list)
@@ -1758,7 +1887,7 @@ def enforce_file_send_policy(
         lbl = (p.get("store_name") or p.get("file_label") or "").strip()
         lbl_key = lbl.lower()
         real = bool(lbl_key) and _is_real_user_upload_name(lbl)
-        if fp and fp in seen_fps:
+        if fp and fp in seen_fps and not p["cached"].get("declared_row"):
             names_for_fp = seen_fps[fp]
             if not real or lbl_key in names_for_fp or "" in names_for_fp:
                 continue
@@ -1776,7 +1905,11 @@ def enforce_file_send_policy(
     def _scan_one(prep: dict) -> dict:
         label = (prep.get("store_name") or prep.get("file_label") or "attachment") or "attachment"
         extract_failed = False
-        if not prep.get("cached_bytes"):
+        if not prep.get("cached_bytes") and (prep.get("cached") or {}).get("known_empty"):
+            scanned = ""
+            local_hit, local_name, local_action, excerpt, upload_images = False, "", "", "", []
+            scan_evaluated, scan_eval_error = True, ""
+        elif not prep.get("cached_bytes"):
             # Name seen in the Send body but its bytes were never captured: say so in the
             # log instead of showing a clean "Allowed" for a file nobody read.
             print(f"[Gateway Proxy WARNING] FILE not checked (bytes not captured) | {domain} | {label}")
@@ -2388,16 +2521,22 @@ def enforce_file_send_policy(
             _label=row["file_label"],
             _cached=row.get("cached"),
             _partial=bool(row.get("partial_text")),
+            _row_id=f"{idx + 1}/{n_files}",
         ) -> None:
-            # Same FILE (name + content) already logged in this window. Same name with
-            # different content is a different file and gets its own row.
             import hashlib as _hl
-            _fp = _hl.sha1(bytes(_bytes or b"")).hexdigest()[:12] if _bytes else ""
-            if not _claim_file_row_post(f"{_label}|{_fp}", False):
+
+            _file_row_id = _hl.sha256(f"{GATEWAY_AGENT_ID}|{domain}|{_dedupe}|{_row_id}".encode()).hexdigest()[:32]
+            # Only a repeat of THIS request is dropped. Name + content was not enough: the same
+            # file sent to another site, or in the next Send, within 1.5 s lost its row.
+            _send_key = (_cached or {}).get("send_key") if isinstance(_cached, dict) else ""
+            if not _claim_file_row_post(f"{domain}|{_send_key}|{_row_id}" if _send_key else _file_row_id, False):
                 return
-            try:
-                if _partial:
-                    _sg = {**(_sg or {}), "file_text_partial": True}
+            if _partial:
+                _sg = {**(_sg or {}), "file_text_partial": True}
+            # The server keeps one row per ID, so a re-post can never add or merge a file.
+            _sg["file_row_id"] = _file_row_id
+
+            def _post() -> bool:
                 _reply: dict = {}
                 ok = post_upload_intercept(
                     platform=platform,
@@ -2422,10 +2561,15 @@ def enforce_file_send_policy(
                         target=_post_rest_of_file_text, args=(_cached, _reply.get("log_id") or "", _label),
                         daemon=True, name="gateway-file-log-rest",
                     ).start()
+                return ok
+
+            try:
+                ok = _post()
                 if ok:
                     mark_duplicate_event(domain, _dedupe)
                 else:
-                    print(f"[Gateway Proxy WARNING] File log failed to post | {_label}")
+                    _sg["file_row_repost"] = True
+                    _retry_file_post_later(_post, _label)
             except Exception as e:
                 print(f"[Gateway Proxy WARNING] File log async failed | {_label}: {e}")
 

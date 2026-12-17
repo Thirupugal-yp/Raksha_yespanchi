@@ -366,7 +366,12 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	isTelemetry := strings.Contains(reqMetaURL, "/uc/") || strings.Contains(reqMetaURL, "/lat/") || strings.Contains(reqMetaURL, "/telemetry") || strings.Contains(reqMetaURL, "/beacon") || strings.Contains(reqMetaURL, "/analytics") || strings.Contains(reqMetaURL, "/ces/")
-	if isTelemetry || logstore.IsNonPromptWireRequest(payload.Prompt) || normPrompt == "set" || normPrompt == "ping" || normPrompt == "pong" || normPrompt == "heartbeat" || normPrompt == "ready" || normPrompt == "ack" || normPrompt == "sync" {
+	// One real Send (it carries the extension's or Guard's send ID) or one captured file is never noise.
+	realSend := promptSendID(payload.Metadata) != "" || (metadataBool(payload.Metadata, "upload_scan") && getMetadataString(payload.Metadata, "file_name") != "")
+	if realSend {
+		isTelemetry, normPrompt = false, ""
+	}
+	if isTelemetry || (!realSend && logstore.IsNonPromptWireRequest(payload.Prompt)) || normPrompt == "set" || normPrompt == "ping" || normPrompt == "pong" || normPrompt == "heartbeat" || normPrompt == "ready" || normPrompt == "ack" || normPrompt == "sync" {
 		SendJSON(ctx, map[string]any{
 			"status":             "success",
 			"allowed":            true,
@@ -456,7 +461,7 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	if logstore.IsNonPromptWireRequest(payload.Prompt) {
+	if !realSend && logstore.IsNonPromptWireRequest(payload.Prompt) {
 		SendJSON(ctx, map[string]any{
 			"status":             "success",
 			"allowed":            true,
@@ -1298,7 +1303,15 @@ func (h *BrowserAIHandler) interceptFile(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	fileSendID := promptSendID(metadata)
+	// Files of one Send share its ID and may share a name ("image.png" x 3): the file's own ID wins.
+	fileSendID, _ := metadata["file_row_id"].(string)
+	if fileSendID = strings.TrimSpace(fileSendID); fileSendID == "" {
+		if fileSendID = promptSendID(metadata); fileSendID != "" {
+			if n, ok := metadata["multi_file_index"]; ok {
+				fileSendID = fmt.Sprintf("%s#%v", fileSendID, n)
+			}
+		}
+	}
 	fileDedupeKeys := getFileDedupeKeys(agentID, clientIP, platform, fileName, prompt)
 	if fileSendID != "" {
 		fileDedupeKeys = append([]string{"feid:" + fileSendID + ":" + strings.ToLower(strings.TrimSpace(fileName))}, fileDedupeKeys...)
