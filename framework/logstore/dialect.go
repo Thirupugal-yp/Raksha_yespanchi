@@ -10,7 +10,7 @@ import (
 // histogramBucketTimestampExpr returns a dialect-correct expression that yields
 // a unix-second bucket start for the logs.timestamp column.
 func histogramBucketTimestampExpr(dialect string, bucketSizeSeconds int64) string {
-	switch dialect {
+	switch dbdialect.NormalizeDialect(dialect) {
 	case "sqlite":
 		return fmt.Sprintf("(CAST(strftime('%%s', timestamp) AS INTEGER) / %d) * %d", bucketSizeSeconds, bucketSizeSeconds)
 	case "mysql":
@@ -27,7 +27,7 @@ func histogramBucketTimestampExpr(dialect string, bucketSizeSeconds int64) strin
 }
 
 func contentSummarySelect(dialect string, maxBytes int) string {
-	switch dialect {
+	switch dbdialect.NormalizeDialect(dialect) {
 	case "sqlserver":
 		return fmt.Sprintf("SUBSTRING(content_summary, 1, %d) AS content_summary", maxBytes)
 	default:
@@ -36,7 +36,7 @@ func contentSummarySelect(dialect string, maxBytes int) string {
 }
 
 func cacheHitStatsQueryParts(dialect string) (whereClause, selectClause string) {
-	switch dialect {
+	switch dbdialect.NormalizeDialect(dialect) {
 	case "postgres":
 		return "cache_debug IS NOT NULL AND cache_debug <> '' AND cache_debug ~ '^\\s*\\{.*\\}\\s*$'",
 			`SUM(CASE WHEN substring(cache_debug from '"hit_type"[[:space:]]*:[[:space:]]*"([^"]+)"') = 'direct'   THEN 1 ELSE 0 END) AS direct_hits, ` +
@@ -68,7 +68,7 @@ func metadataObjectGuard(dialect string) string {
 // metadataObjectPredicate is a dialect-safe "metadata is a non-empty JSON object"
 // check used by log search filters (no timestamp bind).
 func metadataObjectPredicate(dialect string) string {
-	switch dialect {
+	switch dbdialect.NormalizeDialect(dialect) {
 	case "postgres":
 		return "metadata IS NOT NULL AND metadata IS JSON OBJECT AND metadata != '{}'"
 	case "oracle":
@@ -87,7 +87,7 @@ func cacheHitTypeFilterSQL(dialect string, valid []string) (string, []interface{
 	if len(valid) == 0 {
 		return "", nil
 	}
-	switch dialect {
+	switch dbdialect.NormalizeDialect(dialect) {
 	case "postgres":
 		return "cache_debug IS NOT NULL AND cache_debug <> '' AND cache_debug ~ '^\\s*\\{.*\\}\\s*$' AND substring(cache_debug from '\"hit_type\"[[:space:]]*:[[:space:]]*\"([^\"]+)\"') IN ?",
 			[]interface{}{valid}
@@ -110,7 +110,7 @@ func cacheHitTypeFilterSQL(dialect string, valid []string) (string, []interface{
 // key must already be validated (no quotes / path injection).
 func metadataKeyEqualsSQL(dialect, key, value string) (string, []interface{}) {
 	key = strings.TrimSpace(key)
-	switch dialect {
+	switch dbdialect.NormalizeDialect(dialect) {
 	case "postgres":
 		jsonFragment := fmt.Sprintf(`{%q: %q}`, key, value)
 		return "metadata::jsonb @> ?::jsonb", []interface{}{jsonFragment}

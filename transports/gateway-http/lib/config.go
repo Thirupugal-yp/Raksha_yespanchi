@@ -977,18 +977,23 @@ func LoadConfig(ctx context.Context, configDirPath string) (*Config, error) {
 	return config, nil
 }
 
+// supportedDBTypeValues lists accepted DB_TYPE values (aliases included).
+const supportedDBTypeValues = "postgres|postgresql|mysql|mariadb|sqlite|oracle|oracledb|ora|sqlserver|mssql"
+
 // applyEnvDBTypeOverride lets operators switch engines with DB_TYPE in .env
 // without editing configs/config.json
 // (postgres ↔ mysql/mariadb ↔ oracle ↔ sqlserver/mssql ↔ sqlite).
 // Connection fields still come from env.DB_HOST / DB_USER / … as today.
 // On restart, GORM migrators + AutoMigrate create/update tables on the new engine.
-func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath string) {
+// Unrecognized DB_TYPE fails hard so the process cannot silently stay on the
+// config.json engine.
+func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath string) error {
 	if configData == nil {
-		return
+		return nil
 	}
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv("DB_TYPE")))
 	if raw == "" {
-		return
+		return nil
 	}
 	var storeType configstore.ConfigStoreType
 	var logType logstore.LogStoreType
@@ -1009,12 +1014,16 @@ func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath str
 		storeType = configstore.ConfigStoreTypeSQLServer
 		logType = logstore.LogStoreTypeSQLServer
 	default:
-		logger.Warn("DB_TYPE=%q is not recognized; expected postgres|oracle|mysql|mariadb|sqlserver|mssql|sqlite — leaving config_store/logs_store types unchanged", raw)
-		return
+		return fmt.Errorf("DB_TYPE=%q is not recognized; expected %s", raw, supportedDBTypeValues)
+	}
+	if err := validateEnvDBConnection(raw); err != nil {
+		return err
 	}
 	if configData.ConfigStoreConfig != nil && configData.ConfigStoreConfig.Enabled {
 		if configData.ConfigStoreConfig.Type != storeType {
-			logger.Info("DB_TYPE=%s → config_store.type override %q → %q", raw, configData.ConfigStoreConfig.Type, storeType)
+			if logger != nil {
+				logger.Info("DB_TYPE=%s → config_store.type override %q → %q", raw, configData.ConfigStoreConfig.Type, storeType)
+			}
 			configData.ConfigStoreConfig.Type = storeType
 		}
 		if storeType == configstore.ConfigStoreTypeSQLite {
@@ -1027,7 +1036,9 @@ func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath str
 	}
 	if configData.LogsStoreConfig != nil && configData.LogsStoreConfig.Enabled {
 		if configData.LogsStoreConfig.Type != logType {
-			logger.Info("DB_TYPE=%s → logs_store.type override %q → %q", raw, configData.LogsStoreConfig.Type, logType)
+			if logger != nil {
+				logger.Info("DB_TYPE=%s → logs_store.type override %q → %q", raw, configData.LogsStoreConfig.Type, logType)
+			}
 			configData.LogsStoreConfig.Type = logType
 		}
 		if logType == logstore.LogStoreTypeSQLite {
@@ -1038,12 +1049,98 @@ func applyEnvDBTypeOverride(configData *ConfigData, configDBPath, logsDBPath str
 			}
 		}
 	}
+	return nil
+}
+
+// validateEnvDBConnection checks required connection env vars for the chosen engine
+// before GORM open, so operators get a clear error instead of a driver DSN failure.
+func validateEnvDBConnection(dbType string) error {
+	switch strings.ToLower(strings.TrimSpace(dbType)) {
+	case "sqlite":
+		return nil
+	case "oracle", "oracledb", "ora":
+		missing := missingEnvVars("DB_HOST", "DB_PORT", "DB_USER")
+		if os.Getenv("DB_SERVICE_NAME") == "" && os.Getenv("DB_NAME") == "" {
+			missing = append(missing, "DB_SERVICE_NAME or DB_NAME")
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("DB_TYPE=%s requires %s (set in .env)", dbType, strings.Join(missing, ", "))
+		}
+		return nil
+	default:
+		// postgres, mysql/mariadb, sqlserver/mssql
+		missing := missingEnvVars("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER")
+		if len(missing) > 0 {
+			return fmt.Errorf("DB_TYPE=%s requires %s (set in .env)", dbType, strings.Join(missing, ", "))
+		}
+		return nil
+	}
+}
+
+func missingEnvVars(keys ...string) []string {
+	var out []string
+	for _, k := range keys {
+		if strings.TrimSpace(os.Getenv(k)) == "" {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// logActiveStoreEngines prints dialector + non-secret target so operators can
+// confirm DB_TYPE took effect after restart.
+func logActiveStoreEngines(config *Config, configData *ConfigData) {
+	configType := ""
+	logsType := ""
+	if configData != nil {
+		if configData.ConfigStoreConfig != nil {
+			configType = string(configData.ConfigStoreConfig.Type)
+		}
+		if configData.LogsStoreConfig != nil {
+			logsType = string(configData.LogsStoreConfig.Type)
+		} else if config.LogsStoreConfig != nil {
+			logsType = string(config.LogsStoreConfig.Type)
+		}
+	}
+	configDialector := ""
+	if config != nil && config.ConfigStore != nil {
+		if db := config.ConfigStore.DB(); db != nil && db.Dialector != nil {
+			configDialector = db.Dialector.Name()
+		}
+	}
+	host := strings.TrimSpace(os.Getenv("DB_HOST"))
+	port := strings.TrimSpace(os.Getenv("DB_PORT"))
+	name := strings.TrimSpace(os.Getenv("DB_NAME"))
+	service := strings.TrimSpace(os.Getenv("DB_SERVICE_NAME"))
+	target := host
+	if port != "" {
+		if target != "" {
+			target += ":" + port
+		} else {
+			target = ":" + port
+		}
+	}
+	if name != "" {
+		target += "/" + name
+	}
+	if service != "" {
+		target += " service=" + service
+	}
+	if target == "" {
+		target = "(sqlite file paths or unset host)"
+	}
+	if logger != nil {
+		logger.Info("active database engines: config_store.type=%s dialector=%s logs_store.type=%s target=%s (DB_TYPE=%s)",
+			configType, configDialector, logsType, target, strings.TrimSpace(os.Getenv("DB_TYPE")))
+	}
 }
 
 // initStores initializes config, logs, and vector stores.
 // When config data sections are absent (nil), creates default SQLite stores for persistence.
 func initStores(ctx context.Context, config *Config, configData *ConfigData, configDBPath, logsDBPath string) error {
-	applyEnvDBTypeOverride(configData, configDBPath, logsDBPath)
+	if err := applyEnvDBTypeOverride(configData, configDBPath, logsDBPath); err != nil {
+		return err
+	}
 
 	var err error
 	// Initialize config store
@@ -1178,6 +1275,7 @@ func initStores(ctx context.Context, config *Config, configData *ConfigData, con
 			}
 		}
 	}
+	logActiveStoreEngines(config, configData)
 	return nil
 }
 

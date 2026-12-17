@@ -209,7 +209,12 @@ func Init(
 					}
 				}()
 				resetStart := time.Now()
-				if err := tracker.PerformStartupResets(ctx); err != nil {
+				// Bound startup resets so a stuck row lock (e.g. idle-in-transaction
+				// left by a previous process) cannot block HTTP listen forever.
+				resetCtx, resetCancel := context.WithTimeout(ctx, 30*time.Second)
+				err := tracker.PerformStartupResets(resetCtx)
+				resetCancel()
+				if err != nil {
 					logger.Warn("startup reset failed: %v", err)
 					// Continue initialization even if startup reset fails (non-critical)
 				}

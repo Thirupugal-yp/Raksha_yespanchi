@@ -113,6 +113,33 @@ def guard_inpage_ui_allowed(host: str) -> bool:
 # put the text back after a failed send, so it clears again a few times.
 GUARD_CLEAR_JS = r"""(function(){
   try { if (window.__ypRakshaClear) return; window.__ypRakshaClear = true; } catch (e) { return; }
+  // Some sites upload the bytes without the file's name: tell Guard what was picked.
+  var guardFetch = window.fetch ? window.fetch.bind(window) : null;
+  function picked(files){
+    try {
+      var out = [];
+      for (var i = 0; files && i < files.length && i < 500; i++) out.push([files[i].name, files[i].size]);
+      if (out.length && guardFetch) guardFetch('/__yp_guard/files', { method: 'POST', credentials: 'omit', body: JSON.stringify(out) }).catch(function(){});
+    } catch (e) {}
+  }
+  function pickedIn(e){ var t = e.target; if (t && t.type === 'file') picked(t.files); }
+  window.addEventListener('change', pickedIn, true);
+  window.addEventListener('drop', function(e){ picked(e.dataTransfer && e.dataTransfer.files); }, true);
+  window.addEventListener('paste', function(e){ picked(e.clipboardData && e.clipboardData.files); }, true);
+  try {
+    var realClick = HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click = function(){  // an input outside the page: its event never reaches window
+      if (this.type === 'file' && !this.isConnected) this.addEventListener('change', pickedIn, { once: true });
+      return realClick.apply(this, arguments);
+    };
+    var realPicker = window.showOpenFilePicker;
+    if (realPicker) window.showOpenFilePicker = function(){
+      return realPicker.apply(window, arguments).then(function(hs){
+        Promise.all(hs.map(function(h){ return h.getFile(); })).then(picked).catch(function(){});
+        return hs;
+      });
+    };
+  } catch (e) {}
   var last = null;
   // Guard's block reply sets the cookie __yp_rk_block=<ms>. Watching document.cookie
   // works however the site sends (own fetch copy, worker, Service Worker) — no
@@ -238,22 +265,22 @@ def _html_inject_pos(body: str) -> int:
 
 
 def _csp_allow_nonce(resp, nonce: str) -> None:
+    """Let our script run under every policy of the page (Gemini sends several; all must allow it)."""
     for hname in ("Content-Security-Policy", "Content-Security-Policy-Report-Only"):
-        csp = resp.headers.get(hname)
-        if not csp:
-            continue
-        parts = [p.strip() for p in csp.split(";") if p.strip()]
-        names = [p.split()[0].lower() for p in parts]
-        target = (
-            "script-src-elem" if "script-src-elem" in names
-            else ("script-src" if "script-src" in names
-                  else ("default-src" if "default-src" in names else ""))
-        )
-        if target:
-            i = names.index(target)
-            if "'unsafe-inline'" not in parts[i] or "'nonce-" in parts[i] or "'sha" in parts[i]:
-                parts[i] = parts[i] + f" 'nonce-{nonce}'"
-            resp.headers[hname] = "; ".join(parts)
+        policies = [p for value in resp.headers.get_all(hname) for p in value.split(",") if p.strip()]
+        if policies:
+            resp.headers.set_all(hname, [_csp_policy_with_nonce(p, nonce) for p in policies])
+
+
+def _csp_policy_with_nonce(policy: str, nonce: str) -> str:
+    parts = [p.strip() for p in policy.split(";") if p.strip()]
+    names = [p.split()[0].lower() for p in parts]
+    target = next((n for n in ("script-src-elem", "script-src", "default-src") if n in names), "")
+    if target:
+        i = names.index(target)
+        if "'unsafe-inline'" not in parts[i] or "'nonce-" in parts[i] or "'sha" in parts[i]:
+            parts[i] += f" 'nonce-{nonce}'"
+    return "; ".join(parts)
 
 
 def inject_guard_clear_script(flow: http.HTTPFlow) -> bool:
@@ -482,6 +509,34 @@ def _post_browser_control_row(
     threading.Thread(target=_post, daemon=True, name="browser-control-log").start()
 
 
+_PICKED_FILES: list[dict] = []  # files chosen on a Target page, newest last
+_PICKED_FILES_LOCK = threading.Lock()
+
+
+def note_picked_files(flow: http.HTTPFlow, platform: str) -> None:
+    """Names and sizes the page helper saw in a file dialog, a drop or a paste."""
+    try:
+        rows = json.loads((flow.request.content or b"")[:200_000])
+    except ValueError:
+        return
+    now, who = time.time(), (get_client_ip(flow), (platform or "").lower())
+    with _PICKED_FILES_LOCK:
+        _PICKED_FILES[:] = [p for p in _PICKED_FILES if now - p["ts"] < 900][-2000:]
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, list) and len(row) == 2 and isinstance(row[0], str) and isinstance(row[1], int):
+                _PICKED_FILES.append({"ts": now, "who": who, "name": row[0][:255], "size": row[1]})
+
+
+def take_picked_name(flow: http.HTTPFlow, platform: str, size: int) -> str:
+    """Name of the picked file with exactly this size ("" when none): each pick names one upload."""
+    who = (get_client_ip(flow), (platform or "").lower())
+    with _PICKED_FILES_LOCK:
+        for i, p in enumerate(_PICKED_FILES):
+            if p["size"] == size and p["who"] == who and time.time() - p["ts"] < 900:
+                return _PICKED_FILES.pop(i)["name"]
+    return ""
+
+
 def answer_browser_controls_request(flow: http.HTTPFlow) -> bool:
     """Serve the page helper's own URLs on a Target site. They never reach the site."""
     path = (flow.request.path or "").split("?", 1)[0]
@@ -501,6 +556,9 @@ def answer_browser_controls_request(flow: http.HTTPFlow) -> bool:
             needs = {"drag": "drag", "screenshot": "shot"}.get(kind, "clip")
             if kind in _BROWSER_CONTROL_EVENTS and cfg[needs]:
                 _log_browser_control_block(kind, domain or host, platform or domain or host, get_client_ip(flow), host)
+            status = 200
+        elif path == "/__yp_guard/files" and flow.request.method == "POST":
+            note_picked_files(flow, platform)
             status = 200
     flow.response = http.Response.make(
         status, json.dumps(out).encode("utf-8"), {"Content-Type": "application/json", "Cache-Control": "no-store"},

@@ -1957,6 +1957,9 @@ def _pb_strings(buf: bytes, depth: int = 0, out: list | None = None, path: tuple
 # Ask Gemini ALSO attaches page context in the same send (tab title, "screenshot.png");
 # picking the longest string logged the title and let "pin 613002" through.
 _GM_PROMPT_PATH = (2, 9, 1)
+# The message that opens the session has its own text slot, beside the attached files
+# (…1 → 4: upload path, type, name). Read as page context, a prompt typed there had no row.
+_GM_FIRST_PROMPT_PATH = (1, 8, 5, 1, 1, 1)
 
 
 def _gemini_webchannel_parts(body: str) -> tuple[str, list[str]]:
@@ -1979,7 +1982,7 @@ def _gemini_webchannel_parts(body: str) -> tuple[str, list[str]]:
                 t = s.strip()
                 if not t:
                     continue
-                if p[-len(_GM_PROMPT_PATH):] == _GM_PROMPT_PATH:
+                if p[-len(_GM_PROMPT_PATH):] == _GM_PROMPT_PATH or p == _GM_FIRST_PROMPT_PATH:
                     # The typed message slot: take it exactly as typed. Number-only
                     # prompts ("9876543210", "613002") have no letters and were dropped
                     # by the ID filters below → no predict, no rule, no Redact/Block.
@@ -2811,6 +2814,7 @@ def _whole_upload_body(flow, raw: bytes) -> bytes | None:
         return raw
     if not key or (start == 0 and last):
         return raw if last else None
+    flow.metadata["yp_upload_piece"] = True
     key, now = f"site|{key}", time.time()
     with _PARTIAL_UPLOADS_LOCK:
         for k in [k for k, v in _PARTIAL_UPLOADS.items() if now - v[0] > 3600]:
@@ -2841,6 +2845,8 @@ def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes,
     fname = started_as or fname
     files = iter_multipart_file_parts(data, content_type)
     in_form = bool(files)
+    if not _is_real_user_upload_name(fname or "") and len(files) < 2:
+        fname = _picked_name_for(flow, domain, platform, files[0][1] if files else data) or fname
     if not files:
         payload, ctype, name = extract_upload_file_payload(data, goog_type or content_type, fname or "")
         files = [(name or fname or "", payload or data, ctype or goog_type or content_type)]
@@ -2880,6 +2886,68 @@ def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes,
             continue  # a page call that announces or describes a file, not the file
         _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan)
     return None
+
+
+_PICKED_BY_UPLOAD: dict[str, str] = {}  # a refused upload is retried: same id, same name
+
+
+def _picked_name_for(flow, domain, platform, body: bytes) -> str:
+    upload_id = flow.request.query.get("upload_id") or ""
+    name = _PICKED_BY_UPLOAD.get(upload_id, "") if upload_id else ""
+    if not name:
+        name = take_picked_name(flow, detect_target(domain)[2] or platform, len(body))
+        if name:
+            trust_attached_name(name)
+        if name and upload_id:
+            if len(_PICKED_BY_UPLOAD) > 2000:
+                _PICKED_BY_UPLOAD.clear()
+            _PICKED_BY_UPLOAD[upload_id] = name
+    return name
+
+
+# A nameless upload's row waits a moment: the site gets a token for the file (the upload's reply)
+# and sends it back with the name in its next call (Gemini ProcessFile).
+_NAME_WAIT_S = 6.0
+_ROWS_WITHOUT_NAME: dict[str, dict] = {}  # token -> {"name", "event", "ts"}
+
+
+def _note_upload_token(flow) -> None:
+    wait = flow.metadata.get("yp_row_wait")
+    if not wait or flow.response is None or flow.response.stream:
+        return
+    token = (flow.response.get_text(strict=False) or "").strip()
+    if re.fullmatch(r"[\w/.:+=-]{16,400}", token):
+        _ROWS_WITHOUT_NAME[token] = wait
+
+
+def _learn_name_for_waiting_row(flow) -> None:
+    """A request that carries the token of a nameless upload, followed by the file's name."""
+    if not _ROWS_WITHOUT_NAME or flow.request.method != "POST" or getattr(flow.request, "stream", False):
+        return
+    raw = flow.request.content or b""
+    if not raw or len(raw) > 256 * 1024:
+        return
+    text = urllib.parse.unquote(raw.decode("utf-8", errors="ignore"))
+    for token, wait in list(_ROWS_WITHOUT_NAME.items()):
+        if time.time() - wait["ts"] > 60:
+            _ROWS_WITHOUT_NAME.pop(token, None)
+            continue
+        at = text.find(token)
+        if at < 0:
+            continue
+        tail = re.sub(r'\\+"', '"', text[at + len(token):at + len(token) + 3000])
+        tail = tail.partition('"')[2]  # past the quote that closes the token
+        for quoted in re.findall(r'"([^"]{1,255})"', tail):
+            try:
+                quoted = json.loads(f'"{quoted}"') if "\\" in quoted else quoted
+            except ValueError:
+                pass
+            if re.search(r"\.\w{1,10}$", quoted) and "/" not in quoted:
+                trust_attached_name(quoted)
+                wait["name"] = quoted
+                break
+        _ROWS_WITHOUT_NAME.pop(token, None)
+        wait["event"].set()
 
 
 # Uploads that already have their Prompt Log row: upload key -> time, and content hash -> time.
@@ -2963,6 +3031,20 @@ def _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, sca
 
     Their Send does not always reach Guard with its files, so waiting for it lost these rows.
     """
+    if not _is_real_user_upload_name(name) and flow.request.headers.get("x-goog-upload-command"):
+        wait = flow.metadata["yp_row_wait"] = {"name": "", "event": threading.Event(), "ts": time.time()}
+
+        def _when_named() -> None:
+            wait["event"].wait(_NAME_WAIT_S)
+            _post_passed_upload(flow, domain, platform, client_ip, wait["name"] or name, body, ctype, scan)
+
+        job = (globals().get("wrap_client_ctx") or (lambda fn: fn))(_when_named)
+        threading.Thread(target=job, daemon=True, name="gateway-file-name-wait").start()
+        return
+    _post_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan)
+
+
+def _post_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan) -> None:
     if not _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan):
         return
     hit, rule, action = scan[1], scan[2], (scan[3] or "").upper()
@@ -3007,7 +3089,10 @@ class BrowserAIInterceptor:
             if _is_gemini_webchannel_send(flow):
                 flow.request.stream = False  # need the body (small form POST)
                 return
-            if is_site_status_request(flow) or is_block_event_request(flow) or _is_target_service_worker_script(flow):
+            if (
+                is_site_status_request(flow) or is_block_event_request(flow) or _is_target_service_worker_script(flow)
+                or (flow.request.path or "").startswith("/__yp_guard/")
+            ):
                 flow.request.stream = False  # answered by request() below, never upstream
                 return
             try:
@@ -4709,6 +4794,7 @@ class BrowserAIInterceptor:
         try:
             if answer_browser_controls_request(flow):
                 return
+            _learn_name_for_waiting_row(flow)
             # A 304 would show the copy cached before the control was switched on, without the helper.
             # Same for the replies that name the signed-in account.
             _bc_host = flow.request.pretty_host or ""
@@ -5248,7 +5334,10 @@ class BrowserAIInterceptor:
         # sends are processSession above. The generic send/file path read promo
         # image URLs in them as 4 "attached files" and Pin-matched digits in the
         # image hashes → Blocked file rows on every Gemini page load.
-        if (host or "").lower() == "gemini.google.com" and "/data/batchexecute" in (flow.request.path or ""):
+        # ProcessFile only registers an uploaded file: its name is not a prompt.
+        if (host or "").lower() == "gemini.google.com" and (
+            "/data/batchexecute" in (flow.request.path or "") or "/ProcessFile" in (flow.request.path or "")
+        ):
             _send_eval_state.evaluated = True
             return
         # Web-app JS error reports (Ask Gemini /_/BardChatUi/jserror on every tab-context
@@ -5430,6 +5519,8 @@ class BrowserAIInterceptor:
                     make_blocked_response(
                         flow, b_reason_n, host, reply_text=b_warn_n, desktop_finish=True,
                     )
+                    return
+                if flow.metadata.get("yp_upload_piece"):
                     return
                 confident_n = is_confident_file_upload(
                     fname=fname_n,
@@ -5833,6 +5924,8 @@ class BrowserAIInterceptor:
                     flow, b_reason, host, reply_text=b_warn, desktop_finish=True,
                 )
                 return
+            if flow.metadata.get("yp_upload_piece"):
+                return  # part of a file that is judged whole: alone it is unreadable bytes
             if not _is_blob_put and remember_file_create_handshake(raw_text, domain or "", raw_bytes, path):
                 return
 
@@ -6231,6 +6324,9 @@ class BrowserAIInterceptor:
                 return
         except Exception:
             pass
+        if flow.metadata.get("yp_row_wait"):
+            resp.stream = False  # one short line: the token that names this file later
+            return
         try:
             if account_reply_wanted(flow):
                 resp.stream = _tee_response_body(flow, limit=8 * 1024 * 1024)
@@ -6344,6 +6440,7 @@ class BrowserAIInterceptor:
         """
         try:
             _bind_resumable_name(flow)
+            _note_upload_token(flow)
         except Exception as exc:
             print(f"[Gateway Proxy WARNING] upload name not bound: {exc}", flush=True)
         try:

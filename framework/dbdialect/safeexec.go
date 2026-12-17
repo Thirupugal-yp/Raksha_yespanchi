@@ -46,7 +46,7 @@ func SafeExec(db *gorm.DB, sql string, values ...interface{}) *gorm.DB {
 	}
 	dial := ""
 	if db.Dialector != nil {
-		dial = db.Dialector.Name()
+		dial = NormalizeDialect(db.Dialector.Name())
 	}
 	switch dial {
 	case "oracle", "sqlserver", "mysql":

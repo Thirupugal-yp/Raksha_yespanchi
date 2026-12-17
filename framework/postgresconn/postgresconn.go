@@ -98,11 +98,22 @@ func BuildDSN(config *Config) string {
 		quoteLibpqValue(password), quoteLibpqValue(config.DBName.GetValue()), quoteLibpqValue(config.SSLMode.GetValue()))
 }
 
+// defaultIdleInTransactionSessionTimeout kills abandoned open transactions that
+// would otherwise hold row locks forever after a crashed/killed gateway process
+// (idle-in-transaction → lock pile-ups → hung startup / intermittent 500s).
+const defaultIdleInTransactionSessionTimeout = "60s"
+
 // Open opens a *gorm.DB against the configured Postgres instance.
 func Open(dsn string, config *Config, logger gormlogger.Interface) (*gorm.DB, error) {
 	pgxConfig, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if pgxConfig.RuntimeParams == nil {
+		pgxConfig.RuntimeParams = map[string]string{}
+	}
+	if _, set := pgxConfig.RuntimeParams["idle_in_transaction_session_timeout"]; !set {
+		pgxConfig.RuntimeParams["idle_in_transaction_session_timeout"] = defaultIdleInTransactionSessionTimeout
 	}
 	pgxConfig.DialFunc = (&net.Dialer{
 		Timeout: pgxConfig.ConnectTimeout,

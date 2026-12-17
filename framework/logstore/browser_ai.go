@@ -35,12 +35,12 @@ import (
 
 var bpeTokenRegex = regexp.MustCompile(`(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}|[^\s\p{L}\p{N}]+|\s+`)
 
-// dialName returns the GORM dialector name (postgres/oracle/mysql/sqlserver/sqlite).
+// dialName returns the canonical GORM dialector name (postgres/oracle/mysql/sqlserver/sqlite).
 func dialName(db *gorm.DB) string {
 	if db == nil || db.Dialector == nil {
 		return ""
 	}
-	return strings.ToLower(db.Dialector.Name())
+	return dbdialect.NormalizeDialect(db.Dialector.Name())
 }
 
 // lowerCol is LOWER(col) that stays valid when col is CLOB on Oracle.
@@ -2214,7 +2214,7 @@ func browserAIWarnedCaseExpr() string {
 const ExtensionConnectedWindow = 5 * time.Minute
 
 func browserAIJSONTextExpr(dialect, column, key string) string {
-	switch strings.ToLower(strings.TrimSpace(dialect)) {
+	switch dbdialect.NormalizeDialect(dialect) {
 	case "sqlite":
 		return fmt.Sprintf("json_extract(%s, '$.%s')", column, key)
 	case "mysql":
@@ -6104,7 +6104,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 	var existing BrowserAILog
 	dbDialect := ""
 	if db.Dialector != nil {
-		dbDialect = strings.ToLower(db.Dialector.Name())
+		dbDialect = dbdialect.NormalizeDialect(db.Dialector.Name())
 	}
 	// The browser extension (Enter/Send check) and the MitM proxy (real network
 	// request) both log the same send, 1–5s apart. Look back 10s and merge only
@@ -6125,7 +6125,7 @@ func (m *BrowserAIManager) InterceptPrompt(ctx context.Context, platform, prompt
 
 	dedupQuery := db.WithContext(ctx)
 
-	if dbDialect == "postgres" || dbDialect == "postgresql" {
+	if dbDialect == "postgres" {
 		if isSiteBlockPrompt {
 			dedupQuery = dedupQuery.Where("(created_at >= (NOW() - INTERVAL '15 minutes') OR created_at >= ? OR created_at >= ?)", dedupCutoffUTC, dedupCutoffLocal)
 		} else {

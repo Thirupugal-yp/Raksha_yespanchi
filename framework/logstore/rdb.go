@@ -45,6 +45,14 @@ const (
 	defaultFilterDataCutoffDays = 30
 )
 
+// dialect returns the canonical SQL dialect for this store (postgres/mysql/…).
+func (s *RDBLogStore) dialect() string {
+	if s == nil || s.db == nil || s.db.Dialector == nil {
+		return ""
+	}
+	return dbdialect.NormalizeDialect(s.db.Dialector.Name())
+}
+
 // RDBLogStore represents a log store that uses a SQLite database.
 type RDBLogStore struct {
 	db            *gorm.DB
@@ -107,6 +115,7 @@ func multiValueDimensionFilterSQL(scalarCol, arrayCol string, ids []string) (str
 }
 
 func nonPostgresMultiValueDimensionFilterSQL(dialect, scalarCol, arrayCol string, ids []string) (string, []interface{}) {
+	dialect = dbdialect.NormalizeDialect(dialect)
 	switch dialect {
 	case "sqlite":
 		return fmt.Sprintf("(%s IN ? OR (%s IS NOT NULL AND json_valid(%s) AND EXISTS (SELECT 1 FROM json_each(%s) WHERE value IN ?)))",
@@ -222,20 +231,20 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 		baseQuery = baseQuery.Where("routing_rule_id IN ?", filters.RoutingRuleIDs)
 	}
 	if len(filters.TeamIDs) > 0 {
-		if s.db.Dialector.Name() == "postgres" {
+		if s.dialect() == "postgres" {
 			sql, args := multiValueDimensionFilterSQL("team_id", "team_ids", filters.TeamIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		} else {
-			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.db.Dialector.Name(), "team_id", "team_ids", filters.TeamIDs)
+			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.dialect(), "team_id", "team_ids", filters.TeamIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	if len(filters.CustomerIDs) > 0 {
-		if s.db.Dialector.Name() == "postgres" {
+		if s.dialect() == "postgres" {
 			sql, args := multiValueDimensionFilterSQL("customer_id", "customer_ids", filters.CustomerIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		} else {
-			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.db.Dialector.Name(), "customer_id", "customer_ids", filters.CustomerIDs)
+			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.dialect(), "customer_id", "customer_ids", filters.CustomerIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
@@ -243,17 +252,17 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 		baseQuery = baseQuery.Where("user_id IN ?", filters.UserIDs)
 	}
 	if len(filters.BusinessUnitIDs) > 0 {
-		if s.db.Dialector.Name() == "postgres" {
+		if s.dialect() == "postgres" {
 			sql, args := multiValueDimensionFilterSQL("business_unit_id", "business_unit_ids", filters.BusinessUnitIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		} else {
-			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.db.Dialector.Name(), "business_unit_id", "business_unit_ids", filters.BusinessUnitIDs)
+			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.dialect(), "business_unit_id", "business_unit_ids", filters.BusinessUnitIDs)
 			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	if len(filters.RoutingEngineUsed) > 0 {
 		// Query routing engines (comma-separated values) - find logs containing ANY of the specified engines
-		dialect := s.db.Dialector.Name()
+		dialect := s.dialect()
 
 		// Collect non-empty engine values
 		var engines []string
@@ -336,12 +345,12 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 			}
 		}
 		if len(valid) > 0 {
-			sql, args := cacheHitTypeFilterSQL(s.db.Dialector.Name(), valid)
+			sql, args := cacheHitTypeFilterSQL(s.dialect(), valid)
 			baseQuery = baseQuery.Where(sql, args...)
 		}
 	}
 	if filters.ContentSearch != "" {
-		dialect := s.db.Dialector.Name()
+		dialect := s.dialect()
 		if dialect == "postgres" {
 			// Must match the idx_logs_content_summary_fts expression exactly (incl. the
 			// left() cap) so the planner uses the GIN expression index.
@@ -351,7 +360,7 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 		}
 	}
 	if len(filters.MetadataFilters) > 0 {
-		dialect := s.db.Dialector.Name()
+		dialect := s.dialect()
 		baseQuery = baseQuery.Where(metadataObjectPredicate(dialect))
 		for key, value := range filters.MetadataFilters {
 			if !isValidMetadataKey(key) {
@@ -370,7 +379,7 @@ func (s *RDBLogStore) Create(ctx context.Context, entry *Log) error {
 		return fmt.Errorf("log entry is nil")
 	}
 	db := s.db.WithContext(ctx)
-	if s.db.Dialector.Name() == "postgres" {
+	if s.dialect() == "postgres" {
 		db = db.Omit("inc_number")
 	}
 	return db.Create(entry).Error
@@ -383,7 +392,7 @@ func (s *RDBLogStore) CreateIfNotExists(ctx context.Context, entry *Log) error {
 		return fmt.Errorf("log entry is nil")
 	}
 	db := s.db.WithContext(ctx)
-	if s.db.Dialector.Name() == "postgres" {
+	if s.dialect() == "postgres" {
 		db = db.Omit("inc_number")
 	}
 	return db.Clauses(clause.OnConflict{
@@ -399,7 +408,7 @@ func (s *RDBLogStore) BatchCreateIfNotExists(ctx context.Context, entries []*Log
 		return nil
 	}
 	db := s.db.WithContext(ctx)
-	if s.db.Dialector.Name() == "postgres" {
+	if s.dialect() == "postgres" {
 		db = db.Omit("inc_number")
 	}
 	return db.Clauses(clause.OnConflict{
@@ -444,7 +453,7 @@ func (s *RDBLogStore) BulkUpdateCost(ctx context.Context, updates map[string]flo
 		return nil
 	}
 
-	if s.db.Dialector.Name() == "postgres" {
+	if s.dialect() == "postgres" {
 		return s.bulkUpdateCostPostgres(ctx, updates)
 	}
 
@@ -668,7 +677,7 @@ func (s *RDBLogStore) SearchLogs(ctx context.Context, filters SearchFilters, pag
 		// with the (always-raw) row list rendered alongside it. Long windows
 		// keep the matview win because raw COUNT over multi-day ranges is the
 		// expensive path.
-		if s.db.Dialector.Name() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
+		if s.dialect() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
 			var err error
 			totalCount, err = s.getCountFromMatView(gCtx, filters)
 			return err
@@ -891,7 +900,7 @@ func (s *RDBLogStore) listSelectColumns() string {
 		"team_ids", "team_names", "customer_ids", "customer_names", "business_unit_ids", "business_unit_names",
 		"speech_input", "transcription_input", "image_generation_input", "video_generation_input",
 		"latency", "token_usage", "cost", "status", "stop_reason", "error_details", "stream",
-		contentSummarySelect(s.db.Dialector.Name(), maxContentSummaryBytes),
+		contentSummarySelect(s.dialect(), maxContentSummaryBytes),
 		"metadata", "cache_debug",
 		"is_large_payload_request", "is_large_payload_response",
 		"prompt_tokens", "completion_tokens", "total_tokens",
@@ -899,7 +908,7 @@ func (s *RDBLogStore) listSelectColumns() string {
 	}, ", ")
 
 	var inputHistoryExpr, responsesInputExpr, outputMessageExpr string
-	switch s.db.Dialector.Name() {
+	switch s.dialect() {
 	case "postgres":
 		// A single malformed row must not abort the whole list query, so the
 		// cast only runs after IS JSON ARRAY (Postgres 16+, never raises) has
@@ -954,7 +963,7 @@ func (s *RDBLogStore) GetStats(ctx context.Context, filters SearchFilters) (*Sea
 	// the raw table even if matview-eligible, so /api/logs/stats stays
 	// consistent with the real-time /api/logs row list. See
 	// canUseMatViewForFreshAggregate.
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
+	if s.dialect() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
 		return s.getStatsFromMatView(ctx, filters)
 	}
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
@@ -1084,7 +1093,7 @@ func (s *RDBLogStore) aggregateCacheHits(ctx context.Context, base *gorm.DB, fil
 		SemanticHits sql.NullInt64 `gorm:"column:semantic_hits"`
 	}
 	q := s.applyFilters(base, filters)
-	whereClause, selectClause := cacheHitStatsQueryParts(s.db.Dialector.Name())
+	whereClause, selectClause := cacheHitStatsQueryParts(s.dialect())
 	if err := q.Where(whereClause).Select(selectClause).Scan(&result).Error; err != nil {
 		return nil, nil, fmt.Errorf("failed to aggregate cache-hit stats: %w", err)
 	}
@@ -1101,12 +1110,12 @@ func (s *RDBLogStore) GetHistogram(ctx context.Context, filters SearchFilters, b
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600 // Default to 1 hour
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
 	// Determine database type for SQL syntax
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	// Build query with filters
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
@@ -1227,11 +1236,11 @@ func (s *RDBLogStore) GetTokenHistogram(ctx context.Context, filters SearchFilte
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600 // Default to 1 hour
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getTokenHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
 	baseQuery = s.applyFilters(baseQuery, filters)
@@ -1353,11 +1362,11 @@ func (s *RDBLogStore) GetCostHistogram(ctx context.Context, filters SearchFilter
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600 // Default to 1 hour
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getCostHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
 	baseQuery = s.applyFilters(baseQuery, filters)
@@ -1475,11 +1484,11 @@ func (s *RDBLogStore) GetModelHistogram(ctx context.Context, filters SearchFilte
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600 // Default to 1 hour
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getModelHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
 	baseQuery = s.applyFilters(baseQuery, filters)
@@ -1630,11 +1639,11 @@ func (s *RDBLogStore) GetLatencyHistogram(ctx context.Context, filters SearchFil
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getLatencyHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
 	baseQuery = s.applyFilters(baseQuery, filters)
@@ -1762,7 +1771,7 @@ func (s *RDBLogStore) getLatencyHistogramMySQL(ctx context.Context, baseQuery *g
 
 	selectClause := fmt.Sprintf(
 		`%s as bucket_timestamp, latency`,
-		histogramBucketTimestampExpr(s.db.Dialector.Name(), bucketSizeSeconds),
+		histogramBucketTimestampExpr(s.dialect(), bucketSizeSeconds),
 	)
 
 	if err := baseQuery.
@@ -1845,7 +1854,7 @@ func (s *RDBLogStore) buildLatencyHistogramResult(computedBuckets map[int64]Late
 // buckets, which visibly inflates rankings against the raw-path stats and
 // cost-histogram totals shown on the same dashboard.
 func (s *RDBLogStore) GetModelRankings(ctx context.Context, filters SearchFilters) (*ModelRankingResult, error) {
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
+	if s.dialect() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
 		return s.getModelRankingsFromMatView(ctx, filters)
 	}
 	selectClause := `
@@ -1862,7 +1871,7 @@ func (s *RDBLogStore) GetModelRankings(ctx context.Context, filters SearchFilter
 	currentQuery := s.ScopedDB(ctx).Model(&Log{})
 	currentQuery = s.applyFilters(currentQuery, filters)
 	currentQuery = currentQuery.Where("status IN ?", []string{"success", "error"})
-	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "model"))
+	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.dialect(), "model"))
 
 	var currentResults []struct {
 		Model         string          `gorm:"column:model"`
@@ -1901,7 +1910,7 @@ func (s *RDBLogStore) GetModelRankings(ctx context.Context, filters SearchFilter
 		prevQuery := s.ScopedDB(ctx).Model(&Log{})
 		prevQuery = s.applyFilters(prevQuery, prevFilters)
 		prevQuery = prevQuery.Where("status IN ?", []string{"success", "error"})
-		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "model"))
+		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.dialect(), "model"))
 
 		// Only fetch previous-period data for (model, provider) pairs that
 		// appear in the current ranking so trend computation is accurate even
@@ -1989,7 +1998,7 @@ func (s *RDBLogStore) GetModelRankings(ctx context.Context, filters SearchFilter
 // buckets, which visibly inflates rankings against the raw-path stats and
 // cost-histogram totals shown on the same dashboard.
 func (s *RDBLogStore) GetUserRankings(ctx context.Context, filters SearchFilters) (*UserRankingResult, error) {
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
+	if s.dialect() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
 		return s.getUserRankingsFromMatView(ctx, filters)
 	}
 	selectClause := `
@@ -2003,7 +2012,7 @@ func (s *RDBLogStore) GetUserRankings(ctx context.Context, filters SearchFilters
 	currentQuery := s.ScopedDB(ctx).Model(&Log{})
 	currentQuery = s.applyFilters(currentQuery, filters)
 	currentQuery = currentQuery.Where("status IN ?", []string{"success", "error"})
-	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "user_id"))
+	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.dialect(), "user_id"))
 
 	var currentResults []struct {
 		UserID        string          `gorm:"column:user_id"`
@@ -2035,7 +2044,7 @@ func (s *RDBLogStore) GetUserRankings(ctx context.Context, filters SearchFilters
 		prevQuery := s.ScopedDB(ctx).Model(&Log{})
 		prevQuery = s.applyFilters(prevQuery, prevFilters)
 		prevQuery = prevQuery.Where("status IN ?", []string{"success", "error"})
-		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "user_id"))
+		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.dialect(), "user_id"))
 
 		if len(currentResults) > 0 {
 			userIDs := make([]string, len(currentResults))
@@ -2108,7 +2117,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 	// team/BU it touches. Postgres-only; this forces the live path — the
 	// matview-accelerated equivalent is deferred to the partitioning work.
 	fanoutFrom := ""
-	if s.db.Dialector.Name() == "postgres" {
+	if s.dialect() == "postgres" {
 		if f, isFanout := teamOrBUFanoutFrom(idCol); isFanout {
 			fanoutFrom = f
 			idCol, nameCol = "dim_id", "dim_name"
@@ -2125,7 +2134,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 	// raw table because mv_logs_hourly rounds the window out to full hour
 	// buckets, which visibly inflates rankings against the raw-path stats and
 	// cost-histogram totals shown on the same dashboard.
-	if fanoutFrom == "" && s.db.Dialector.Name() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
+	if fanoutFrom == "" && s.dialect() == "postgres" && s.canUseMatViewForFreshAggregate(filters) {
 		return s.getDimensionRankingsFromMatView(ctx, filters, dimension)
 	}
 
@@ -2147,7 +2156,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 	currentQuery := baseTable(s.ScopedDB(ctx))
 	currentQuery = s.applyFilters(currentQuery, filters)
 	currentQuery = currentQuery.Where("status IN ?", []string{"success", "error"})
-	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), idCol))
+	currentQuery = currentQuery.Where(dbdialect.NonEmptyColumn(s.dialect(), idCol))
 
 	var currentResults []struct {
 		ID            string          `gorm:"column:id"`
@@ -2186,7 +2195,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 		requestsCountsQuery := baseTable(s.ScopedDB(ctx))
 		requestsCountsQuery = s.applyFilters(requestsCountsQuery, filters)
 		requestsCountsQuery = requestsCountsQuery.Where("status IN ?", []string{"success", "error"})
-		requestsCountsQuery = requestsCountsQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), idCol))
+		requestsCountsQuery = requestsCountsQuery.Where(dbdialect.NonEmptyColumn(s.dialect(), idCol))
 		if err := requestsCountsQuery.
 			Select("COUNT(DISTINCT id) as actual_requests, COUNT(*) as attributed_requests").
 			Scan(&requestCounts).Error; err != nil {
@@ -2207,7 +2216,7 @@ func (s *RDBLogStore) GetDimensionRankings(ctx context.Context, filters SearchFi
 		prevQuery := baseTable(s.ScopedDB(ctx))
 		prevQuery = s.applyFilters(prevQuery, prevFilters)
 		prevQuery = prevQuery.Where("status IN ?", []string{"success", "error"})
-		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), idCol))
+		prevQuery = prevQuery.Where(dbdialect.NonEmptyColumn(s.dialect(), idCol))
 
 		if len(currentResults) > 0 {
 			ids := make([]string, len(currentResults))
@@ -2293,11 +2302,11 @@ func (s *RDBLogStore) GetProviderCostHistogram(ctx context.Context, filters Sear
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getProviderCostHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
 	baseQuery = s.applyFilters(baseQuery, filters)
@@ -2404,11 +2413,11 @@ func (s *RDBLogStore) GetProviderTokenHistogram(ctx context.Context, filters Sea
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getProviderTokenHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
 	baseQuery = s.applyFilters(baseQuery, filters)
@@ -2531,11 +2540,11 @@ func (s *RDBLogStore) GetProviderLatencyHistogram(ctx context.Context, filters S
 	if bucketSizeSeconds <= 0 {
 		bucketSizeSeconds = 3600
 	}
-	if s.db.Dialector.Name() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
+	if s.dialect() == "postgres" && s.canUseMatView(filters) && bucketSizeSeconds >= 3600 {
 		return s.getProviderLatencyHistogramFromMatView(ctx, filters, bucketSizeSeconds)
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&Log{})
 	baseQuery = s.applyFilters(baseQuery, filters)
@@ -2701,7 +2710,7 @@ func (s *RDBLogStore) getProviderLatencyHistogramMySQL(ctx context.Context, base
 
 	selectClause := fmt.Sprintf(
 		`%s as bucket_timestamp, provider, latency`,
-		histogramBucketTimestampExpr(s.db.Dialector.Name(), bucketSizeSeconds),
+		histogramBucketTimestampExpr(s.dialect(), bucketSizeSeconds),
 	)
 
 	if err := baseQuery.
@@ -2812,7 +2821,7 @@ func (s *RDBLogStore) GetDimensionCostHistogram(ctx context.Context, filters Sea
 		bucketSizeSeconds = 3600
 	}
 	dimCol := string(dimension)
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 	// Team / business-unit dimensions fan out over the JSON array (scalar
 	// fallback for old / VK-team logs). Postgres-only; forces the live path.
 	// NOTE: under fan-out the per-bucket *total* cost is the attributed total
@@ -2918,7 +2927,7 @@ func (s *RDBLogStore) GetDimensionTokenHistogram(ctx context.Context, filters Se
 		bucketSizeSeconds = 3600
 	}
 	dimCol := string(dimension)
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 	// Team / business-unit dimensions fan out over the JSON array (scalar
 	// fallback for old / VK-team logs). Postgres-only; forces the live path.
 	fanoutFrom := ""
@@ -3042,7 +3051,7 @@ func (s *RDBLogStore) GetDimensionLatencyHistogram(ctx context.Context, filters 
 		bucketSizeSeconds = 3600
 	}
 	dimCol := string(dimension)
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 	fanoutFrom := ""
 	if dialect == "postgres" {
 		if f, isFanout := teamOrBUFanoutFrom(dimCol); isFanout {
@@ -3196,7 +3205,7 @@ func (s *RDBLogStore) Flush(ctx context.Context, since time.Time) error {
 
 func (s *RDBLogStore) applyLikeFilter(q *gorm.DB, column, search string) *gorm.DB {
 	pattern := "%" + search + "%"
-	switch s.db.Dialector.Name() {
+	switch s.dialect() {
 	case "postgres":
 		return q.Where(fmt.Sprintf("%s ILIKE ?", column), pattern)
 	case "oracle":
@@ -3213,13 +3222,13 @@ func (s *RDBLogStore) applyLikeFilter(q *gorm.DB, column, search string) *gorm.D
 // GetDistinctModels returns all unique non-empty model values using SELECT DISTINCT.
 // Scoped to recent data to avoid full table scans.
 func (s *RDBLogStore) GetDistinctModels(ctx context.Context, limit int, query string) ([]string, error) {
-	if s.db.Dialector.Name() == "postgres" && s.matViewsReady.Load() {
+	if s.dialect() == "postgres" && s.matViewsReady.Load() {
 		return s.getDistinctModelsFromMatView(ctx, limit, query)
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var models []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "model")+" AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.dialect(), "model")+" AND timestamp >= ?", cutoff).
 		Distinct("model")
 	if query != "" {
 		q = s.applyLikeFilter(q, "model", query)
@@ -3235,13 +3244,13 @@ func (s *RDBLogStore) GetDistinctModels(ctx context.Context, limit int, query st
 // DAC-aware (see GetDistinctModels).
 // Scoped to recent data to avoid full table scans.
 func (s *RDBLogStore) GetDistinctAliases(ctx context.Context, limit int, query string) ([]string, error) {
-	if s.db.Dialector.Name() == "postgres" && s.matViewsReady.Load() {
+	if s.dialect() == "postgres" && s.matViewsReady.Load() {
 		return s.getDistinctAliasesFromMatView(ctx, limit, query)
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var aliases []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "alias")+" AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.dialect(), "alias")+" AND timestamp >= ?", cutoff).
 		Distinct("alias")
 	if query != "" {
 		q = s.applyLikeFilter(q, "alias", query)
@@ -3280,7 +3289,7 @@ var allowedKeyPairColumns = map[string]struct{}{
 // matViewsReady the raw-table fallback (also ScopedDB-aware) serves
 // requests.
 func (s *RDBLogStore) GetDistinctKeyPairs(ctx context.Context, idCol, nameCol string, limit int, query string) ([]KeyPairResult, error) {
-	if s.db.Dialector.Name() == "postgres" && s.matViewsReady.Load() {
+	if s.dialect() == "postgres" && s.matViewsReady.Load() {
 		results, served, err := s.getDistinctKeyPairsFromMatView(ctx, idCol, nameCol, limit, query)
 		if served {
 			return results, err
@@ -3294,7 +3303,7 @@ func (s *RDBLogStore) GetDistinctKeyPairs(ctx context.Context, idCol, nameCol st
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var results []KeyPairResult
-	dial := s.db.Dialector.Name()
+	dial := s.dialect()
 	q := s.ScopedDB(ctx).Model(&Log{}).
 		Select(fmt.Sprintf("DISTINCT %s as id, %s as name", idCol, nameCol)).
 		Where(dbdialect.NonEmptyColumn(dial, idCol)+" AND "+dbdialect.NonEmptyColumn(dial, nameCol)+" AND timestamp >= ?", cutoff)
@@ -3312,13 +3321,13 @@ func (s *RDBLogStore) GetDistinctKeyPairs(ctx context.Context, idCol, nameCol st
 // DAC-aware (see GetDistinctModels).
 // Scoped to recent data to avoid full table scans.
 func (s *RDBLogStore) GetDistinctRoutingEngines(ctx context.Context, limit int, query string) ([]string, error) {
-	if s.db.Dialector.Name() == "postgres" && s.matViewsReady.Load() {
+	if s.dialect() == "postgres" && s.matViewsReady.Load() {
 		return s.getDistinctRoutingEnginesFromMatView(ctx, limit, query)
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var rawValues []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "routing_engines_used")+" AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.dialect(), "routing_engines_used")+" AND timestamp >= ?", cutoff).
 		Distinct("routing_engines_used")
 	if query != "" {
 		q = s.applyLikeFilter(q, "routing_engines_used", query)
@@ -3352,13 +3361,13 @@ func (s *RDBLogStore) GetDistinctRoutingEngines(ctx context.Context, limit int, 
 // DAC-aware (see GetDistinctModels).
 // Scoped to recent data to avoid full table scans.
 func (s *RDBLogStore) GetDistinctStopReasons(ctx context.Context, limit int, query string) ([]string, error) {
-	if s.db.Dialector.Name() == "postgres" && s.matViewsReady.Load() {
+	if s.dialect() == "postgres" && s.matViewsReady.Load() {
 		return s.getDistinctStopReasonsFromMatView(ctx, limit, query)
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var stopReasons []string
 	q := s.ScopedDB(ctx).Model(&Log{}).
-		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "stop_reason")+" AND timestamp >= ?", cutoff).
+		Where(dbdialect.NonEmptyColumn(s.dialect(), "stop_reason")+" AND timestamp >= ?", cutoff).
 		Distinct("stop_reason")
 	if query != "" {
 		q = s.applyLikeFilter(q, "stop_reason", query)
@@ -3388,7 +3397,7 @@ func (s *RDBLogStore) GetDistinctMetadataKeys(ctx context.Context, limit int, qu
 	var metadataStrings []string
 	// Guard matches the Postgres partial GIN index predicate when on Postgres,
 	// and uses dialect-safe JSON checks on SQLite/MySQL/Oracle/SQL Server.
-	metadataGuard := metadataObjectGuard(s.db.Dialector.Name())
+	metadataGuard := metadataObjectGuard(s.dialect())
 	err := s.ScopedDB(ctx).Model(&Log{}).
 		Where(metadataGuard, cutoff).
 		Order("timestamp DESC").
@@ -3650,7 +3659,7 @@ func (s *RDBLogStore) applyMCPFilters(baseQuery *gorm.DB, filters MCPToolLogSear
 	}
 	if filters.ContentSearch != "" {
 		// Search in both arguments and result fields
-		dialect := s.db.Dialector.Name()
+		dialect := s.dialect()
 		if dialect == "postgres" {
 			// Must match idx_mcp_logs_arguments_fts / idx_mcp_logs_result_fts expressions
 			// exactly (incl. the left() cap) so the planner uses the GIN expression indexes.
@@ -3906,7 +3915,7 @@ func (s *RDBLogStore) GetAvailableToolNames(ctx context.Context, limit int, quer
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var toolNames []string
 	q := s.ScopedDB(ctx).Model(&MCPToolLog{}).
-		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "tool_name")+" AND timestamp >= ?", cutoff)
+		Where(dbdialect.NonEmptyColumn(s.dialect(), "tool_name")+" AND timestamp >= ?", cutoff)
 	if query != "" {
 		q = s.applyLikeFilter(q, "tool_name", query)
 	}
@@ -3921,7 +3930,7 @@ func (s *RDBLogStore) GetAvailableServerLabels(ctx context.Context, limit int, q
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var serverLabels []string
 	q := s.ScopedDB(ctx).Model(&MCPToolLog{}).
-		Where(dbdialect.NonEmptyColumn(s.db.Dialector.Name(), "server_label")+" AND timestamp >= ?", cutoff)
+		Where(dbdialect.NonEmptyColumn(s.dialect(), "server_label")+" AND timestamp >= ?", cutoff)
 	if query != "" {
 		q = s.applyLikeFilter(q, "server_label", query)
 	}
@@ -3935,7 +3944,7 @@ func (s *RDBLogStore) GetAvailableServerLabels(ctx context.Context, limit int, q
 func (s *RDBLogStore) GetAvailableMCPVirtualKeys(ctx context.Context, limit int, query string) ([]MCPToolLog, error) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var logs []MCPToolLog
-	dial := s.db.Dialector.Name()
+	dial := s.dialect()
 	q := s.ScopedDB(ctx).
 		Model(&MCPToolLog{}).
 		Select("DISTINCT virtual_key_id, virtual_key_name").
@@ -3956,7 +3965,7 @@ func (s *RDBLogStore) GetMCPHistogram(ctx context.Context, filters MCPToolLogSea
 		bucketSizeSeconds = 3600
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&MCPToolLog{})
 	baseQuery = s.applyMCPFilters(baseQuery, filters)
@@ -4053,7 +4062,7 @@ func (s *RDBLogStore) GetMCPCostHistogram(ctx context.Context, filters MCPToolLo
 		bucketSizeSeconds = 3600
 	}
 
-	dialect := s.db.Dialector.Name()
+	dialect := s.dialect()
 
 	baseQuery := s.ScopedDB(ctx).Model(&MCPToolLog{})
 	baseQuery = s.applyMCPFilters(baseQuery, filters)
