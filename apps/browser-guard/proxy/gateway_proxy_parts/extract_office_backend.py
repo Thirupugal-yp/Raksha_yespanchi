@@ -376,8 +376,8 @@ def _prepare_ocr_image(data: bytes):
 # comes back as nothing at all (0 of 90 numbers in tests). Reading it in tiles keeps every glyph at
 # full size; one pass over the whole picture still catches text larger than a tile.
 _OCR_TILE_W, _OCR_TILE_H, _OCR_TILE_OVERLAP = 1200, 800, 240
-_OCR_MAX_FRAMES = 60          # animated pictures: evenly spaced distinct frames
-_OCR_MAX_PAGES = 5000         # multi-page TIFF: every page
+_OCR_MAX_FRAMES = 1 << 31     # animated pictures: every distinct frame
+_OCR_MAX_PAGES = 1 << 31      # multi-page TIFF: every page (no page cap)
 _OCR_POOL = None
 _OCR_POOL_LOCK = threading.Lock()
 
@@ -1716,8 +1716,8 @@ def _office_extract_steps(data: bytes, primary: str) -> list[tuple[str, callable
 
 
 # Archive safety budgets (declared uncompressed sizes). Generous for real files, finite for bombs.
-_ARCHIVE_MEMBER_MAX_BYTES = 1 << 30   # 1 GiB per member
-_ARCHIVE_TOTAL_MAX_BYTES = 4 << 30    # 4 GiB per archive
+_ARCHIVE_MEMBER_MAX_BYTES = 1 << 40   # no practical per-member size cap
+_ARCHIVE_TOTAL_MAX_BYTES = 1 << 40    # no practical archive total size cap
 
 
 def _extract_zip_archive_members_text(
@@ -4100,11 +4100,25 @@ def classify_client_monitor(domain: str = "") -> str:
     return "browser"
 
 
-def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str, upload_images: list[str] | None = None, evaluation_only: bool = False, extracted_text: str = "") -> tuple[bool, str, str, str, str, str]:
+def send_to_backend(
+    platform: str,
+    domain: str,
+    prompt: str,
+    client_ip: str,
+    url: str,
+    method: str,
+    upload_images: list[str] | None = None,
+    evaluation_only: bool = False,
+    extracted_text: str = "",
+    decision: tuple | None = None,
+) -> tuple[bool, str, str, str, str, str]:
     """
     Send intercepted prompt to Gateway backend /api/browser-ai/intercept.
     Backend handles guard rule matching and returns allowed/blocked decision.
     Returns (allowed, rule_triggered, action, redacted_prompt, reply_text, eval_error)
+
+    decision: optional remembered MitM verdict (Block/Redact/Warn) so retry audit rows
+    keep the same Action instead of re-logging as Allowed.
     """
     platform = target_platform_name(platform, domain)
     if not GATEWAY_BACKEND_URL:
@@ -4147,6 +4161,28 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
             **_agent_metadata_fields(),
             "evaluation_only": bool(evaluation_only),
         }
+        if decision is not None:
+            try:
+                _d_allowed, _d_rule, _d_action, _d_fwd, _d_msg = decision[:5]
+            except Exception:
+                _d_allowed, _d_rule, _d_action, _d_fwd, _d_msg = True, "", "Allowed", prompt, ""
+            _act_l = str(_d_action or "").strip().lower()
+            if (not _d_allowed) or _act_l in ("blocked", "block"):
+                metadata["is_blocked"] = True
+                metadata["action"] = "Blocked"
+                metadata["blocked_reason"] = str(_d_rule or "Guard Rule").strip() or "Guard Rule"
+                if _d_msg:
+                    metadata["status"] = str(_d_msg)[:250]
+            elif _act_l in ("redacted", "redact"):
+                metadata["is_redacted"] = True
+                metadata["action"] = "Redacted"
+                if _d_rule:
+                    metadata["blocked_reason"] = str(_d_rule)
+            elif _act_l in ("warned", "warn", "alert"):
+                metadata["is_warned"] = True
+                metadata["action"] = "Warned"
+                if _d_rule:
+                    metadata["blocked_reason"] = str(_d_rule)
         try:
             from config_caches_rules import current_prompt_send_id
 
@@ -4160,7 +4196,7 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
             metadata["is_redacted"] = True
         ext = (extracted_text or "").strip()
         if ext:
-            metadata["extracted_text"] = ext[:50_000]
+            metadata["extracted_text"] = ext
         # Do NOT set upload_scan for evaluation_only — that flag is for file audit logs only
         # and would skip AI Guard Bot if the eval_only early-return ever changed.
         payload = json.dumps({
@@ -4184,11 +4220,32 @@ def send_to_backend(platform: str, domain: str, prompt: str, client_ip: str, url
                 )
                 try:
                     # Prompt Log writes can outlive a 5s budget when the API is busy.
-                    # A short timeout dropped the row and printed a proxy error.
+                    # Ollama authority path needs cold-load headroom (remote llama can exceed 60s).
                     eval_timeout = float(os.getenv("GATEWAY_EVAL_TIMEOUT", "20"))
                 except Exception:
                     eval_timeout = 20.0
-                eval_timeout = max(2.0, min(eval_timeout, 30.0))
+                ollama_needed = False
+                try:
+                    from config_caches_rules import is_ollama_inspection_enabled
+
+                    ollama_needed = bool(is_ollama_inspection_enabled(domain))
+                except Exception:
+                    ollama_needed = False
+                try:
+                    from config_caches_rules import is_prompt_optimization_enabled
+
+                    # The backend may also shorten the prompt: its Ollama call needs the same headroom.
+                    ollama_needed = ollama_needed or bool(is_prompt_optimization_enabled(domain))
+                except Exception:
+                    pass
+                if ollama_needed:
+                    eval_timeout = max(eval_timeout, float(os.getenv("GATEWAY_OLLAMA_EVAL_TIMEOUT", "600") or "600"))
+                    eval_timeout = max(45.0, min(eval_timeout, 620.0))
+                else:
+                    eval_timeout = max(2.0, min(eval_timeout, 30.0))
+                if evaluation_only and ((extracted_text or "").strip() or upload_images):
+                    # A file check waits for the backend however long the file takes: no time limit.
+                    eval_timeout = None
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 last_exc = None
                 for attempt in range(2):

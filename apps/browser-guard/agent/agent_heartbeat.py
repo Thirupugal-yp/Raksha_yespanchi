@@ -49,9 +49,11 @@ def resume_guard(agent_id: str) -> None:
 
 
 def _license_inactive_message(data: dict | None, code: int) -> str:
-    """Extract server license-expiry / inactive reason, or '' if not a license block."""
-    if code not in (401, 403, 402):
-        return ""
+    """Extract server license-expiry / inactive reason, or '' if not a license block.
+
+    Prefer 401/402/403; also accept 500 when the body clearly says license-dead
+    (older APIs returned LICENSE_EXPIRED as 500 and left PAC armed → proxy errors).
+    """
     chunks: list[str] = []
     if isinstance(data, dict):
         for key in ("error", "message", "detail", "status_message", "reason"):
@@ -65,14 +67,18 @@ def _license_inactive_message(data: dict | None, code: int) -> str:
     needles = (
         "LICENSE_EXPIRED",
         "LICENSE_INACTIVE",
+        "LICENSE_CHECK_FAILED",
         "LICENSE EXPIRED",
         "LICENSE IS EXPIRED",
+        "LICENSE INVALID",
         "EXPIRED OR INVALID",
         "ENTERPRISE LICENSE",
     )
-    if any(n in blob for n in needles):
-        return " ".join(chunks)[:240]
-    return ""
+    if not any(n in blob for n in needles):
+        return ""
+    if code not in (401, 402, 403, 500):
+        return ""
+    return " ".join(chunks)[:240]
 
 
 def _enter_license_expired_standby(agent_id: str, reason: str) -> dict:

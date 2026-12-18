@@ -439,7 +439,7 @@ def main() -> None:
         from agent_desktop_apps import start_desktop_ai_guard
 
         start_desktop_ai_guard(stop_event)
-    # Cap backend eval hold so chat Sends stay snappy (regex-first; Ollama still has headroom).
+    # Cap backend eval hold so chat Sends stay snappy (regex when Ollama off; Ollama authority when on).
     os.environ.setdefault("GATEWAY_EVAL_TIMEOUT", "6")
     threading.Thread(target=heartbeat_loop, args=(agent_id, stop_event), daemon=True).start()
     threading.Thread(target=command_wait_loop, args=(agent_id, stop_event), daemon=True).start()

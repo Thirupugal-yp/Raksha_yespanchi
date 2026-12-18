@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { ComboboxSelect } from "@/components/ui/combobox";
 import { useGetModelsQuery } from "@/lib/store/apis/providersApi";
+import { useGetOllamaStatusQuery } from "@/lib/store/apis/browserAiApi";
 import type { GuardBotModelPickerProps } from "./browserAiTypes";
 
 const KNOWN_PROVIDER_MODELS: Record<string, string[]> = {
@@ -26,13 +27,26 @@ export function GuardBotOutsourceModelPicker({ provider, value, onChange, disabl
 		{ provider: provider || undefined, limit: 1000, unfiltered: true },
 		{ skip: !provider },
 	);
+	const { data: ollamaStatus } = useGetOllamaStatusQuery(undefined, {
+		skip: (provider || "").toLowerCase().trim() !== "ollama",
+	});
 	const options = useMemo(() => {
 		const pKey = (provider || "").toLowerCase().trim();
 		if (pKey === "ollama") {
-			return [
-				{ label: "llama3.1:latest (Local Ollama Text Model — .env)", value: "llama3.1:latest" },
-				{ label: "llava:latest (Local Ollama Vision Model — .env)", value: "llava:latest" },
-			];
+			const opts: { label: string; value: string }[] = [];
+			const text = String(ollamaStatus?.text_model || "").trim();
+			const image = String(ollamaStatus?.image_model || "").trim();
+			if (text) {
+				opts.push({ label: `${text} (OLLAMA_TEXT_MODEL)`, value: text });
+			}
+			if (image && image !== text) {
+				opts.push({ label: `${image} (OLLAMA_IMAGE_MODEL)`, value: image });
+			}
+			const current = String(value || "").trim();
+			if (current && !opts.some((o) => o.value === current)) {
+				opts.unshift({ label: `${current} (.env)`, value: current });
+			}
+			return opts;
 		}
 		const seen = new Set<string>();
 		const preferred: { label: string; value: string }[] = [];
@@ -65,7 +79,7 @@ export function GuardBotOutsourceModelPicker({ provider, value, onChange, disabl
 			opts.unshift({ label: current, value: current });
 		}
 		return opts;
-	}, [data, value, provider]);
+	}, [data, value, provider, ollamaStatus?.text_model, ollamaStatus?.image_model]);
 
 	React.useEffect(() => {
 		if (provider && !value && options.length > 0) {
@@ -85,10 +99,17 @@ export function GuardBotOutsourceModelPicker({ provider, value, onChange, disabl
 				placeholder={!provider ? "Select provider first" : isFetching ? "Loading catalog models..." : isError ? "Could not load models" : "Select model"}
 				hideClear
 				disabled={disabled || !provider}
-				emptyMessage={!provider ? "Pick a provider" : "No models — add API keys under Model Providers"}
+				emptyMessage={!provider ? "Pick a provider" : pKeyOllamaEmpty(provider, options.length)}
 				searchPlaceholder="Search catalog models..."
 				data-testid="browser-ai-guard-bot-outsource-model"
 			/>
 		</>
 	);
+}
+
+function pKeyOllamaEmpty(provider: string | undefined, n: number): string {
+	if ((provider || "").toLowerCase().trim() === "ollama") {
+		return n === 0 ? "No Ollama models — set OLLAMA_TEXT_MODEL / OLLAMA_IMAGE_MODEL in .env" : "No models";
+	}
+	return "No models — add API keys under Model Providers";
 }

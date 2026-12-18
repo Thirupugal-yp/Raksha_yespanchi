@@ -37,6 +37,27 @@ def availability_fail_open_active() -> bool:
         return bool(_AVAILABILITY_FAIL_OPEN)
 
 
+def monitoring_suppressed() -> bool:
+    """True when Guard must stay DIRECT (admin pause or license-expired standby).
+
+    Blocks PAC re-arm so MitM-up + sync_pac_loop cannot bring PROXY back after
+    pause_guard cleared it (that caused 502 / destination-unknown on sites/apps).
+    """
+    try:
+        from agent_heartbeat import is_guard_paused
+
+        if is_guard_paused():
+            return True
+    except Exception:
+        pass
+    try:
+        if os.path.isfile(os.path.join(data_dir(), "license_expired.flag")):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _mitm_proxy_listening() -> bool:
     """True when local Guard MitM port accepts connections."""
     try:
@@ -145,7 +166,8 @@ def apply_pac_with_bust(silent: bool = False, force_new: bool = False) -> bool:
     Frequent ?v= rotation (old 30s time-slice) forced browsers to rebind proxy and
     dropped live ChatGPT/Claude tunnels — felt like random connection cuts.
     """
-
+    if monitoring_suppressed():
+        return False
 
     from agent_browser_policy import set_system_proxy_pac_and_browsers
 
@@ -177,6 +199,8 @@ def ensure_pac_still_on(silent: bool = True) -> bool:
             return False
     except Exception:
         pass
+    if monitoring_suppressed():
+        return False
     from agent_browser_policy import set_system_proxy_pac_and_browsers
 
     url = agent_state._LAST_PAC_BUST or pac_http_url()
@@ -288,6 +312,11 @@ def pac_fail_open_direct(reason: str = "") -> None:
 
 
 def pac_restore_strict_proxy() -> None:
+    # Explicit restore after resume / MitM healthy — allow even if flag race; caller
+    # must clear pause/license standby first (resume_guard / _clear_license_expired_standby).
+    if monitoring_suppressed():
+        print("[Gateway Guard] PAC restore skipped — Guard paused or license standby (stay DIRECT).")
+        return
     # MitM is listening again — search hosts PROXY-only so browsers cannot sticky-bypass.
     set_availability_fail_open(False)
     set_search_mitm_healthy(True)
@@ -377,7 +406,12 @@ def sync_pac_loop(stop_event: threading.Event) -> None:
             pass
         # Never overwrite fail-open / dead-MitM PAC with a fail-closed Target list —
         # that is what made all Target sites + desktop die during network/proxy errors.
-        if availability_fail_open_active() or not _mitm_proxy_listening():
+        # License standby / admin pause: stay DIRECT — do not re-arm PROXY.
+        if (
+            monitoring_suppressed()
+            or availability_fail_open_active()
+            or not _mitm_proxy_listening()
+        ):
             agent_policy_sync.pac_nudge.wait(agent_config.PAC_SYNC_SECONDS)
             agent_policy_sync.pac_nudge.clear()
             continue

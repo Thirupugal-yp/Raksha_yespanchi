@@ -287,7 +287,7 @@ def _post_rest_of_file_text(cached: dict, log_id: str, label: str) -> None:
     if not text or not log_id or not GATEWAY_BACKEND_URL:
         return
     body = json.dumps({
-        "log_id": log_id, "agent_id": GATEWAY_AGENT_ID or "", "extracted_text": text[:20_000_000],
+        "log_id": log_id, "agent_id": GATEWAY_AGENT_ID or "", "extracted_text": text,
     }).encode("utf-8")
     req = urllib.request.Request(
         f"{GATEWAY_BACKEND_URL.rstrip('/')}/api/browser-ai/intercept-file-text",
@@ -422,7 +422,7 @@ def _file_body_blobs(row: dict) -> list[str]:
     blobs: list[str] = []
     scanned = (row.get("scanned") or "")
     if scanned:
-        blobs.append(scanned[:30000])
+        blobs.append(scanned)
     raw = row.get("cached_bytes") or b""
     if not isinstance(raw, (bytes, bytearray)) or not raw:
         return blobs
@@ -434,11 +434,11 @@ def _file_body_blobs(row: dict) -> list[str]:
                 for info in zf.infolist():
                     if info.file_size <= 0:
                         continue
-                    blobs.append(zf.read(info).decode("utf-8", errors="ignore")[:20000])
+                    blobs.append(zf.read(info).decode("utf-8", errors="ignore"))
         except Exception:
             pass
     else:
-        blobs.append(bytes(raw)[:80000].decode("utf-8", errors="ignore"))
+        blobs.append(bytes(raw).decode("utf-8", errors="ignore"))
     return blobs
 
 
@@ -792,6 +792,8 @@ def enforce_file_send_policy(
         return True, repeat_msg, "", 0, False
 
     # Files written inside the Send are complete as they are; only uploads need cache matching.
+    if send_files_logged_at_upload(domain, raw_text):
+        return False, "", "", 0, False
     inline_rows, upload_text = split_inline_send_files(raw_text or "")
     if inline_rows or send_file_items(raw_text or ""):
         refused = refuse_send_of_personal_account(domain, raw_text or "")
@@ -810,6 +812,7 @@ def enforce_file_send_policy(
             return early
         waiting = drop_files_logged_at_upload(domain, cached_list)
         if cached_list and not waiting and not inline_rows:
+            send_files_logged_at_upload(domain, raw_text, mark=True)
             return False, "", "", 0, False  # every file has its row; the typed message gets its own
         cached_list = waiting
     return _judge_send_files(
@@ -1343,9 +1346,9 @@ def _collect_send_uploads(
             ):
                 try:
                     allowed, rt, action, _, _, eval_err = send_to_backend(
-                        plat, dom, scan_text[:50_000], client_ip, url, method or "POST",
+                        plat, dom, scan_text, client_ip, url, method or "POST",
                         evaluation_only=True,
-                        extracted_text=scan_text[:50_000],
+                        extracted_text=scan_text,
                     )
                     is_rule_backend = (not allowed) or (action or "").upper() in ("BLOCK", "BLOCKED", "REDACT", "REDACTED", "WARN", "WARNED")
                     if is_rule_backend or not eval_err:
@@ -1378,7 +1381,7 @@ def _collect_send_uploads(
                             file_name=h_item,
                             is_blocked=True,
                             blocked_reason=rule_name,
-                            extracted_text=scan_text[:50_000],
+                            extracted_text=scan_text,
                             scan_guard={
                                 "cache_miss": True,
                                 "scan_rule_hit": True,
@@ -1411,7 +1414,7 @@ def _collect_send_uploads(
                             url=url,
                             method=method,
                             file_name=h_item,
-                            extracted_text=scan_text[:50_000],
+                            extracted_text=scan_text,
                             scan_guard={
                                 "cache_miss": True,
                                 "scan_rule_hit": True,
@@ -1454,7 +1457,7 @@ def _collect_send_uploads(
                                 file_name=_hint,
                                 is_blocked=True,
                                 blocked_reason=FILE_NOT_READ_REASON,
-                                extracted_text=scan_text[:50_000],
+                                extracted_text=scan_text,
                                 scan_guard={
                                     "cache_miss": True,
                                     "scan_guard_decided": True,
@@ -1490,7 +1493,7 @@ def _collect_send_uploads(
                             url=url,
                             method=method,
                             file_name=_hint,
-                            extracted_text=scan_text[:50_000],
+                            extracted_text=scan_text,
                             scan_guard={
                                 "cache_miss": True,
                                 "scan_guard_decided": True,
@@ -1591,13 +1594,8 @@ def _collect_send_uploads(
             continue
         seen_uids.add(uid)
         deduped.append(entry)
-    _qmax = int(_UPLOAD_FILE_QUEUE_MAX or 5000)
-    if len(deduped) > _qmax:
-        print(
-            f"[Gateway Proxy WARNING] FILE batch truncated to queue max {_qmax} "
-            f"(dropped {len(deduped) - _qmax} older uploads) | {domain}"
-        )
-    cached_list = deduped[:_qmax]
+    # No count cap: every cached upload in this Send is judged (queue max is unbounded).
+    cached_list = deduped
     # Prefer real filenames from Send body over placeholders.
     cached_list = _bind_real_filenames_to_cached_uploads(cached_list, raw_text or "")
     try:
@@ -1948,6 +1946,41 @@ def _judge_send_files(
                 scanned, local_hit, local_name, local_action, excerpt, upload_images = "", False, "", "", "", []
                 scan_evaluated, scan_eval_error = False, f"scan failed: {str(scan_err)[:200]}"
                 extract_failed = True
+            # Bytes present but nothing came back (upload-time extract raced, failed or was
+            # restarted): read the whole file again here, once, with no size or page limit.
+            if not (scanned or "").strip() and prep.get("cached_bytes"):
+                print(f"[Gateway Proxy] FILE re-extract on Send | {domain} | {label} | reason={scan_eval_error or 'empty'}")
+                try:
+                    _again = extract_upload_text_for_rules(
+                        bytes(prep["cached_bytes"]), prep["cached_ct"], "", prep["store_name"] or label
+                    ) or ""
+                except Exception as _re_err:
+                    print(f"[Gateway Proxy WARNING] FILE re-extract failed | {domain} | {label} | {_re_err}")
+                    _again = ""
+                if _again.strip():
+                    _c = prep.get("cached")
+                    if isinstance(_c, dict):
+                        _c["extracted_text"] = _again
+                        _c.pop("_extract_evt", None)
+                        _c.pop("_wake_evt", None)
+                    try:
+                        scanned, local_hit, local_name, local_action, excerpt, upload_images, scan_evaluated, scan_eval_error = _scan_upload_for_rules(
+                            prep["cached_bytes"],
+                            prep["cached_ct"],
+                            raw_text or "",
+                            prep["store_name"],
+                            _c if isinstance(_c, dict) else {"extracted_text": _again},
+                            platform=platform,
+                            domain=domain,
+                            client_ip=client_ip,
+                            url=url,
+                            method=method,
+                            skip_backend=True,
+                            extra_context="",
+                        )
+                        extract_failed = False
+                    except Exception as _re_scan:
+                        print(f"[Gateway Proxy WARNING] FILE re-scan failed | {domain} | {label} | {_re_scan}")
             # Bytes present but extract empty → never silent blank (rules/log must see marker).
             if not (scanned or "").strip():
                 scanned = f"[UNSCANNED:{label}|bytes:{len(prep.get('cached_bytes') or b'')}] no extractable text"
@@ -2060,18 +2093,15 @@ def _judge_send_files(
     # Optional AI bot pass on combined extract (skip if regex-only).
     plat = (platform or domain or "Browser AI").strip()
     dom = (domain or host or "").strip()
-    # AI Guard Bot retired — never fan out file extracts to a live bot evaluator.
-    # Regex (+ optional Ollama when Browser Settings toggle is ON) covers enforcement.
-    need_bot = False
+    # Ollama ON: the backend looks for the same Guard Rules by meaning, file by file.
+    need_bot = is_ollama_inspection_enabled(dom)
     any_local_block = any(
         r.get("rule_hit") and (r.get("rule_action") or "").upper() == "BLOCK" for r in file_rows
     )
-    if need_bot and not any_local_block:
+    if need_bot:  # Ollama ON: asked even when a pattern already blocked, its verdict is final
         # One AI-bot verdict PER FILE. The old single call joined every file and cut at
         # 40k chars, so later files never reached the bot, and its one verdict was stamped
         # on every file (clean files showed Blocked, risky late files passed).
-        _BOT_CHUNK = 40_000
-        _BOT_MAX_CHUNKS = 1 << 20  # up to 200k chars of each file's text
 
         def _bot_one(r: dict) -> None:
             text = (r.get("scanned") or "").strip()
@@ -2083,12 +2113,9 @@ def _judge_send_files(
                     break
             if not text and not imgs:
                 return
-            chunks = [text[i:i + _BOT_CHUNK] for i in range(0, len(text), _BOT_CHUNK)][:_BOT_MAX_CHUNKS] or [""]
-            if len(text) > _BOT_CHUNK * _BOT_MAX_CHUNKS:
-                print(
-                    f"[Gateway Proxy WARNING] FILE bot scan covers first {_BOT_CHUNK * _BOT_MAX_CHUNKS} chars only | "
-                    f"{r.get('store_name') or 'attachment'} | {len(text)} chars"
-                )
+            # The whole file text goes in one call: the backend checks all of it with the
+            # patterns, and Ollama's "clear" only overrules a match in text Ollama read.
+            chunks = [text]
             for ci, chunk in enumerate(chunks):
                 try:
                     allowed, rt, action, _, _, eval_err = send_to_backend(
@@ -2107,6 +2134,15 @@ def _judge_send_files(
                     return
                 is_rule_backend = (not allowed) or (action or "").upper() in ("BLOCK", "BLOCKED", "REDACT", "REDACTED", "WARN", "WARNED")
                 if not (is_rule_backend or not eval_err):
+                    continue
+                if not eval_err:  # Ollama ON: the backend's verdict on this file is final
+                    act_b = (action or ("Blocked" if not allowed else "Allowed")).upper()
+                    act_b = {"BLOCKED": "BLOCK", "REDACTED": "REDACT", "WARNED": "WARN"}.get(act_b, act_b)
+                    hit_b = act_b in ("BLOCK", "REDACT", "WARN") or not allowed
+                    r["rule_hit"], r["rule_name"], r["rule_action"] = hit_b, (rt or "") if hit_b else "", act_b if hit_b else ""
+                    r["scan_evaluated"] = True
+                    if hit_b:
+                        return
                     continue
                 hit, name, act = _merge_file_scan_backend(
                     bool(r.get("rule_hit")),
@@ -3144,7 +3180,7 @@ def post_upload_intercept(
     ext = (extracted_text or "").strip()
     if ext:
         # Keep full extract for Prompt Log View (align with rule window — no 50k cut).
-        metadata["extracted_text"] = ext[:20_000_000]
+        metadata["extracted_text"] = ext
     if upload_images:
         metadata["upload_images"] = upload_images[:_MULTI_FILE_VISION_MAX]
 

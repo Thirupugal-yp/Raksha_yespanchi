@@ -57,7 +57,7 @@ func TestProxyOnlyRepeatAfterRetryWindowLogsAgain(t *testing.T) {
 	promptDedupeLock.Lock()
 	for _, k := range keys {
 		entry := promptDedupeMap[k]
-		entry.timestamp = time.Now().Add(-400 * time.Millisecond)
+		entry.timestamp = time.Now().Add(-600 * time.Millisecond)
 		promptDedupeMap[k] = entry
 	}
 	promptDedupeLock.Unlock()

@@ -88,6 +88,7 @@ func (h *BrowserAIHandler) getRules(ctx *fasthttp.RequestCtx) {
 			resp["enable_ollama_inspection"] = ctrl.EnableOllamaInspection
 			resp["ollama_inspection_target_websites"] = ctrl.OllamaInspectionTargetWebsites
 			resp["ollama_block_message"] = ctrl.OllamaBlockMessage
+			resp["enable_prompt_optimization"] = ctrl.EnablePromptOptimization
 			resp["enforce_corporate_domains"] = ctrl.EnforceCorporateDomains
 			resp["corporate_email_domains"] = ctrl.CorporateEmailDomains
 			resp["allowed_workspace_ids"] = ctrl.AllowedWorkspaceIDs

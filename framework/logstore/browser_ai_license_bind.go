@@ -219,6 +219,10 @@ func (m *BrowserAIManager) BlockAgentIfLicenseRevoked(ctx context.Context) error
 		if msg == "" {
 			msg = "LICENSE_INACTIVE"
 		}
+		// Stable prefix so Guard heartbeat maps this to 403 standby (DIRECT), not 500.
+		if !strings.HasPrefix(msg, "LICENSE_INACTIVE") && !strings.HasPrefix(msg, "LICENSE_EXPIRED") {
+			msg = "LICENSE_INACTIVE: " + msg
+		}
 		return fmt.Errorf("%s", msg)
 	}
 	return nil

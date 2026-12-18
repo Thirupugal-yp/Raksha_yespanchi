@@ -1088,6 +1088,7 @@ def _finalize_authorized_uninstall(schedule_cleanup: bool = True) -> int:
         for name in (
             "cached_uninstall_keys.json",
             "tamper.flag",
+            "license_expired.flag",
             "desktop_monitor_active.json",
             "extension_uninstalled.flag",
             "extension_last_seen.txt",

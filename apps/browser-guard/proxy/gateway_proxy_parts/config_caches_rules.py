@@ -666,6 +666,7 @@ _cached_controls: dict = {
     "enable_ollama_inspection": False,
     "ollama_inspection_target_websites": "",
     "ollama_block_message": "",
+    "enable_prompt_optimization": False,
     "block_download": False,
     "download_target_websites": "",
     "download_block_message": "",
@@ -705,6 +706,8 @@ def _controls_dict_from_payload(c: dict, *, default_enabled: bool = False) -> di
         "enable_ollama_inspection": bool(c.get("enable_ollama_inspection", False)),
         "ollama_inspection_target_websites": (c.get("ollama_inspection_target_websites") or "").strip(),
         "ollama_block_message": (c.get("ollama_block_message") or "").strip(),
+        # Own Browser Settings switch — must not require Ollama Inspection ON.
+        "enable_prompt_optimization": bool(c.get("enable_prompt_optimization", False)),
         "block_download": bool(c.get("block_download", False)),
         "download_target_websites": (c.get("download_target_websites") or "").strip(),
         "download_block_message": (c.get("download_block_message") or "").strip(),
@@ -737,7 +740,7 @@ _UPLOAD_FILE_CACHE_LOCK = threading.Lock()
 _UPLOAD_FILE_CACHE_TTL = 60 * 60  # an attached file waits this long for its Send
 
 
-def _env_int(name: str, default: int, *, lo: int = 1, hi: int = 50_000) -> int:
+def _env_int(name: str, default: int, *, lo: int = 1, hi: int = 1 << 31) -> int:
     try:
         v = int(str(os.getenv(name, str(default)) or default).strip())
     except Exception:
@@ -745,16 +748,16 @@ def _env_int(name: str, default: int, *, lo: int = 1, hi: int = 50_000) -> int:
     return max(lo, min(hi, v))
 
 
-# One Send may attach 1000+ files. Defaults keep EVERY file in the batch (no silent mid-batch drop).
+# One Send may attach any number of files — no count cap that drops mid-batch.
 # Override with GATEWAY_UPLOAD_FILE_QUEUE_MAX / GATEWAY_UPLOAD_FILE_CACHE_MAX if needed.
-_UPLOAD_FILE_CACHE_MAX = _env_int("GATEWAY_UPLOAD_FILE_CACHE_MAX", 10_000, lo=100, hi=50_000)
-_UPLOAD_FILE_QUEUE_MAX = _env_int("GATEWAY_UPLOAD_FILE_QUEUE_MAX", 5_000, lo=100, hi=50_000)
+_UPLOAD_FILE_CACHE_MAX = _env_int("GATEWAY_UPLOAD_FILE_CACHE_MAX", 1 << 31, lo=100, hi=1 << 31)
+_UPLOAD_FILE_QUEUE_MAX = _env_int("GATEWAY_UPLOAD_FILE_QUEUE_MAX", 1 << 31, lo=100, hi=1 << 31)
 # Only treat "latest upload" as this Send's file if the upload was this recent.
 # Prevents typed prompts from becoming "[FILE UPLOAD] attachment" after an old pick.
 # No short Send window: any upload still waiting for its Send (not yet consumed, still in
 # cache) belongs to the next Send, however long the user took. Was 45s / 15s.
 _UPLOAD_LATEST_MATCH_TTL = max(float(_UPLOAD_FILE_CACHE_TTL), 900.0)
-_MULTI_FILE_VISION_MAX = _env_int("GATEWAY_MULTI_FILE_VISION_MAX", 200, lo=1, hi=200)
+_MULTI_FILE_VISION_MAX = _env_int("GATEWAY_MULTI_FILE_VISION_MAX", 1 << 31, lo=1, hi=1 << 31)
 
 
 def bulk_extract_workers(n_jobs: int, *, floor: int = 4, ceiling: int = 64) -> int:
@@ -895,12 +898,15 @@ def _apply_targets_from_data(data: dict) -> None:
     targets = data.get("targets", []) if isinstance(data, dict) else []
     # Auto-learned API/upload hosts of Monitored Targets → monitor-only rows with the
     # Target's platform (same upload family), so their prompts/uploads are checked too.
+    # ChatGPT/Claude desktop CDN/API siblings are filtered in companion_hosts (browser
+    # hardcode = Gemini + Copilot only).
     try:
-        from companion_hosts import merge_into_targets
+        from companion_hosts import merge_into_targets, is_desktop_only_companion
 
         targets = merge_into_targets(targets)
     except Exception as e:
         print(f"[Gateway Proxy WARNING] companion hosts merge failed: {e}")
+        is_desktop_only_companion = lambda _h: False  # type: ignore
     new_blocked_apps: dict = {}
     new_ask: set[str] = set()
     new_blocked_ask: dict = {}
@@ -930,6 +936,10 @@ def _apply_targets_from_data(data: dict) -> None:
         role = (t.get("host_role") or "").strip().lower()
         if role not in ("ui", "chat", "file"):
             role = ""
+        # Auto-learned companion_of rows must never promote ChatGPT/Claude desktop CDNs
+        # into the browser website map (admin-explicit Target rows still allowed).
+        if t.get("companion_of") and domain and is_desktop_only_companion(domain):
+            continue
         # Browser DLP / Prompt Logs / site policy: Target "Monitored" or full-site Block only.
         if domain and (monitored or block_site):
             new_map[domain] = platform
@@ -966,7 +976,8 @@ def _apply_targets_from_data(data: dict) -> None:
         "copilot.cloud.microsoft", "cloud.microsoft", "svc.cloud.microsoft",
         "cr.m365copilotapp.svc.cloud.microsoft", "m365copilotapp.svc.cloud.microsoft",
         "res.public.onecdn.static.microsoft", "onecdn.static.microsoft",
-        "login.microsoftonline.com", "graph.microsoft.com",
+        "login.microsoftonline.com",
+        # graph.microsoft.com stays out — MitM breaks Teams/Office (PAC also keeps it DIRECT).
         # Copilot file attach → OneDrive PUT bytes (parent walk also matches tenant hosts).
         "my.microsoftpersonalcontent.com",
         "microsoftpersonalcontent.com",
@@ -1022,6 +1033,9 @@ def _apply_targets_from_data(data: dict) -> None:
             "microsoftpersonalcontent.com",
             "sharepoint.com",
         ):
+            # Apps Monitor set + platform map — OneDrive PUT bytes must inherit Apps ON
+            # so upload-time predict/log runs when Browser Monitor is OFF.
+            new_apps.add(h)
             new_apps_plat.setdefault(h, _cop_plat)
     # Gemini Ask chat APIs + oauth2 — do not pull Antigravity cloudcode hosts here.
     gemini_plat = _target_hit(("gemini.google.com", "bard.google.com"))
@@ -2075,8 +2089,8 @@ def _get_guard_rules_unlocked() -> list:
 
 
 def has_ai_bot_rules() -> bool:
-    # AI Guard Bot rules are retired. Live traffic is regex-only; optional Ollama
-    # Layer-2 runs only when Browser Settings enable_ollama_inspection is ON.
+    # AI Guard Bot rules are retired. Live traffic is checked against the Guard Rules by pattern
+    # and, when Browser Settings enable_ollama_inspection is ON, by meaning (Ollama).
     return False
 
 
@@ -2666,25 +2680,33 @@ def _block_as_full_mask(decision: tuple, prompt: str, domain: str = "") -> tuple
     Blocked -> ("Redacted", masked, reply=BLOCK_MASK_NOTICE) so the wire rewrite runs.
     That rewrite is fail-closed (miss -> request blocked), so the original never leaves.
     Site / corporate / file / upload blocks and anything we cannot fully mask stay hard Blocks.
+    _fwd of a Block found by Ollama already hides the values no pattern can (a PIN in words).
     Never uses block_reply_instruction (no faux in-chat "blocked msg" AI replies).
     """
     if not BLOCK_TEXT_MASK_SEND:
         return decision
     try:
-        allowed, rule, action, _fwd, msg = decision
+        allowed, rule, action, fwd, msg = decision
     except Exception:
         return decision
     if allowed and str(action or "").lower() != "blocked":
         return decision
     if str(action or "").lower() in ("bot answered", "replied"):
         return decision
-    # Only an admin regex BLOCK rule can be masked; site / corporate / file / upload
-    # policy blocks are not in the rule catalog and stay hard Blocks.
+    # Only a BLOCK rule of the admin can be masked; site / corporate / file / upload policy
+    # blocks are not in the rule catalog and stay hard Blocks.
     cat = (_cached_rule_catalog or {}).get(str(rule or "").strip()) or {}
-    if not prompt or not rule or cat.get("action") != "BLOCK" or cat.get("rule_type", "regex") != "regex" or not cat.get("pattern"):
+    is_regex_block = (
+        bool(prompt)
+        and bool(rule)
+        and cat.get("action") == "BLOCK"
+        and cat.get("rule_type", "regex") == "regex"
+        and (bool(cat.get("pattern")) or bool(fwd and fwd != prompt))
+    )
+    if not is_regex_block:
         return decision
     try:
-        masked, still = full_mask_prompt(prompt)
+        masked, still = full_mask_prompt(fwd or prompt)
     except Exception:
         return decision
     if still or not masked or masked == prompt:
@@ -2703,6 +2725,14 @@ def evaluate_prompt_coalesced(
     if conv is not dec:
         try:
             remember_guard_decision(domain, prompt, conv)
+        except Exception:
+            pass
+        # Prompt Log must show Redacted (not Allowed/Blocked) when Block → mask ran.
+        try:
+            if str(conv[2] or "").lower().startswith("redact"):
+                log_prompt_async(
+                    platform, domain, prompt, client_ip, url, method, decision=conv,
+                )
         except Exception:
             pass
     return conv
@@ -2820,29 +2850,39 @@ def _evaluate_prompt_coalesced_raw(
             dec = (False, b_rule, "Blocked", prompt, b_msg)
             remember_guard_decision(domain, prompt, dec)
             return dec
-        if local[2] in ("Redacted", "Warned"):
-            remember_guard_decision(domain, prompt, local)
-            return local
-        if ev_act in ("redacted", "redact"):
-            # Desktop already decided Redact — do not re-log; enforce redaction locally.
-            forward = _redacted_forward(prompt, b_msg)
-            dec = (True, b_rule, "Redacted", forward, "")
-            remember_guard_decision(domain, prompt, dec)
-            return dec
-        if ev_act in ("warned", "warn", "alert"):
-            dec = (True, b_rule, "Warned", prompt, "")
-            remember_guard_decision(domain, prompt, dec)
-            return dec
-        return True, "", "Allowed", prompt, ""
+        # Ollama ON: never trust a client-side Allowed/Redact/Warn — backend Ollama is authority.
+        # (Extension used to time out at 35s and fail-open Allowed, skipping Ollama entirely.)
+        if not ollama_on:
+            if local[2] in ("Redacted", "Warned"):
+                remember_guard_decision(domain, prompt, local)
+                return local
+            if ev_act in ("redacted", "redact"):
+                # Desktop already decided Redact — do not re-log; enforce redaction locally.
+                forward = _redacted_forward(prompt, b_msg)
+                dec = (True, b_rule, "Redacted", forward, "")
+                remember_guard_decision(domain, prompt, dec)
+                return dec
+            if ev_act in ("warned", "warn", "alert"):
+                dec = (True, b_rule, "Warned", prompt, "")
+                remember_guard_decision(domain, prompt, dec)
+                return dec
+            return True, "", "Allowed", prompt, ""
 
     cached = get_remembered_guard_decision(domain, prompt)
     if cached is not None:
-        # Same-text retry reuses the verdict. A later identical Send still gets its own Prompt Log row.
-        try:
-            log_repeat_prompt_if_new_send(platform, domain, prompt, client_ip, url, method)
-        except Exception:
+        # Ollama ON: ignore a remembered Allowed from a prior timeout/fail-open — re-check.
+        if ollama_on and cached[0] and str(cached[2] or "").lower() == "allowed":
             pass
-        return cached
+        else:
+            # Same-text retry reuses the verdict. A later identical Send still gets its own Prompt Log row.
+            # Carry the remembered action so ChatGPT/retries do not re-log as Allowed.
+            try:
+                log_repeat_prompt_if_new_send(
+                    platform, domain, prompt, client_ip, url, method, decision=cached,
+                )
+            except Exception:
+                pass
+            return cached
 
     key = _prompt_decision_key(domain, prompt)
     with _dedupe_lock:
@@ -2852,11 +2892,20 @@ def _evaluate_prompt_coalesced_raw(
             _eval_inflight[key] = ev
     if wait_ev is not None:
         # Bound parallel coalesce to eval budget — never park a chat Send for ~100s.
+        # Ollama authority needs a longer wait (cold remote load) or waiters fail-open early.
         try:
             _coalesce_cap = float(os.getenv("GATEWAY_EVAL_TIMEOUT", "6") or "6")
         except Exception:
             _coalesce_cap = 6.0
-        wait_ev.wait(timeout=max(3.0, min(_coalesce_cap + 2.0, 20.0)))
+        if ollama_on:
+            try:
+                _coalesce_cap = max(_coalesce_cap, float(os.getenv("GATEWAY_OLLAMA_EVAL_TIMEOUT", "600") or "600"))
+            except Exception:
+                _coalesce_cap = 600.0
+            # Large-file multi-chunk Ollama needs the full budget (was hard-capped at 125s).
+            wait_ev.wait(timeout=max(45.0, min(_coalesce_cap + 5.0, 620.0)))
+        else:
+            wait_ev.wait(timeout=max(3.0, min(_coalesce_cap + 2.0, 20.0)))
         cached = get_remembered_guard_decision(domain, prompt)
         if cached is not None:
             return cached
@@ -2904,13 +2953,14 @@ def _log_proxy_block_once(platform: str, domain: str, prompt: str, client_ip: st
 
 
 def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> tuple[bool, str, str, str, str]:
-    """Regex (local, instant) + AI Guard Bot (backend) when needed; strictest action wins.
+    """Prompt DLP decision.
 
-    At 1000+ rules/domains: regex BLOCK returns immediately (no LLM wait).
-    AI bot runs only when local regex did not already block.
+    Ollama OFF: local regex Guard Rules (Block / Redact / Warn).
+    Ollama ON: the backend also looks for the same rules by name and description; action,
+    message and log are those of the rule. Ollama down: the regex decision stands.
     """
     ollama_on = is_ollama_inspection_enabled(domain)
-    # 1. ALWAYS evaluate local regex rules FIRST — instant check (when Ollama is off)
+    # Local regex always computed (logging / Ollama-off enforcement).
     local = decide_prompt_locally(prompt)
     if not ollama_on:
         if not local[0] or (local[2] or "").lower() == "blocked":
@@ -2929,13 +2979,15 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
             if _blocked_eval_is_masked_send(prompt, eval_rec, local):
                 return True, b_rule, "Redacted", prompt, ""
             return False, b_rule, "Blocked", prompt, b_msg
-        if local[2] in ("Redacted", "Warned"):
-            return local
-        if ev_act in ("redacted", "redact"):
-            return True, b_rule, "Redacted", _redacted_forward(prompt, b_msg), ""
-        if ev_act in ("warned", "warn", "alert"):
-            return True, b_rule, "Warned", prompt, ""
-        return True, "", "Allowed", prompt, ""
+        if not ollama_on:
+            if local[2] in ("Redacted", "Warned"):
+                return local
+            if ev_act in ("redacted", "redact"):
+                return True, b_rule, "Redacted", _redacted_forward(prompt, b_msg), ""
+            if ev_act in ("warned", "warn", "alert"):
+                return True, b_rule, "Warned", prompt, ""
+            return True, "", "Allowed", prompt, ""
+        # Ollama ON: fall through to backend authority (ignore client Allowed).
 
     p_strip = (prompt or "").strip()
     p_low = p_strip.lower()
@@ -3001,7 +3053,9 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
     # Sync backend only when Layer-2 is actually needed (Ollama / legacy AI bot).
     # Do NOT wait on /intercept just because a rules fetch once failed — local regex
     # + async Prompt Log already cover enforcement (was making every Send feel slow).
-    need_backend = has_ai_bot_rules() or ollama_on
+    # Prompt Optimization: the backend returns the shortened text the site should receive.
+    optimize_on = is_prompt_optimization_enabled(domain)
+    need_backend = has_ai_bot_rules() or ollama_on or optimize_on
 
     if need_backend:
         allowed, rt, action, forward, reply, eval_err = send_to_backend(platform, domain, prompt, client_ip, url, method)
@@ -3012,8 +3066,31 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
             if (not local2[0]) or (local2[2] or "").lower() == "blocked" or local2[2] in ("Redacted", "Warned"):
                 return local2
         if ollama_on:
-            # Backend made the definitive consensus decision (Layer 1 Regex + Layer 2 Ollama)
-            return allowed, rt, action, forward, reply
+            # The backend checked the same Guard Rules twice: by meaning (Ollama) and by pattern.
+            # It is unreachable or Ollama gave no answer: the pattern decision stands.
+            act = str(action or "").strip().lower()
+            if eval_err:
+                return local
+            if allowed and act in ("", "allowed"):
+                # Ollama's verdict is final: a pattern match it cleared is sent (the backend logged it).
+                return True, "", "Allowed", _optimized(forward, prompt), ""
+            if not allowed:
+                return False, rt, action or "Blocked", forward or prompt, reply
+            if act in ("redacted", "redact"):
+                again = decide_prompt_locally(forward or prompt)
+                return True, rt, "Redacted", again[3] if again[2] == "Redacted" else (forward or prompt), ""
+            warning = local_reply if local_rt == rt else _warning_for_rule_name(rt)
+            return True, rt, "Warned", _optimized(forward, prompt), warning
+        if optimize_on and not has_ai_bot_rules():
+            # Ollama inspection off: the regex rules decided; only the shortened text is taken.
+            if eval_err or local_action == "Redacted" and not forward:
+                return local
+            if local_action == "Redacted":
+                again = decide_prompt_locally(forward)
+                return True, local_rt, "Redacted", again[3] if again[2] == "Redacted" else forward, local_reply
+            if local_action == "Warned":
+                return True, local_rt, "Warned", _optimized(forward, prompt), local_reply
+            return True, "", "Allowed", _optimized(forward, prompt), ""
         merged = _merge_guard_decisions(local, (allowed, rt, action, forward, reply))
         return merged
 
@@ -3023,6 +3100,18 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
 
     log_prompt_async(platform, domain, prompt, client_ip, url, method)
     return True, "", "Allowed", prompt, ""
+
+
+def _optimized(forward: str, prompt: str) -> str:
+    """The shortened prompt from the backend, or the prompt as written (never a warning notice)."""
+    f = (forward or "").strip()
+    p = (prompt or "").strip()
+    if not f or f == p or "[GATEWAY WARNING]" in f or "[GATEWAY REDACTED]" in f:
+        return prompt
+    # Must actually be shorter — never replace with a longer/equal rewrite by mistake.
+    if len(f) >= len(p):
+        return prompt
+    return f
 
 
 def _fail_open() -> bool:
@@ -3076,7 +3165,9 @@ def _get_control_settings_unlocked() -> dict:
             f"clipboard={_cached_controls.get('block_clipboard', False)} "
             f"drag={_cached_controls.get('block_drag_drop', False)} "
             f"screenshot={_cached_controls.get('block_screenshot', False)} "
-            f"corporate={_cached_controls.get('enforce_corporate_domains', False)}"
+            f"corporate={_cached_controls.get('enforce_corporate_domains', False)} "
+            f"ollama={_cached_controls.get('enable_ollama_inspection', False)} "
+            f"prompt_opt={_cached_controls.get('enable_prompt_optimization', False)}"
         )
     # Controls fetch failed — fallback to offline governance caches
     if not _controls_from_backend:
@@ -3115,6 +3206,22 @@ def is_ollama_inspection_enabled(domain: str = "") -> bool:
         clean = t.strip().lower()
         if clean and (d == clean or d.endswith("." + clean) or clean in d):
             return True
+    return False
+
+
+def is_prompt_optimization_enabled(domain: str = "") -> bool:
+    """Browser Settings → Prompt Optimization: its own switch (the backend shortens long prompts)."""
+    return bool(get_control_settings().get("enable_prompt_optimization"))
+
+
+def prompt_exceeds_one_line(prompt: str) -> bool:
+    """True when the prompt has at least two non-empty lines (matches Go promptExceedsOneLine)."""
+    n = 0
+    for line in (prompt or "").strip().split("\n"):
+        if line.strip():
+            n += 1
+            if n >= 2:
+                return True
     return False
 
 
@@ -3833,7 +3940,9 @@ def _prompt_log_wait_seconds(domain: str) -> float:
     return 0.0
 
 
-_PROMPT_LOG_RETRY_S = 0.25
+# ChatGPT/Claude packet retries of ONE Send often land within ~0.5s — collapse those.
+# A later identical Send after this gap still gets its own Prompt Log row.
+_PROMPT_LOG_RETRY_S = 0.50
 _prompt_log_at: dict[str, float] = {}
 _prompt_log_at_lock = threading.Lock()
 _prompt_send_tls = threading.local()
@@ -3861,10 +3970,20 @@ def note_prompt_logged(domain: str, prompt: str) -> None:
                 _prompt_log_at.pop(k, None)
 
 
-def log_repeat_prompt_if_new_send(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> None:
+def log_repeat_prompt_if_new_send(
+    platform: str,
+    domain: str,
+    prompt: str,
+    client_ip: str,
+    url: str,
+    method: str,
+    decision: tuple | None = None,
+) -> None:
     """Second user Send of the same text must create its own Prompt Log row.
 
-    Sub-250ms repeats are packet retries of the previous Send and stay one row.
+    Sub-500ms repeats are packet retries of the previous Send and stay one row.
+    When decision is a remembered Block/Redact, the audit row must keep that action
+    (ChatGPT retries after a hard Block were incorrectly logging Allowed).
     """
     key = _prompt_decision_key(domain, prompt)
     now = time.time()
@@ -3873,10 +3992,18 @@ def log_repeat_prompt_if_new_send(platform: str, domain: str, prompt: str, clien
     if prev and (now - prev) <= _PROMPT_LOG_RETRY_S:
         return
     begin_prompt_send()
-    log_prompt_async(platform, domain, prompt, client_ip, url, method)
+    log_prompt_async(platform, domain, prompt, client_ip, url, method, decision=decision)
 
 
-def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, url: str, method: str) -> None:
+def log_prompt_async(
+    platform: str,
+    domain: str,
+    prompt: str,
+    client_ip: str,
+    url: str,
+    method: str,
+    decision: tuple | None = None,
+) -> None:
     # Upload request whose body is just the file name (Gemini ProcessFile): not a prompt.
     if is_recent_extension_file_name(domain, prompt) or (
         "processfile" in (url or "").lower() and looks_like_file_name_prompt(prompt)
@@ -3906,7 +4033,7 @@ def log_prompt_async(platform: str, domain: str, prompt: str, client_ip: str, ur
                 note_prompt_logged(domain, prompt)
                 return
             note_prompt_logged(domain, prompt)
-            send_to_backend(platform, domain, prompt, client_ip, url, method)
+            send_to_backend(platform, domain, prompt, client_ip, url, method, decision=decision)
         except Exception as exc:
             print(f"[Gateway Proxy] Prompt Log post failed: {exc}", flush=True)
 

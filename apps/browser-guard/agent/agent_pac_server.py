@@ -1074,6 +1074,7 @@ code{{background:#1e293b;color:#93c5fd;padding:3px 8px;border-radius:5px;font-si
             payload["enable_ollama_inspection"] = bool(gov.get("enable_ollama_inspection"))
             payload["ollama_inspection_target_websites"] = str(gov.get("ollama_inspection_target_websites") or "")
             payload["ollama_block_message"] = str(gov.get("ollama_block_message") or "")
+            payload["enable_prompt_optimization"] = bool(gov.get("enable_prompt_optimization"))
             # Guard key lets the extension's direct backend fallback authenticate while the
             # EXE is down. CORS here is "*", so only the extension's own Origin (which web
             # pages cannot forge) may receive it.

@@ -393,6 +393,8 @@ export interface BrowserControlSettings {
 	enable_ollama_inspection?: boolean;
 	ollama_inspection_target_websites?: string;
 	ollama_block_message?: string;
+	/** When Ollama is ON: summarize long prompts before site send (logs keep original). */
+	enable_prompt_optimization?: boolean;
 
 	updated_at?: string;
 }
@@ -811,10 +813,14 @@ export const browserAiApi = baseApi.injectEndpoints({
 			{
 				status: string;
 				pattern: string;
+				name?: string;
+				description?: string;
+				warning_message?: string;
 				focus?: string;
 				notes?: string;
 				model?: string;
 				provider?: string;
+				source?: string;
 			},
 			{
 				bot_provider: string;

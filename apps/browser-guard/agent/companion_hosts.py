@@ -68,6 +68,17 @@ _SHARED_APEX = {
     "co.uk", "co.in", "com.au", "co.jp", "com.br",
 }
 
+# ChatGPT / Claude API + upload CDN siblings belong to Desktop Apps Monitor / Apps Block
+# only. Never auto-learn them as Browser Target Website companions (hardcode policy:
+# website companions = Gemini + Copilot only). Admin may still add these domains
+# explicitly as Target rows.
+_DESKTOP_ONLY_COMPANION_SUFFIXES = (
+    "oaiusercontent.com",
+    "api.openai.com",
+    "api.anthropic.com",
+    "claudeusercontent.com",
+)
+
 _HOST_RE = re.compile(r"^(?=.{4,200}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 
 
@@ -103,6 +114,17 @@ def _covered_by(host: str, domain: str) -> bool:
     return bool(domain) and (host == domain or host.endswith("." + domain))
 
 
+def is_desktop_only_companion(host: str) -> bool:
+    """True for ChatGPT/Claude desktop API/CDN hosts that must not auto-join browser Targets."""
+    h = normalize_host(host)
+    if not h:
+        return False
+    for suffix in _DESKTOP_ONLY_COMPANION_SUFFIXES:
+        if h == suffix or h.endswith("." + suffix):
+            return True
+    return False
+
+
 def is_candidate_host(host: str, target: str) -> bool:
     """True when ``host`` may become a companion of Target ``target``."""
     h = normalize_host(host)
@@ -118,6 +140,8 @@ def is_candidate_host(host: str, target: str) -> bool:
         return False
     if _covered_by(h, t):
         return False  # Target rule already covers it
+    if is_desktop_only_companion(h):
+        return False  # Desktop Apps siblings — never browser auto-companions
     if h in _SHARED_APEX or h.count(".") < 1:
         return False
     for label in h.split("."):

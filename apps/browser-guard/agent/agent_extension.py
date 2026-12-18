@@ -701,6 +701,7 @@ _governance_cache: dict = {
     "enable_ollama_inspection": False,
     "ollama_inspection_target_websites": "",
     "ollama_block_message": "",
+    "enable_prompt_optimization": False,
 }
 
 
@@ -929,6 +930,7 @@ def ingest_chrome_storage(data: dict) -> None:
         "corporate_target_websites", "corporate_block_message",
         "governance_target_websites", "governance_block_message",
         "enable_ollama_inspection", "ollama_inspection_target_websites", "ollama_block_message",
+        "enable_prompt_optimization",
     )
     has_gov = False
     for k in gov_keys:
@@ -1108,6 +1110,7 @@ def _parse_rules_payload(data: dict) -> list[dict]:
             "enable_ollama_inspection": on and bool(data.get("enable_ollama_inspection")),
             "ollama_inspection_target_websites": str(data.get("ollama_inspection_target_websites") or ""),
             "ollama_block_message": str(data.get("ollama_block_message") or ""),
+            "enable_prompt_optimization": on and bool(data.get("enable_prompt_optimization")),
         }
     return active_rules
 
@@ -1116,6 +1119,7 @@ def _parse_rules_payload(data: dict) -> list[dict]:
 _GOVERNANCE_PAYLOAD_KEYS = (
     "enabled", "block_upload", "block_file_extension", "block_clipboard", "block_drag_drop",
     "block_download", "block_screenshot", "enforce_corporate_domains", "enable_ollama_inspection",
+    "enable_prompt_optimization",
 )
 
 
@@ -5900,8 +5904,13 @@ def _check_prompt_raw(
                 code_out, data_out = 0, None
             _text_audit_owned = True
         else:
-            # Files / Ollama Layer-2: wait for the backend verdict however long it takes.
-            code_out, data_out = _queue_or_post(payload, sync_timeout=(10**9 if _has_files_payload else 35))
+            # Files: wait as long as needed. Ollama authority: cold remote load can exceed 60s.
+            _ollama_wait = int(float(os.environ.get("GATEWAY_OLLAMA_EVAL_TIMEOUT", "600") or "600"))
+            _ollama_wait = max(60, min(_ollama_wait, 620))
+            code_out, data_out = _queue_or_post(
+                payload,
+                sync_timeout=(10**9 if _has_files_payload else (_ollama_wait if is_ollama_active else 35)),
+            )
         if code_out == 200 and isinstance(data_out, dict):
             allowed_be = bool(data_out.get("allowed", True))
             action_be = canonical_log_action(data_out.get("action") or ("Allowed" if allowed_be else "Blocked"))

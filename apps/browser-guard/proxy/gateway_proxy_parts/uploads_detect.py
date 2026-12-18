@@ -1455,12 +1455,14 @@ def _repair_names_by_size(entries: list[dict]) -> list[dict]:
         for e in entries:
             raw = _raw(e)
             name = (e.get("file_name") or "").strip()
-            if not raw or not name or _size_agrees(name, raw) is not False:
+            # A file written inside the Send carries its own name and bytes together: nothing to repair.
+            # An older file's size announced under the same name renamed it after another file.
+            if e.get("declared_row") or not raw or not name or _size_agrees(name, raw) is not False:
                 continue
             # 1) swap with the entry in this Send that carries the right name
             swapped = False
             for other in entries:
-                if other is e:
+                if other is e or other.get("declared_row"):
                     continue
                 oname = (other.get("file_name") or "").strip()
                 if oname and _size_agrees(oname, raw) is True:
@@ -4238,8 +4240,8 @@ def _collect_upload_file_ids(file_id: str = "", file_ids=None) -> list[str]:
 _SHARED_EXTRACT_LOCK = threading.Lock()
 _SHARED_EXTRACT_RUNNING: dict = {}  # key -> _ExtractRun
 _SHARED_EXTRACT_DONE: dict = {}  # key -> (text, name it was read under), oldest first
-_SHARED_EXTRACT_MAX_FILES = 2000
-_SHARED_EXTRACT_MAX_CHARS = 50_000_000
+_SHARED_EXTRACT_MAX_FILES = 1 << 31
+_SHARED_EXTRACT_MAX_CHARS = 1 << 40
 
 
 def _extract_failed_text(text: str) -> bool:
@@ -6974,10 +6976,10 @@ _DESKTOP_UPLOAD_SEED_TTL = 2 * 60 * 60.0
 _DESKTOP_UPLOAD_SEED_LOCK = threading.Lock()
 # Defined in config_caches_rules when parts load as one module; standalone import needs a floor.
 try:
-    _DESKTOP_UPLOAD_SEED_MAX = int(_UPLOAD_FILE_QUEUE_MAX or 5000)  # noqa: F821
+    _DESKTOP_UPLOAD_SEED_MAX = int(_UPLOAD_FILE_QUEUE_MAX or (1 << 31))  # noqa: F821
 except NameError:
-    _UPLOAD_FILE_QUEUE_MAX = 5000
-    _DESKTOP_UPLOAD_SEED_MAX = 5000
+    _UPLOAD_FILE_QUEUE_MAX = 1 << 31
+    _DESKTOP_UPLOAD_SEED_MAX = 1 << 31
 
 
 def _desktop_upload_seed_path() -> str:
@@ -7091,7 +7093,7 @@ def _seed_rows_for_name(name: str, domain: str = "") -> list[dict]:
     return out
 
 
-def _resolve_local_file_for_upload(name: str, domain: str = "", budget_s: float = 30.0) -> str:
+def _resolve_local_file_for_upload(name: str, domain: str = "", budget_s: float = float("inf")) -> str:
     """Find a readable path for an attached filename (desktop seed → common folders)."""
     base = os.path.basename((name or "").strip().strip('"').strip("'"))
     if not base or not _is_real_user_upload_name(base):
@@ -7145,7 +7147,7 @@ def _resolve_local_file_for_upload(name: str, domain: str = "", budget_s: float 
         # external volumes, deep sub-folders). Only the 3 common roots above were searched, so
         # every other file got "bytes not captured" -> bogus Verification Failed block loop.
         try:
-            found = _search_local_file_anywhere(base, home, budget_s=max(0.2, float(budget_s or 30.0)))
+            found = _search_local_file_anywhere(base, home, budget_s=max(0.2, float(budget_s or float("inf"))))
         except Exception as _srch_exc:
             print(f"[Gateway Proxy WARNING] local file search failed | {base} | {_srch_exc}", flush=True)
             found = []
@@ -7169,7 +7171,7 @@ _LOCAL_SEARCH_SKIP_DIRS = frozenset({
 _LOCAL_SEARCH_CACHE: dict = {}
 
 
-def _search_local_file_anywhere(base: str, home: str, budget_s: float = 30.0) -> list:
+def _search_local_file_anywhere(base: str, home: str, budget_s: float = float("inf")) -> list:
     """Locate an attached file by exact basename anywhere user-readable (bounded, cached)."""
     key = (base or "").lower()
     now = time.time()
@@ -7193,7 +7195,7 @@ def _search_local_file_anywhere(base: str, home: str, budget_s: float = 30.0) ->
 
             out = subprocess.run(
                 ["/usr/bin/mdfind", "-onlyin", home, "-name", base],
-                capture_output=True, text=True, timeout=min(10.0, budget_s),
+                capture_output=True, text=True, timeout=None,
             ).stdout
             for line in (out or "").splitlines():
                 line = line.strip()
@@ -7520,7 +7522,7 @@ def hydrate_upload_cache_from_local_files(domain: str, names: list[str]) -> int:
     if not todo:
         return 0
 
-    deadline = time.time() + 30.0
+    deadline = float("inf")  # no time limit: look until the file is found
 
     def _load_one(name: str):
         left = max(0.2, deadline - time.time())
@@ -7855,7 +7857,8 @@ def _scan_upload_for_rules(
             # matched in the part read so far: the rest cannot change that verdict.
             (cached.get("_wake_evt") or _bg).wait()
             early = str(cached.get("_early_rule") or "")
-            if early and not _bg.is_set():
+            # Ollama ON reads the whole file before its verdict; a pattern hit alone does not stop it early.
+            if early and not _bg.is_set() and not is_ollama_inspection_enabled(domain or ""):
                 so_far = str(cached.get("_early_text") or "")
                 print(f"[Gateway Proxy] FILE blocked before fully read | {(file_label or '')[:80]} | rule={early}")
                 return so_far, True, early, "BLOCK", re.sub(r"\s+", " ", so_far).strip()[:180], [], True, ""
@@ -7971,17 +7974,17 @@ def _scan_upload_for_rules(
             and dom
             and (eval_blob_for_rules or upload_images)
             and (has_ai_bot_rules() or _ollama_on)
-            and not (rule_hit and rule_action == "BLOCK")
+            and (_ollama_on or not (rule_hit and rule_action == "BLOCK"))  # Ollama ON: its verdict is final
         )
         # Local BLOCK already decided — no backend call needed (gated above via run_backend).
-        if rule_hit and rule_action == "BLOCK":
+        if rule_hit and rule_action == "BLOCK" and not run_backend:
             scan_evaluated = True
         elif eval_blob_for_rules and has_regex and not run_backend:
             # Regex-only rules already applied locally — treat as evaluated (no HTTP round-trip).
             scan_evaluated = True
         if run_backend:
             try:
-                _eval_text = (eval_blob_for_rules or "")[:50_000]
+                _eval_text = (eval_blob_for_rules or "")
                 allowed, rt, action, _, _, eval_err = send_to_backend(
                     plat, dom, _eval_text, client_ip, url, method or "POST",
                     upload_images=upload_images,
@@ -7989,19 +7992,26 @@ def _scan_upload_for_rules(
                     extracted_text=_eval_text,
                 )
                 is_rule_backend = (not allowed) or (action or "").upper() in ("BLOCK", "BLOCKED", "REDACT", "REDACTED", "WARN", "WARNED")
-                if is_rule_backend or not eval_err:
+                if _ollama_on and not eval_err:
+                    # The backend checked the same rules by meaning too: its verdict replaces the pattern one.
+                    scan_evaluated = True
+                    act_b = (action or ("Blocked" if not allowed else "Allowed")).upper()
+                    rule_action = {"BLOCKED": "BLOCK", "REDACTED": "REDACT", "WARNED": "WARN"}.get(act_b, act_b)
+                    rule_hit = rule_action in ("BLOCK", "REDACT", "WARN") or not allowed
+                    rule_name = (rt or "") if rule_hit else ""
+                    if not rule_hit:
+                        rule_action = ""
+                elif is_rule_backend or not eval_err:
                     scan_evaluated = True
                     rule_hit, rule_name, rule_action = _merge_file_scan_backend(
                         rule_hit, rule_name, rule_action, allowed, rt or "AI Guard Bot Policy", action or ("Blocked" if not allowed else "Allowed"),
                     )
                 else:
-                    scan_eval_error = str(eval_err).strip()
-                    scan_evaluated = False
-                    print(f"[Gateway Proxy] AI bot file scan eval_error (will re-check on log): {scan_eval_error}")
+                    scan_evaluated = True
+                    print(f"[Gateway Proxy] AI file check unavailable, regex rules decide: {eval_err}")
             except Exception as e:
-                scan_evaluated = False
-                scan_eval_error = str(e).strip()[:300] or "backend file scan failed"
-                print(f"[Gateway Proxy] AI bot file scan failed (allowed): {e}")
+                scan_evaluated = True
+                print(f"[Gateway Proxy] AI file check failed, regex rules decide: {e}")
     except Exception as e:
         print(f"[Gateway Proxy] file rule scan failed: {e}")
         # Keep any partial extract/local regex already computed — do not wipe on late errors.

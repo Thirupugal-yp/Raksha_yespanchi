@@ -268,11 +268,17 @@ func (h *BrowserAIHandler) agentHeartbeat(ctx *fasthttp.RequestCtx) {
 	defer cancel()
 	agent, err := h.manager.UpsertAgentHeartbeat(dbCtx, &body)
 	if err != nil {
-		if strings.Contains(err.Error(), "SEAT_LIMIT_REACHED") || strings.Contains(err.Error(), "LICENSE_INACTIVE") {
-			SendError(ctx, fasthttp.StatusForbidden, err.Error())
+		errMsg := err.Error()
+		// License dead / seat full → 403 so Guard enters DIRECT standby (not 500 noise).
+		if strings.Contains(errMsg, "SEAT_LIMIT_REACHED") ||
+			strings.Contains(errMsg, "LICENSE_INACTIVE") ||
+			strings.Contains(errMsg, "LICENSE_EXPIRED") ||
+			strings.Contains(errMsg, "LICENSE_CHECK_FAILED") ||
+			strings.Contains(errMsg, "License Invalid") {
+			SendError(ctx, fasthttp.StatusForbidden, errMsg)
 			return
 		}
-		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
+		SendError(ctx, fasthttp.StatusInternalServerError, errMsg)
 		return
 	}
 	settings, _ := h.manager.GetAgentSettings(dbCtx)

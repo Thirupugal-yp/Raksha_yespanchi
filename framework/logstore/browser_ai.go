@@ -906,7 +906,7 @@ const (
 	promptDedupCrossWriterWindow = 10 * time.Second
 	// Same writer packet retry. A real second Send of the same text after this
 	// gap is a new Prompt Log row, even when the employee presses Send again quickly.
-	promptDedupSameWriterWindow = 300 * time.Millisecond
+	promptDedupSameWriterWindow = 500 * time.Millisecond
 	// How long the Guard may keep re-posting one file row after the server did not answer.
 	fileRowRepostWindow = 24 * time.Hour
 )
@@ -1300,6 +1300,8 @@ type BrowserControlSettings struct {
 	EnableOllamaInspection         bool   `json:"enable_ollama_inspection"`
 	OllamaInspectionTargetWebsites string `gorm:"type:text" json:"ollama_inspection_target_websites"`
 	OllamaBlockMessage             string `gorm:"type:text" json:"ollama_block_message"`
+	// Prompt Optimization: when Ollama is ON, long prompts are summarized before site send.
+	EnablePromptOptimization bool `json:"enable_prompt_optimization"`
 
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -3689,15 +3691,53 @@ func (m *BrowserAIManager) UpdateLogRuleViolation(ctx context.Context, id, actio
 	if db == nil {
 		return nil
 	}
-	defer m.invalidateLogsPage() // the cached first page was taken before this write
-	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", id).Updates(map[string]any{
-		"action":             SanitizeDBString(action),
-		"status":             SafePromptPreview(status, 250),
-		"rule_triggered":     SafePromptPreview(ruleTriggered, 250),
+	cleanAction := SanitizeDBString(action)
+	cleanStatus := SafePromptPreview(status, 250)
+	cleanRule := SafePromptPreview(ruleTriggered, 250)
+	cleanRisk := SanitizeDBString(predictiveRisk)
+	cleanCat := SanitizeDBString(predictedCategory)
+	err := db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", id).Updates(map[string]any{
+		"action":             cleanAction,
+		"status":             cleanStatus,
+		"rule_triggered":     cleanRule,
 		"risk_score":         riskScore,
-		"predictive_risk":    SanitizeDBString(predictiveRisk),
-		"predicted_category": SanitizeDBString(predictedCategory),
+		"predictive_risk":    cleanRisk,
+		"predicted_category": cleanCat,
 	}).Error
+	if err != nil {
+		return err
+	}
+	// Keep recent-prompt memory + live Prompt Logs page in sync (Ollama flips Allowed→Blocked
+	// after InterceptPrompt already published the row).
+	var published *BrowserAILog
+	m.promptPersistMu.Lock()
+	for i := range m.recentPromptLogs {
+		if m.recentPromptLogs[i].ID != id {
+			continue
+		}
+		m.recentPromptLogs[i].Action = cleanAction
+		m.recentPromptLogs[i].Status = cleanStatus
+		m.recentPromptLogs[i].RuleTriggered = cleanRule
+		m.recentPromptLogs[i].RiskScore = riskScore
+		m.recentPromptLogs[i].PredictiveRisk = cleanRisk
+		m.recentPromptLogs[i].PredictedCategory = cleanCat
+		cp := m.recentPromptLogs[i]
+		published = &cp
+		break
+	}
+	m.promptPersistMu.Unlock()
+	if published == nil {
+		var row BrowserAILog
+		if db.WithContext(ctx).Where("id = ?", id).First(&row).Error == nil {
+			m.rememberRecentPromptLog(row)
+			published = &row
+		}
+	}
+	m.invalidateLogsPage()
+	if published != nil {
+		m.publishPromptLogPage(*published, false)
+	}
+	return nil
 }
 
 func (m *BrowserAIManager) DeleteRule(ctx context.Context, id string) error {
@@ -4103,6 +4143,7 @@ func (m *BrowserAIManager) UpdateControlsForScope(ctx context.Context, scopeType
 		"enable_ollama_inspection":          true,
 		"ollama_inspection_target_websites": true,
 		"ollama_block_message":              true,
+		"enable_prompt_optimization":        true,
 	}
 	filtered := map[string]any{}
 	for k, v := range updates {
@@ -6732,6 +6773,33 @@ func (m *BrowserAIManager) UpdateLogTokensAndCost(ctx context.Context, logID str
 	}
 	defer m.invalidateLogsPage() // the cached first page was taken before this write
 	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", logID).Updates(updates).Error
+}
+
+// MergeLogMetadataJSON merges patch keys into the log row's metadata JSON object.
+func (m *BrowserAIManager) MergeLogMetadataJSON(ctx context.Context, logID string, patch map[string]any) error {
+	db := m.GetDB()
+	if db == nil || strings.TrimSpace(logID) == "" || len(patch) == 0 {
+		return nil
+	}
+	var row BrowserAILog
+	if err := db.WithContext(ctx).Select("id", "metadata").Where("id = ?", logID).First(&row).Error; err != nil {
+		return err
+	}
+	meta := map[string]any{}
+	if strings.TrimSpace(row.Metadata) != "" {
+		_ = json.Unmarshal([]byte(row.Metadata), &meta)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+	}
+	for k, v := range patch {
+		meta[k] = v
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return db.WithContext(ctx).Model(&BrowserAILog{}).Where("id = ?", logID).Update("metadata", SanitizeDBString(string(b))).Error
 }
 
 // UpdateLogActionStatus updates action/status after Reply Bot "all questions" mode answers.

@@ -2525,6 +2525,8 @@ def _handle_gemini_webchannel(flow) -> None:
         repl: list[tuple[str, str]] = []
         if str(_action).lower().startswith("redact") and _red and _red != prompt:
             repl.append((prompt, _red))
+        elif _optimized(_red, prompt) != prompt:  # Prompt Optimization: the shortened text goes instead
+            repl.append((prompt, _optimized(_red, prompt)))
         ctx_pairs = _gm_mask_context(context) if context else []
         if ctx_pairs is None:
             _gm_blocked[prompt.encode("utf-8")] = _search_time.time()
@@ -2729,7 +2731,7 @@ def _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, cont
     name = name or "attachment"
     content_type = flow.request.headers.get("x-goog-upload-content-type") or content_type
     scan = _scan_upload_for_rules(
-        data, content_type, "", name, None, platform=platform, domain=domain, skip_backend=True)
+        data, content_type, "", name, None, platform=platform, domain=domain, skip_backend=not is_ollama_inspection_enabled(domain))
     text, hit, rule, action, _ex, _im, evaluated, err = scan
     act = (action or "").upper()
     # This app's message cannot be masked later either, so Redact is refused like Block.
@@ -2752,18 +2754,95 @@ def _check_unseen_send_upload(flow, domain, platform, client_ip, raw_bytes, cont
     return reason, f"{kind}:\n\u2022 {shown}\n\nThe file was not uploaded. Remove it, then send again."
 
 
-# Products (admin "Platform" of the Target) whose files are judged while they upload, in the app,
-# on the website and in the browser side panel alike: the Gemini app's Send never reaches Guard,
-# and the three surfaces must not behave differently. Every other site is judged on Send.
-_CHECK_AT_UPLOAD_PLATFORMS = ("gemini", "copilot")
+# Products whose files are judged while they upload — Gemini site, Gemini Ask, Copilot
+# website/app alike (Send may never reach Guard with the file bytes). Every other site
+# is judged on Send. Match by host family + platform label (not exact "gemini"/"copilot"
+# only — admin may name the Target "Google Gemini" / "Microsoft Copilot").
+_CHECK_AT_UPLOAD_HOST_SUFFIXES = (
+    "gemini.google.com",
+    "bard.google.com",
+    "copilot.microsoft.com",
+    "copilot.cloud.microsoft",
+    "copilot.com",
+)
+
+
+# Files of every other site are judged on Send (as before); only Gemini and Copilot at upload.
+# Switch this on to judge picked files at upload on every browser Target.
+_JUDGE_PICKED_FILES_ON_EVERY_SITE = False
+
+
+def _judges_picked_files(domain: str) -> bool:
+    """Browser tab of any Target without the extension: files the person picked are judged at upload."""
+    if not _JUDGE_PICKED_FILES_ON_EVERY_SITE:
+        return False
+    try:
+        return (
+            bool(detect_target(domain or "")[0])
+            and not extension_connected_in_this_browser()
+            and not _is_desktop_app_traffic(domain)
+        )
+    except Exception:
+        return False
+
+
+def _platform_is_gemini_or_copilot(platform: str, domain: str = "") -> bool:
+    """True for Gemini / Copilot Targets (never GitHub Copilot)."""
+    d = (domain or "").lower().strip(".")
+    if d.startswith("www."):
+        d = d[4:]
+    if any(d == s or d.endswith("." + s) for s in _CHECK_AT_UPLOAD_HOST_SUFFIXES):
+        return True
+    plat = (platform or "").strip().lower()
+    if not plat:
+        return False
+    if "gemini" in plat or "bard" in plat:
+        return True
+    if "copilot" in plat and "github" not in plat:
+        return True
+    return plat in ("gemini", "copilot")
 
 
 def _checks_files_at_upload(domain: str) -> bool:
-    try:
-        ok, _dom, platform = detect_target(domain or "")
-    except Exception:
+    """Gemini site + Ask + Copilot website/app: predict + log files at upload time."""
+    h = (domain or "").lower().strip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    if not h:
         return False
-    return bool(ok) and (platform or "").strip().lower() in _CHECK_AT_UPLOAD_PLATFORMS
+    # Upload CDN hosts (Google resumable / OneDrive) — bytes land here, not on the UI host.
+    try:
+        if _host_is_gemini_upload_api(h) or _host_is_microsoft_file_upload_api(h):
+            try:
+                ok, dom, plat = detect_target(h)
+            except Exception:
+                ok, dom, plat = False, "", ""
+            if ok and _platform_is_gemini_or_copilot(plat, dom or h):
+                return True
+            try:
+                if is_apps_monitor_enabled(h):
+                    _ad, _ap = get_apps_target(h)
+                    if _platform_is_gemini_or_copilot(_ap, _ad or h):
+                        return True
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        ok, dom, plat = detect_target(h)
+    except Exception:
+        ok, dom, plat = False, "", ""
+    if ok and _platform_is_gemini_or_copilot(plat, dom or h):
+        return True
+    # Apps Monitor only (UI host not on the browser Target map).
+    try:
+        if is_apps_monitor_enabled(h):
+            _ad, _ap = get_apps_target(h)
+            return _platform_is_gemini_or_copilot(_ap, _ad or h)
+    except Exception:
+        pass
+    # Caller may pass the UI platform name with a CDN bind domain already resolved.
+    return _platform_is_gemini_or_copilot(plat, dom or h) if (dom or plat) else False
 
 
 _UPLOAD_ID_NAMES: dict[str, tuple[float, str]] = {}
@@ -2832,6 +2911,77 @@ def _whole_upload_body(flow, raw: bytes) -> bytes | None:
         return bytes(buf)
 
 
+_PICKED_CONTENT: dict[str, float] = {}  # site + content of picked files: a retried upload has no new pick
+
+
+def _upload_site_key(domain: str, sha: str) -> str:
+    return f"{(detect_target(domain)[2] or domain or '').lower()}|{sha}"
+
+
+def _check_picked_upload(flow, domain, platform, client_ip, raw_bytes, content_type, fname):
+    """(rule, message) when a file the person picked must not be uploaded, else None (any other site).
+
+    Only picked files are judged here. Whatever else a page uploads (telemetry, its own images), a
+    file sent in pieces and an unreadable one are left to the check on Send, as before.
+    """
+    import hashlib
+
+    h, raw = flow.request.headers, bytes(raw_bytes or b"")
+    cmd = (h.get("x-goog-upload-command") or "").lower()
+    ranged = re.match(r"bytes (\d+)-(\d+)/(\d+)", (h.get("content-range") or "").strip().lower())
+    if not raw or (cmd and not ("finalize" in cmd and (h.get("x-goog-upload-offset") or "0") == "0")):
+        return None
+    if ranged and not (ranged.group(1) == "0" and int(ranged.group(2)) + 1 >= int(ranged.group(3))):
+        return None
+    files = iter_multipart_file_parts(raw, content_type)
+    in_form = bool(files)  # else a body with the right name only may be the call that announces the file
+    if not files:
+        payload, ctype, name = extract_upload_file_payload(raw, content_type, fname or "")
+        files = [(name or fname or "", payload or raw, ctype or content_type)]
+    origin = urllib.parse.urlsplit(h.get("origin") or h.get("referer") or "").hostname or ""
+    sites = list(dict.fromkeys(n for n in (detect_target(domain)[2] or platform, detect_target(origin)[2]) if n))
+    passed, refused = [], None
+    for name, body, ctype in files:
+        if not body:
+            continue
+        real = _is_real_user_upload_name(name or "")
+        content = _upload_site_key(domain, hashlib.sha256(body).hexdigest())
+        picked = ""
+        for wait in ((0.0, 0.15, 0.35) if real else (0.0,)):  # the page reports the pick just before it uploads
+            time.sleep(wait)
+            picked = next((n for n in (take_picked_name(flow, s, len(body), name if real else "", in_form) for s in sites) if n), "")
+            if picked or not _PAGES_WITH_HELPER.get(origin):
+                break
+        if not picked and time.time() - _PICKED_CONTENT.get(content, 0.0) > 3600:
+            continue
+        if picked:
+            trust_attached_name(picked)
+            if len(_PICKED_CONTENT) > 5000:
+                _PICKED_CONTENT.clear()
+            _PICKED_CONTENT[content] = time.time()
+        name = name if real else picked or "attachment"
+        entry = {"raw_bytes": body, "content_type": ctype, "file_name": name}
+        _queue_entry_bg_extract(entry)
+        scan = _scan_upload_for_rules(body, ctype, "", name, entry, platform=platform, domain=domain, skip_backend=not is_ollama_inspection_enabled(domain))
+        hit, rule, act = scan[1], scan[2], (scan[3] or "").upper()
+        if hit and act in ("BLOCK", "REDACT"):
+            kind, rule = ("Blocked" if act == "BLOCK" else "Redacted"), rule or "Guard Rule (file content)"
+            print(f"[Gateway Proxy] UPLOAD REFUSED | {domain} | {name} | {len(body)} bytes | {kind} ({rule})", flush=True)
+            flow.metadata["yp_upload_refused"] = True
+            _consume_pending_name(domain, name)
+            if not _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, kind, entry):
+                flow.metadata["yp_upload_retry"] = True
+            refused = refused or (rule, f"{kind}:\n\u2022 {name}\n\nThe file was not uploaded. Remove it, then send again.")
+        elif picked and not scan[7]:
+            passed.append((name, body, ctype, scan))
+    for name, body, ctype, scan in passed:
+        if refused:  # the whole request stops, so its clean files did not leave either
+            _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, held=True)
+        else:
+            _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan)
+    return refused
+
+
 def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes, content_type, fname):
     """(rule, message) when a file holds Block/Redact content and must not be uploaded, else None.
 
@@ -2864,7 +3014,7 @@ def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes,
         entry = {"raw_bytes": body, "content_type": ctype, "file_name": name or "attachment"}
         _queue_entry_bg_extract(entry)
         scan = _scan_upload_for_rules(
-            body, ctype, "", entry["file_name"], entry, platform=platform, domain=domain, skip_backend=True)
+            body, ctype, "", entry["file_name"], entry, platform=platform, domain=domain, skip_backend=not is_ollama_inspection_enabled(domain))
         hit, rule, act = scan[1], scan[2], (scan[3] or "").upper()
         if not hit or act not in ("BLOCK", "REDACT"):
             passed.append((entry["file_name"], body, ctype, scan))
@@ -2951,9 +3101,11 @@ def _learn_name_for_waiting_row(flow) -> None:
         wait["event"].set()
 
 
+_PAGES_WITH_HELPER: dict[str, bool] = {}  # hosts whose page reports picked files
+
 # Uploads that already have their Prompt Log row: upload key -> time, and content hash -> time.
 _UPLOAD_ROWS: dict[str, float] = {}
-_LOGGED_AT_UPLOAD: dict[str, float] = {}
+_LOGGED_AT_UPLOAD: dict[str, list] = {}
 _UPLOAD_ROWS_LOCK = threading.Lock()
 
 
@@ -2969,10 +3121,11 @@ def _first_time(seen: dict, key: str, ttl: float) -> bool:
         return True
 
 
-def _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, kind="", entry=None) -> bool:
+def _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, kind="", entry=None, held=False) -> bool:
     """One Prompt Log row for a file judged while it uploads. False when this is a retry of it.
 
     kind: "Blocked" / "Redacted" = the file did not leave; "" = it did (Allowed or Warned).
+    held: clean, but stopped together with another file of the same request.
     """
     import hashlib
 
@@ -2982,9 +3135,14 @@ def _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, 
     # The page sends a refused file again by itself, with the same upload id. A person who picks the
     # file again gets a new id, and a new row.
     upload_id = flow.request.query.get("upload_id") or ""
-    key = f"{upload_id or ('' if kind else flow.id)}|{domain}|{name}|{sha}"
-    if not _first_time(_UPLOAD_ROWS, key, 3600.0 if upload_id else 60.0):
-        return False
+    key = f"{upload_id or (flow.request.path.split('?', 1)[0] if kind else flow.id)}|{domain}|{name}|{sha}"
+    if upload_id or kind:
+        if not _first_time(_UPLOAD_ROWS, key, 3600.0 if upload_id else 60.0):
+            return False
+    else:
+        # Passed: the caller logs each file of a request once, twins included.
+        flow.metadata["yp_row_no"] = n = int(flow.metadata.get("yp_row_no") or 0) + 1
+        key = f"{key}|{n}"
     partial = bool(kind and text and entry and entry.get("_early_text") == text)
     if kind:
         meta = {"scan_guard_decided": True, "scan_guard_action": kind, "is_blocked": True,
@@ -2996,10 +3154,16 @@ def _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, 
             text, images, hit, rule, (action or "").upper(), scan_evaluated=evaluated, scan_eval_error="")
         if not hit:
             meta.update(scan_guard_decided=True, scan_guard_action="Allowed", scan_rule_triggered="")
-        if err:
+        if held:
+            meta.update(scan_guard_decided=True, scan_guard_action="Held", action="Held", status="Allowed (held - not sent)",
+                        is_warned=False, scan_rule_triggered="", multi_file_send_blocked=True)
+        elif err:
             meta["status"] = "Allowed - file could not be read"
         else:
-            _first_time(_LOGGED_AT_UPLOAD, sha, 0.0)  # an unread file is judged again on Send
+            with _UPLOAD_ROWS_LOCK:  # an unread file is judged again on Send
+                if len(_LOGGED_AT_UPLOAD) > 5000:
+                    _LOGGED_AT_UPLOAD.clear()
+                _LOGGED_AT_UPLOAD.setdefault(_upload_site_key(domain, sha), []).append(time.time())
     if partial:
         meta["file_text_partial"] = True
     meta["file_row_id"] = hashlib.sha256(f"upload|{key}|{time.time()}".encode()).hexdigest()[:32]
@@ -3055,15 +3219,38 @@ def _post_passed_upload(flow, domain, platform, client_ip, name, body, ctype, sc
         _notify_warn_redact(flow.request.pretty_host or domain, "Warned", rule or "policy", "", prompt=name)
 
 
+_SENDS_WITH_LOGGED_FILES: dict[str, float] = {}
+
+
+def send_files_logged_at_upload(domain: str, raw_text: str, mark: bool = False) -> bool:
+    """This Send's files all had their row at upload. Asked again for the same Send (a later safety
+    net, a network retry), the used-up cache must not read as files that were never captured."""
+    import hashlib
+
+    key = hashlib.sha256(f"{domain}|{raw_text or ''}".encode("utf-8", "ignore")).hexdigest()
+    if mark:
+        if len(_SENDS_WITH_LOGGED_FILES) > 2000:
+            _SENDS_WITH_LOGGED_FILES.clear()
+        _SENDS_WITH_LOGGED_FILES[key] = time.time()
+        return True
+    return bool(raw_text) and time.time() - _SENDS_WITH_LOGGED_FILES.get(key, 0.0) < 120
+
+
 def drop_files_logged_at_upload(domain: str, rows: list) -> list:
     """Files of a Send that still need judging and a row of their own."""
     import hashlib
 
-    if not rows or not _checks_files_at_upload(domain):
+    if not rows or not (_checks_files_at_upload(domain) or _judges_picked_files(domain)):
         return rows
-    with _UPLOAD_ROWS_LOCK:
-        done = set(_LOGGED_AT_UPLOAD)
-    return [r for r in rows if hashlib.sha256(r.get("raw_bytes") or b"").hexdigest() not in done]
+    keep = []
+    for r in rows:
+        key = _upload_site_key(domain, hashlib.sha256(r.get("raw_bytes") or b"").hexdigest())
+        with _UPLOAD_ROWS_LOCK:
+            logged = list(_LOGGED_AT_UPLOAD.get(key) or [])
+        # The very upload that was logged, not the same content attached again some other way.
+        if not any(abs(float(r.get("ts") or 0.0) - t) <= 10.0 for t in logged):
+            keep.append(r)
+    return keep
 
 
 class BrowserAIInterceptor:
@@ -3251,9 +3438,20 @@ class BrowserAIInterceptor:
         elif action == "Warned":
             # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
-        elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
+            if redacted_prompt and redacted_prompt != prompt:
+                self._maybe_rewrite_redacted_http(
+                    flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
+                )
+        elif redacted_prompt and redacted_prompt != prompt:
+            # Redact mask, or Prompt Optimization (Allowed + shorter forward_prompt).
+            act_l = str(action or "").lower()
+            if act_l in ("allowed", "allow", ""):
+                print(
+                    f"[Gateway Proxy] PROMPT OPTIMIZE rewrite | {domain} | {len(prompt)}→{len(redacted_prompt)} chars",
+                    flush=True,
+                )
             self._maybe_rewrite_redacted_http(
-                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
+                flow, domain, host, action or "Allowed", rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
             )
 
     def _maybe_handle_proto_send(self, flow: http.HTTPFlow, host: str) -> bool:
@@ -3310,8 +3508,10 @@ class BrowserAIInterceptor:
         if is_duplicate_event(domain, full_prompt, ttl=DEDUPE_TTL, mark=False):
             # Retransmit of the same send still enforces. A later identical Send logs again.
             try:
+                _dup_dec = get_remembered_guard_decision(domain, full_prompt)
                 log_repeat_prompt_if_new_send(
                     platform, domain, full_prompt, client_ip, req.url, req.method,
+                    decision=_dup_dec,
                 )
             except Exception:
                 pass
@@ -3424,7 +3624,10 @@ class BrowserAIInterceptor:
         confident_send: bool | None = None,
     ) -> None:
         """Log + toast already ran; rewrite wire body only on finished Sends (not typing sync)."""
-        if (action or "") != "Redacted" or not redacted_prompt or redacted_prompt == prompt:
+        act_l = str(action or "").strip().lower()
+        if not redacted_prompt or redacted_prompt == prompt:
+            return
+        if act_l not in ("redacted", "redact", "allowed", "allow", "warned", "warn"):
             return
         raw_bytes = flow.request.content or b""
         try:
@@ -3460,7 +3663,10 @@ class BrowserAIInterceptor:
         *,
         confident_send: bool | None = None,
     ) -> None:
-        if (action or "") != "Redacted" or not redacted_prompt or redacted_prompt == prompt:
+        act_l = str(action or "").strip().lower()
+        if not redacted_prompt or redacted_prompt == prompt:
+            return
+        if act_l not in ("redacted", "redact", "allowed", "allow", "warned", "warn"):
             return
         ws_bytes = (content or "").encode("utf-8", errors="ignore")
         try:
@@ -3494,8 +3700,10 @@ class BrowserAIInterceptor:
         raw_text: str,
         reply_text: str = "",
     ) -> None:
-        """Apply Warn/Redact body rewrite. REDACT must never forward the original text."""
-        _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
+        """Apply Warn/Redact/Optimize body rewrite. REDACT must never forward the original text."""
+        act_l = str(action or "").strip().lower()
+        if act_l in ("redacted", "redact", "warned", "warn"):
+            _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
         ok = False
         try:
             ok = bool(inject_warned_into_request(flow, raw_text, prompt, redacted_prompt))
@@ -3517,9 +3725,10 @@ class BrowserAIInterceptor:
             except Exception:
                 pass
         if ok:
-            print(f"[Gateway Proxy] {action.upper()} rewrite OK | {domain} -> Rule: {rule_triggered}")
+            label = "PROMPT OPTIMIZE" if act_l in ("allowed", "allow") else str(action or "REWRITE").upper()
+            print(f"[Gateway Proxy] {label} rewrite OK | {domain} -> Rule: {rule_triggered or '-'}")
             return
-        if action == "Redacted":
+        if act_l in ("redacted", "redact"):
             # Fail closed: never send unredacted sensitive content.
             print(f"[Gateway Proxy] REDACT inject miss — BLOCKING | {domain} | rule={rule_triggered}")
             make_blocked_response(
@@ -3530,7 +3739,11 @@ class BrowserAIInterceptor:
                 or "Sensitive content could not be redacted safely. Request blocked by YP-Raksha.",
             )
             return
-        print(f"[Gateway Proxy WARNING] WARN inject miss | {domain} | forwarding original (warn is fail-open)")
+        # Warned / Prompt Optimization: fail-open — keep original on the wire.
+        print(
+            f"[Gateway Proxy WARNING] {action or 'rewrite'} inject miss | {domain} | forwarding original (fail-open)",
+            flush=True,
+        )
 
     def _rewrite_ws_or_fail_closed(
         self,
@@ -3661,6 +3874,7 @@ class BrowserAIInterceptor:
         try:
             log_repeat_prompt_if_new_send(
                 platform, domain, prompt, client_ip, flow.request.url, flow.request.method,
+                decision=decision,
             )
         except Exception:
             pass
@@ -3670,9 +3884,13 @@ class BrowserAIInterceptor:
         elif action == "Warned":
             # WARN leaves text unchanged — still must toast (old !=prompt check skipped it).
             _notify_warn_redact(host, action, rule_triggered, reply_text, prompt=prompt)
-        elif action == "Redacted" and redacted_prompt and redacted_prompt != prompt:
+            if redacted_prompt and redacted_prompt != prompt:
+                self._maybe_rewrite_redacted_http(
+                    flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
+                )
+        elif redacted_prompt and redacted_prompt != prompt:
             self._maybe_rewrite_redacted_http(
-                flow, domain, host, action, rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
+                flow, domain, host, action or "Allowed", rule_triggered, prompt, redacted_prompt, raw_text, reply_text,
             )
     def _file_send_maybe_block(
         self,
@@ -3771,9 +3989,27 @@ class BrowserAIInterceptor:
 
         Never blocks non-Target hosts — normal websites/apps must stay unaffected.
         """
-        # Fail-open for anything that is not an admin Target Website (or bound to one).
+        # Fail-open for anything that is not an admin Target Website / Apps Target
+        # (or a CDN bind of one). Apps Monitor alone must still judge Gemini/Copilot uploads.
         try:
             is_t, _, _ = detect_target(domain or "")
+            if not is_t:
+                host_u = ""
+                try:
+                    host_u = (flow.request.pretty_host or "").lower()
+                except Exception:
+                    host_u = ""
+                _app = _desktop_app_target(domain or host_u)
+                if _app:
+                    is_t = True
+                    if not (platform or "").strip():
+                        platform = _app[1] or platform
+                elif is_apps_monitor_enabled(domain or "") or is_apps_monitor_enabled(host_u):
+                    _ad, _ap = get_apps_target(domain or host_u)
+                    if _ad and _platform_is_gemini_or_copilot(_ap, _ad):
+                        is_t = True
+                        if not (platform or "").strip():
+                            platform = _ap or platform
             if not is_t:
                 return False, "", "", ""
         except Exception:
@@ -3816,9 +4052,17 @@ class BrowserAIInterceptor:
             except Exception as exc:
                 print(f"[Gateway Proxy WARNING] upload-time check failed - checked on Send instead | {domain}: {exc}", flush=True)
 
-        # 2. On every other site an upload is NEVER held for extraction / rule checks: the request
-        # goes through untouched. Text is extracted in the background right after caching
-        # (cache_upload_file) and the verdict is decided + logged only on Send.
+        elif _judges_picked_files(domain):
+            try:
+                refused = _check_picked_upload(flow, domain, platform, client_ip, raw_bytes, content_type, fname)
+                if refused:
+                    return True, refused[0], refused[1], ""
+            except Exception as exc:
+                print(f"[Gateway Proxy WARNING] upload-time check failed - checked on Send instead | {domain}: {exc}", flush=True)
+
+        # 2. Every other upload goes through untouched (desktop apps, what a page sends on its own).
+        # Text is extracted in the background right after caching (cache_upload_file) and the
+        # verdict is decided + logged only on Send.
         return False, "", "", ""
 
     def _detect_search_browser(self, flow: http.HTTPFlow) -> str:
@@ -6323,8 +6567,14 @@ class BrowserAIInterceptor:
             want_clear = _wants_guard_clear_script(flow, host)
             want_bc = _wants_guard_browser_controls(flow, host)
             want_acc = _is_target_document_html(flow, host) and signout_site(host)
-            if want_clear or want_bc or want_acc:
+            want_pick = _is_target_document_html(flow, host) and (
+                _judges_picked_files(host)
+                or (_checks_files_at_upload(host) and not extension_connected_in_this_browser() and not _is_desktop_app_traffic(host))
+            )
+            if want_clear or want_bc or want_acc or want_pick:
                 resp.stream = False
+                if want_pick:
+                    flow.metadata["yp_inject_pick"] = True
                 if want_acc:
                     flow.metadata["yp_inject_account"] = True
                 if want_clear:
@@ -6469,10 +6719,20 @@ class BrowserAIInterceptor:
                     make_signout_response(flow, personal, why)
                     return
                 _inject_page_script(flow, _ACCOUNT_JS, "__ypRakshaAccount")
-                if not ("yp_inject_clear" in flow.metadata or "yp_inject_browser_controls" in flow.metadata):
+                if not any(k in flow.metadata for k in ("yp_inject_clear", "yp_inject_browser_controls", "yp_inject_pick")):
                     return
             except Exception as so_ex:
                 print(f"[Gateway Proxy WARNING] sign-out helper: {so_ex}", flush=True)
+        if flow.metadata.pop("yp_inject_pick", False):
+            try:
+                if _inject_page_script(flow, PICKED_FILES_JS, "__ypRakshaPicked"):
+                    if len(_PAGES_WITH_HELPER) > 2000:
+                        _PAGES_WITH_HELPER.clear()
+                    _PAGES_WITH_HELPER[(flow.request.pretty_host or "").lower()] = True
+                if not any(k in flow.metadata for k in ("yp_inject_clear", "yp_inject_browser_controls")):
+                    return
+            except Exception as pick_ex:
+                print(f"[Gateway Proxy WARNING] file helper: {pick_ex}", flush=True)
         want_clear = flow.metadata.pop("yp_inject_clear", False)
         want_bc = flow.metadata.pop("yp_inject_browser_controls", False)
         if want_clear or want_bc:
@@ -6812,6 +7072,7 @@ class BrowserAIInterceptor:
                     try:
                         log_repeat_prompt_if_new_send(
                             platform, domain, ws_prompt, client_ip, flow.request.url, "WS",
+                            decision=decision,
                         )
                     except Exception:
                         pass
@@ -6968,6 +7229,7 @@ class BrowserAIInterceptor:
                 try:
                     log_repeat_prompt_if_new_send(
                         platform, domain, prompt, get_client_ip(flow), flow.request.url, "WS",
+                        decision=decision,
                     )
                 except Exception:
                     pass

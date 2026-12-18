@@ -60,3 +60,34 @@ func TestCompleteLogFileText(t *testing.T) {
 		t.Fatal("text of an expired file came back")
 	}
 }
+
+func TestMergeLogMetadataJSON_PromptOptimized(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "meta.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewBrowserAIManager(db)
+	ctx := context.Background()
+	row, _, err := m.InterceptPrompt(ctx, "ChatGPT", "line one\nline two", "127.0.0.1", map[string]any{
+		"domain": "chatgpt.com", "send_id": "opt-meta-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MergeLogMetadataJSON(ctx, row.ID, map[string]any{
+		"prompt_optimized":  true,
+		"optimized_forward": "short version",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.GetLogByID(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Metadata, `"prompt_optimized":true`) && !strings.Contains(got.Metadata, `"prompt_optimized": true`) {
+		t.Fatalf("missing prompt_optimized in metadata: %s", got.Metadata)
+	}
+	if !strings.Contains(got.Metadata, "short version") {
+		t.Fatalf("missing optimized_forward in metadata: %s", got.Metadata)
+	}
+}

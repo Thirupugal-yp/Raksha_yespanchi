@@ -28,8 +28,8 @@ type promptDedupeCacheEntry struct {
 }
 
 const (
-	// Same-instant browser/proxy packet retry of ONE send.
-	promptPacketRetryWindow = 300 * time.Millisecond
+	// Same-send browser/proxy packet retry (ChatGPT often re-fires within ~0.5s).
+	promptPacketRetryWindow = 500 * time.Millisecond
 	// Extension row can land after the proxy already wrote the same send.
 	promptCrossSourceWindow = 3 * time.Second
 	// Same eval_id / send_id is always the same send.
@@ -145,6 +145,9 @@ func lookupPromptDedupe(keys []string) (promptDedupeCacheEntry, bool) {
 
 // collapseIncomingPrompt decides whether this intercept is the same send as a recent row.
 // A new eval_id / send_id is a new user Send, even when the prompt text is identical.
+// promptTwoSourceGap: no person retypes and resends the same prompt this fast.
+const promptTwoSourceGap = 2 * time.Second
+
 func collapseIncomingPrompt(keys []string, sendID string) ([]byte, bool) {
 	entry, hit := lookupPromptDedupe(keys)
 	if !hit || len(entry.responseBytes) == 0 {
@@ -157,6 +160,11 @@ func collapseIncomingPrompt(keys []string, sendID string) ([]byte, bool) {
 			return entry.responseBytes, true
 		}
 		if entry.sendID == "" && age < promptCrossSourceWindow {
+			return entry.responseBytes, true
+		}
+		// Browser extension and proxy each name the same Send with their own ID. The same
+		// words from the same desktop within this gap are one Send, not two.
+		if age < promptTwoSourceGap {
 			return entry.responseBytes, true
 		}
 		return nil, false
@@ -371,6 +379,11 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 	if realSend {
 		isTelemetry, normPrompt = false, ""
 	}
+	// Text the AI app or browser writes itself (chat-title request, console warning) is never
+	// the employee's prompt, even when it rides on a real Send.
+	if getMetadataString(payload.Metadata, "file_name") == "" && isAppGeneratedText(payload.Prompt) {
+		isTelemetry = true
+	}
 	if isTelemetry || (!realSend && logstore.IsNonPromptWireRequest(payload.Prompt)) || normPrompt == "set" || normPrompt == "ping" || normPrompt == "pong" || normPrompt == "heartbeat" || normPrompt == "ready" || normPrompt == "ack" || normPrompt == "sync" {
 		SendJSON(ctx, map[string]any{
 			"status":             "success",
@@ -484,9 +497,28 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 	evalOnly := metadataBool(payload.Metadata, "evaluation_only")
 	if evalOnly {
 		allowed, action, ruleTriggered, ruleWarning, evalError, securityVerdict := h.evaluateGuardOnly(ctx, payload.AgentID, payload.Prompt, payload.UploadImages)
-		forwardPrompt := payload.Prompt
+		maskedPrompt := payload.Prompt
+		if ctrl, _ := h.manager.GetControls(ctx); ctrl != nil && ctrl.EnableOllamaInspection && action != "Blocked" &&
+			IsOllamaInspectionTargetWebsites(firstNonEmpty(getMetadataString(payload.Metadata, "domain"), payload.Platform), ctrl.OllamaInspectionTargetWebsites) {
+			ollRules := h.ollamaRulesForAgent(ctx, payload.AgentID)
+			found := h.EvaluatePromptWithOllama(payload.Prompt, "", payload.UploadImages, ollRules, ctrl)
+			maskedPrompt = found.Masked
+			// Ollama answered: its verdict is final, also when it clears what a pattern matched,
+			// for the text it read. A match in text it did not read keeps the regex decision.
+			if action != "Allowed" && found.Clears(ruleTriggered, ollRules) {
+				action, ruleTriggered, ruleWarning, allowed, securityVerdict = "Allowed", "", "", true, "clear"
+			} else if found.Evaluated && found.Rule != nil {
+				action, ruleTriggered, ruleWarning = logActionOfRule(found.Rule.Action), found.Rule.Name, strings.TrimSpace(found.Rule.WarningMessage)
+				allowed = action != "Blocked"
+				securityVerdict = "warning"
+				if !allowed {
+					securityVerdict = "violation"
+				}
+			}
+		}
+		forwardPrompt := maskedPrompt
 		if action == "Redacted" {
-			redactedPrompt := payload.Prompt
+			redactedPrompt := maskedPrompt
 			for _, r := range h.guardRulesForAgent(ctx, payload.AgentID) {
 				if logstore.NormalizeGuardRuleAction(r.Action) == "REDACT" {
 					if re, err := logstore.CompileGuardRegex(r.Pattern); err == nil {
@@ -578,6 +610,12 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 		}
 		waitCh, isFirst := reservePromptInFlight(waitKeys)
 		if !isFirst && waitCh != nil {
+			// Ollama authority can take ~75s; a 400ms coalesce miss created a second
+			// Allowed row while the first request was still evaluating (Prompt Logs drift).
+			waitBudget := 400 * time.Millisecond
+			if ctrlWait, _ := h.manager.GetControls(ctx); ctrlWait != nil && ctrlWait.EnableOllamaInspection {
+				waitBudget = 95 * time.Second
+			}
 			select {
 			case <-waitCh:
 				if cachedBytes, hit := collapseIncomingPrompt(dedupeKeys, sendID); hit {
@@ -587,7 +625,7 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 					ctx.SetBody(cachedBytes)
 					return
 				}
-			case <-time.After(400 * time.Millisecond):
+			case <-time.After(waitBudget):
 			}
 		} else if isFirst {
 			defer releasePromptInFlight(waitKeys)
@@ -635,54 +673,16 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 	}
 	ollamaActive := ctrl != nil && ctrl.EnableOllamaInspection && IsOllamaInspectionTargetWebsites(targetDomain, ctrl.OllamaInspectionTargetWebsites)
 
-	// Double-Layer Consensus:
-	// If a regex rule matched (action is Blocked, Redacted, or Warned, and not a file upload or site/system restriction),
-	// consult Ollama AI (Layer 2) to verify if it is an actual sensitive violation or a harmless false positive.
-	isRegexRuleTriggered := logEntry.RuleTriggered != "" &&
-		!uploadScan &&
-		logEntry.PredictedCategory != "SITE_BLOCK" &&
-		logEntry.PredictedCategory != "CLIPBOARD_GOVERNANCE" &&
-		logEntry.PredictedCategory != "DRAG_DROP_GOVERNANCE" &&
-		logEntry.PredictedCategory != "DOWNLOAD_GOVERNANCE" &&
-		logEntry.PredictedCategory != "SCREENSHOT_RESTRICTION"
+	// Site / clipboard / download / screenshot controls stay proxy-enforced; Ollama does not override them.
+	isGovernanceRestriction := logEntry.PredictedCategory == "SITE_BLOCK" ||
+		logEntry.PredictedCategory == "CLIPBOARD_GOVERNANCE" ||
+		logEntry.PredictedCategory == "DRAG_DROP_GOVERNANCE" ||
+		logEntry.PredictedCategory == "DOWNLOAD_GOVERNANCE" ||
+		logEntry.PredictedCategory == "SCREENSHOT_RESTRICTION"
 
 	respLayer := 1
 	if ollamaActive {
 		respLayer = 2
-	}
-
-	if ollamaActive && isRegexRuleTriggered {
-		extText := getMetadataString(payload.Metadata, "extracted_text")
-		confirmed, _, evalErr := h.EvaluateRegexRuleWithOllama(safeCtx(ctx), payload.Prompt, extText, logEntry.RuleTriggered, "", ruleWarning, ctrl)
-		if evalErr == nil {
-			if !confirmed {
-				// Ollama rejected the violation: false positive cleared!
-				origRule := logEntry.RuleTriggered
-				allowed = true
-				isViolationBlock = false
-				logEntry.Action = "Allowed"
-				logEntry.Status = fmt.Sprintf("Allowed (Cleared by Layer 2 Ollama AI: false positive for %s)", origRule)
-				logEntry.RuleTriggered = ""
-				logEntry.RiskScore = 10
-				logEntry.PredictiveRisk = "LOW"
-				logEntry.PredictedCategory = "SAFE"
-				ruleWarning = ""
-				_ = h.manager.UpdateLogRuleViolation(ctx, logEntry.ID, logEntry.Action, logEntry.Status, logEntry.RuleTriggered, logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory)
-			} else {
-				// Ollama confirmed violation: Double-layer consensus reached!
-				if logEntry.Action == "Blocked" {
-					logEntry.Status = fmt.Sprintf("Blocked (%s: Layer 2 Confirmed)", logEntry.RuleTriggered)
-					if strings.TrimSpace(ctrl.OllamaBlockMessage) != "" {
-						ruleWarning = strings.TrimSpace(ctrl.OllamaBlockMessage)
-					}
-				} else if logEntry.Action == "Redacted" {
-					logEntry.Status = fmt.Sprintf("Redacted (%s: Layer 2 Confirmed)", logEntry.RuleTriggered)
-				} else if logEntry.Action == "Warned" {
-					logEntry.Status = fmt.Sprintf("Warned (%s: Layer 2 Confirmed)", logEntry.RuleTriggered)
-				}
-				_ = h.manager.UpdateLogRuleViolation(ctx, logEntry.ID, logEntry.Action, logEntry.Status, logEntry.RuleTriggered, logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory)
-			}
-		}
 	}
 
 	if uploadScan {
@@ -706,30 +706,71 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 
 	evalError := ""
 	securityVerdict := "not_evaluated" // clear | violation | warning | not_evaluated
-	// Layer 2 (only when Local Ollama AI Deep Inspection is on): screen uploaded images.
-	// Regex rules already ran above; there is no other AI evaluation.
-	if allowed && ollamaActive && len(payload.UploadImages) > 0 && !logstore.IsOpaqueOrWirePrompt(payload.Prompt) {
-		extText := getMetadataString(payload.Metadata, "extracted_text")
-		olAllowed, olRule, olMsg := h.EvaluatePromptWithOllama(safeCtx(ctx), payload.Prompt, extText, payload.UploadImages, payload.Platform, ctrl)
-		if !olAllowed {
-			allowed = false
-			isViolationBlock = true
-			logEntry.Action = "Blocked"
-			logEntry.Status = olMsg
-			logEntry.RuleTriggered = olRule
-			logEntry.RiskScore = 95
-			logEntry.PredictiveRisk = "CRITICAL"
-			logEntry.PredictedCategory = "OLLAMA_AI_DLP_VIOLATION"
-			ruleWarning = olMsg
-			securityVerdict = "violation"
-			_ = h.manager.UpdateLogRuleViolation(ctx, logEntry.ID, logEntry.Action, logEntry.Status, logEntry.RuleTriggered, logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory)
+
+	maskedPrompt := payload.Prompt
+	alreadyDecided := metadataBool(payload.Metadata, "is_blocked") || metadataBool(payload.Metadata, "is_redacted") || metadataBool(payload.Metadata, "is_warned")
+
+	// Prompt Optimization first (own switch): claim the text model before heavy Ollama inspection
+	// so a long inspect cannot starve shorten. Security still inspects the ORIGINAL prompt below;
+	// the shortened text is used only when the final action stays Allowed.
+	var earlyOpt string
+	earlyOptOK := false
+	if allowed && !isGovernanceRestriction && !alreadyDecided && ctrl != nil && ctrl.EnablePromptOptimization &&
+		logEntry.Action == "Allowed" {
+		if opt, ok := OptimizePromptWithOllama(payload.Prompt, h.guardRulesForAgent(ctx, payload.AgentID), ctrl); ok {
+			earlyOpt, earlyOptOK = opt, true
 		}
 	}
 
-	// What the browser AI receives: REDACT → [GATEWAY REDACTED]; WARN → [GATEWAY WARNING]. Logs keep original only.
+	// Ollama ON: the AI looks for the same Guard Rules by name and description, so it also finds
+	// values no pattern can (a PIN written in words). Action, message and log stay those of the rule.
+	// No answer from the server: the regex decision above stands.
+	if ollamaActive && !isGovernanceRestriction && !alreadyDecided {
+		ollRules := h.ollamaRulesForAgent(ctx, payload.AgentID)
+		found := h.EvaluatePromptWithOllama(payload.Prompt, getMetadataString(payload.Metadata, "extracted_text"), payload.UploadImages, ollRules, ctrl)
+		maskedPrompt = found.Masked
+		if found.Evaluated {
+			securityVerdict = "clear"
+		}
+		// Ollama answered: its verdict is final. A pattern match it clears goes as Allowed; the log
+		// says which rule's pattern matched.
+		if logEntry.Action != "Allowed" && logEntry.RuleTriggered != "" && found.Clears(logEntry.RuleTriggered, ollRules) {
+			logEntry.Status = fmt.Sprintf("Allowed (pattern of %s matched; Ollama found no match)", logEntry.RuleTriggered)
+			logEntry.Action, logEntry.RuleTriggered, ruleWarning = "Allowed", "", ""
+			logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory = 10, "LOW", "SAFE"
+			allowed, isViolationBlock = true, false
+			_ = h.manager.UpdateLogRuleViolation(ctx, logEntry.ID, logEntry.Action, logEntry.Status, logEntry.RuleTriggered, logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory)
+		} else if found.Evaluated && found.Rule != nil && (found.Rule.Name != logEntry.RuleTriggered || logActionOfRule(found.Rule.Action) != logEntry.Action) {
+			logEntry.Action = logActionOfRule(found.Rule.Action)
+			logEntry.Status = fmt.Sprintf("%s (%s)", logEntry.Action, found.Rule.Name)
+			logEntry.RuleTriggered = found.Rule.Name
+			ruleWarning = strings.TrimSpace(found.Rule.WarningMessage)
+			allowed = logEntry.Action != "Blocked"
+			isViolationBlock = !allowed
+			switch logEntry.Action {
+			case "Blocked":
+				logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory = 85, "HIGH", "SECURITY_POLICY_VIOLATION"
+			case "Redacted":
+				logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory = 50, "MEDIUM", "CONFIDENTIAL_DATA_REDACTED"
+			default:
+				logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory = 30, "MEDIUM", "SUSPICIOUS_CONTENT"
+			}
+			_ = h.manager.UpdateLogRuleViolation(ctx, logEntry.ID, logEntry.Action, logEntry.Status, logEntry.RuleTriggered, logEntry.RiskScore, logEntry.PredictiveRisk, logEntry.PredictedCategory)
+		}
+		if logEntry.Action == "Blocked" {
+			securityVerdict = "violation"
+		} else if logEntry.Action != "Allowed" {
+			securityVerdict = "warning"
+		}
+	}
+
+	// What the browser AI receives: REDACT → masked wire text; WARN → warning notice. Logs keep original only.
+	// Blocked carries the masked text too: the Guard sends a blocked text fully masked.
 	forwardPrompt := payload.Prompt
-	if logEntry.Action == "Redacted" {
-		redactedPrompt := payload.Prompt
+	if logEntry.Action == "Blocked" {
+		forwardPrompt = maskedPrompt
+	} else if logEntry.Action == "Redacted" {
+		redactedPrompt := maskedPrompt
 		for _, r := range h.guardRulesForAgent(ctx, payload.AgentID) {
 			if logstore.NormalizeGuardRuleAction(r.Action) == "REDACT" {
 				if re, err := logstore.CompileGuardRegex(r.Pattern); err == nil {
@@ -740,6 +781,47 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 		forwardPrompt = redactedPrompt
 	} else if logEntry.Action == "Warned" {
 		forwardPrompt = logstore.FormatWarningForwardPrompt(payload.Prompt, ruleWarning)
+	}
+
+	// Prompt Optimization (own switch): Allowed reuses early shorten; Redact/Warn shorten after mask/notice.
+	// Prompt Logs keep the original. Fail-open never blocks the Send.
+	promptOptimized := false
+	if allowed && !isGovernanceRestriction && ctrl != nil && ctrl.EnablePromptOptimization &&
+		(logEntry.Action == "Allowed" || logEntry.Action == "Redacted" || logEntry.Action == "Warned") {
+		opt := ""
+		ok := false
+		if logEntry.Action == "Allowed" && earlyOptOK {
+			opt, ok = earlyOpt, true
+		} else {
+			base := forwardPrompt
+			if logEntry.Action == "Warned" {
+				base = payload.Prompt
+			}
+			opt, ok = OptimizePromptWithOllama(base, h.guardRulesForAgent(ctx, payload.AgentID), ctrl)
+		}
+		if ok {
+			forwardPrompt = opt
+			promptOptimized = true
+			optPatch := map[string]any{
+				"prompt_optimized":  true,
+				"optimized_forward": logstore.SafePromptPreview(opt, 500),
+			}
+			_ = h.manager.MergeLogMetadataJSON(ctx, logEntry.ID, optPatch)
+			// Keep in-memory log (intercept response + View Details) in sync with DB.
+			meta := map[string]any{}
+			if strings.TrimSpace(logEntry.Metadata) != "" {
+				_ = sonic.Unmarshal([]byte(logEntry.Metadata), &meta)
+				if meta == nil {
+					meta = map[string]any{}
+				}
+			}
+			for k, v := range optPatch {
+				meta[k] = v
+			}
+			if b, err := sonic.Marshal(meta); err == nil {
+				logEntry.Metadata = string(b)
+			}
+		}
 	}
 
 	replyText := ""
@@ -817,6 +899,7 @@ func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
 		"warning_message":    ruleWarning,
 		"redacted_prompt":    forwardPrompt, // proxy injects this into the chat request body
 		"forward_prompt":     forwardPrompt,
+		"prompt_optimized":   promptOptimized,
 		"risk_score":         logEntry.RiskScore,
 		"predictive_risk":    logEntry.PredictiveRisk,
 		"predicted_category": logEntry.PredictedCategory,
@@ -927,6 +1010,42 @@ func (h *BrowserAIHandler) guardRulesForAgent(ctx *fasthttp.RequestCtx, agentID 
 		return active
 	}
 	return h.manager.GuardRulesInScope(safeCtx(ctx), active, agentID)
+}
+
+// ollamaRulesForAgent is guardRulesForAgent plus rules without a pattern: the AI needs only name and description.
+func (h *BrowserAIHandler) ollamaRulesForAgent(ctx *fasthttp.RequestCtx, agentID string) []logstore.BrowserGuardRule {
+	all, _ := h.getRulesCached(ctx)
+	if strings.TrimSpace(agentID) == "" {
+		agentID = string(ctx.Request.Header.Peek("X-Gateway-Agent-Id"))
+	}
+	active := make([]logstore.BrowserGuardRule, 0, len(all))
+	for _, r := range all {
+		if r.Active && strings.TrimSpace(r.Name) != "" {
+			active = append(active, r)
+		}
+	}
+	return h.manager.GuardRulesInScope(safeCtx(ctx), active, agentID)
+}
+
+func logActionOfRule(ruleAction string) string {
+	switch logstore.NormalizeGuardRuleAction(ruleAction) {
+	case "REDACT":
+		return "Redacted"
+	case "WARN":
+		return "Warned"
+	default:
+		return "Blocked"
+	}
+}
+
+// guardActionOfLog is the rule action behind a log action ("Allowed" ranks below every rule).
+func guardActionOfLog(action string) string {
+	switch action {
+	case "Blocked", "Redacted", "Warned":
+		return action
+	default:
+		return "ALLOW"
+	}
 }
 
 // evaluateGuardOnly runs regex Guard Rules without persisting a log row (file-scan pre-check).
@@ -1803,6 +1922,29 @@ func looksLikeImageBytes(data []byte) bool {
 		switch brand {
 		case "heic", "heix", "mif1", "msf1", "avif", "avis", "heim", "heis":
 			return true // HEIC / AVIF
+		}
+	}
+	return false
+}
+
+
+// appGeneratedTextRes match text an AI app or the browser produces on its own: the hidden
+// "make a title for this chat" request desktop apps send, and browser console warnings.
+var appGeneratedTextRes = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)^\s*You are a helpful assistant\.\s*You will be presented with (?:a|the) user(?:'s)? (?:prompt|message|request)`),
+	regexp.MustCompile(`(?i)^\s*(?:Generate|Write|Create|Provide) a (?:short|concise|brief) (?:title|name) for (?:this|the following) (?:conversation|chat|task|prompt)`),
+	regexp.MustCompile(`(?i)^\s*(?:\[Violation\]\s*)?Potential permissions policy violation:`),
+	regexp.MustCompile(`(?i)^\s*Permissions policy violation:\s*\S+ is not allowed in this document\.?\s*$`),
+}
+
+func isAppGeneratedText(prompt string) bool {
+	head := prompt
+	if len(head) > 600 {
+		head = head[:600]
+	}
+	for _, rx := range appGeneratedTextRes {
+		if rx.MatchString(head) {
+			return true
 		}
 	}
 	return false

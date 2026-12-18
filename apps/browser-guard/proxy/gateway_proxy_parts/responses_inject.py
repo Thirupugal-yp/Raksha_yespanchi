@@ -113,33 +113,6 @@ def guard_inpage_ui_allowed(host: str) -> bool:
 # put the text back after a failed send, so it clears again a few times.
 GUARD_CLEAR_JS = r"""(function(){
   try { if (window.__ypRakshaClear) return; window.__ypRakshaClear = true; } catch (e) { return; }
-  // Some sites upload the bytes without the file's name: tell Guard what was picked.
-  var guardFetch = window.fetch ? window.fetch.bind(window) : null;
-  function picked(files){
-    try {
-      var out = [];
-      for (var i = 0; files && i < files.length && i < 500; i++) out.push([files[i].name, files[i].size]);
-      if (out.length && guardFetch) guardFetch('/__yp_guard/files', { method: 'POST', credentials: 'omit', body: JSON.stringify(out) }).catch(function(){});
-    } catch (e) {}
-  }
-  function pickedIn(e){ var t = e.target; if (t && t.type === 'file') picked(t.files); }
-  window.addEventListener('change', pickedIn, true);
-  window.addEventListener('drop', function(e){ picked(e.dataTransfer && e.dataTransfer.files); }, true);
-  window.addEventListener('paste', function(e){ picked(e.clipboardData && e.clipboardData.files); }, true);
-  try {
-    var realClick = HTMLInputElement.prototype.click;
-    HTMLInputElement.prototype.click = function(){  // an input outside the page: its event never reaches window
-      if (this.type === 'file' && !this.isConnected) this.addEventListener('change', pickedIn, { once: true });
-      return realClick.apply(this, arguments);
-    };
-    var realPicker = window.showOpenFilePicker;
-    if (realPicker) window.showOpenFilePicker = function(){
-      return realPicker.apply(window, arguments).then(function(hs){
-        Promise.all(hs.map(function(h){ return h.getFile(); })).then(picked).catch(function(){});
-        return hs;
-      });
-    };
-  } catch (e) {}
   var last = null;
   // Guard's block reply sets the cookie __yp_rk_block=<ms>. Watching document.cookie
   // works however the site sends (own fetch copy, worker, Service Worker) — no
@@ -251,6 +224,39 @@ def _set_block_cookie(flow: http.HTTPFlow, host: str) -> None:
             else flow.response.headers.__setitem__("Set-Cookie", cookie)
     except Exception:
         pass
+
+
+# Reports the files a person picks, drops or pastes on any Target page. Guard checks exactly those
+# while they upload; what the site sends on its own is never taken for a file of the user.
+PICKED_FILES_JS = r"""(function(){
+  try { if (window.__ypRakshaPicked) return; window.__ypRakshaPicked = true; } catch (e) { return; }
+  var guardFetch = window.fetch ? window.fetch.bind(window) : null;
+  function picked(files){
+    try {
+      var out = [];
+      for (var i = 0; files && i < files.length && i < 500; i++) out.push([files[i].name, files[i].size]);
+      if (out.length && guardFetch) guardFetch('/__yp_guard/files', { method: 'POST', credentials: 'omit', body: JSON.stringify(out) }).catch(function(){});
+    } catch (e) {}
+  }
+  function pickedIn(e){ var t = e.target; if (t && t.type === 'file') picked(t.files); }
+  window.addEventListener('change', pickedIn, true);
+  window.addEventListener('drop', function(e){ picked(e.dataTransfer && e.dataTransfer.files); }, true);
+  window.addEventListener('paste', function(e){ picked(e.clipboardData && e.clipboardData.files); }, true);
+  try {
+    var realClick = HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click = function(){  // an input outside the page: its event never reaches window
+      if (this.type === 'file' && !this.isConnected) this.addEventListener('change', pickedIn, { once: true });
+      return realClick.apply(this, arguments);
+    };
+    var realPicker = window.showOpenFilePicker;
+    if (realPicker) window.showOpenFilePicker = function(){
+      return realPicker.apply(window, arguments).then(function(hs){
+        Promise.all(hs.map(function(h){ return h.getFile(); })).then(picked).catch(function(){});
+        return hs;
+      });
+    };
+  } catch (e) {}
+})();"""
 
 
 def _html_inject_pos(body: str) -> int:
@@ -532,13 +538,22 @@ def note_picked_files(flow: http.HTTPFlow, platform: str) -> None:
                 _PICKED_FILES.append({"ts": now, "who": who, "name": row[0][:255], "size": row[1]})
 
 
-def take_picked_name(flow: http.HTTPFlow, platform: str, size: int) -> str:
-    """Name of the picked file with exactly this size ("" when none): each pick names one upload."""
+def take_picked_name(flow: http.HTTPFlow, platform: str, size: int, name: str = "", resized: bool = False) -> str:
+    """Name of the picked file these bytes are ("" when none): each pick stands for one upload.
+
+    Same name and size first, then the size, then with resized the name alone (sites shrink images).
+    """
     who = (get_client_ip(flow), (platform or "").lower())
     with _PICKED_FILES_LOCK:
-        for i, p in enumerate(_PICKED_FILES):
-            if p["size"] == size and p["who"] == who and time.time() - p["ts"] < 900:
-                return _PICKED_FILES.pop(i)["name"]
+        mine = [p for p in _PICKED_FILES if p["who"] == who and time.time() - p["ts"] < 900]
+        hit = (
+            next((p for p in mine if p["size"] == size and p["name"] == name), None)
+            or next((p for p in mine if p["size"] == size), None)
+            or next((p for p in mine if resized and name and p["name"] == name), None)
+        )
+        if hit:
+            _PICKED_FILES.remove(hit)
+            return hit["name"]
     return ""
 
 

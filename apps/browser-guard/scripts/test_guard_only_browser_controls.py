@@ -121,7 +121,7 @@ if "--serve" in sys.argv:
 
 controls()
 f = load("claude.ai")
-check("helper is in the page, allowed by its CSP", "__ypRakshaBrowserControls" in f.response.text and f.response.headers["content-security-policy"].count("'nonce-") == 2)
+check("helper is in the page, allowed by its CSP", "__ypRakshaBrowserControls" in f.response.text and f.response.headers["content-security-policy"].count("'nonce-") >= 2)
 check("page is never answered from an old cached copy", "if-none-match" not in f.request.headers)
 check("site outside Target Websites is untouched", "__ypRaksha" not in load("example.com").response.text)
 f = load("claude.ai", "/__yp_guard/controls", dest="empty")

@@ -124,9 +124,24 @@ func TestIsUsableGeneratedRegex(t *testing.T) {
 func TestParseGeneratedRegexPayload(t *testing.T) {
 	t.Run("clean json", func(t *testing.T) {
 		raw := `{"pattern": "\\bsecret\\b", "focus": "auth", "notes": "ok"}`
-		pat, focus, notes := parseGeneratedRegexPayload(raw)
-		if pat != `\bsecret\b` || focus != "auth" || notes != "ok" {
-			t.Fatalf("unexpected parse: pat=%q focus=%q notes=%q", pat, focus, notes)
+		f := parseGeneratedRegexPayload(raw)
+		if f.Pattern != `\bsecret\b` || f.Focus != "auth" || f.Notes != "ok" {
+			t.Fatalf("unexpected parse: %+v", f)
+		}
+	})
+
+	t.Run("full rule json", func(t *testing.T) {
+		raw := `{
+			"name": "Indian PIN Code",
+			"description": "Block 6-digit Indian postal PIN codes in AI chats.",
+			"pattern": "\\b[1-9]\\d{5}\\b",
+			"warning_message": "PIN codes are not allowed in AI chats.",
+			"focus": "pin",
+			"notes": "ok"
+		}`
+		f := parseGeneratedRegexPayload(raw)
+		if f.Name != "Indian PIN Code" || f.Description == "" || f.Pattern != `\b[1-9]\d{5}\b` || f.WarningMessage == "" {
+			t.Fatalf("full fields missing: %+v", f)
 		}
 	})
 
@@ -134,17 +149,26 @@ func TestParseGeneratedRegexPayload(t *testing.T) {
 		raw := `Sure, here is the requested JSON format:
 {"pattern": "\\b(aadhaar|pan)\\b", "focus": "pii", "notes": "identity cards"}
 Hope this helps!`
-		pat, focus, notes := parseGeneratedRegexPayload(raw)
-		if pat != `\b(aadhaar|pan)\b` || focus != "pii" || notes != "identity cards" {
-			t.Fatalf("unexpected parse: pat=%q focus=%q notes=%q", pat, focus, notes)
+		f := parseGeneratedRegexPayload(raw)
+		if f.Pattern != `\b(aadhaar|pan)\b` || f.Focus != "pii" || f.Notes != "identity cards" {
+			t.Fatalf("unexpected parse: %+v", f)
 		}
 	})
 
 	t.Run("regex fallback line", func(t *testing.T) {
 		raw := "credit card"
-		pat, _, _ := parseGeneratedRegexPayload(raw)
-		if pat != "credit card" {
-			t.Fatalf("expected 'credit card', got %q", pat)
+		f := parseGeneratedRegexPayload(raw)
+		if f.Pattern != "credit card" {
+			t.Fatalf("expected 'credit card', got %q", f.Pattern)
+		}
+	})
+
+	t.Run("fallbacks fill empty name description warning", func(t *testing.T) {
+		f := fillGeneratedRuleFallbacks("block 6-digit Indian PIN codes in chats", generatedRegexFields{
+			Pattern: `\b[1-9]\d{5}\b`,
+		})
+		if f.Name == "" || f.Description == "" || f.WarningMessage == "" || f.Focus == "" {
+			t.Fatalf("fallbacks left blanks: %+v", f)
 		}
 	})
 }

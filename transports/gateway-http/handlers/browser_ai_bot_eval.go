@@ -187,11 +187,17 @@ func (h *BrowserAIHandler) generateRegexFromPolicy(ctx *fasthttp.RequestCtx) {
 	}
 
 	// Never invent regex from hardcoded policy keywords. The selected model (or admin
-	// editing Pattern) defines the rule. We only ask for valid RE2 JSON.
-	systemPromptPrimary := `You convert a SECURITY_POLICY into ONE Go RE2 regular expression.
+	// editing Pattern) defines the rule. We ask for name + description + pattern + block message.
+	systemPromptPrimary := `You convert a SECURITY_POLICY into one Guard Rule for an enterprise DLP product.
 
 Return ONLY this JSON (no markdown):
-{"pattern":"<regex>","focus":"<short>","notes":"<short>"}
+{"name":"<short rule name>","description":"<1-2 sentence policy>","pattern":"<RE2 regex>","warning_message":"<short block message for the user>","focus":"<short>","notes":"<short>"}
+
+Field RULES:
+- name: 2-6 words, Title Case, no quotes (e.g. "Indian PIN Code").
+- description: clear policy of what must not be shared (may refine the SECURITY_POLICY text).
+- warning_message: short user-facing block text (e.g. "PIN codes are not allowed in AI chats.").
+- pattern: ONE Go RE2 regular expression (see pattern RULES below).
 
 pattern RULES:
 - Match the secret or data the policy names, not the words of the policy.
@@ -212,16 +218,17 @@ pattern RULES:
 - Keep pattern under 180 characters.
 - Case is ignored by the engine (?i).`
 
-	systemPromptRetry := `Output ONLY valid JSON: {"pattern":"<RE2 regex>","focus":"match","notes":"ok"}
+	systemPromptRetry := `Output ONLY valid JSON:
+{"name":"Policy Rule","description":"<policy>","pattern":"<RE2 regex>","warning_message":"This content is blocked by security policy.","focus":"match","notes":"ok"}
 pattern must compile in Go regexp. No markdown. No English sentences as pattern.
-Derive the pattern only from SECURITY_POLICY.`
+Derive the pattern only from SECURITY_POLICY. Fill name, description, and warning_message too.`
 
 	userMsg := fmt.Sprintf(
-		"SECURITY_POLICY:\n%s\n\nJSON only. pattern = valid RE2 derived from this policy.",
+		"SECURITY_POLICY:\n%s\n\nJSON only. Include name, description, pattern (valid RE2), and warning_message.",
 		truncateRunes(policy, 8000),
 	)
 	userMsgRetry := fmt.Sprintf(
-		"SECURITY_POLICY:\n%s\n\nReturn JSON with a usable RE2 pattern now.",
+		"SECURITY_POLICY:\n%s\n\nReturn JSON with name, description, usable RE2 pattern, and warning_message now.",
 		truncateRunes(policy, 4000),
 	)
 
@@ -242,9 +249,9 @@ Derive the pattern only from SECURITY_POLICY.`
 		prov := schemas.ModelProvider(provider)
 		gatewayReq := buildGuardOutsourceChatRequest(prov, model, systemPrompt, user, false, preferJSON && !isWeakGuardEvalModel(model) && !isReasoningGuardModel(model))
 		if gatewayReq.Params != nil {
-			maxTokens := 512
+			maxTokens := 768 // name + description + pattern + warning_message
 			if isReasoningGuardModel(model) {
-				maxTokens = 1024
+				maxTokens = 1280
 			}
 			temp := 0.1
 			gatewayReq.Params.Temperature = &temp
@@ -268,39 +275,37 @@ Derive the pattern only from SECURITY_POLICY.`
 
 	genSource := "outsource"
 
-	tryParse := func(raw string) (pattern, focus, notes string, ok bool) {
+	tryParse := func(raw string) (generatedRegexFields, bool) {
 		raw = stripEvalMarkdown(strings.TrimSpace(raw))
 		if raw == "" {
-			return "", "", "", false
+			return generatedRegexFields{}, false
 		}
-		pattern, focus, notes = parseGeneratedRegexPayload(raw)
-		pattern = sanitizeGeneratedRegex(pattern)
-		if !isUsableGeneratedRegex(pattern) {
-			return "", "", "", false
+		fields := parseGeneratedRegexPayload(raw)
+		fields.Pattern = sanitizeGeneratedRegex(fields.Pattern)
+		if !isUsableGeneratedRegex(fields.Pattern) {
+			return generatedRegexFields{}, false
 		}
-		return pattern, focus, notes, true
+		return fields, true
 	}
 
 	var (
 		raw    string
 		genErr error
-		pat    string
-		focus  string
-		notes  string
+		fields generatedRegexFields
 		ok     bool
 	)
 
 	// Attempt 1: primary prompt + JSON mode
 	raw, genErr = callModel(systemPromptPrimary, userMsg, true)
 	if genErr == nil {
-		pat, focus, notes, ok = tryParse(raw)
+		fields, ok = tryParse(raw)
 	}
 	// Attempt 2: same prompt without JSON mode (many free/outsource models reject json_object)
 	if !ok {
 		raw2, err2 := callModel(systemPromptPrimary, userMsg, false)
 		if err2 == nil {
-			if p, f, n, good := tryParse(raw2); good {
-				pat, focus, notes, ok = p, f, n, true
+			if f, good := tryParse(raw2); good {
+				fields, ok = f, true
 				raw, genErr = raw2, nil
 			} else if genErr == nil {
 				genErr = err2
@@ -315,8 +320,8 @@ Derive the pattern only from SECURITY_POLICY.`
 	if !ok {
 		raw3, err3 := callModel(systemPromptRetry, userMsgRetry, false)
 		if err3 == nil {
-			if p, f, n, good := tryParse(raw3); good {
-				pat, focus, notes, ok = p, f, n, true
+			if f, good := tryParse(raw3); good {
+				fields, ok = f, true
 				raw, genErr = raw3, nil
 			} else if genErr == nil && strings.TrimSpace(raw3) != "" {
 				genErr = fmt.Errorf("model returned unusable pattern")
@@ -333,8 +338,8 @@ Derive the pattern only from SECURITY_POLICY.`
 		if isConfigured {
 			rawOllama, errOllama := CallOllamaChatAPI(baseURL, textModel, systemPromptPrimary, userMsg, 45*time.Second)
 			if errOllama == nil {
-				if p, f, n, good := tryParse(rawOllama); good {
-					pat, focus, notes, ok = p, f, n, true
+				if f, good := tryParse(rawOllama); good {
+					fields, ok = f, true
 					raw, genErr = rawOllama, nil
 					genSource = "ollama-local"
 				}
@@ -344,7 +349,7 @@ Derive the pattern only from SECURITY_POLICY.`
 	// No hardcoded rule templates: the pattern must come from the AI model.
 	// A model often echoes the description ("pin|code") instead of the data shape;
 	// that echo is rejected so the admin is asked to fix it, never replaced by a built-in rule.
-	if ok && generatedPatternIsKeywordEcho(pat, policy) {
+	if ok && generatedPatternIsKeywordEcho(fields.Pattern, policy) {
 		ok = false
 		genErr = fmt.Errorf("model returned a keyword echo instead of a data pattern")
 	}
@@ -357,18 +362,19 @@ Derive the pattern only from SECURITY_POLICY.`
 		SendError(ctx, fasthttp.StatusBadGateway, msg)
 		return
 	}
-	if focus == "" {
-		focus = "policy match"
-	}
+	fields = fillGeneratedRuleFallbacks(policy, fields)
 	_ = raw
 	SendJSON(ctx, map[string]any{
-		"status":   "success",
-		"pattern":  pat,
-		"focus":    focus,
-		"notes":    notes,
-		"model":    model,
-		"provider": provider,
-		"source":   genSource,
+		"status":          "success",
+		"name":            fields.Name,
+		"description":     fields.Description,
+		"pattern":         fields.Pattern,
+		"warning_message": fields.WarningMessage,
+		"focus":           fields.Focus,
+		"notes":           fields.Notes,
+		"model":           model,
+		"provider":        provider,
+		"source":          genSource,
 	})
 }
 
@@ -482,24 +488,82 @@ func isUsableGeneratedRegex(pattern string) bool {
 	return true
 }
 
-func parseGeneratedRegexPayload(raw string) (pattern, focus, notes string) {
+// generatedRegexFields is what Generate Regex returns to fill the Guard Rule form.
+type generatedRegexFields struct {
+	Name           string
+	Description    string
+	Pattern        string
+	WarningMessage string
+	Focus          string
+	Notes          string
+}
+
+func fieldsFromGeneratedObj(obj struct {
+	Name           string `json:"name"`
+	RuleName       string `json:"rule_name"`
+	Title          string `json:"title"`
+	Description    string `json:"description"`
+	Policy         string `json:"policy"`
+	Pattern        string `json:"pattern"`
+	Regex          string `json:"regex"`
+	WarningMessage string `json:"warning_message"`
+	Warning        string `json:"warning"`
+	BlockMessage   string `json:"block_message"`
+	Focus          string `json:"focus"`
+	Notes          string `json:"notes"`
+}) generatedRegexFields {
+	f := generatedRegexFields{
+		Name:           strings.TrimSpace(obj.Name),
+		Description:    strings.TrimSpace(obj.Description),
+		Pattern:        strings.TrimSpace(obj.Pattern),
+		WarningMessage: strings.TrimSpace(obj.WarningMessage),
+		Focus:          strings.TrimSpace(obj.Focus),
+		Notes:          strings.TrimSpace(obj.Notes),
+	}
+	if f.Name == "" {
+		f.Name = strings.TrimSpace(obj.RuleName)
+	}
+	if f.Name == "" {
+		f.Name = strings.TrimSpace(obj.Title)
+	}
+	if f.Description == "" {
+		f.Description = strings.TrimSpace(obj.Policy)
+	}
+	if f.Pattern == "" {
+		f.Pattern = strings.TrimSpace(obj.Regex)
+	}
+	if f.WarningMessage == "" {
+		f.WarningMessage = strings.TrimSpace(obj.Warning)
+	}
+	if f.WarningMessage == "" {
+		f.WarningMessage = strings.TrimSpace(obj.BlockMessage)
+	}
+	return f
+}
+
+func parseGeneratedRegexPayload(raw string) generatedRegexFields {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", ""
+		return generatedRegexFields{}
 	}
 	var obj struct {
-		Pattern string `json:"pattern"`
-		Focus   string `json:"focus"`
-		Notes   string `json:"notes"`
-		Regex   string `json:"regex"`
+		Name           string `json:"name"`
+		RuleName       string `json:"rule_name"`
+		Title          string `json:"title"`
+		Description    string `json:"description"`
+		Policy         string `json:"policy"`
+		Pattern        string `json:"pattern"`
+		Regex          string `json:"regex"`
+		WarningMessage string `json:"warning_message"`
+		Warning        string `json:"warning"`
+		BlockMessage   string `json:"block_message"`
+		Focus          string `json:"focus"`
+		Notes          string `json:"notes"`
 	}
 	if err := sonic.Unmarshal([]byte(raw), &obj); err == nil {
-		pattern = strings.TrimSpace(obj.Pattern)
-		if pattern == "" {
-			pattern = strings.TrimSpace(obj.Regex)
-		}
-		if pattern != "" {
-			return pattern, strings.TrimSpace(obj.Focus), strings.TrimSpace(obj.Notes)
+		f := fieldsFromGeneratedObj(obj)
+		if f.Pattern != "" {
+			return f
 		}
 	}
 	// Fallback 1: extract JSON block if surrounded by explanatory text
@@ -507,12 +571,9 @@ func parseGeneratedRegexPayload(raw string) (pattern, focus, notes string) {
 		if end := strings.LastIndex(raw, "}"); end > start {
 			jsonSlice := raw[start : end+1]
 			if err := sonic.Unmarshal([]byte(jsonSlice), &obj); err == nil {
-				pattern = strings.TrimSpace(obj.Pattern)
-				if pattern == "" {
-					pattern = strings.TrimSpace(obj.Regex)
-				}
-				if pattern != "" {
-					return pattern, strings.TrimSpace(obj.Focus), strings.TrimSpace(obj.Notes)
+				f := fieldsFromGeneratedObj(obj)
+				if f.Pattern != "" {
+					return f
 				}
 			}
 		}
@@ -520,16 +581,16 @@ func parseGeneratedRegexPayload(raw string) (pattern, focus, notes string) {
 	// Fallback 2: extract "pattern":"..." or 'pattern': '...'
 	re := regexp.MustCompile(`(?i)["']pattern["']\s*:\s*["']((?:\\.|[^"'\\])*)["']`)
 	if m := re.FindStringSubmatch(raw); len(m) > 1 {
-		pattern = m[1]
+		pattern := m[1]
 		pattern = strings.ReplaceAll(pattern, `\\`, `\`)
 		pattern = strings.ReplaceAll(pattern, `\"`, `"`)
-		return strings.TrimSpace(pattern), "", ""
+		return generatedRegexFields{Pattern: strings.TrimSpace(pattern)}
 	}
 	re2 := regexp.MustCompile(`(?i)["']regex["']\s*:\s*["']((?:\\.|[^"'\\])*)["']`)
 	if m := re2.FindStringSubmatch(raw); len(m) > 1 {
-		pattern = m[1]
+		pattern := m[1]
 		pattern = strings.ReplaceAll(pattern, `\\`, `\`)
-		return strings.TrimSpace(pattern), "", ""
+		return generatedRegexFields{Pattern: strings.TrimSpace(pattern)}
 	}
 	// Last resort: first non-empty line that looks like a usable regex
 	for _, line := range strings.Split(raw, "\n") {
@@ -538,10 +599,60 @@ func parseGeneratedRegexPayload(raw string) (pattern, focus, notes string) {
 			continue
 		}
 		if isUsableGeneratedRegex(line) {
-			return line, "", ""
+			return generatedRegexFields{Pattern: line}
 		}
 	}
-	return "", "", ""
+	return generatedRegexFields{}
+}
+
+// fillGeneratedRuleFallbacks ensures Name / Description / Warning are never blank when pattern is OK.
+func fillGeneratedRuleFallbacks(policy string, f generatedRegexFields) generatedRegexFields {
+	policy = strings.TrimSpace(policy)
+	if f.Focus == "" {
+		f.Focus = "policy match"
+	}
+	if f.Description == "" {
+		f.Description = policy
+	}
+	if f.Name == "" {
+		f.Name = shortRuleNameFromPolicy(policy)
+	}
+	if f.WarningMessage == "" {
+		if f.Name != "" {
+			f.WarningMessage = fmt.Sprintf("Blocked by policy: %s", f.Name)
+		} else {
+			f.WarningMessage = "This content is blocked by security policy."
+		}
+	}
+	f.Name = truncateRunes(strings.TrimSpace(f.Name), 80)
+	f.Description = truncateRunes(strings.TrimSpace(f.Description), 2000)
+	f.WarningMessage = truncateRunes(strings.TrimSpace(f.WarningMessage), 500)
+	return f
+}
+
+func shortRuleNameFromPolicy(policy string) string {
+	line := strings.TrimSpace(policy)
+	if line == "" {
+		return "Security Policy"
+	}
+	if i := strings.IndexAny(line, ".\n"); i > 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return "Security Policy"
+	}
+	if len(words) > 6 {
+		words = words[:6]
+	}
+	for i, w := range words {
+		if len(w) == 0 {
+			continue
+		}
+		lower := strings.ToLower(w)
+		words[i] = strings.ToUpper(lower[:1]) + lower[1:]
+	}
+	return strings.Join(words, " ")
 }
 
 // canonicalGuardBotProvider maps a provider name typed by an admin (resolveGuardBotModel

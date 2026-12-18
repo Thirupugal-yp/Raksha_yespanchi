@@ -206,7 +206,7 @@ check("clean file has one Allowed row", row_of("c2.txt")[0] == 1, row_of("c2.txt
 k = len(rows)
 req("POST", C, "/c/api/attachments", json.dumps({"fileName": "c5.txt", "size": 9}).encode(), C, content_type="application/json")
 check("announcing a file makes no row", wait_rows(k + 1, 1.0) == k, rows[-1][:300])
-kept = [{"raw_bytes": OK}, {"raw_bytes": b"never uploaded"}]
+kept = [{"raw_bytes": OK, "ts": time.time()}, {"raw_bytes": b"never uploaded", "ts": time.time()}]
 check("Send does not log an uploaded file again", shown["drop_files_logged_at_upload"](C, kept) == kept[1:])
 
 
@@ -282,6 +282,20 @@ check("Copilot JSON call", req("POST", C, "/c/api/user/settings", b'{"theme":"da
 print("== other sites are judged on Send")
 for host in ("claude.ai", "chatgpt.com", "api.githubcopilot.com"):
     check(f"{host} upload is not held", req("POST", host, "/api/files/upload", form(("o.txt", BAD)), host, content_type=MP).response is None)
+
+print("== platform label variants still check at upload")
+check(
+    "Microsoft Copilot platform name matches upload-time check",
+    ra._platform_is_gemini_or_copilot("Microsoft Copilot", "copilot.microsoft.com"),
+)
+check(
+    "Google Gemini platform name matches upload-time check",
+    ra._platform_is_gemini_or_copilot("Google Gemini", "gemini.google.com"),
+)
+check(
+    "GitHub Copilot is NOT an upload-time product",
+    not ra._platform_is_gemini_or_copilot("GitHub Copilot", "githubcopilot.com"),
+)
 
 print(f"\nfailed={env['failed']}", flush=True)
 os._exit(1 if env["failed"] else 0)

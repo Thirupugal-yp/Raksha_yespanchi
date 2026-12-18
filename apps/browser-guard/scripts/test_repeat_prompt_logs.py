@@ -37,9 +37,9 @@ ccr.log_repeat_prompt_if_new_send(
     "NewAI", "brand-new-target.ai", "same prompt twice", "127.0.0.1", "https://brand-new-target.ai/chat", "POST",
 )
 time.sleep(0.15)
-check("packet retry within 250ms stays one row", posts == ["same prompt twice"], str(posts))
+check("packet retry within 500ms stays one row", posts == ["same prompt twice"], str(posts))
 
-time.sleep(0.3)
+time.sleep(0.55)
 ccr.log_repeat_prompt_if_new_send(
     "NewAI", "brand-new-target.ai", "same prompt twice", "127.0.0.1", "https://brand-new-target.ai/chat", "POST",
 )

@@ -1695,6 +1695,7 @@ export default function BrowserAiPage() {
 		allowed_workspace_ids: "",
 		corporate_block_message: "",
 		enable_ollama_inspection: false,
+		enable_prompt_optimization: false,
 		policy_version: 1,
 	};
 
@@ -1930,7 +1931,7 @@ export default function BrowserAiPage() {
 				}
 			} else if (newRuleRegexEngine === "ollama") {
 				setNewRuleBotProvider("ollama");
-				setNewRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+				setNewRuleBotModel(ollamaStatus?.text_model || "");
 			}
 		}
 	}, [ruleDialogOpen, newRuleRegexEngine, cloudProviderOptions, newRuleBotProvider, ollamaStatus?.text_model]);
@@ -2295,7 +2296,11 @@ export default function BrowserAiPage() {
 	};
 
 	const handleToggleOllamaInspection = async (checked: boolean) => {
-		const ok = await patchControl({ enable_ollama_inspection: checked });
+		const ok = await patchControl(
+			checked
+				? { enable_ollama_inspection: true }
+				: { enable_ollama_inspection: false },
+		);
 		if (ok) {
 			void refetchControls();
 			void refetchOllamaStatus();
@@ -2307,6 +2312,21 @@ export default function BrowserAiPage() {
 			});
 		} else {
 			toast({ title: "Could not update Ollama inspection setting", variant: "destructive" });
+		}
+	};
+
+	const handleTogglePromptOptimization = async (checked: boolean) => {
+		const ok = await patchControl({ enable_prompt_optimization: checked });
+		if (ok) {
+			void refetchControls();
+			toast({
+				title: checked ? "Prompt Optimization Enabled" : "Prompt Optimization Disabled",
+				description: checked
+					? "Long prompts are shortened by Ollama before send. Prompt Logs keep the original."
+					: "Full prompts are sent to the site without Ollama summarization.",
+			});
+		} else {
+			toast({ title: "Could not update Prompt Optimization", variant: "destructive" });
 		}
 	};
 
@@ -3205,7 +3225,7 @@ export default function BrowserAiPage() {
 			return;
 		}
 		const provider = newRuleRegexEngine === "ollama" ? "ollama" : newRuleBotProvider.trim();
-		const model = newRuleRegexEngine === "ollama" ? (ollamaStatus?.text_model || "llama3.1:latest") : newRuleBotModel.trim();
+		const model = newRuleRegexEngine === "ollama" ? (ollamaStatus?.text_model || "") : newRuleBotModel.trim();
 		if (newRuleRegexEngine === "api_key" && !provider) {
 			setNewRuleGenerateError("Please select a cloud provider with a configured API key, or switch to Local Ollama.");
 			return;
@@ -3222,6 +3242,12 @@ export default function BrowserAiPage() {
 				return;
 			}
 			setNewRulePattern(pat);
+			const name = (res.name || "").trim();
+			if (name) setNewRuleName(name);
+			const description = (res.description || "").trim() || prompt;
+			setNewRuleDescription(description);
+			const warning = (res.warning_message || "").trim();
+			if (warning) setNewRuleWarningMessage(warning);
 			setNewRuleGenerateError("");
 		} catch (e: any) {
 			setNewRuleGenerateError(
@@ -3242,7 +3268,7 @@ export default function BrowserAiPage() {
 			return;
 		}
 		const provider = editRuleRegexEngine === "ollama" ? "ollama" : editRuleBotProvider.trim();
-		const model = editRuleRegexEngine === "ollama" ? (ollamaStatus?.text_model || "llama3.1:latest") : editRuleBotModel.trim();
+		const model = editRuleRegexEngine === "ollama" ? (ollamaStatus?.text_model || "") : editRuleBotModel.trim();
 		if (editRuleRegexEngine === "api_key" && !provider) {
 			setEditRuleGenerateError("Please select a cloud provider with a configured API key, or switch to Local Ollama.");
 			return;
@@ -3259,6 +3285,12 @@ export default function BrowserAiPage() {
 				return;
 			}
 			setEditRulePattern(pat);
+			const name = (res.name || "").trim();
+			if (name) setEditRuleName(name);
+			const description = (res.description || "").trim() || prompt;
+			setEditRuleDescription(description);
+			const warning = (res.warning_message || "").trim();
+			if (warning) setEditRuleWarningMessage(warning);
 			setEditRuleGenerateError("");
 		} catch (e: any) {
 			setEditRuleGenerateError(
@@ -5351,9 +5383,9 @@ export default function BrowserAiPage() {
 						<CardHeader className="px-4">
 							<div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 w-full">
 								<div className="min-w-0 flex-1">
-									<CardTitle className="text-lg">DLP Guard Rules ({scopedRules.length} in scope)</CardTitle>
+									<CardTitle className="text-lg">DLP Guard Rules ({scopedRules.length})</CardTitle>
 									<CardDescription>
-										Only rules you create here apply on monitored Target Websites. Toggle Active to pause a rule without deleting it.
+										Apply on Target Websites. Toggle Active to pause.
 									</CardDescription>
 								</div>
 								<div className="flex shrink-0 flex-wrap lg:flex-nowrap items-center gap-2">
@@ -5510,7 +5542,7 @@ export default function BrowserAiPage() {
 																			setNewRuleRegexEngine("ollama");
 																			if (controls.enable_ollama_inspection) {
 																				setNewRuleBotProvider("ollama");
-																				setNewRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+																				setNewRuleBotModel(ollamaStatus?.text_model || "");
 																			} else {
 																				setNewRuleBotProvider("");
 																				setNewRuleBotModel("");
@@ -5608,7 +5640,7 @@ export default function BrowserAiPage() {
 																		if (val) {
 																			setNewRuleRegexEngine("ollama");
 																			setNewRuleBotProvider("ollama");
-																			setNewRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+																			setNewRuleBotModel(ollamaStatus?.text_model || "");
 																		} else {
 																			setNewRuleRegexEngine("api_key");
 																		}
@@ -5626,7 +5658,7 @@ export default function BrowserAiPage() {
 																</div>
 																<div className="flex items-center justify-between text-[11px]">
 																	<span className="text-muted-foreground">Llama Text Model:</span>
-																	<span className="font-mono text-primary font-medium">{ollamaStatus?.text_model || "llama3.1:latest"}</span>
+																	<span className="font-mono text-primary font-medium">{ollamaStatus?.text_model || "Not configured"}</span>
 																</div>
 															</div>
 														)}
@@ -5720,9 +5752,6 @@ export default function BrowserAiPage() {
 															Overridden
 														</Badge>
 													) : null}
-													<Badge className="bg-cyan-950/90 text-cyan-300 border-cyan-700 gap-1 text-[11px] font-semibold">
-														<Zap className="h-3 w-3 text-cyan-400" /> REGEX RULE
-													</Badge>
 													<Badge
 														className={
 															rule.severity === "CRITICAL"
@@ -6965,7 +6994,7 @@ export default function BrowserAiPage() {
 					)}
 					{ollamaStatus?.online ? (
 						<Badge variant="outline" className="text-[10px] px-2 py-0.5 border-blue-500/50 text-blue-600 dark:text-blue-400 bg-blue-500/10">
-							Server Online ({ollamaStatus?.text_model || "llama3.1:latest"})
+							Server Online{ollamaStatus?.text_model ? ` (${ollamaStatus.text_model})` : ""}
 						</Badge>
 					) : (
 						<Badge variant="outline" className="text-[10px] px-2 py-0.5 border-amber-500/50 text-amber-600 dark:text-amber-400 bg-amber-500/10">
@@ -6974,7 +7003,7 @@ export default function BrowserAiPage() {
 					)}
 				</div>
 				<p className="text-xs text-muted-foreground mt-0.5">
-					Private AI server screens outbound text prompts (llama3.1) and uploaded images (llava) before transmission.
+					Private AI screens outbound text and images using Guard Rule name + description (same actions as regex). Models come from .env.
 				</p>
 			</div>
 		</div>
@@ -7012,18 +7041,34 @@ export default function BrowserAiPage() {
 				</div>
 				<div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
 					<div className="p-2.5 rounded-md bg-background/50 border border-border/50 space-y-1">
-						<span className="text-[11px] text-muted-foreground block">Text Inspection &amp; Regex Model:</span>
-						<span className="font-mono font-medium text-foreground">{ollamaStatus?.text_model || "llama3.1:latest"}</span>
+						<span className="text-[11px] text-muted-foreground block">Text model (OLLAMA_TEXT_MODEL):</span>
+						<span className="font-mono font-medium text-foreground">{ollamaStatus?.text_model || "Not configured"}</span>
 					</div>
 					<div className="p-2.5 rounded-md bg-background/50 border border-border/50 space-y-1">
-						<span className="text-[11px] text-muted-foreground block">Vision Inspection Model:</span>
-						<span className="font-mono font-medium text-foreground">{ollamaStatus?.image_model || "llava:latest"}</span>
+						<span className="text-[11px] text-muted-foreground block">Image model (OLLAMA_IMAGE_MODEL):</span>
+						<span className="font-mono font-medium text-foreground">{ollamaStatus?.image_model || "Not configured"}</span>
 					</div>
 				</div>
 				<p className="text-[11px] text-muted-foreground leading-relaxed">
-					Applies automatically across all monitored target websites and Guard Rule regex generation. When disabled, Ollama is deactivated globally with zero latency overhead.
+					Server and models follow OLLAMA_BASE_URL / OLLAMA_TEXT_MODEL / OLLAMA_IMAGE_MODEL. Text and file extracts use the text model; images use the vision model. When disabled, Ollama is off with no latency overhead.
 				</p>
 			</div>
+
+				<div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2.5">
+					<div className="flex items-center justify-between gap-3">
+						<div className="min-w-0">
+							<p className="text-sm font-semibold text-foreground">Prompt Optimization</p>
+							<p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+								When ON, long prompts are shortened with the Ollama text model, then that shortened text is sent. Prompt Logs keep the original. Fail-open: if optimize fails, the original is sent (no error).
+							</p>
+						</div>
+						<Switch
+							checked={!!controls.enable_prompt_optimization}
+							onCheckedChange={(val) => void handleTogglePromptOptimization(val)}
+							aria-label="Toggle prompt optimization"
+						/>
+					</div>
+				</div>
 		</div>
 	)}
 </Card>
@@ -7702,7 +7747,7 @@ export default function BrowserAiPage() {
 															setEditRuleRegexEngine("ollama");
 															if (controls.enable_ollama_inspection) {
 																setEditRuleBotProvider("ollama");
-																setEditRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+																setEditRuleBotModel(ollamaStatus?.text_model || "");
 															} else {
 																setEditRuleBotProvider("");
 																setEditRuleBotModel("");
@@ -7794,7 +7839,7 @@ export default function BrowserAiPage() {
 														if (val) {
 															setEditRuleRegexEngine("ollama");
 															setEditRuleBotProvider("ollama");
-															setEditRuleBotModel(ollamaStatus?.text_model || "llama3.1:latest");
+															setEditRuleBotModel(ollamaStatus?.text_model || "");
 														} else {
 															setEditRuleRegexEngine("api_key");
 														}
@@ -8555,24 +8600,6 @@ export default function BrowserAiPage() {
 
 				{/* TAB 6: SETUP */}
 				<TabsContent value="setup" className="w-full space-y-6">
-					<Alert variant="warning">
-						<HardDriveDownload className="h-4 w-4" />
-						<AlertTitle>Browser AI data is on the config database</AlertTitle>
-						<AlertDescription>
-							<p>
-								{setupInfo?.persistence_warning ||
-									"Targets, rules, agents, prompt/search logs, and fleet settings live on the config DB (config_store) — not the logs database. Include the config DB in backups and sizing."}
-							</p>
-							{setupInfo?.persistence_map_url ? (
-								<p className="mt-1">
-									Full inventory:{" "}
-									<code className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[11px]">
-										{setupInfo.persistence_map_url}
-									</code>
-								</p>
-							) : null}
-						</AlertDescription>
-					</Alert>
 					{/* Enterprise On-Premise License Card */}
 					<Card className="bg-card border-border w-full">
 						<CardHeader>
@@ -8758,351 +8785,167 @@ export default function BrowserAiPage() {
 					</Card>
 
 					<Card className="bg-card border-border">
-						<CardHeader>
+						<CardHeader className="pb-3">
 							<div className="flex items-center gap-3">
-								<FileKey className="h-6 w-6 text-amber-400" />
+								<FileKey className="h-5 w-5 text-amber-400" />
 								<div>
-									<CardTitle className="text-lg">Uninstall Key</CardTitle>
-									<CardDescription>
-										Saved encrypted in the database. This company key works on every Guard. Each laptop also has its own key, and that key uninstalls only that laptop.
-									</CardDescription>
+									<CardTitle className="text-base">Uninstall Key</CardTitle>
+									<CardDescription className="text-xs">Company key for every Guard; each laptop also has its own key.</CardDescription>
 								</div>
 							</div>
 						</CardHeader>
-						<CardContent className="space-y-4">
-							<div className="space-y-3">
-								{agentSettings?.key_configured && !uninstallKeyEditing ? (
-									<div className="space-y-2 rounded-md border border-border p-3">
-										<div className="flex items-center justify-between gap-2">
-											<Label>Saved uninstall key</Label>
-											<p className="text-xs text-muted-foreground">
-												{agentSettings?.updated_at ? `Updated ${new Date(agentSettings.updated_at).toLocaleString()}` : "Configured"}
-											</p>
-										</div>
-										<div className="flex flex-col sm:flex-row gap-2">
-											<div className="relative min-w-0 flex-1">
-												<Input
-													readOnly
-													type={showUninstallKey ? "text" : "password"}
-													value={
-														showUninstallKey
-															? (savedUninstallKeyDisplay || agentSettingsData?.uninstall_key || "")
-															: "••••••••••••••••••••••••"
-													}
-													className="pr-10 font-mono"
-												/>
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon"
-													className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-													onClick={async () => {
-														let currentKey = savedUninstallKeyDisplay || agentSettingsData?.uninstall_key;
-														if (!currentKey) {
-															try {
-																const res = await fetch("/api/browser-ai/agents/uninstall-key", { credentials: "include" });
-																if (res.ok) {
-																	const json = await res.json();
-																	if (json.uninstall_key) {
-																		currentKey = json.uninstall_key;
-																		setSavedUninstallKeyDisplay(json.uninstall_key);
-																	}
-																}
-															} catch {
-																/* key stays hidden */
+						<CardContent className="space-y-3">
+							{agentSettings?.key_configured && !uninstallKeyEditing ? (
+								<div className="flex flex-col sm:flex-row gap-2">
+									<div className="relative min-w-0 flex-1">
+										<Input
+											readOnly
+											type={showUninstallKey ? "text" : "password"}
+											value={
+												showUninstallKey
+													? (savedUninstallKeyDisplay || agentSettingsData?.uninstall_key || "")
+													: "••••••••••••••••••••••••"
+											}
+											className="pr-10 font-mono text-sm"
+										/>
+										<Button
+											type="button"
+											variant="ghost"
+											size="icon"
+											className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+											onClick={async () => {
+												let currentKey = savedUninstallKeyDisplay || agentSettingsData?.uninstall_key;
+												if (!currentKey) {
+													try {
+														const res = await fetch("/api/browser-ai/agents/uninstall-key", { credentials: "include" });
+														if (res.ok) {
+															const json = await res.json();
+															if (json.uninstall_key) {
+																currentKey = json.uninstall_key;
+																setSavedUninstallKeyDisplay(json.uninstall_key);
 															}
 														}
-														if (currentKey) {
-															setSavedUninstallKeyDisplay(currentKey);
-															setUninstallKeyMessage("");
-														}
-														setShowUninstallKey((v) => !v);
-													}}
-													title={showUninstallKey ? "Hide key" : "Show key"}
-												>
-													{showUninstallKey ? (
-														<EyeOff className="h-4 w-4" />
-													) : (
-														<Eye className="h-4 w-4" />
-													)}
-												</Button>
-											</div>
-											<Button
-												variant="outline"
-												className="gap-2 shrink-0"
-												onClick={() => {
-													setUninstallKeyEditing(true);
-													setUninstallKeyInput("");
+													} catch {
+														/* key stays hidden */
+													}
+												}
+												if (currentKey) {
+													setSavedUninstallKeyDisplay(currentKey);
 													setUninstallKeyMessage("");
-													setUninstallKeyError("");
-													setShowUninstallKey(false);
-												}}
-											>
-												<Pencil className="h-4 w-4" />
-												Edit
-											</Button>
-										</div>
-										<p className="text-xs text-muted-foreground">
-											Click the eye icon to view or hide the company uninstall key. Use Edit to rotate.
-										</p>
+												}
+												setShowUninstallKey((v) => !v);
+											}}
+											title={showUninstallKey ? "Hide key" : "Show key"}
+										>
+											{showUninstallKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+										</Button>
 									</div>
-								) : (
-									<div className="space-y-2">
-										<Label>{agentSettings?.key_configured ? "Edit / rotate uninstall key" : "Set uninstall key"}</Label>
-										<div className="flex flex-col sm:flex-row gap-2">
-											<div className="relative min-w-0 flex-1">
-												<Input
-													type={showUninstallKey ? "text" : "password"}
-													placeholder={agentSettings?.key_configured ? "Enter new key to rotate…" : "Enter company uninstall key…"}
-													value={uninstallKeyInput}
-													onChange={(e) => setUninstallKeyInput(e.target.value)}
-													autoComplete="new-password"
-													className="pr-10 font-mono"
-												/>
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon"
-													className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-													onClick={() => setShowUninstallKey((v) => !v)}
-													title={showUninstallKey ? "Hide key" : "Show key"}
-												>
-													{showUninstallKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-												</Button>
-											</div>
-											<Button onClick={handleSaveUninstallKey} disabled={savingUninstallKey || !uninstallKeyInput.trim()} className="gap-2 shrink-0">
-												<Save className="h-4 w-4" />
-												{savingUninstallKey ? "Saving…" : "Save"}
-											</Button>
-											{agentSettings?.key_configured ? (
-												<Button
-													type="button"
-													variant="outline"
-													className="shrink-0"
-													onClick={() => {
-														setUninstallKeyEditing(false);
-														setUninstallKeyInput("");
-														setUninstallKeyError("");
-													}}
-													disabled={savingUninstallKey}
-												>
-													Cancel
-												</Button>
-											) : null}
-										</div>
+									<Button
+										variant="outline"
+										size="sm"
+										className="gap-2 shrink-0"
+										onClick={() => {
+											setUninstallKeyEditing(true);
+											setUninstallKeyInput("");
+											setUninstallKeyMessage("");
+											setUninstallKeyError("");
+											setShowUninstallKey(false);
+										}}
+									>
+										<Pencil className="h-3.5 w-3.5" />
+										Edit
+									</Button>
+								</div>
+							) : (
+								<div className="flex flex-col sm:flex-row gap-2">
+									<div className="relative min-w-0 flex-1">
+										<Input
+											type={showUninstallKey ? "text" : "password"}
+											placeholder={agentSettings?.key_configured ? "New key…" : "Company uninstall key…"}
+											value={uninstallKeyInput}
+											onChange={(e) => setUninstallKeyInput(e.target.value)}
+											autoComplete="new-password"
+											className="pr-10 font-mono text-sm"
+										/>
+										<Button
+											type="button"
+											variant="ghost"
+											size="icon"
+											className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+											onClick={() => setShowUninstallKey((v) => !v)}
+											title={showUninstallKey ? "Hide key" : "Show key"}
+										>
+											{showUninstallKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+										</Button>
 									</div>
-								)}
-								{uninstallKeyMessage ? <p className="text-sm text-emerald-400">{uninstallKeyMessage}</p> : null}
-								{uninstallKeyError ? <p className="text-sm text-red-400">{uninstallKeyError}</p> : null}
-							</div>
+									<Button size="sm" onClick={handleSaveUninstallKey} disabled={savingUninstallKey || !uninstallKeyInput.trim()} className="gap-2 shrink-0">
+										<Save className="h-3.5 w-3.5" />
+										{savingUninstallKey ? "Saving…" : "Save"}
+									</Button>
+									{agentSettings?.key_configured ? (
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											className="shrink-0"
+											onClick={() => {
+												setUninstallKeyEditing(false);
+												setUninstallKeyInput("");
+												setUninstallKeyError("");
+											}}
+											disabled={savingUninstallKey}
+										>
+											Cancel
+										</Button>
+									) : null}
+								</div>
+							)}
+							{uninstallKeyMessage ? <p className="text-xs text-emerald-400">{uninstallKeyMessage}</p> : null}
+							{uninstallKeyError ? <p className="text-xs text-red-400">{uninstallKeyError}</p> : null}
 						</CardContent>
 					</Card>
 
 					<Card className="bg-card border-border">
-						<CardHeader>
-							<div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-								<div className="flex min-w-0 flex-1 items-start gap-3">
-									<CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-400 shrink-0" />
-									<div className="min-w-0">
-										<CardTitle className="text-lg">Enterprise Guard Deployment Suite</CardTitle>
-										<CardDescription>
-											One download with three folders: Windows (Setup + EXE), Browser Extension, and macOS.
-										</CardDescription>
-									</div>
+						<CardHeader className="pb-3">
+							<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+								<div className="min-w-0">
+									<CardTitle className="text-base">Deploy Guard</CardTitle>
+									<CardDescription className="text-xs">
+										ZIP: <code className="font-mono">windows/</code>, <code className="font-mono">mac/</code>, <code className="font-mono">extension/</code>
+									</CardDescription>
 								</div>
-								<div className="flex shrink-0 flex-col items-end gap-2">
+								<div className="flex shrink-0 flex-col items-end gap-1">
 									<Button
 										onClick={() => handleDownloadSetupPackage("all")}
 										disabled={downloadingSuite}
-										size="default"
-										className="h-10 px-5 gap-2 font-medium bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all"
+										size="sm"
+										className="gap-2 bg-emerald-600 hover:bg-emerald-500 text-white"
 									>
-										{downloadingSuite ? (
-											<RefreshCw className="h-4 w-4 animate-spin text-white" />
-										) : (
-											<Download className="h-4 w-4" />
-										)}
-										{downloadingSuite ? "Downloading..." : "Download ZIP"}
+										{downloadingSuite ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+										{downloadingSuite ? "Downloading…" : "Download ZIP"}
 									</Button>
-									{setupPackageError ? (
-										<p className="max-w-sm text-right text-xs text-red-400">{setupPackageError}</p>
-									) : null}
+									{setupPackageError ? <p className="max-w-xs text-right text-[11px] text-red-400">{setupPackageError}</p> : null}
 								</div>
 							</div>
 						</CardHeader>
-						<CardContent className="pt-0 space-y-4">
-							<div className="p-3.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-								<div className="space-y-1">
-									<p className="font-semibold text-emerald-400 flex items-center gap-1.5">
-										<ShieldCheck className="h-4 w-4" />
-										Decoupled Independent Architecture
-									</p>
-									<p className="text-muted-foreground text-[11px]">
-										Install the Desktop Agent and the browser extension separately. Each works on its own; together they connect automatically on localhost ({GUARD_LOCAL_BASE}) within a second.
-									</p>
-								</div>
-								<Badge variant="outline" className="border-emerald-500/40 text-emerald-400 font-mono text-[11px] self-start md:self-auto shrink-0">
-									All-in-One ZIP
-								</Badge>
-							</div>
-
-							<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-								<div className="rounded-md border border-border bg-card p-3 space-y-1.5">
-									<div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-										<span className="h-2 w-2 rounded-full bg-sky-500 shrink-0" />
-										1. Windows Desktop
-									</div>
-									<p className="text-[11px] text-muted-foreground">
-										<code>windows/</code>: <code>YP_Raksha_Setup.exe</code> (install, updates, secure uninstall), portable <code>YP_Raksha.exe</code>, and config.
-									</p>
-								</div>
-
-								<div className="rounded-md border border-border bg-card p-3 space-y-1.5">
-									<div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-										<span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" />
-										2. Browser Extension
-									</div>
-									<p className="text-[11px] text-muted-foreground">
-										<code>extension/</code>: Unpacked extension files for Chrome, Edge, Brave, Opera; <code>.crx</code>; Safari guide.
-									</p>
-								</div>
-
-								<div className="rounded-md border border-border bg-card p-3 space-y-1.5">
-									<div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-										<span className="h-2 w-2 rounded-full bg-primary shrink-0" />
-										3. macOS Desktop
-									</div>
-									<p className="text-[11px] text-muted-foreground">
-										<code>mac/</code>: <code>YP_Raksha_macOS.zip</code> with Install and Uninstall scripts.
-									</p>
-								</div>
-							</div>
-						</CardContent>
-					</Card>
-
-					<Card className="bg-card border-border">
-						<CardHeader>
-							<CardTitle className="text-lg">Deployment &amp; Install Guide</CardTitle>
-							<CardDescription>Simple 3-step setup: Run the background Desktop Agent, load your browser extension, and start protected browsing.</CardDescription>
-						</CardHeader>
-						<CardContent className="space-y-6">
-							<div className="space-y-3">
-								<div className="flex items-center gap-2 font-semibold text-foreground">
-									<span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white text-xs font-bold">1</span>
-									<span>Download Deployment Suite</span>
-								</div>
-								<p className="text-sm text-foreground/80 pl-8 leading-relaxed">
-									Click <strong>Download ZIP</strong> above and extract the downloaded <code className="rounded border border-border bg-muted px-1.5 py-0.5 text-foreground font-mono text-xs">UnifAI_Guard_Suite.zip</code> archive.
-								</p>
-							</div>
-
-							<div className="space-y-4">
-								<div className="flex items-center gap-2 font-semibold text-foreground">
-									<span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white text-xs font-bold">2</span>
-									<span>Start Desktop Agent (Windows / macOS)</span>
-								</div>
-								
-								<div className="pl-8 space-y-3">
-									<div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
-										<div className="flex items-center gap-2 font-medium text-sm text-foreground">
-											<span className="flex h-5 px-1.5 items-center justify-center rounded bg-sky-500/20 text-sky-400 font-bold text-xs">Win</span>
-											<span>Windows Setup</span>
-										</div>
-										<p className="text-xs text-foreground/80 leading-relaxed">
-											Go to <code className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px]">windows/</code> and double-click{" "}
-											<code className="rounded border border-border bg-muted px-1.5 py-0.5 text-foreground font-mono font-semibold">
-												YP_Raksha_Setup.exe
-											</code>
-											. One install sets up the agent, company config, start at login, automatic updates and secure uninstall. Silent deployment: <code className="font-mono text-[11px]">/VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code>. The portable <code className="font-mono text-[11px]">YP_Raksha.exe</code> is the same agent without the installer.
-										</p>
-										<p className="text-xs text-muted-foreground">
-											<strong>To uninstall:</strong> Guard Agents → Uninstall on this website, or Windows Settings → Apps → YP Raksha → Uninstall with the company uninstall key.
-										</p>
-									</div>
-
-									<div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
-										<div className="flex items-center gap-2 font-medium text-sm text-foreground">
-											<span className="flex h-5 px-1.5 items-center justify-center rounded bg-primary/20 text-primary font-bold text-xs">Mac</span>
-											<span>macOS Desktop Daemon</span>
-										</div>
-										<p className="text-xs text-foreground/80 leading-relaxed">
-											Go to <code className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px]">mac/</code>, extract{" "}
-											<code className="rounded border border-border bg-muted px-1.5 py-0.5 text-foreground font-mono font-semibold">
-												YP_Raksha_macOS.zip
-											</code>
-											, and double-click{" "}
-											<code className="rounded border border-border bg-muted px-1.5 py-0.5 text-foreground font-mono">
-												Install_YP_Raksha.command
-											</code>{" "}
-											(Right-click → Open if Gatekeeper blocks).
-										</p>
-										<p className="text-xs text-muted-foreground">
-											<strong>To uninstall:</strong> Double-click <code className="font-mono text-[11px]">Uninstall_YP_Raksha.command</code> and enter the company uninstall key.
-										</p>
-									</div>
-								</div>
-							</div>
-
-							<div className="space-y-3">
-								<div className="flex items-center gap-2 font-semibold text-foreground">
-									<span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white text-xs font-bold">3</span>
-									<span>Add Browser Extension</span>
-								</div>
-								<div className="pl-8 space-y-2 text-xs text-foreground/80 leading-relaxed">
-									<p>Open the <code className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px]">extension/</code> folder:</p>
-									<ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-										<li>
-											<strong className="text-foreground">Chrome / Brave / Edge / Opera:</strong> In browser extensions (<code className="font-mono text-[11px]">chrome://extensions</code> or <code className="font-mono text-[11px]">brave://extensions</code>), toggle <strong>Developer mode ON</strong>, click <strong>Load unpacked</strong> and select the <code className="font-mono text-[11px]">extension</code> folder.
-										</li>
-										<li>
-											<strong className="text-foreground">Firefox:</strong> Install <code className="font-mono text-[11px]">Firefox_Extension.xpi</code> (included only when Mozilla-signed).
-										</li>
-										<li>
-											<strong className="text-foreground">Safari:</strong> Open Safari → Settings → Extensions → Enable <strong>YP-Raksha Enterprise AI Guard</strong>.
-										</li>
-									</ul>
-									<p className="text-xs text-emerald-400 font-medium pt-1">
-										✓ The extension automatically connects to YP_Raksha.exe on {GUARD_LOCAL_BASE} and shows &quot;Protected &amp; Active&quot;.
-									</p>
-								</div>
-							</div>
-
-							<div className="space-y-3">
-								<div className="flex items-center gap-2 font-semibold text-foreground">
-									<span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white text-xs font-bold">4</span>
-									<span>Open Monitored AI Websites &amp; Verify Real-time DLP</span>
-								</div>
-								<p className="text-sm text-foreground/80 pl-8 leading-relaxed">
-									Open any monitored AI site (ChatGPT, Claude, Gemini, etc.) and send a prompt. DLP rules (Allowed, Blocked, Warned, Redacted) are enforced instantly, and all activity is recorded live in <strong>Prompt Logs</strong>.
-								</p>
-							</div>
-
-							<div className="rounded-md border border-border bg-muted/40 p-4 text-sm space-y-2">
-								<p className="font-semibold text-foreground">Package contents</p>
-								<ul className="list-disc pl-5 text-foreground/80 space-y-1.5 text-xs">
-									<li>
-										<code className="rounded border border-border bg-card px-1.5 py-0.5 text-foreground font-mono">
-											windows/
-										</code>{" "}
-										— <code className="rounded border border-border bg-card px-1.5 py-0.5 text-foreground font-mono">YP_Raksha_Setup.exe</code> (installer), portable <code className="rounded border border-border bg-card px-1.5 py-0.5 text-foreground font-mono">YP_Raksha.exe</code>, and config
-									</li>
-									<li>
-										<code className="rounded border border-border bg-card px-1.5 py-0.5 text-foreground font-mono">
-											mac/
-										</code>{" "}
-										— macOS <code className="rounded border border-border bg-card px-1.5 py-0.5 text-foreground font-mono">YP_Raksha_macOS.zip</code> + Install &amp; Uninstall scripts
-									</li>
-									<li>
-										<code className="rounded border border-border bg-card px-1.5 py-0.5 text-foreground font-mono">
-											extension/
-										</code>{" "}
-										— Unpacked extension files for Chrome, Edge, Brave, Opera, plus .crx and Safari guide
-									</li>
-									<li>
-										<code className="rounded border border-border bg-card px-1.5 py-0.5 text-foreground font-mono">README_INSTRUCTIONS.txt</code> — Complete employee deployment &amp; setup guide
-									</li>
-								</ul>
-							</div>
+						<CardContent className="pt-0 space-y-3">
+							<ol className="list-decimal pl-5 space-y-1.5 text-xs text-muted-foreground leading-relaxed">
+								<li>
+									<span className="text-foreground font-medium">Windows:</span> run <code className="font-mono text-[11px]">windows/YP_Raksha_Setup.exe</code>
+								</li>
+								<li>
+									<span className="text-foreground font-medium">macOS:</span> extract <code className="font-mono text-[11px]">mac/YP_Raksha_macOS.zip</code>, run Install script
+								</li>
+								<li>
+									<span className="text-foreground font-medium">Extension:</span> Load unpacked <code className="font-mono text-[11px]">extension/</code> (Chrome/Edge/Brave) — connects on {GUARD_LOCAL_BASE}
+								</li>
+								<li>
+									<span className="text-foreground font-medium">Verify:</span> open a monitored AI site; activity appears in Prompt Logs
+								</li>
+							</ol>
+							<p className="text-[11px] text-muted-foreground">
+								Uninstall needs the company uninstall key (Agents page or OS Apps). Full steps: <code className="font-mono">README_INSTRUCTIONS.txt</code> in the ZIP.
+							</p>
 						</CardContent>
 					</Card>
 				</TabsContent>
@@ -9808,6 +9651,16 @@ export default function BrowserAiPage() {
 														</p>
 													</div>
 												)}
+												{dMeta.prompt_optimized === true && typeof dMeta.optimized_forward === "string" && dMeta.optimized_forward.trim() ? (
+													<div className="rounded-lg border border-sky-800/60 bg-sky-950/20 p-3 space-y-1.5">
+														<p className="text-[11px] font-semibold text-sky-400 uppercase tracking-wide">
+															Optimized Prompt Sent to Site
+														</p>
+														<p className="font-mono text-xs text-foreground/90 whitespace-pre-wrap select-text break-words">
+															{String(dMeta.optimized_forward)}
+														</p>
+													</div>
+												) : null}
 											</div>
 										);
 									})()}

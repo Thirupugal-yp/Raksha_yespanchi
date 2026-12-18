@@ -106,6 +106,9 @@ APP = {"chatgpt.com": "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 ChatGPT/1.2 El
        "claude.ai": "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Claude/1.0 Electron/30.0 Chrome/124.0 Safari/537.36",
        "newai.example": "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 NewAI/1.0 Electron/30.0 Chrome/124.0 Safari/537.36"}
 ua_now = {"v": CHROME}
+# PICK=1: the page helper reports the picked files first, so browser uploads are judged while they upload.
+PICK = os.environ.get("PICK") == "1"
+ra.make_blocked_response.__globals__["_judges_picked_files"] = lambda d: PICK and ua_now["v"] == CHROME and _target(d)[0]
 
 
 def req(method, host, path, raw, ct, site, answer=None):
@@ -261,6 +264,8 @@ for client in ("browser", "app"):
             clear()
             with lock:
                 rows.clear()
+            if PICK and client == "browser":
+                req("POST", dom, "/__yp_guard/files", json.dumps([[x[0], len(x[1])] for x in files]).encode(), "text/plain", dom)
             f = fn(files, n, f"please read batch {n}")
             got = wait_rows(len(files))
             names = [x[0] for x in got]
@@ -272,7 +277,7 @@ for client in ("browser", "app"):
                   f"rows {len(got)}/{len(files)} held={f.response is not None} names_ok={same_names([x[0] for x in files], names)} bytes_ok={bytes_ok} missing={sorted(set(x[0] for x in files) - set(names))[:8]} extra={sorted(set(names) - set(x[0] for x in files))[:8]}")
 
     # A blocked Send, then a new chat with other files: only the new files may be logged.
-    if not only or "after a blocked Send" in only:
+    if not PICK and (not only or "after a blocked Send" in only):
         for site in ("Claude upload + inline", "Claude", "ChatGPT", "new site"):
             dom, fn = SITES[site]
             ua_now["v"] = CHROME if client == "browser" else APP[dom]
@@ -291,6 +296,37 @@ for client in ("browser", "app"):
             check(f"{client} | {site} | 3 new files after a blocked Send", f1.response is not None and f2.response is None
                   and same_names([x[0] for x in new], [x[0] for x in got]), f"blocked={f1.response is not None} held={f2.response is not None} got={[x[0] for x in got]}")
             ra.get_guard_rules = lambda *a, **k: []
+
+# Picked files: a secret one never reaches the site, the others do, and telemetry is left alone.
+if PICK:
+    ua_now["v"] = CHROME
+    for site in ("ChatGPT", "Claude", "new site", "new site, one request"):
+        dom, fn = SITES[site]
+        n += 1
+        clear()
+        with lock:
+            rows.clear()
+        ra.get_guard_rules = lambda *a, **k: SECRET
+        files = [("ok.txt", T(n, "fine"), "text/plain"), ("pin.txt", b"area code 600042 is secret\n" * 3 + str(n).encode(), "text/plain")]
+        req("POST", dom, "/__yp_guard/files", json.dumps([[x[0], len(x[1])] for x in files]).encode(), "text/plain", dom)
+        left = []
+        real_req = req
+
+        def req(method, host, path, raw, ct, site_, answer=None):
+            f = tflow.tflow(req=tutils.treq(method=method.encode(), scheme=b"https", host=host, port=443, authority=host.encode(), path=path.encode(), content=raw))
+            f.request.headers.update({"host": host, "content-type": ct, "content-length": str(len(raw)), "origin": f"https://{site_}", "referer": f"https://{site_}/", "user-agent": ua_now["v"]})
+            icept.request(f)
+            if f.response is None:
+                left.append(raw)
+            return f
+
+        fn(files, n, "have a look")
+        req("POST", dom, "/api/telemetry/batch", json.dumps({"events": [{"t": 600042, "blob": "x" * 300}]}).encode(), "application/json", dom)
+        req = real_req
+        got = wait_rows(2)
+        check(f"picked | {site} | secret file never leaves, every file has a row", {x[0] for x in got} == {"ok.txt", "pin.txt"}
+              and not any(b"600042 is secret" in r for r in left) and any(b"events" in r for r in left), [x[0] for x in got])
+        ra.get_guard_rules = lambda *a, **k: []
 
 # Same file name again in the NEXT Send, seconds later, with other content: a new row with the new bytes.
 if not only or "next Send" in only:

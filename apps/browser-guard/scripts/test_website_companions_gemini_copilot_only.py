@@ -167,7 +167,78 @@ check("apps: api.anthropic.com apps-monitor", ccr.is_apps_monitor_enabled("api.a
 ok_web, _, _ = ccr.is_monitored_ai_site("chatgpt.com")
 check("apps-only: chatgpt.com browser not web-monitored", not ok_web, str(ok_web))
 
-print("\n5) Target Apps catalog still hardcoded (smoke)")
+print("\n5) Companion auto-learn never promotes ChatGPT/Claude desktop CDNs to browser")
+import companion_hosts as ch  # noqa: E402
+
+check(
+    "candidate rejects files.oaiusercontent.com",
+    ch.is_candidate_host("files.oaiusercontent.com", "chatgpt.com") is False,
+)
+check(
+    "candidate rejects api.anthropic.com",
+    ch.is_candidate_host("api.anthropic.com", "claude.ai") is False,
+)
+check(
+    "candidate still allows cross-host upload CDN of a custom Target",
+    ch.is_candidate_host("uploads.brand-new-cdn.net", "brand-new-ai-e2e.io") is True,
+)
+# Even a stale companion_of row must not enter the browser map.
+ccr._apply_targets_from_data(
+    {
+        "targets": [
+            {
+                "domain": "chatgpt.com",
+                "platform_name": "ChatGPT",
+                "monitored": True,
+                "apps_monitor_enabled": False,
+            },
+            {
+                "domain": "files.oaiusercontent.com",
+                "platform_name": "ChatGPT",
+                "monitored": True,
+                "companion_of": "chatgpt.com",
+                "apps_monitor_enabled": False,
+            },
+        ]
+    }
+)
+ccr._domains_fetched_at = time.time() + 1e9
+doms = {d.lower() for d in ccr.get_target_domains()}
+check(
+    "stale companion_of oaiusercontent skipped from browser map",
+    "files.oaiusercontent.com" not in doms and "oaiusercontent.com" not in doms,
+    str(sorted(doms)),
+)
+check(
+    "graph.microsoft.com not injected as Copilot browser companion",
+    "graph.microsoft.com" not in doms,
+    str(sorted(doms)),
+)
+ccr._apply_targets_from_data(
+    {
+        "targets": [
+            {
+                "domain": "copilot.microsoft.com",
+                "platform_name": "Copilot",
+                "monitored": True,
+            },
+        ]
+    }
+)
+ccr._domains_fetched_at = time.time() + 1e9
+doms = {d.lower() for d in ccr.get_target_domains()}
+check(
+    "Copilot website still gets sydney companion",
+    "sydney.bing.com" in doms,
+    str(sorted(doms)),
+)
+check(
+    "Copilot website does not MitM graph.microsoft.com",
+    "graph.microsoft.com" not in doms,
+    str(sorted(doms)),
+)
+
+print("\n6) Target Apps catalog still hardcoded (smoke)")
 check("Perplexity not in Target Apps catalog", "perplexity" not in str(dac.DESKTOP_AI_WIN_EXES).lower() + str(dac.DESKTOP_AI_MAC_APPS).lower())
 for exe, host in (
     ("chatgpt.exe", "chatgpt.com"),
