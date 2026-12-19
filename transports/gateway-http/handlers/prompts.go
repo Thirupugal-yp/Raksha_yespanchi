@@ -252,6 +252,8 @@ type CreateSessionRequest struct {
 	Provider    string                 `json:"provider"`
 	Model       string                 `json:"model"`
 	Variables   tables.PromptVariables `json:"variables,omitempty"`
+	// AssignSettings publishes this admin save onto the prompt so assigned users see and can use it.
+	AssignSettings bool `json:"assign_settings,omitempty"`
 }
 
 // UpdateSessionRequest represents the request body for updating a session
@@ -264,6 +266,8 @@ type UpdateSessionRequest struct {
 	Variables         tables.PromptVariables `json:"variables,omitempty"`
 	ExpectedUpdatedAt *time.Time             `json:"expected_updated_at,omitempty"`
 	Force             bool                   `json:"force,omitempty"`
+	// AssignSettings publishes this admin save onto the prompt so assigned users see and can use it.
+	AssignSettings bool `json:"assign_settings,omitempty"`
 }
 
 // RenameSessionRequest represents the request body for renaming a session
@@ -2474,6 +2478,14 @@ func (h *PromptsHandler) createSession(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	if req.AssignSettings {
+		if err := h.assignSavedPromptSettings(ctx, session); err != nil {
+			logger.Error("failed to assign saved prompt settings: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Session saved, but the settings could not be assigned to the user")
+			return
+		}
+	}
+
 	SendJSON(ctx, map[string]any{
 		"session": session,
 	})
@@ -2572,6 +2584,14 @@ func (h *PromptsHandler) updateSession(ctx *fasthttp.RequestCtx) {
 		logger.Error("failed to update session: %v", err)
 		SendError(ctx, fasthttp.StatusInternalServerError, err.Error())
 		return
+	}
+
+	if req.AssignSettings {
+		if err := h.assignSavedPromptSettings(ctx, session); err != nil {
+			logger.Error("failed to assign saved prompt settings: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Session saved, but the settings could not be assigned to the user")
+			return
+		}
 	}
 
 	SendJSON(ctx, map[string]any{

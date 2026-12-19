@@ -235,6 +235,8 @@ export interface CreateSessionRequest {
 	provider?: string;
 	model?: string;
 	variables?: Record<string, string>;
+	/** Admin Save Session: publish VK, provider, and model to the prompt's assigned users. */
+	assign_settings?: boolean;
 }
 
 export interface CreateSessionResponse {
@@ -250,6 +252,8 @@ export interface UpdateSessionRequest {
 	variables?: Record<string, string>;
 	expected_updated_at?: string;
 	force?: boolean;
+	/** Admin Save Session: publish VK, provider, and model to the prompt's assigned users. */
+	assign_settings?: boolean;
 }
 
 export interface UpdateSessionResponse {

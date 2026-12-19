@@ -201,7 +201,12 @@ export const promptsApi = baseApi.injectEndpoints({
 				method: "POST",
 				body: data,
 			}),
-			invalidatesTags: (result, error, { promptId }) => [{ type: "Sessions", id: promptId }],
+			invalidatesTags: (result, error, { promptId }) => [
+				{ type: "Sessions", id: promptId },
+				"Prompts",
+				{ type: "Prompts", id: promptId },
+				{ type: "Versions", id: promptId },
+			],
 		}),
 
 		// Update session
@@ -214,6 +219,9 @@ export const promptsApi = baseApi.injectEndpoints({
 			invalidatesTags: (result, error, { id, promptId }) => [
 				{ type: "Sessions", id },
 				{ type: "Sessions", id: promptId },
+				"Prompts",
+				{ type: "Prompts", id: promptId },
+				{ type: "Versions", id: promptId },
 			],
 		}),
 

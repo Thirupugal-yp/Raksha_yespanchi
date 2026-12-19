@@ -168,6 +168,27 @@ export default function PromptsViewHeader() {
 		return "No model selected";
 	}, [selectedPrompt?.latest_version, provider, model]);
 
+	const settingsAssigned = useMemo(() => {
+		if (isUserRole) return true;
+		const version = selectedPrompt?.latest_version;
+		if (!version) return false;
+		if ((version.provider || "") !== (provider || "") || (version.model || "") !== (model || "")) return false;
+		const params = version.model_params || {};
+		const savedVk = typeof params.virtual_key_id === "string" ? params.virtual_key_id : "";
+		const currentVk = virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__" ? virtualKeyId : "";
+		if (savedVk !== currentVk) return false;
+		const sameList = (saved: unknown, current: string[] | null) => {
+			const left = Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string").slice().sort() : [];
+			const right = (current ?? []).slice().sort();
+			return JSON.stringify(left) === JSON.stringify(right);
+		};
+		return (
+			sameList(params.prompt_allowed_providers, allowedProviders) &&
+			sameList(params.prompt_allowed_models, allowedModels) &&
+			sameList(params.prompt_allowed_virtual_keys, allowedVirtualKeys)
+		);
+	}, [isUserRole, selectedPrompt?.latest_version, provider, model, virtualKeyId, allowedProviders, allowedModels, allowedVirtualKeys]);
+
 	const [sessionsOpen, setSessionsOpen] = useState(false);
 	const [retrieveOpen, setRetrieveOpen] = useState(false);
 
@@ -265,13 +286,15 @@ export default function PromptsViewHeader() {
 	]);
 
 	const handleSaveSession = useCallback(async () => {
-		if (!selectedPrompt || !hasChanges || isStreaming) return;
+		const needsAssignment = !isUserRole && !settingsAssigned;
+		if (!selectedPrompt || (!hasChanges && !needsAssignment) || isStreaming) return;
 		const data = {
 			messages: Message.serializeForStorage(messages),
 			model_params: buildSaveParams(),
 			provider,
 			model,
 			variables: Object.keys(variables).length > 0 ? variables : undefined,
+			assign_settings: !isUserRole,
 		};
 		try {
 			if (selectedSessionId) {
@@ -283,14 +306,14 @@ export default function PromptsViewHeader() {
 						expected_updated_at: fullSelectedSession?.updated_at,
 					},
 				}).unwrap();
-				toast.success("Session saved");
+				toast.success(isUserRole ? "Session saved" : "Saved and assigned to the user");
 			} else {
 				const result = await createSession({
 					promptId: selectedPrompt.id,
 					data,
 				}).unwrap();
 				setUrlState({ sessionId: result.session.id, versionId: null });
-				toast.success("Session saved");
+				toast.success(isUserRole ? "Session saved" : "Saved and assigned to the user");
 			}
 		} catch (err: any) {
 			const status = err?.status ?? err?.data?.status_code;
@@ -315,6 +338,8 @@ export default function PromptsViewHeader() {
 		setUrlState,
 		hasChanges,
 		isStreaming,
+		isUserRole,
+		settingsAssigned,
 	]);
 
 	// Cmd+S / Ctrl+S to save session
@@ -576,7 +601,7 @@ export default function PromptsViewHeader() {
 								button={{
 									dataTestId: "header-save-session",
 									className: "bg-transparent disabled:opacity-100 disabled:text-muted-foreground",
-									disabled: !hasChanges || !canUpdate,
+									disabled: (!hasChanges && (isUserRole || settingsAssigned)) || !canUpdate,
 								}}
 							>
 								<Save className="h-4 w-4" />

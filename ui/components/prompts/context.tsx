@@ -572,12 +572,13 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 		if (selectedSessionId && !selectedSession && !sessionDetailFailed) return;
 		if (selectedVersionId && !selectedVersion && !versionFailed) return;
 
+		const assignedVersion = isUserRole && selectedPrompt?.latest_version ? `:assigned:${selectedPrompt.latest_version.id}` : "";
 		const playgroundKey = selectedSessionId
-			? `session:${selectedSessionId}`
+			? `session:${selectedSessionId}${assignedVersion}`
 			: selectedVersionId
 				? `version:${selectedVersionId}`
 				: selectedPromptId
-					? `prompt:${selectedPromptId}`
+					? `prompt:${selectedPromptId}${assignedVersion}`
 					: "empty";
 
 		const loadFromParams = (params: ModelParams, prov: string, mod: string) => {
@@ -699,6 +700,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 		setUrlState,
 		isSessionsLoading,
 		sessions.length,
+		isUserRole,
 	]);
 
 	// Auto-select user's personal prompt if none is selected

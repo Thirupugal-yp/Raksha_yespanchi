@@ -142,16 +142,20 @@ export function SettingsPanel() {
 	// Members only ever receive the secret-free list of keys they may use.
 	const {
 		data: fullVkData,
+		isSuccess: fullVkReady,
 		isError: fullVkFailed,
 		error: fullVkError,
 		refetch: refetchFullVk,
 	} = useGetVirtualKeysQuery(undefined, { pollingInterval: vkPollMs, skip: isMemberOnly });
 	const {
 		data: assignableVks,
+		isSuccess: assignableReady,
 		isError: assignableFailed,
 		error: assignableError,
 		refetch: refetchAssignable,
 	} = useGetAssignableVirtualKeysQuery(selectedPrompt?.id, { pollingInterval: vkPollMs, skip: !isMemberOnly });
+	// Saved providers that exist only on a Virtual Key must not be pruned before that list arrives.
+	const virtualKeysReady = isMemberOnly ? assignableReady || assignableFailed : fullVkReady || fullVkFailed;
 	const virtualKeysData = useMemo(
 		() => (isMemberOnly ? { virtual_keys: (assignableVks?.virtual_keys ?? []).map(toPromptVirtualKey) } : fullVkData),
 		[isMemberOnly, assignableVks, fullVkData],
@@ -265,7 +269,7 @@ export function SettingsPanel() {
 	const canLoadMCPClients = (hasMCPAccess || isMemberOnly) && isMCPEnabled;
 	const canLoadSkills = (hasSkillsAccess || isMemberOnly) && isSkillsEnabled;
 
-	const { data: providers, isLoading: isLoadingProviders, isError: providersFailed, error: providersError } = useGetProvidersQuery();
+	const { data: providers, isLoading: isLoadingProviders, isSuccess: providersReady, isError: providersFailed, error: providersError } = useGetProvidersQuery();
 	// Provider key metadata is admin-only; Prompt Repository members never load it.
 	const { data: allKeys, isSuccess: hasLoadedAllKeys, isError: keysFailed, error: keysError } = useGetAllKeysQuery(undefined, { skip: isMemberOnly });
 	const { data: skillsData, isError: skillsFailed, error: skillsError } = useListSkillsQuery(
@@ -372,7 +376,7 @@ export function SettingsPanel() {
 		return opts;
 	}, [skillsData, skillId, isMemberOnly, allowedSkills]);
 
-	const isInitialLoading = isLoadingProviders || !hasLoadedAllKeys;
+	const isInitialLoading = isLoadingProviders || !virtualKeysReady || (!isMemberOnly && !hasLoadedAllKeys);
 
 	const configuredProviders = useMemo(() => {
 		if (!hasLoadedAllKeys) {
@@ -409,7 +413,7 @@ export function SettingsPanel() {
 
 	// Clean up stale/deleted providers from selection (saved prompts, orphan keys, old VK refs).
 	useEffect(() => {
-		if (isMemberOnly || !hasLoadedAllKeys) return;
+		if (isMemberOnly || !hasLoadedAllKeys || !providersReady || !virtualKeysReady) return;
 		const validNames = new Set(configuredProviders.map((p) => p.name.toLowerCase()));
 
 		if (allowedProviders && allowedProviders.length > 0) {
@@ -426,7 +430,7 @@ export function SettingsPanel() {
 		if (provider && !validNames.has(provider.toLowerCase())) {
 			onProviderChange("");
 		}
-	}, [isMemberOnly, hasLoadedAllKeys, configuredProviders, allowedProviders, setAllowedProviders, provider, onProviderChange]);
+	}, [isMemberOnly, hasLoadedAllKeys, providersReady, virtualKeysReady, configuredProviders, allowedProviders, setAllowedProviders, provider, onProviderChange]);
 
 	// Collect all VKs that are currently selected (from allowedVirtualKeys or virtualKeyId)
 	const selectedVirtualKeys = useMemo(() => {
@@ -574,16 +578,17 @@ export function SettingsPanel() {
 	}, [configuredProviders, isMemberOnly, allowedProviders, activeVkList, providerVirtualKeys, provider]);
 
 	// Drop a provider that is no longer offered (never picks one for the user) (deleted providers never stay selected).
+	// Wait until provider keys and Virtual Keys have loaded. An empty option list during that
+	// load is not a deselection, and clearing it here also wiped the saved model.
 	useEffect(() => {
-		if (providerOptions.length === 0) {
-			if (provider) onProviderChange("");
-			return;
-		}
+		if (!providersReady || !virtualKeysReady || (!isMemberOnly && !hasLoadedAllKeys)) return;
+		if (isMemberOnly && allowedVirtualKeys !== null && allowedVirtualKeys.length > 0 && activeVkList.length === 0) return;
+		if (providerOptions.length === 0) return;
 		const stillValid = Boolean(provider) && providerOptions.some((p) => p.value.toLowerCase() === provider.toLowerCase());
 		if (provider && !stillValid) {
 			onProviderChange("");
 		}
-	}, [providerOptions, provider, onProviderChange]);
+	}, [providerOptions, provider, onProviderChange, providersReady, virtualKeysReady, isMemberOnly, hasLoadedAllKeys, allowedVirtualKeys, activeVkList.length]);
 
 	// When an admin opens an unconfigured prompt for a scoped audience, seed it
 	// from every active VK inherited by that user/team/customer. Saved empty arrays
