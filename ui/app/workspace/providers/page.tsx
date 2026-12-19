@@ -22,12 +22,13 @@ import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertCircle } from "lucide-react";
 import { useQueryState } from "nuqs";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import AddCustomProviderSheet from "./dialogs/addNewCustomProviderSheet";
 import ConfirmDeleteProviderDialog from "./dialogs/confirmDeleteProviderDialog";
 import ConfirmRedirectionDialog from "./dialogs/confirmRedirection";
 import { AddProviderDropdown } from "./views/addProviderDropdown";
+import { ProviderSearchField, providerMatchesSearch } from "./views/providerSearchField";
 import { ProvidersEmptyState } from "./views/providersEmptyState";
 
 export default function Providers() {
@@ -51,6 +52,7 @@ export default function Providers() {
 	const [showDeleteProviderDialog, setShowDeleteProviderDialog] = useState(false);
 	const [pendingRedirection, setPendingRedirection] = useState<string | undefined>(undefined);
 	const [showCustomProviderSheet, setShowCustomProviderSheet] = useState(false);
+	const [providerSearch, setProviderSearch] = useState("");
 	const [provider, setProvider] = useQueryState("provider");
 
 	const {
@@ -64,6 +66,15 @@ export default function Providers() {
 	const [createProvider] = useCreateProviderMutation();
 
 	const configuredProviders = (savedProviders ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+	const visibleProviders = useMemo(
+		() =>
+			configuredProviders.filter((p) => {
+				const isCustom = !ProviderNames.includes(p.name as KnownProvider);
+				const label = isCustom ? p.name : (ProviderLabels[p.name as keyof typeof ProviderLabels] ?? p.name);
+				return providerMatchesSearch(p.name, label, providerSearch, isCustom);
+			}),
+		[configuredProviders, providerSearch],
+	);
 	const configuredProviderNamesArr = configuredProviders.map((p) => p.name);
 	const configuredProviderNamesKey = JSON.stringify(configuredProviderNamesArr);
 	const existingInSidebarNames = new Set(configuredProviders.map((p) => p.name));
@@ -225,7 +236,19 @@ export default function Providers() {
 							{configuredProviders.length > 0 && (
 								<div className="mb-4">
 									<div className="text-muted-foreground mb-2 text-xs font-medium">Configured Providers</div>
-									{configuredProviders.map((p) => {
+									<div className="mb-2">
+										<ProviderSearchField
+											value={providerSearch}
+											onChange={setProviderSearch}
+											testId="configured-providers-search"
+										/>
+									</div>
+									{visibleProviders.length === 0 ? (
+										<div className="text-muted-foreground mb-2 px-1 py-2 text-xs" data-testid="configured-providers-search-empty">
+											No providers found
+										</div>
+									) : null}
+									{visibleProviders.map((p) => {
 										const isCustom = !ProviderNames.includes(p.name as KnownProvider);
 										const label = isCustom ? p.name : ProviderLabels[p.name as keyof typeof ProviderLabels];
 										return (
