@@ -493,7 +493,8 @@ def heartbeat_loop(agent_id: str, stop_event: threading.Event) -> None:
         waited_s = max(time.monotonic() - wait_mono, time.time() - wait_wall)
 
 
-COMMAND_WAIT_TIMEOUT = 40  # server holds the request ~25s
+# Server holds wait-command ~25s; keep client under typical proxy idle (≥45s deploy req).
+COMMAND_WAIT_TIMEOUT = 35
 
 
 def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
@@ -508,9 +509,7 @@ def command_wait_loop(agent_id: str, stop_event: threading.Event) -> None:
             agent_policy_sync.push_channel_ok = True
             event = str((data or {}).get("event") or "").strip().lower() if isinstance(data, dict) else ""
             if event == "policy":
-                # Target Websites / rules / controls changed on the website: re-pull now.
-                # Spread ~1k agents over ~15s so policy GETs do not stampede the backend.
-                stop_event.wait(random.uniform(0.0, 15.0))
+                # Jitter + refresh live in on_server_policy_event (fleet stampede spread).
                 agent_policy_sync.on_server_policy_event()
                 stop_event.wait(0.2)
                 continue

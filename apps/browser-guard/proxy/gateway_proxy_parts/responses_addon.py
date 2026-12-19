@@ -2982,6 +2982,31 @@ def _check_picked_upload(flow, domain, platform, client_ip, raw_bytes, content_t
     return refused
 
 
+def _peek_pending_upload_name_any(domain: str, body: bytes = b"", ctype: str = "") -> str:
+    """Pending real name for this host or any upload-family alias (Gemini START→CDN)."""
+    domains = [domain]
+    try:
+        domains.extend(upload_domain_aliases(domain) or [])
+    except Exception:
+        pass
+    seen: set[str] = set()
+    for d in domains:
+        key = (d or "").strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        try:
+            pending = peek_pending_upload_name_for_domain(d) or ""
+        except Exception:
+            pending = ""
+        if (
+            _is_real_user_upload_name(pending)
+            and _pending_name_fits(pending, body or b"", ctype or "")
+        ):
+            return pending
+    return ""
+
+
 def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes, content_type, fname):
     """(rule, message) when a file holds Block/Redact content and must not be uploaded, else None.
 
@@ -2991,8 +3016,9 @@ def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes,
     if not data:
         return None
     goog_type = flow.request.headers.get("x-goog-upload-content-type") or ""
+    upload_id = flow.request.query.get("upload_id") or ""
     with _UPLOAD_ID_NAMES_LOCK:
-        started_as = _UPLOAD_ID_NAMES.get(flow.request.query.get("upload_id") or "", (0.0, ""))[1]
+        started_as = _UPLOAD_ID_NAMES.get(upload_id, (0.0, ""))[1]
     fname = started_as or fname
     files = iter_multipart_file_parts(data, content_type)
     in_form = bool(files)
@@ -3005,36 +3031,69 @@ def _check_upload_before_it_leaves(flow, domain, platform, client_ip, raw_bytes,
     for name, body, ctype in files:
         if not _is_real_user_upload_name(name or ""):
             name = fname if len(files) == 1 and _is_real_user_upload_name(fname or "") else ""
-            waiting = "" if name else peek_pending_upload_name_for_domain(domain) or ""
-            name = name or (waiting if _pending_name_fits(waiting, body, ctype or "") else "")
+            waiting = "" if name else _peek_pending_upload_name_any(domain, body, ctype or "")
+            name = name or waiting
         if not body or (not name and is_json_api_metadata_body(body)):
             continue
-        name = name or (_invent_upload_log_name(body, ctype or "", "") if in_form else "")
-        shown = name or "this file"
+        try:
+            from config_caches_rules import strip_sharepoint_drive_item_prefix as _sp_strip
+
+            name = _sp_strip(name or "") or name
+        except Exception:
+            pass
+        if not _is_real_user_upload_name(name or ""):
+            try:
+                pending = _peek_pending_upload_name_any(domain, body, ctype or "")
+                # Never borrow another file's name (e.g. .png pending onto a PDF PUT).
+                if pending:
+                    name = pending
+            except Exception:
+                pass
+        # Gemini/Copilot resumable bodies often omit Content-Disposition — still log Allowed
+        # immediately with a type label (never wait for Send / bare "attachment").
+        if not _is_real_user_upload_name(name or ""):
+            try:
+                name = _invent_upload_log_name(body, ctype or goog_type or content_type or "", name or "") or name
+            except Exception:
+                pass
+        shown = name if _is_real_user_upload_name(name or "") else (name or "this file")
         entry = {"raw_bytes": body, "content_type": ctype, "file_name": name or "attachment"}
         _queue_entry_bg_extract(entry)
         scan = _scan_upload_for_rules(
             body, ctype, "", entry["file_name"], entry, platform=platform, domain=domain, skip_backend=not is_ollama_inspection_enabled(domain))
         hit, rule, act = scan[1], scan[2], (scan[3] or "").upper()
-        if not hit or act not in ("BLOCK", "REDACT"):
+        if hit and act in ("BLOCK", "REDACT"):
+            kind, rule = ("Blocked" if act == "BLOCK" else "Redacted"), rule or "Guard Rule (file content)"
+            print(f"[Gateway Proxy] UPLOAD REFUSED | {domain} | {shown} | {len(body)} bytes | {kind} ({rule})", flush=True)
+            flow.metadata["yp_upload_refused"] = True
+            if name:
+                _consume_pending_name(domain, name)  # or the next Send waits for a file that is gone
+            if not _log_upload_row(flow, domain, platform, client_ip, entry["file_name"], body, ctype, scan, kind, entry):
+                flow.metadata["yp_upload_retry"] = True
+            return rule, f"{kind}:\n\u2022 {shown}\n\nThe file was not uploaded. Remove it, then send again."
+        # Incomplete / errored extract must not freeze Allowed — Send (or a later full scan) decides.
+        if not (len(scan) >= 8 and scan[7]):
             passed.append((entry["file_name"], body, ctype, scan))
-            continue
-        kind, rule = ("Blocked" if act == "BLOCK" else "Redacted"), rule or "Guard Rule (file content)"
-        print(f"[Gateway Proxy] UPLOAD REFUSED | {domain} | {shown} | {len(body)} bytes | {kind} ({rule})", flush=True)
-        flow.metadata["yp_upload_refused"] = True
-        if name:
-            _consume_pending_name(domain, name)  # or the next Send waits for a file that is gone
-        if not _log_upload_row(flow, domain, platform, client_ip, entry["file_name"], body, ctype, scan, kind, entry):
-            flow.metadata["yp_upload_retry"] = True
-        return rule, f"{kind}:\n\u2022 {shown}\n\nThe file was not uploaded. Remove it, then send again."
     if extension_connected_in_this_browser():
         return None  # the extension logs the Send with its files
     h = flow.request.headers
     in_pieces = bool(h.get("x-goog-upload-command") or h.get("content-range"))
+    # Gemini push.clients6 / content-push resumable often has upload_id without goog-command.
+    try:
+        _up = str((flow.request.query or {}).get("upload_protocol") or "").lower()
+    except Exception:
+        _up = ""
+    resumable = bool(upload_id) or _up == "resumable"
     for name, body, ctype, scan in passed:
         real = _is_real_user_upload_name(name)
-        if not in_pieces and not in_form and (not real or ("json" in (content_type or "").lower() and is_json_api_metadata_body(body))):
-            continue  # a page call that announces or describes a file, not the file
+        # Skip pure metadata announces — never skip real file bytes on Gemini/Copilot upload APIs.
+        if (
+            not in_pieces
+            and not in_form
+            and not resumable
+            and (not real or ("json" in (content_type or "").lower() and is_json_api_metadata_body(body)))
+        ):
+            continue
         _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan)
     return None
 
@@ -3151,7 +3210,8 @@ def _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan, 
             meta["action"] = kind
     else:
         meta = _file_scan_guard_metadata(
-            text, images, hit, rule, (action or "").upper(), scan_evaluated=evaluated, scan_eval_error="")
+            text, images, hit, rule, (action or "").upper(),
+            scan_evaluated=evaluated, scan_eval_error=(err or ""))
         if not hit:
             meta.update(scan_guard_decided=True, scan_guard_action="Allowed", scan_rule_triggered="")
         if held:
@@ -3196,12 +3256,44 @@ def _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, sca
 
     Their Send does not always reach Guard with its files, so waiting for it lost these rows.
     """
+    # Prefer START/pending name immediately so Allowed Prompt Log is not "attachment".
+    if not _is_real_user_upload_name(name or ""):
+        try:
+            with _UPLOAD_ID_NAMES_LOCK:
+                started = _UPLOAD_ID_NAMES.get(flow.request.query.get("upload_id") or "", (0.0, ""))[1]
+            if _is_real_user_upload_name(started or ""):
+                name = started
+        except Exception:
+            pass
+    if not _is_real_user_upload_name(name or ""):
+        try:
+            pending = _peek_pending_upload_name_any(domain, body or b"", ctype or "")
+            if pending:
+                name = pending
+        except Exception:
+            pass
+    if not _is_real_user_upload_name(name or ""):
+        try:
+            name = _invent_upload_log_name(body, ctype or "", name or "") or name
+        except Exception:
+            pass
     if not _is_real_user_upload_name(name) and flow.request.headers.get("x-goog-upload-command"):
         wait = flow.metadata["yp_row_wait"] = {"name": "", "event": threading.Event(), "ts": time.time()}
 
         def _when_named() -> None:
             wait["event"].wait(_NAME_WAIT_S)
-            _post_passed_upload(flow, domain, platform, client_ip, wait["name"] or name, body, ctype, scan)
+            got = wait["name"] or name
+            if not _is_real_user_upload_name(got or ""):
+                try:
+                    got = _peek_pending_upload_name_any(domain, body or b"", ctype or "") or got
+                except Exception:
+                    pass
+            if not _is_real_user_upload_name(got or ""):
+                try:
+                    got = _invent_upload_log_name(body, ctype or "", got or "") or got
+                except Exception:
+                    pass
+            _post_passed_upload(flow, domain, platform, client_ip, got or name, body, ctype, scan)
 
         job = (globals().get("wrap_client_ctx") or (lambda fn: fn))(_when_named)
         threading.Thread(target=job, daemon=True, name="gateway-file-name-wait").start()
@@ -3209,7 +3301,124 @@ def _log_passed_upload(flow, domain, platform, client_ip, name, body, ctype, sca
     _post_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan)
 
 
+def maybe_log_allowed_upload_after_judge(
+    entry: dict,
+    *,
+    scanned: str = "",
+    hit: bool = False,
+    rule: str = "",
+    action: str = "",
+    images=None,
+    evaluated: bool = True,
+    err: str = "",
+) -> None:
+    """Prompt Log backfill for Gemini/Copilot Allowed files judged after extract finished.
+
+    Upload-time HOLD skips the row when OCR/extract is still running; Send may never
+    carry the file. Once `_judge_upload_now` finishes Allowed/Warned, post the row once.
+    """
+    import hashlib
+
+    domain = str((entry or {}).get("domain") or "").strip().lower()
+    body = (entry or {}).get("raw_bytes") or b""
+    body = bytes(body) if isinstance(body, (bytes, bytearray)) else b""
+    if not domain or not body or not _checks_files_at_upload(domain):
+        return
+    name = str((entry or {}).get("file_name") or "").strip() or "attachment"
+    try:
+        from config_caches_rules import strip_sharepoint_drive_item_prefix as _sp
+
+        name = _sp(name) or name
+    except Exception:
+        pass
+    if not _is_real_user_upload_name(name):
+        try:
+            name = _peek_pending_upload_name_any(domain, body, str(entry.get("content_type") or "")) or name
+        except Exception:
+            pass
+        if not _is_real_user_upload_name(name):
+            try:
+                name = _invent_upload_log_name(body, str(entry.get("content_type") or ""), name) or name
+            except Exception:
+                pass
+    sha = hashlib.sha256(body).hexdigest()
+    key = _upload_site_key(domain, sha)
+    with _UPLOAD_ROWS_LOCK:
+        if _LOGGED_AT_UPLOAD.get(key):
+            return
+        if len(_LOGGED_AT_UPLOAD) > 5000:
+            _LOGGED_AT_UPLOAD.clear()
+        _LOGGED_AT_UPLOAD.setdefault(key, []).append(time.time())
+    act = (action or "").upper()
+    scan = (
+        scanned or "",
+        bool(hit),
+        rule or "",
+        act,
+        False,
+        images,
+        bool(evaluated),
+        err or "",
+    )
+    meta = _file_scan_guard_metadata(
+        scanned or "",
+        images,
+        bool(hit),
+        rule or "",
+        act,
+        scan_evaluated=bool(evaluated),
+        scan_eval_error=(err or ""),
+    )
+    if not hit:
+        meta.update(scan_guard_decided=True, scan_guard_action="Allowed", scan_rule_triggered="")
+    meta["file_row_id"] = hashlib.sha256(f"judge|{domain}|{sha}|{time.time()}".encode()).hexdigest()[:32]
+    platform = detect_target(domain)[2] or domain
+    url = str((entry or {}).get("url") or f"https://{domain}/")
+    ctype = str((entry or {}).get("content_type") or "")
+
+    def _post() -> None:
+        ok = post_upload_intercept(
+            platform=platform,
+            prompt=name,
+            client_ip="",
+            domain=domain,
+            url=url,
+            method="POST",
+            file_name=name,
+            raw_bytes=body,
+            content_type=ctype,
+            is_blocked=False,
+            blocked_reason="",
+            extracted_text=scanned or "",
+            upload_images=images or None,
+            scan_guard=meta,
+        )
+        if ok:
+            print(
+                f"[Gateway Proxy] UPLOAD LOGGED | {domain} | {name} | {len(body)} bytes | "
+                f"{f'Warned ({rule})' if hit else 'Allowed'}",
+                flush=True,
+            )
+
+    _run_file_post(_post, name)
+
+
 def _post_passed_upload(flow, domain, platform, client_ip, name, body, ctype, scan) -> None:
+    try:
+        from config_caches_rules import strip_sharepoint_drive_item_prefix
+
+        name = strip_sharepoint_drive_item_prefix(name) or name
+    except Exception:
+        pass
+    # Incomplete extract (OCR still running / scan error) must not freeze an Allowed row —
+    # a later Pin hit on the same PDF used to create Allowed then Blocked duplicates.
+    # Gemini/Copilot: judge-after-extract backfills the Prompt Log via maybe_log_allowed_upload_after_judge.
+    if len(scan) >= 8 and scan[7]:
+        print(
+            f"[Gateway Proxy] UPLOAD HOLD (scan incomplete) | {domain} | {name} | {scan[7][:120]}",
+            flush=True,
+        )
+        return
     if not _log_upload_row(flow, domain, platform, client_ip, name, body, ctype, scan):
         return
     hit, rule, action = scan[1], scan[2], (scan[3] or "").upper()
@@ -3247,8 +3456,9 @@ def drop_files_logged_at_upload(domain: str, rows: list) -> list:
         key = _upload_site_key(domain, hashlib.sha256(r.get("raw_bytes") or b"").hexdigest())
         with _UPLOAD_ROWS_LOCK:
             logged = list(_LOGGED_AT_UPLOAD.get(key) or [])
-        # The very upload that was logged, not the same content attached again some other way.
-        if not any(abs(float(r.get("ts") or 0.0) - t) <= 10.0 for t in logged):
+        # Copilot OneDrive PUTs can finish tens of seconds before Send — keep a wide
+        # window so Send does not re-judge and double-log Allowed then Blocked.
+        if not any(abs(float(r.get("ts") or 0.0) - t) <= 180.0 for t in logged):
             keep.append(r)
     return keep
 
@@ -3368,7 +3578,7 @@ class BrowserAIInterceptor:
         try:
             from helpers_prompts import responses_api_user_prompt
 
-            r_kind, r_text = responses_api_user_prompt(raw_text or "")
+            r_kind, r_text = responses_api_user_prompt(raw_text or "", flow.request.url)
         except Exception:
             r_kind, r_text = "", ""
         if r_kind in ("continuation", "side"):
@@ -5211,7 +5421,12 @@ class BrowserAIInterceptor:
     _FBS_MAX_BYTES = 256 * 1024
     # Paths that never carry a user Send. Substring match on lowercased path.
     # Keep chat/submit markers out of this list.
+    # Copilot File unfurl / searchservice bodies are SharePoint metadata (SP0_ ids +
+    # preview crumbs). Scanning them logged fake Blocked "prompts" and masked Pin hits
+    # that were never typed chat — file policy already covers the real PDF bytes.
     _FBS_SKIP_PATH_MARKERS = (
+        "/unfurl",
+        "/searchservice/",
         "jserror", "cspreport", "telemetry", "analytics", "/rum", "metrics",
         "event_logging", "safebrowsing", "mark_viewed", "/beacon", "/collect",
         "/track", "heartbeat", "keepalive", "/ping", "autosave", "/draft",
@@ -5254,6 +5469,13 @@ class BrowserAIInterceptor:
                 return False
         except Exception:
             pass
+        # Copilot SharePoint drive-item ids (SP0_… / SP0_…!s… Name.pdf) — never FBS leaves.
+        try:
+            if _is_sharepoint_item_id(s) or _is_opaque_wire_blob(s):
+                return False
+        except Exception:
+            if re.match(r"^SP[0-9]_", s):
+                return False
         # Bare numeric / hex session IDs must never enter FBS scan text.
         # Typed PINs still hit the normal chat extract path on real Sends.
         if s.isdigit():
@@ -5284,6 +5506,12 @@ class BrowserAIInterceptor:
         t = (s or "").strip()
         if not t or t.isdigit():
             return False
+        try:
+            if _is_sharepoint_item_id(t) or _is_opaque_wire_blob(t):
+                return False
+        except Exception:
+            if re.match(r"^SP[0-9]_", t):
+                return False
         if re.fullmatch(r"[0-9a-fA-F]{8,64}", t):
             return False
         # Email / URL-ish
@@ -5418,6 +5646,10 @@ class BrowserAIInterceptor:
         if gated is None:
             return
         domain, platform, raw, ctype, text = gated
+        # Responses turns are evaluated through the user prompt and file paths.
+        # Scanning the full body would also evaluate tool outputs and history.
+        if chatgpt_conversation_turn(text, flow.request.url)[0] or responses_api_user_prompt(text, flow.request.url)[0]:
+            return
         host = flow.request.pretty_host or ""
         stripped = text.lstrip()
 
@@ -5468,14 +5700,29 @@ class BrowserAIInterceptor:
         print(f"[Gateway Proxy] FULL-BODY SCAN {action.upper() or 'HIT'} | {domain} {flow.request.path[:80]} | rule={rule}", flush=True)
 
         # One log row per body (browsers retry the same Send).
+        # Never post SharePoint/file-preview dumps as Prompt Log text (SP0_… Blocked rows).
+        _fbs_log = (scan_text or "")[:4000]
+        _fbs_head = (_fbs_log.split("\n", 1)[0] or "").strip()
+        _fbs_skip_log = False
+        try:
+            _fbs_skip_log = bool(
+                _is_sharepoint_item_id(_fbs_log)
+                or _is_sharepoint_item_id(_fbs_head)
+                or _fbs_head.startswith(("SP0_", "SP1_"))
+                or _is_opaque_wire_blob(_fbs_head)
+            )
+        except Exception:
+            _fbs_skip_log = _fbs_head.startswith(("SP0_", "SP1_"))
         log_key = "fbs|" + str(hash(scan_text))
         first = not is_duplicate_event(domain, log_key, ttl=DEDUPE_TTL, mark=False)
-        if first:
+        if first and not _fbs_skip_log:
             mark_duplicate_event(domain, log_key)
             if not raw_dec[0] or str(raw_dec[2] or "").lower() == "blocked":
-                _log_proxy_block_once(platform, domain, scan_text[:4000], client_ip, url, method)
+                _log_proxy_block_once(platform, domain, _fbs_log, client_ip, url, method)
             else:
-                log_prompt_async(platform, domain, scan_text[:4000], client_ip, url, method)
+                log_prompt_async(platform, domain, _fbs_log, client_ip, url, method)
+        elif first and _fbs_skip_log:
+            mark_duplicate_event(domain, log_key)
 
         if not allowed:  # hard block (rule could not be masked)
             make_blocked_response(flow, rule, host, reply_text=dec[4])
@@ -5834,7 +6081,7 @@ class BrowserAIInterceptor:
 
         if is_target and domain:
             # Sticky bind for later CDN uploads that omit Referer (any admin-added domain).
-            remember_client_target_domain(client_ip, domain)
+            remember_client_target_domain(client_ip, domain, flow=flow)
             # Extension is mandatory on Target AI page navigations. Employees cannot
             # turn it off without admin uninstall — if they do, block the page and
             # Guard force-reinstalls via enterprise policy.
@@ -6220,7 +6467,7 @@ class BrowserAIInterceptor:
                         )
                     cached_label = ", ".join(p[0] or f"attachment {k + 1}" for k, p in enumerate(multi_parts))
                 else:
-                    cache_upload_file(
+                    _cached_nm = cache_upload_file(
                         cache_dom,
                         file_name=fname or "",
                         raw_bytes=raw_bytes,
@@ -6230,7 +6477,19 @@ class BrowserAIInterceptor:
                         file_ids=file_ids,
                         extracted_text=ext_txt,
                     )
+                    if _cached_nm and _is_real_user_upload_name(_cached_nm):
+                        cached_label = _cached_nm
             file_text = (ext_txt or "").strip()
+            # Prefer post-cache real name (Gemini START pending) over wire "attachment".
+            if not _is_real_user_upload_name(cached_label or ""):
+                try:
+                    cached_label = (
+                        _peek_pending_upload_name_any(domain, raw_bytes or b"", content_type or "")
+                        or _invent_upload_log_name(raw_bytes or b"", content_type or "", cached_label or "")
+                        or cached_label
+                    )
+                except Exception:
+                    pass
             _log_full_prompt(
                 "FILE",
                 flow.request.url or f"https://{domain}/",
@@ -6927,6 +7186,8 @@ class BrowserAIInterceptor:
 
         content = websocket_frame_text(msg)
         if not content or len(content.strip()) < 1:
+            return
+        if responses_api_user_prompt(content, flow.request.url)[0] in ("continuation", "side"):
             return
         if _is_transport_ping(content):
             return

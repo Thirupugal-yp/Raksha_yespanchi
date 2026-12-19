@@ -826,89 +826,22 @@ def _file_send_caption(
     domain: str, host: str, url: str, path: str, raw_text: str, raw_bytes: bytes, content_type: str,
     user_prompt_hint: str,
 ) -> str:
-    """The note typed beside the files of this Send ("" when there is none)."""
-    caption = ""
+    """Read the caption from this Send's payload only.
+
+    A cached composer value or a generic prompt hint can belong to an earlier
+    turn. Files without a caption in this request must stay captionless.
+    """
     try:
         caption = _extract_file_send_user_caption(
-            raw_text or "",
-            content_type or "",
-            host,
-            url,
+            raw_text or "", content_type or "", host, url, raw_bytes=raw_bytes or b"", path=path,
         )
-    except Exception:
-        caption = ""
-    composer_caption = ""
-    try:
-        composer_caption = peek_recent_composer_caption(domain, max_age=120.0) or ""
-    except Exception:
-        composer_caption = ""
-    from_body = ""
-    try:
-        from_body = extract_prompt_universal(
-            raw_bytes or (raw_text or "").encode("utf-8", errors="ignore"),
-            content_type or "",
-            host,
-            url,
-        ) or ""
-    except Exception:
-        from_body = ""
-    parts_caption = ""
-    form_caption = ""
-    try:
-        fields = multipart_text_fields(raw_bytes or b"", content_type or "")
-        if fields:
-            form_caption = (
-                fields.get("prompt")
-                or fields.get("message")
-                or fields.get("text")
-                or fields.get("query")
-                or fields.get("q")
-                or ""
-            )
-    except Exception:
-        form_caption = ""
-    if raw_text:
-        for m in re.finditer(
-            r'"parts"\s*:\s*\[[^\]]{0,80000}?"((?:[^"\\]|\\.){1,400})"',
-            raw_text or "",
-            re.I,
-        ):
-            try:
-                t = json.loads(f'"{m.group(1)}"')
-            except Exception:
-                t = (m.group(1) or "").replace("\\n", "\n").replace('\\"', '"')
-            t = (t or "").strip()
-            if not t or len(t) > 500:
-                continue
-            if t.startswith(("file-", "sediment://", "file-service://", "http")):
-                continue
-            if "." in t and len(t) < 180 and re.search(r"\.[A-Za-z0-9]{2,5}$", t):
-                continue
-            if looks_like_user_prompt(t) and not _looks_like_filename_only(t):
-                parts_caption = t
-                break
-    try:
-        extra_caps = _caption_strings_from_body(raw_text or "", raw_bytes or b"")
-    except Exception:
-        extra_caps = []
-    # Caption = typed chat note only. Never scrape file-body / wire leftovers into
-    # the Prompt Log (that looked like random "predict" text next to Allowed rows).
-    caption = _pick_file_caption(
-        form_caption,
-        user_prompt_hint,
-        caption,
-        composer_caption,
-        from_body,
-        parts_caption,
-        extra=None,
-    )
-    _ = extra_caps  # kept for debug callers; not used as Prompt Log caption
+    except Exception as exc:
+        print(f"[Gateway Proxy WARNING] Current file caption extraction failed | {type(exc).__name__}", flush=True)
+        return ""
+    caption = _usable_file_caption(caption)
     if caption:
-        print(f"[Gateway Proxy] FILE CAPTION | {domain} | {caption[:80]!r} | path={(path or '')[:120]}")
-        try:
-            consume_composer_caption(domain)
-        except Exception:
-            pass
+        # Preserve a newer draft if another Send has already started.
+        consume_composer_caption(domain, expected=caption)
     return caption
 
 
@@ -1126,12 +1059,13 @@ def _collect_send_uploads(
             try:
                 from uploads_detect import wait_for_cached_uploads_for_send as _wait_bytes
 
+                # Copilot OneDrive PUTs can lag Chathub Send by several seconds on large PDFs.
                 cached_list = _wait_bytes(
                     domain,
                     raw_text or "",
                     expected_n=max(int(_want_n or 0), 1),
                     have=cached_list or [],
-                    retries=20,
+                    retries=48,
                     delay=0.25,
                 )
             except Exception as _wait_exc:
@@ -1318,12 +1252,7 @@ def _collect_send_uploads(
 
         # Voice/transcript or caption text still get regex+bot even without file bytes.
         transcript = _extract_transcript_fields_from_json(raw_text or "")
-        caption = ""
-        try:
-            from_body = extract_prompt_universal((raw_text or "").encode("utf-8", errors="ignore"), content_type or "", host, url)
-            caption = _usable_file_caption(from_body or "")
-        except Exception:
-            caption = ""
+        caption = _file_send_caption(domain, host, url, path, raw_text, raw_bytes, content_type, user_prompt_hint)
         scan_text = "\n".join(x for x in (transcript, caption) if x).strip()
         if scan_text:
             rule_hit, rule_name, rule_action = match_guard_rules_on_text(scan_text)
@@ -2788,221 +2717,82 @@ def _extract_file_send_user_caption(
     content_type: str = "",
     host: str = "",
     url: str = "",
+    *,
+    raw_bytes: bytes = b"",
+    path: str = "",
 ) -> str:
-    """
-    Pull the short typed chat text that accompanies a file Send (Claude/Gemini/ChatGPT).
-    Must not return PDF/doc dumps or filename-only tokens.
-    """
-    # ChatGPT multimodal JSON keys often get scraped as "captions" (e.g. asset_pointer).
-    _WIRE_CAPTION_REJECT = frozenset({
-        "asset_pointer", "content_type", "file_id", "mime_type", "multimodal_text",
-        "text", "parts", "author", "role", "user", "assistant", "system", "tool",
-        "image_asset_pointer", "audio_asset_pointer", "file", "files", "attachments",
-        "sediment", "name", "size", "width", "height", "id", "type", "model",
-    })
+    """Extract the current user turn without searching conversation history."""
+    body = (raw_text or "").strip()
+    ctype = (content_type or "").lower()
+    if body.startswith("{"):
+        envelopes = _signalr_envelope_frames(body)
+        if envelopes is not None:
+            for frame in reversed(envelopes):
+                if _signalr_chat_invocation(frame):
+                    return extract_event_send_prompt(json.dumps(frame, ensure_ascii=False)) or ""
+            return ""
+        try:
+            data = json.loads(body)
+        except (ValueError, TypeError):
+            return ""
+        if not isinstance(data, dict):
+            return ""
 
-    candidates: list[str] = []
+        kind, text = chatgpt_conversation_turn(body, url or path)
+        if not kind:
+            kind, text = responses_api_user_prompt(body, url or path)
+        if kind:
+            return text if kind == "user" else ""
 
-    def _accept(got: str) -> None:
-        t = (got or "").strip()
-        if not t or len(t) > 50_000:
-            return
-        low = t.lower()
-        if low in _WIRE_CAPTION_REJECT:
-            return
-        if "/contrib_service" in low or "contrib_service" in low or "/contrib/" in low:
-            return
-        if low in ("@ upload_attachment", "@upload_attachment", "upload_attachment") or low.startswith(("@ upload_attachment", "@upload_attachment", "upload_attachment")):
-            return
-        if re.fullmatch(r"(?:gemini|gpt|claude|llama|mistral)[-\d\.]+[a-z0-9\-]*", low):
-            return
-        if any(m in low for m in ("openxmlformats", "wordprocessingml", "spreadsheetml", "presentationml", "2fvnd.")):
-            return
-        if low.endswith("_pointer") or low.endswith("_id") or low.endswith("_type"):
-            return
-        if re.fullmatch(r"[a-z][a-z0-9_]{2,40}", low) and "_" in low:
-            return  # snake_case schema keys, not typed chat
-        if not looks_like_user_prompt(t):
-            return
-        if _is_chat_metadata_token(t):
-            return
-        if _UUID_LIKE_RE.search(t):
-            return
-        if t.startswith("$") and (re.search(r"[0-9a-fA-F]{4,}", t) or "-" in t):
-            return
-        if _looks_like_document_body_dump(t):
-            return
-        if _looks_like_filename_only(t):
-            return
-        if _is_google_wire_blob(t) or _is_opaque_wire_blob(t):
-            return
-        if t.startswith(("[null,", '[[["', '{"type":', '{"counters":', "[FILE UPLOAD", "[VOICE UPLOAD")):
-            return
-        # Prefer short captions; still allow longer typed instructions with a file.
-        candidates.append(t)
+        if str(data.get("event") or "").lower() in ("send", "chat", "message"):
+            return extract_event_send_prompt(body) or ""
 
-    try:
-        from_body = extract_prompt_universal(
-            (raw_text or "").encode("utf-8", errors="ignore"),
-            content_type or "",
-            host,
-            url,
-        )
-        if from_body:
-            _accept(from_body)
-    except Exception:
-        pass
+        # ChatGPT and other chat APIs can include earlier messages. The last
+        # message is the current turn, even when it contains only attachments.
+        def current_message(msg) -> str:
+            if isinstance(msg, str):
+                return msg
+            if isinstance(msg, (int, float)) and not isinstance(msg, bool):
+                return str(msg)
+            if not isinstance(msg, dict) or _struct_role(msg) == "other":
+                return ""
+            if isinstance(msg.get("parts"), list) and "content" not in msg:
+                return _parts_to_text(msg["parts"]) or ""
+            return _extract_from_message_obj(msg) or ""
 
-    body = raw_text or ""
-    # Claude / Anthropic: {"type":"text","text":"..."}
-    for m in re.finditer(
-        r'"type"\s*:\s*"text"\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"',
-        body,
-    ):
-        try:
-            _accept(json.loads(f'"{m.group(1)}"'))
-        except Exception:
-            _accept(m.group(1).replace("\\n", "\n").replace('\\"', '"'))
-    # Alternate order: "text":"...","type":"text"
-    for m in re.finditer(
-        r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"type"\s*:\s*"text"',
-        body,
-    ):
-        try:
-            _accept(json.loads(f'"{m.group(1)}"'))
-        except Exception:
-            _accept(m.group(1).replace("\\n", "\n").replace('\\"', '"'))
-    # Gemini / Google: parts[].text (skip huge blobs)
-    for m in re.finditer(r'"text"\s*:\s*"((?:[^"\\]|\\.){1,2000})"', body):
-        try:
-            t = json.loads(f'"{m.group(1)}"')
-        except Exception:
-            t = m.group(1).replace("\\n", "\n").replace('\\"', '"')
-        if len((t or "").strip()) <= 2000:
-            _accept(t or "")
-    # ChatGPT parts that are a bare number: "parts":[9080808782] or "parts":["9080"]
-    for m in re.finditer(r'"parts"\s*:\s*\[\s*(-?\d+(?:\.\d+)?)', body):
-        _accept(m.group(1))
-    for m in re.finditer(r'"parts"\s*:\s*\[[^\]]{0,8000}?"(\d{1,32})"', body):
-        _accept(m.group(1))
-    # ChatGPT parts: "parts":["hello"]
-    for m in re.finditer(
-        r'"content_type"\s*:\s*"text"\s*,\s*"parts"\s*:\s*\[\s*"((?:[^"\\]|\\.)*)"',
-        body,
-    ):
-        try:
-            _accept(json.loads(f'"{m.group(1)}"'))
-        except Exception:
-            _accept(m.group(1))
-    # ChatGPT reverse order: "parts":["hello"],"content_type":"text"
-    for m in re.finditer(
-        r'"parts"\s*:\s*\[\s*"((?:[^"\\]|\\.)*)"\s*\]\s*,\s*"content_type"\s*:\s*"text"',
-        body,
-    ):
-        try:
-            _accept(json.loads(f'"{m.group(1)}"'))
-        except Exception:
-            _accept(m.group(1))
-    # ChatGPT multimodal_text: parts may mix file objects + a trailing string caption
-    for m in re.finditer(
-        r'"content_type"\s*:\s*"multimodal_text"\s*,\s*"parts"\s*:\s*\[([\s\S]{0,80000}?)\]',
-        body,
-        re.I,
-    ):
-        block = m.group(1) or ""
-        for sm in re.finditer(r'"((?:[^"\\]|\\.){1,2000})"', block):
-            try:
-                t = json.loads(f'"{sm.group(1)}"')
-            except Exception:
-                t = sm.group(1).replace("\\n", "\n").replace('\\"', '"')
-            t = (t or "").strip()
-            # Skip file ids / pointers / mime junk / JSON key names
-            if not t or t.startswith(("file-", "sediment://", "file-service://", "http")):
-                continue
-            if t.lower() in (
-                "asset_pointer", "image_asset_pointer", "audio_asset_pointer",
-                "content_type", "file_id", "mime_type", "multimodal_text",
-            ):
-                continue
-            if "." in t and len(t) < 180 and re.search(r"\.[A-Za-z0-9]{2,5}$", t):
-                continue  # filename-looking token
-            if looks_like_user_prompt(t):
-                _accept(t)
-    # Loose ChatGPT author:user parts string after a file part
-    for m in re.finditer(
-        r'"author"\s*:\s*\{\s*"role"\s*:\s*"user"[\s\S]{0,4000}?"parts"\s*:\s*\[[\s\S]{0,20000}?"((?:[^"\\]|\\.){1,2000})"',
-        body,
-        re.I,
-    ):
-        try:
-            t = json.loads(f'"{m.group(1)}"')
-        except Exception:
-            t = m.group(1)
-        if looks_like_user_prompt(t or ""):
-            _accept(t or "")
-    # ChatGPT conversation create: top-level "messages" with string part after file_id
-    for m in re.finditer(
-        r'"role"\s*:\s*"user"[\s\S]{0,12000}?"parts"\s*:\s*\[[\s\S]{0,40000}?\]\s*,\s*"content_type"\s*:\s*"(?:text|multimodal_text)"',
-        body,
-        re.I,
-    ):
-        block = m.group(0) or ""
-        for sm in re.finditer(r'"((?:[^"\\]|\\.){1,500})"', block):
-            try:
-                t = json.loads(f'"{sm.group(1)}"')
-            except Exception:
-                t = sm.group(1)
-            t = (t or "").strip()
-            if not t or len(t) > 500:
-                continue
-            if t.startswith(("file-", "sediment://", "file-service://", "http", "{", "[")):
-                continue
-            if "." in t and len(t) < 180 and re.search(r"\.[A-Za-z0-9]{2,5}$", t):
-                continue
-            if looks_like_user_prompt(t):
-                _accept(t)
-    # ChatGPT / Copilot: message string fields next to attachments
-    for m in re.finditer(
-        r'"(?:input_text|message|prompt|query|text|user_message|content)"\s*:\s*"((?:[^"\\]|\\.){1,2000})"',
-        body,
-        re.I,
-    ):
-        try:
-            t = json.loads(f'"{m.group(1)}"')
-        except Exception:
-            t = m.group(1).replace("\\n", "\n").replace('\\"', '"')
-        if looks_like_user_prompt(t or ""):
-            _accept(t or "")
-    # Copilot event / messages parts: {"text":"hiii"} inside event payloads
-    for m in re.finditer(
-        r'"role"\s*:\s*"user"[\s\S]{0,8000}?"(?:text|content)"\s*:\s*"((?:[^"\\]|\\.){1,2000})"',
-        body,
-        re.I,
-    ):
-        try:
-            t = json.loads(f'"{m.group(1)}"')
-        except Exception:
-            t = m.group(1)
-        if looks_like_user_prompt(t or ""):
-            _accept(t or "")
-
-    if not candidates:
+        if "message" in data:
+            return current_message(data["message"])
+        if isinstance(data.get("messages"), list):
+            messages = data["messages"]
+            return current_message(messages[-1]) if messages else ""
+        for key in ("prompt", "userMessage", "user_message", "rawUserQuery", "query", "text", "input"):
+            value = data.get(key)
+            if isinstance(value, (str, int, float, dict)) and not isinstance(value, bool):
+                return current_message(value)
         return ""
-    # The first candidate is the extracted user message. A typed number or symbol
-    # string must not lose to a longer field scraped from the same request.
-    primary = candidates[0].strip()
-    if primary.isdigit() or _is_typed_numeric_prompt(primary) or _is_symbol_prompt(primary):
-        return primary
-    for c in candidates:
-        s = (c or "").strip()
-        if s.isdigit() or _is_typed_numeric_prompt(s):
-            return s
-    if primary and looks_like_user_prompt(primary) and len(primary) <= 500 and not _looks_like_document_body_dump(primary):
-        return primary
-    short = [c for c in candidates if len(c) <= 500]
-    pool = short or candidates
-    pool.sort(key=lambda s: (len(s), candidates.index(s)))
-    return pool[0].strip()
+
+    if "multipart/form-data" in ctype:
+        fields = multipart_text_fields(raw_bytes, content_type) or {}
+        for key in ("prompt", "message", "text", "query", "q"):
+            if isinstance(fields.get(key), str) and fields[key].strip():
+                return fields[key]
+        return ""
+
+    if "f.req=" in body and is_batchexecute_chat_submit(path or url, body):
+        return extract_batchexecute_prompt(body) or ""
+    if "x-www-form-urlencoded" in ctype:
+        from urllib.parse import parse_qs
+
+        fields = parse_qs(body)
+        for key in ("prompt", "message", "text", "query", "q"):
+            if fields.get(key):
+                return fields[key][-1]
+        return ""
+    if any(marker in ctype for marker in ("grpc", "connect+proto", "protobuf")):
+        return extract_connect_rpc_prompt(raw_bytes, content_type, host, url) or ""
+    if ctype.startswith("text/plain") and _is_confident_chat_send(path or url, body, raw_bytes):
+        return body
+    return ""
 
 
 def _keep_logged_upload(prep: dict) -> bool:
@@ -3035,6 +2825,12 @@ def _user_prompt_log_text(*, voice: bool = False, file_label: str = "", caption:
     if voice:
         return f"voice -- {cap}" if cap else "voice"
     name = (file_label or "").strip()
+    try:
+        from config_caches_rules import strip_sharepoint_drive_item_prefix
+
+        name = strip_sharepoint_drive_item_prefix(name) or name
+    except Exception:
+        pass
     if not _is_real_user_upload_name(name):
         name = ""
     if (not name or name.lower() in ("file", "attachment", "document", "image")) and cap:
@@ -3131,10 +2927,37 @@ def post_upload_intercept(
     # A slow database can take over 4s per row. Only background posts may wait that out; an
     # inline post is holding the user's Send.
     row_timeout = 30 if threading.current_thread().name.startswith("gateway-file-log") else 4
+    # Copilot often sends SP0_…!s… Name.pdf as the wire label — keep only Name.pdf.
+    try:
+        from config_caches_rules import strip_sharepoint_drive_item_prefix, _is_sharepoint_item_id
+
+        file_name = strip_sharepoint_drive_item_prefix(file_name or "") or file_name
+        prompt = strip_sharepoint_drive_item_prefix(prompt or "") or prompt
+        if _is_sharepoint_item_id((prompt or "").strip()):
+            prompt = ""
+        if _is_sharepoint_item_id((file_name or "").strip()):
+            file_name = ""
+    except Exception:
+        pass
+    if not _is_real_user_upload_name(file_name):
+        # Prefer a name the page already announced (pick / upload-start) over document.pdf.
+        try:
+            pending = peek_pending_upload_name_for_domain(domain) or ""
+            raw_b = raw_bytes if isinstance(raw_bytes, (bytes, bytearray)) else b""
+            if (
+                _is_real_user_upload_name(pending)
+                and _pending_name_fits(pending, bytes(raw_b or b""), content_type or "")
+            ):
+                file_name = pending
+        except Exception:
+            pass
     if not _is_real_user_upload_name(file_name):
         file_name = _invent_upload_log_name(raw_bytes, content_type, file_name)
 
     safe_name = (file_name or "").replace('"', "").replace("\r", "").replace("\n", "")
+    # Prompt Log "User Prompt" for file rows must be the filename — never a leftover SP0_ id.
+    if not (prompt or "").strip() or not _is_real_user_upload_name((prompt or "").strip()):
+        prompt = safe_name
 
     if not is_blocked:
         try:

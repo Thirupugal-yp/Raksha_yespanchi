@@ -102,7 +102,10 @@ func (h *BrowserAIHandler) uninstallClearFailures(ctx context.Context, clientIP 
 	if h.manager != nil && h.manager.GetDB() != nil {
 		_ = h.manager.ClearUninstallLockout(ctx, clientIP)
 	}
-	h.uninstallClearFailures(ctx, clientIP)
+	// Clear the in-memory fallback map (never recurse — that panics on unlock).
+	uninstallAttemptsMu.Lock()
+	delete(uninstallAttempts, clientIP)
+	uninstallAttemptsMu.Unlock()
 }
 
 const (

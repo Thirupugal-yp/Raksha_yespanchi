@@ -23,6 +23,8 @@ try:
         _is_google_wire_blob,
         _is_api_route_or_event_crumb,
         _is_opaque_wire_blob,
+        _is_sharepoint_item_id,
+        strip_sharepoint_drive_item_prefix,
         _is_clear_protocol_junk,
         _looks_like_binary_or_wire_garbage,
         _is_messages_conversation_path,
@@ -90,6 +92,11 @@ except Exception:
         "/upload", "/uploads", "/files", "/file/", "/file-", "/attachment", "/attachments",
         "/media/upload", "/convert_document", "/filepush", "/process_upload",
     )
+    DEDUPE_TTL = 1.0
+    BLOCK_DEDUPE_TTL = 3.0
+    import threading as _hp_threading
+    _dedupe_lock = _hp_threading.RLock()
+    _recent_prompts = {}
 
 def _safe_unescape_prompt_str(raw: str) -> str:
     """Safely decode JSON string escapes without destroying UTF-8 unicode/emojis."""
@@ -383,6 +390,29 @@ def _signalr_dicts(content: str) -> list:
     return []
 
 
+def _signalr_envelope_frames(content: str) -> list | None:
+    """Identify SignalR envelopes before searching their nested fields for text."""
+    frames = _signalr_dicts(content)
+    if not frames:
+        return None
+    if any(
+        ("target" in f and (f.get("type") in (1, 4) or "invocationId" in f))
+        or (f.get("type") in (6, 7) and set(f) <= {"type", "error", "allowReconnect"})
+        or ("protocol" in f and "version" in f)
+        for f in frames
+    ):
+        return frames
+    return None
+
+
+def _signalr_chat_invocation(frame: dict) -> bool:
+    """Only chat invocations carry a submitted message in SignalR arguments."""
+    target = str(frame.get("target") or "").lower()
+    return frame.get("type") in (1, 4) and target in (
+        "chat", "send", "sendmessage", "newmessage", "message", "stream", "submitmessage",
+    )
+
+
 def is_event_sync_noise_content(content: str) -> bool:
     """Copilot SignalR / Sydney frames that are not a user chat submit.
 
@@ -391,6 +421,10 @@ def is_event_sync_noise_content(content: str) -> bool:
     """
     if not content:
         return True
+    envelopes = _signalr_envelope_frames(content)
+    if envelopes is not None:
+        # A batch can contain both a chat invocation and a Metrics frame.
+        return not any(_signalr_chat_invocation(frame) for frame in envelopes)
     frames = _signalr_dicts(content)
     if frames and any(_has_user_chat_payload(f) for f in frames):
         # Real chat Send (e.g. ChatGPT "timezone" key) — never noise.
@@ -814,6 +848,13 @@ def looks_like_user_prompt(text: str) -> bool:
     # Do NOT reject real 1-char / symbol Sends (?, !, #, @, …) — those must predict.
     if re.fullmatch(r"[\s\[\]\{\}\(\),:;\"'`\\]+", t) or re.fullmatch(r"[\[\]\{\}\(\)\",:.\s\\/_-]{1,16}", t):
         return False
+    # Copilot SharePoint item ids (SP0_… or SP0_… Name.pdf) — reject before digit-heavy OTP path.
+    try:
+        if _is_sharepoint_item_id(t):  # noqa: F821 — config_caches_rules in shared ns / import
+            return False
+    except NameError:
+        if re.fullmatch(r"SP[0-9]_[A-Za-z0-9._!-]{8,}", t) or re.match(r"^SP[0-9]_[A-Za-z0-9._!-]{8,}\s+\S+", t):
+            return False
     # Digits always predict. Pure punctuation/symbol Sends (?, !, ###) also predict —
     # but mixed letter+symbol strings must continue through crumb/junk filters below.
     if t.isdigit() or _is_typed_numeric_prompt(t):
@@ -1342,6 +1383,11 @@ def _is_confident_chat_send(path: str, raw_text: str, raw_bytes: bytes = b"") ->
         return False
     if _path_looks_like_upload(path_l):
         return False
+    response_kind, response_text = chatgpt_conversation_turn(body, path)
+    if not response_kind:
+        response_kind, response_text = responses_api_user_prompt(body, path)
+    if response_kind:
+        return response_kind == "user" and bool(response_text)
     if _is_clear_chat_submit(path, "", raw_text, raw_bytes):
         return True
     body = raw_text or ""
@@ -1565,6 +1611,11 @@ def _should_intercept_extracted_prompt(
     path_l = (path or "").lower().split("?", 1)[0]
     if any(auth_sub in path_l for auth_sub in ("/login", "/logout", "/auth", "/challenge", "/cdn-cgi", "/turnstile", "/sso", "/saml", "/oauth")):
         return False
+    response_kind, response_text = chatgpt_conversation_turn(raw_text, path)
+    if not response_kind:
+        response_kind, response_text = responses_api_user_prompt(raw_text, path)
+    if response_kind:
+        return response_kind == "user" and text == response_text
     if (text.lower() in _CONTROL_PLANE_PROMPT_TOKENS or _is_transport_ping(text)) and not _chat_early:
         return False
 
@@ -1848,8 +1899,15 @@ def _clean_prompt_text(text: str) -> str | None:
 _LOCALE_CODE_RE = re.compile(r"[a-z]{2,3}[-_][A-Za-z]{2,4}(?:[-_][A-Za-z0-9]{2,8})?")
 
 
-DEDUPE_TTL = 0.8
-BLOCK_DEDUPE_TTL = 3.0  # 3 seconds debounce for duplicate packet retransmissions only
+# Keep aligned with config_caches_rules.DEDUPE_TTL (imported above; do not drift).
+try:
+    DEDUPE_TTL = float(DEDUPE_TTL)  # noqa: F405 — from config_caches_rules
+except Exception:
+    DEDUPE_TTL = 1.0
+try:
+    BLOCK_DEDUPE_TTL = float(BLOCK_DEDUPE_TTL)  # noqa: F405
+except Exception:
+    BLOCK_DEDUPE_TTL = 3.0  # 3 seconds debounce for duplicate packet retransmissions only
 
 
 def is_duplicate_event(domain: str, event_key: str, ttl: float = DEDUPE_TTL, *, mark: bool = True) -> bool:
@@ -2181,13 +2239,15 @@ def clear_composer_state(domain: str) -> None:
             _composer_draft.pop(domain, None)
 
 
-def consume_composer_caption(domain: str) -> None:
+def consume_composer_caption(domain: str, expected: str | None = None) -> None:
     """A Send used the typed text: forget it, so the NEXT Send never reuses the old
     caption (an "ok" Send was logged as "oko", the previous message)."""
     if not domain:
         return
     with _composer_lock:
-        _composer_draft.pop(domain, None)
+        current = _composer_draft.get(domain)
+        if expected is None or (current and (current[0] or "").strip() == expected.strip()):
+            _composer_draft.pop(domain, None)
 
 
 def peek_recent_composer_caption(domain: str, max_age: float = 180.0) -> str:
@@ -4005,6 +4065,16 @@ def _extract_prompt_universal_core(body_bytes: bytes, content_type: str = "", ho
         body = body_bytes.decode("utf-8", errors="ignore") if body_bytes else ""
     except Exception:
         body = ""
+    # SignalR carries session and metrics data alongside chat invocations.
+    # Search only the submitted chat frame, before generic JSON or URL parsing.
+    envelopes = _signalr_envelope_frames(body)
+    if envelopes is not None:
+        for frame in reversed(envelopes):
+            if _signalr_chat_invocation(frame):
+                prompt = extract_event_send_prompt(json.dumps(frame, ensure_ascii=False))
+                if prompt:
+                    return _clean_prompt_text(prompt)
+        return None
     try:
         structural = _structural_user_text(body, content_type)
     except Exception:
@@ -4057,6 +4127,9 @@ _APP_SIDE_PROMPT_RES = (
     # Title / name generation for a new chat or task.
     re.compile(r"^\s*You are a helpful assistant\.\s*You will be presented with (?:a|the) user(?:'s)? (?:prompt|message|request)", re.I),
     re.compile(r"^\s*(?:Generate|Write|Create|Provide) a (?:short|concise|brief) (?:title|name|summary) for (?:this|the following) (?:conversation|chat|task|prompt)", re.I),
+    # Coding app requests for progress labels and action reviews.
+    re.compile(r"^\s*Label the goal of the progress update\.\s+Ignore setup\b", re.I),
+    re.compile(r"^\s*You are judging one planned coding-agent action\.\s+Assess\b", re.I),
     # Skill / instruction files injected as context (YAML front-matter: name + description).
     re.compile(r"^\s*---\s*\n\s*name:\s*[^\n]+\n\s*description:", re.I),
     re.compile(r"^\s*<(?:skill|skills_instructions|user_instructions|environment_context|system-reminder)\b", re.I),
@@ -4066,6 +4139,38 @@ _APP_SIDE_PROMPT_RES = (
 def is_app_side_prompt(text: str) -> bool:
     head = (text or "")[:600]
     return any(rx.search(head) for rx in _APP_SIDE_PROMPT_RES)
+
+
+def chatgpt_conversation_turn(raw_text: str, url: str = "") -> tuple[str, str]:
+    """Read the current ChatGPT conversation message, including file-only turns."""
+    body = (raw_text or "").lstrip()
+    if not body.startswith("{") or ('"message"' not in body and '"messages"' not in body):
+        return "", ""
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError):
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    messages = data.get("messages")
+    msg = data.get("message")
+    if not isinstance(msg, dict) and isinstance(messages, list) and messages:
+        msg = messages[-1]
+    endpoint = urllib.parse.urlsplit(url or "").path.rstrip("/").lower()
+    chat_endpoint = endpoint.endswith(("/backend-api/conversation", "/backend-anon/conversation"))
+    if not isinstance(msg, dict):
+        return ("continuation", "") if chat_endpoint else ("", "")
+    content = msg.get("content")
+    chat_shape = (
+        isinstance(msg.get("author"), dict)
+        and isinstance(content, dict)
+        and ("content_type" in content or "parts" in content)
+    )
+    if not chat_endpoint and not chat_shape:
+        return "", ""
+    if _struct_role(msg) != "user":
+        return "continuation", ""
+    return "user", _extract_from_message_obj(msg) or ""
 
 
 def responses_turn_tail(items: list) -> dict:
@@ -4089,7 +4194,7 @@ def responses_turn_tail(items: list) -> dict:
     return items[-1] if items and isinstance(items[-1], dict) else {}
 
 
-def responses_api_user_prompt(raw_text: str) -> tuple[str, str]:
+def responses_api_user_prompt(raw_text: str, url: str = "") -> tuple[str, str]:
     """Classify an OpenAI Responses-API body ("input": [items]) — any app on that wire.
 
     Returns (kind, text):
@@ -4099,14 +4204,33 @@ def responses_api_user_prompt(raw_text: str) -> tuple[str, str]:
       ("user", text)        the user's own typed words of THIS Send (may be "" for files-only)
     """
     s = (raw_text or "").lstrip()
-    if not s.startswith("{") or '"input"' not in s[:200000]:
+    endpoint = urllib.parse.urlsplit(url or "").path.rstrip("/").endswith("/responses")
+    if not s.startswith("{") or (not endpoint and '"input"' not in s[:200000] and '"response.create"' not in s[:200000]):
         return "", ""
     try:
         data = json.loads(s)
     except Exception:
         return "", ""
-    items = data.get("input") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return "", ""
+    create_event = data.get("type") == "response.create"
+    if create_event and isinstance(data.get("response"), dict):
+        data = data["response"]
+    items = data.get("input")
+    is_responses_endpoint = endpoint or create_event
+    if is_responses_endpoint and items is None:
+        return "continuation", ""
+    if isinstance(items, str) and is_responses_endpoint:
+        if is_app_side_prompt(items):
+            return "side", ""
+        return "user", strip_file_mention_wrapper(items).strip()
+    if is_responses_endpoint and items == []:
+        return "continuation", ""
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        return "", ""
+    if not is_responses_endpoint and not any(
+        i.get("role") or str(i.get("type") or "").endswith(("_call", "_output")) for i in items
+    ):
         return "", ""
     last = responses_turn_tail(items)
     role = str(last.get("role") or "").lower()
@@ -4177,7 +4301,21 @@ def _body_for_prompt_search(body: bytes, content_type: str = "") -> bytes:
 
 def extract_prompt_universal(body_bytes: bytes, content_type: str = "", host: str = "", url: str = "") -> str | None:
     body_bytes = _body_for_prompt_search(body_bytes, content_type)
+    body_text = body_bytes.decode("utf-8", errors="ignore")
+    kind, text = chatgpt_conversation_turn(body_text, url)
+    if kind:
+        return text if kind == "user" and text else None
+    # Responses requests replay tool outputs and app instructions with the user's turn.
+    # Resolve the turn before the generic recursive extractor can select those fields.
+    if b'"input"' in body_bytes or b'"response.create"' in body_bytes or (url or "").split("?", 1)[0].rstrip("/").endswith("/responses"):
+        kind, text = responses_api_user_prompt(body_bytes.decode("utf-8", errors="ignore"), url)
+        if kind:
+            return text if kind == "user" and text else None
     got = _extract_prompt_universal_core(body_bytes, content_type, host, url)
+    if not got and b'"' in body_bytes:
+        # Correlation must not turn a session or metrics frame into a chat Send.
+        if _signalr_envelope_frames(body_bytes.decode("utf-8", errors="ignore")) is not None:
+            return None
     if got:
         try:
             # Files-only Send (nothing typed) → no caption, never the wrapper/paths.

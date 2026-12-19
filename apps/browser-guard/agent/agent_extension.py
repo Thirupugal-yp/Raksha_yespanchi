@@ -16,6 +16,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -169,16 +170,23 @@ def lookup_mitm_upload_verdict(
     size: int | None = None,
     *,
     wait_s: float = 0.0,
+    sha256: str | None = None,
+    uid: str | None = None,
 ) -> dict | None:
     """Use MitM's already-scanned upload verdict when the extension has no readable File bytes.
 
     Claude / some SPAs upload via network before the page exposes bytes to the extension.
     MitM still saw the PDF and wrote upload_verdicts.json — prefer that over false
     Verification Failed so Prompt Logs match Gemini (Blocked/Warned/Allowed).
+
+    Match order: sha256 / uid (exact) → same admin target family + name/size.
+    Broad TLD roots (google.com) are NOT used — that cross-bound parallel Google tabs.
     """
     path = _upload_verdicts_path()
     want = _norm_upload_fname(file_name)
-    if not want:
+    want_sha = str(sha256 or "").strip().lower()
+    want_uid = str(uid or "").strip()
+    if not want and not want_sha and not want_uid:
         return None
     clean_h = _normalize_host_domain(host)
     if clean_h.startswith("www."):
@@ -186,6 +194,21 @@ def lookup_mitm_upload_verdict(
     size_n = int(size) if size is not None else None
     deadline = time.time() + max(0.0, float(wait_s or 0.0))
     ttl = 15 * 60.0
+
+    family: set[str] = set()
+    if clean_h:
+        family.add(clean_h)
+        try:
+            from uploads_detect import upload_domain_aliases
+
+            for a in upload_domain_aliases(clean_h) or []:
+                aa = _normalize_host_domain(str(a or ""))
+                if aa.startswith("www."):
+                    aa = aa[4:]
+                if aa:
+                    family.add(aa)
+        except Exception:
+            pass
 
     def _hosts_match(item_dom: str) -> bool:
         d = _normalize_host_domain(item_dom)
@@ -195,15 +218,16 @@ def lookup_mitm_upload_verdict(
             return False
         if d == clean_h or clean_h.endswith("." + d) or d.endswith("." + clean_h):
             return True
-        # Gemini upload host vs site host, Claude API vs claude.ai, etc.
-        roots = ("google.com", "claude.ai", "openai.com", "chatgpt.com", "anthropic.com")
-        for root in roots:
-            if (clean_h == root or clean_h.endswith("." + root)) and (d == root or d.endswith("." + root)):
+        if d in family:
+            return True
+        for a in family:
+            if d == a or d.endswith("." + a) or a.endswith("." + d):
                 return True
         return False
 
     while True:
         best = None
+        best_score = -1
         try:
             if os.path.isfile(path):
                 with open(path, "r", encoding="utf-8") as fh:
@@ -224,6 +248,18 @@ def lookup_mitm_upload_verdict(
                 ts = 0.0
             if now - ts > ttl:
                 continue
+            ver = str(item.get("verdict") or "").strip()
+            if ver.lower() in ("", "unchecked"):
+                continue
+            item_sha = str(item.get("sha256") or "").strip().lower()
+            item_uid = str(item.get("uid") or "").strip()
+            # Strong identity — host family still required so a recycled hash cannot jump sites.
+            if want_sha and item_sha and want_sha == item_sha and _hosts_match(str(item.get("domain") or "")):
+                return item
+            if want_uid and item_uid and want_uid == item_uid and _hosts_match(str(item.get("domain") or "")):
+                return item
+            if not want:
+                continue
             if not _hosts_match(str(item.get("domain") or "")):
                 continue
             iname = _norm_upload_fname(str(item.get("name") or ""))
@@ -236,11 +272,10 @@ def lookup_mitm_upload_verdict(
             # Allow tiny size drift (multipart padding / trailing newline).
             if size_n and isize and abs(isize - size_n) > 8:
                 continue
-            ver = str(item.get("verdict") or "").strip()
-            if ver.lower() in ("", "unchecked"):
-                continue
-            best = item
-            break
+            score = 2 if (size_n and isize and abs(isize - size_n) <= 8) else 1
+            if score > best_score:
+                best = item
+                best_score = score
         if best is not None:
             return best
         if time.time() >= deadline:
@@ -1970,35 +2005,43 @@ def _record_extension_eval(
                 if ch_alias not in hosts_to_record:
                     hosts_to_record.append(ch_alias)
 
+        new_rows = []
+        for h in hosts_to_record:
+            entry = {
+                "host": h,
+                "platform": (platform or "").strip(),
+                "preview": p_clean[:150],
+                "files": fnames,
+                "time": now,
+                "eval_id": str(eval_id or "").strip(),
+                "id": str(eval_id or "").strip(),
+                "is_blocked": bool(is_blocked),
+                "action": str(action or ("Blocked" if is_blocked else "Allowed")),
+                "rule": str(rule or ""),
+                "message": str(message or ""),
+                # MitM may skip duplicate log only when Prompt Log was actually persisted.
+                "logged": bool(logged),
+                "phase": "send" if logged else "predict",
+            }
+            new_rows.append(entry)
         with _RECENT_EXTENSION_EVALS_LOCK:
             global _RECENT_EXTENSION_EVALS
             # Prune entries older than 60 seconds
             _RECENT_EXTENSION_EVALS = [e for e in _RECENT_EXTENSION_EVALS if now - float(e.get("time") or 0) < 60]
-            for h in hosts_to_record:
-                entry = {
-                    "host": h,
-                    "platform": (platform or "").strip(),
-                    "preview": p_clean[:150],
-                    "files": fnames,
-                    "time": now,
-                    "eval_id": str(eval_id or "").strip(),
-                    "id": str(eval_id or "").strip(),
-                    "is_blocked": bool(is_blocked),
-                    "action": str(action or ("Blocked" if is_blocked else "Allowed")),
-                    "rule": str(rule or ""),
-                    "message": str(message or ""),
-                    # MitM may skip duplicate log only when Prompt Log was actually persisted.
-                    "logged": bool(logged),
-                    "phase": "send" if logged else "predict",
-                }
-                _RECENT_EXTENSION_EVALS.append(entry)
-            cache_paths = [cache_path]
-            yp_dir = os.path.join(os.path.dirname(os.path.dirname(cache_path)), "YP", "Raksha")
-            if os.path.isdir(yp_dir):
-                cache_paths.append(os.path.join(yp_dir, "recent_extension_evals.json"))
-            for cp in cache_paths:
+            _RECENT_EXTENSION_EVALS.extend(new_rows)
+            if len(_RECENT_EXTENSION_EVALS) > 400:
+                _RECENT_EXTENSION_EVALS = _RECENT_EXTENSION_EVALS[-400:]
+        # Shared disk merge with proxy record_proxy_eval (same lock + read-merge-write).
+        try:
+            from config_caches_rules import merge_recent_evals_disk
+
+            merge_recent_evals_disk(new_rows)
+        except Exception:
+            # Fallback: write only our path under the local lock (dev / import order).
+            with _RECENT_EXTENSION_EVALS_LOCK:
                 try:
-                    tmp_path = cp + f".tmp.{os.getpid()}"
+                    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                    tmp_path = cache_path + f".tmp.{os.getpid()}"
                     with open(tmp_path, "w", encoding="utf-8") as fp:
                         json.dump(_RECENT_EXTENSION_EVALS, fp)
                         fp.flush()
@@ -2006,10 +2049,10 @@ def _record_extension_eval(
                             os.fsync(fp.fileno())
                         except Exception:
                             pass
-                    os.replace(tmp_path, cp)
+                    os.replace(tmp_path, cache_path)
                 except Exception:
                     try:
-                        os.remove(tmp_path)
+                        os.remove(cache_path + f".tmp.{os.getpid()}")
                     except Exception:
                         pass
     except Exception:
@@ -4810,16 +4853,22 @@ def _check_prompt_raw(
             _mitm_rule = ""
             for _n in list(_extract_fail_names):
                 _sz = None
+                _sha = None
+                _uid = None
                 for _f in files_list:
                     if isinstance(_f, dict) and str(_f.get("name") or "").strip() == _n:
                         try:
                             _sz = int(_f.get("size") or 0) or None
                         except Exception:
                             _sz = None
+                        _sha = str(_f.get("sha256") or "").strip() or None
+                        _uid = str(_f.get("cache_uid") or _f.get("uid") or "").strip() or None
                         break
                 # Wait until MitM finishes extract+verdict (large files need more than a
                 # short poll — same spirit as extension file wait, no mid-extract give-up).
-                _hit = lookup_mitm_upload_verdict(clean_h, _n, _sz, wait_s=_MITM_VERDICT_WAIT_S)
+                _hit = lookup_mitm_upload_verdict(
+                    clean_h, _n, _sz, wait_s=_MITM_VERDICT_WAIT_S, sha256=_sha, uid=_uid,
+                )
                 if not _hit:
                     _still_fail.append(_n)
                     continue
@@ -5756,74 +5805,54 @@ def _check_prompt_raw(
     if _noise_prompt and not local_decision:
         return {"blocked": False, "passthrough": True, "message": "", "rule": ""}
 
+    def _post_intercept_once(base: str, post_payload: dict, timeout: int) -> tuple[int, dict | None]:
+        """POST intercept; on 429 sleep briefly and retry once before caller queues."""
+        try:
+            c, d = _http_json(
+                "POST",
+                f"{base}/api/browser-ai/intercept",
+                post_payload,
+                timeout=timeout,
+            )
+        except Exception:
+            return 0, None
+        if c == 429:
+            time.sleep(random.uniform(1.0, 5.0))
+            try:
+                c, d = _http_json(
+                    "POST",
+                    f"{base}/api/browser-ai/intercept",
+                    post_payload,
+                    timeout=timeout,
+                )
+            except Exception:
+                return 429, None
+        return c, d if isinstance(d, dict) else None
+
     def _queue_or_post(post_payload: dict, sync_timeout: int = 0) -> tuple[int, dict | None]:
         """Post intercept; on failure queue for later flush. sync_timeout=0 → background only."""
         if sync_timeout <= 0:
             def _bg() -> None:
                 posted = False
                 for base in unique_candidates:
-                    try:
-                        c, d = _http_json(
-                            "POST",
-                            f"{base}/api/browser-ai/intercept",
-                            post_payload,
-                            timeout=15,
-                        )
-                        if c == 200 and isinstance(d, dict):
-                            posted = True
-                            _flush_pending_audit_logs()
-                            break
-                    except Exception:
-                        continue
+                    c, d = _post_intercept_once(base, post_payload, 15)
+                    if c == 200 and isinstance(d, dict):
+                        posted = True
+                        _flush_pending_audit_logs()
+                        break
                 if not posted:
-                    try:
-                        log_file = os.path.join(data_dir(), "pending_audit_logs.json")
-                        pending_logs = []
-                        if os.path.isfile(log_file):
-                            try:
-                                with open(log_file, "r", encoding="utf-8") as pf:
-                                    pending_logs = json.load(pf)
-                            except Exception:
-                                pass
-                        if isinstance(pending_logs, list) and len(pending_logs) < 500:
-                            pending_logs.append(post_payload)
-                            with open(log_file, "w", encoding="utf-8") as pf:
-                                json.dump(pending_logs, pf)
-                    except Exception:
-                        pass
+                    _append_pending_audit_log(post_payload)
 
             threading.Thread(target=_bg, name="intercept-post", daemon=True).start()
             return 0, None
 
         code_out, data_out = 0, None
         for base in unique_candidates:
-            try:
-                code_out, data_out = _http_json(
-                    "POST",
-                    f"{base}/api/browser-ai/intercept",
-                    post_payload,
-                    timeout=sync_timeout,
-                )
-                if code_out == 200 and isinstance(data_out, dict):
-                    threading.Thread(target=_flush_pending_audit_logs, daemon=True).start()
-                    return code_out, data_out
-            except Exception:
-                continue
-        try:
-            log_file = os.path.join(data_dir(), "pending_audit_logs.json")
-            pending_logs = []
-            if os.path.isfile(log_file):
-                try:
-                    with open(log_file, "r", encoding="utf-8") as pf:
-                        pending_logs = json.load(pf)
-                except Exception:
-                    pass
-            if isinstance(pending_logs, list) and len(pending_logs) < 500:
-                pending_logs.append(post_payload)
-                with open(log_file, "w", encoding="utf-8") as pf:
-                    json.dump(pending_logs, pf)
-        except Exception:
-            pass
+            code_out, data_out = _post_intercept_once(base, post_payload, sync_timeout)
+            if code_out == 200 and isinstance(data_out, dict):
+                threading.Thread(target=_flush_pending_audit_logs, daemon=True).start()
+                return code_out, data_out
+        _append_pending_audit_log(post_payload)
         return code_out, data_out
 
     if local_decision is not None:
@@ -6167,7 +6196,11 @@ def extract_files_only(
                 _sz = int(f.get("size") or 0) or None
             except Exception:
                 _sz = None
-            _hit = lookup_mitm_upload_verdict(clean_h, fname, _sz, wait_s=_MITM_VERDICT_WAIT_S)
+            _sha = str(f.get("sha256") or "").strip() or None
+            _uid = str(f.get("cache_uid") or f.get("uid") or "").strip() or None
+            _hit = lookup_mitm_upload_verdict(
+                clean_h, fname, _sz, wait_s=_MITM_VERDICT_WAIT_S, sha256=_sha, uid=_uid,
+            )
             if _hit:
                 f["mitm_verdict"] = str(_hit.get("verdict") or "")
                 f["mitm_rule"] = str(_hit.get("rule") or "")
@@ -6305,32 +6338,85 @@ def check_prompt(
     return out
 
 
+_PENDING_AUDIT_LOGS_LOCK = threading.Lock()
+
+
+def _append_pending_audit_log(post_payload: dict) -> None:
+    """Queue one failed intercept POST under a process-wide lock (parallel posts safe)."""
+    try:
+        log_file = os.path.join(data_dir(), "pending_audit_logs.json")
+        with _PENDING_AUDIT_LOGS_LOCK:
+            pending_logs = []
+            if os.path.isfile(log_file):
+                try:
+                    with open(log_file, "r", encoding="utf-8") as pf:
+                        pending_logs = json.load(pf)
+                except Exception:
+                    pending_logs = []
+            if not isinstance(pending_logs, list):
+                pending_logs = []
+            # FIFO: keep newest 500 — never silently drop the latest event.
+            if len(pending_logs) >= 500:
+                pending_logs = pending_logs[-499:]
+            pending_logs.append(post_payload)
+            tmp = log_file + f".tmp.{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as pf:
+                json.dump(pending_logs, pf)
+            os.replace(tmp, log_file)
+    except Exception:
+        pass
+
+
 def _flush_pending_audit_logs() -> None:
     """Flush audit logs that were queued locally while the website network was down."""
     try:
         log_file = os.path.join(data_dir(), "pending_audit_logs.json")
-        if not os.path.isfile(log_file) or not GATEWAY_BACKEND_URL:
+        if not GATEWAY_BACKEND_URL:
             return
-        with open(log_file, "r", encoding="utf-8") as f:
-            logs = json.load(f)
-        if not isinstance(logs, list) or not logs:
-            return
+        with _PENDING_AUDIT_LOGS_LOCK:
+            if not os.path.isfile(log_file):
+                return
+            try:
+                with open(log_file, "r", encoding="utf-8") as f:
+                    logs = json.load(f)
+            except Exception:
+                return
+            if not isinstance(logs, list) or not logs:
+                return
+            batch = list(logs[:50])
+            rest = list(logs[50:])
         remaining = []
-        for item in logs[:50]:
+        for item in batch:
             try:
                 c, _ = _http_json("POST", f"{GATEWAY_BACKEND_URL}/api/browser-ai/intercept", item, timeout=4)
                 if c != 200:
                     remaining.append(item)
             except Exception:
                 remaining.append(item)
-        if remaining:
-            with open(log_file, "w", encoding="utf-8") as f:
-                json.dump(remaining, f)
-        else:
-            try:
-                os.remove(log_file)
-            except Exception:
-                pass
+        with _PENDING_AUDIT_LOGS_LOCK:
+            # Re-read in case another thread appended while we posted.
+            leftover = []
+            if os.path.isfile(log_file):
+                try:
+                    with open(log_file, "r", encoding="utf-8") as f:
+                        cur = json.load(f)
+                    if isinstance(cur, list) and len(cur) > len(batch):
+                        leftover = cur[len(batch):]
+                except Exception:
+                    leftover = rest
+            else:
+                leftover = rest
+            out = remaining + leftover
+            if out:
+                tmp = log_file + f".tmp.{os.getpid()}"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(out, f)
+                os.replace(tmp, log_file)
+            else:
+                try:
+                    os.remove(log_file)
+                except Exception:
+                    pass
     except Exception:
         pass
 

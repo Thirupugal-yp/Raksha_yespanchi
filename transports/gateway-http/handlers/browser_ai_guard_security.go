@@ -20,8 +20,13 @@ const (
 	// and each Guard sends intercepts + heartbeats + uninstall checks.
 	// Sized for ~1k agents behind one egress when agent_id is missing.
 	browserAIMaxKeyedRequestsPerIP = 20000
-	// Per-agent intercept budget (prompt floods stay capped even on shared NAT).
+	// Per-agent budget for non-intercept Guard POSTs that still call verifyGuardSecurity
+	// (search logs, file-text, etc.). Intercept uses its own higher dedicated tracker.
 	browserAIMaxKeyedRequestsPerAgent = 600
+	// Dedicated intercept/prompt-log budget — heavy file+predict Sends must not share
+	// the 600 bucket with search/file-text under the same agent_id.
+	browserAIMaxInterceptRequestsPerAgent = 1200
+	browserAIMaxInterceptRequestsPerIP    = 20000
 	// Guard policy sync / heartbeat / wait-command: prefer per-agent buckets when
 	// agent_id is present so a 1k-seat office NAT is not one shared IP budget.
 	guardSyncMaxRequestsPerAgent = 180
@@ -46,9 +51,10 @@ func newIPRateTracker() *ipRateTracker {
 }
 
 var (
-	browserAIRateTracker      = newIPRateTracker()
-	browserAIKeyedRateTracker = newIPRateTracker()
-	guardSyncRateTracker      = newIPRateTracker()
+	browserAIRateTracker          = newIPRateTracker()
+	browserAIKeyedRateTracker     = newIPRateTracker()
+	browserAIInterceptRateTracker = newIPRateTracker()
+	guardSyncRateTracker          = newIPRateTracker()
 )
 
 func (t *ipRateTracker) exceeded(ip string, limit int) bool {
@@ -231,8 +237,8 @@ func extractGuardKey(ctx *fasthttp.RequestCtx) string {
 	return ""
 }
 
-// verifyGuardSecurity checks the intercept rate limit. Agent routes are
-// authenticated by the middleware before they reach this handler.
+// verifyGuardSecurity checks the general (non-intercept) Guard rate limit. Agent routes
+// are authenticated by the middleware before they reach this handler.
 func (h *BrowserAIHandler) verifyGuardSecurity(ctx *fasthttp.RequestCtx) bool {
 	clientIP := clientIPAddress(ctx)
 	if extractGuardKey(ctx) != "" || clientIP == "127.0.0.1" || clientIP == "::1" || strings.HasPrefix(clientIP, "127.") {
@@ -244,6 +250,30 @@ func (h *BrowserAIHandler) verifyGuardSecurity(ctx *fasthttp.RequestCtx) bool {
 			limit = browserAIMaxKeyedRequestsPerAgent
 		}
 		if browserAIKeyedRateTracker.exceeded(bucket, limit) {
+			SendError(ctx, fasthttp.StatusTooManyRequests, "Too many requests: Browser AI rate limit exceeded. Please wait a minute.")
+			return false
+		}
+		return true
+	}
+	if isBrowserAIRateLimited(clientIP) {
+		SendError(ctx, fasthttp.StatusTooManyRequests, "Too many requests: Browser AI rate limit exceeded. Please wait a minute.")
+		return false
+	}
+	return true
+}
+
+// verifyInterceptSecurity rate-limits /api/browser-ai/intercept with a dedicated
+// per-agent budget so prompt/file floods do not share the general Guard keyed bucket.
+func (h *BrowserAIHandler) verifyInterceptSecurity(ctx *fasthttp.RequestCtx) bool {
+	clientIP := clientIPAddress(ctx)
+	if extractGuardKey(ctx) != "" || clientIP == "127.0.0.1" || clientIP == "::1" || strings.HasPrefix(clientIP, "127.") {
+		bucket := clientIP
+		limit := browserAIMaxInterceptRequestsPerIP
+		if id := peekAgentID(ctx); id != "" {
+			bucket = "a:" + id
+			limit = browserAIMaxInterceptRequestsPerAgent
+		}
+		if browserAIInterceptRateTracker.exceeded(bucket, limit) {
 			SendError(ctx, fasthttp.StatusTooManyRequests, "Too many requests: Browser AI rate limit exceeded. Please wait a minute.")
 			return false
 		}

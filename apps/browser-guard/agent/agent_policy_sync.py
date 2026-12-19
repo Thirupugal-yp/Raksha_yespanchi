@@ -32,6 +32,10 @@ _uninstalling = False
 _agent_off = False
 _refresh_nudge = threading.Event()
 pac_nudge = threading.Event()
+# One overlapping targets+rules pull per process (policy event + fallback loop).
+_refresh_lock = threading.Semaphore(1)
+# Spread fleet policy GETs after a server "policy" wake (0–15s).
+_POLICY_EVENT_JITTER_SECONDS = 15.0
 
 
 def current_version() -> int:
@@ -64,41 +68,48 @@ def note_policy(snapshot) -> bool:
 
 def refresh_now() -> int:
     """Re-pull Target Websites, rules and controls from the backend now."""
-    import agent_extension as ext
+    if not _refresh_lock.acquire(blocking=False):
+        # Another refresh is already in flight — nudge so the loop runs again after.
+        _refresh_nudge.set()
+        return current_version()
+    try:
+        import agent_extension as ext
 
-    ext.invalidate_policy_caches()
-    # Synchronous backend pull so a newly added domain/rule is live this second
-    # (do not rely on stale-while-revalidate returning the previous list).
-    # Targets (Block / Unblock) and rules in parallel: a Block toggle must not wait
-    # behind the rules round trip.
-    def _pull(fn):
+        ext.invalidate_policy_caches()
+        # Synchronous backend pull so a newly added domain/rule is live this second
+        # (do not rely on stale-while-revalidate returning the previous list).
+        # Targets (Block / Unblock) and rules in parallel: a Block toggle must not wait
+        # behind the rules round trip.
+        def _pull(fn):
+            try:
+                fn()
+            except Exception:
+                pass
+
+        rules_thread = threading.Thread(
+            target=_pull, args=(ext._fetch_rules_from_backend,), name="policy-rules-pull", daemon=True
+        )
+        rules_thread.start()
+        _pull(ext._fetch_targets_from_backend)
+
+        def _snapshot():
+            try:
+                apps = ext.apps_monitor_hosts()
+            except Exception:
+                apps = []
+            return [ext.monitored_hosts(), ext.blocked_hosts(), ext.dynamic_rules(), apps, ext.get_governance_controls()]
+
+        # Targets are in: publish now so Block / Unblock reaches the extension and the
+        # proxy this instant, not after the rules round trip. Rules bump again below.
         try:
-            fn()
+            note_policy(_snapshot())
         except Exception:
             pass
-
-    rules_thread = threading.Thread(
-        target=_pull, args=(ext._fetch_rules_from_backend,), name="policy-rules-pull", daemon=True
-    )
-    rules_thread.start()
-    _pull(ext._fetch_targets_from_backend)
-
-    def _snapshot():
-        try:
-            apps = ext.apps_monitor_hosts()
-        except Exception:
-            apps = []
-        return [ext.monitored_hosts(), ext.blocked_hosts(), ext.dynamic_rules(), apps, ext.get_governance_controls()]
-
-    # Targets are in: publish now so Block / Unblock reaches the extension and the
-    # proxy this instant, not after the rules round trip. Rules bump again below.
-    try:
+        rules_thread.join(15.0)
         note_policy(_snapshot())
-    except Exception:
-        pass
-    rules_thread.join(15.0)
-    note_policy(_snapshot())
-    return current_version()
+        return current_version()
+    finally:
+        _refresh_lock.release()
 
 
 def wait_for_change(since: int, timeout: float) -> tuple[int, bool, bool]:
@@ -133,9 +144,19 @@ def clear_agent_off() -> None:
 
 
 def on_server_policy_event() -> None:
-    """Server said the policy changed: refresh now and let PAC follow."""
-    _refresh_nudge.set()
-    pac_nudge.set()
+    """Server said the policy changed: jitter then nudge refresh so PAC + rules follow.
+
+    Jitter lives here (not only in command_wait_loop) so every caller spreads fleet
+    GETs instead of stampededing the backend the same second.
+    """
+    import time
+
+    def _wake() -> None:
+        time.sleep(random.uniform(0.0, _POLICY_EVENT_JITTER_SECONDS))
+        _refresh_nudge.set()
+        pac_nudge.set()
+
+    threading.Thread(target=_wake, name="policy-event-jitter", daemon=True).start()
 
 
 def refresh_loop(stop_event: threading.Event) -> None:

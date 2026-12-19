@@ -71,3 +71,7 @@ See:
 ## Deploy to server
 
 Copy Windows and/or macOS artifacts into `apps/browser-guard/release/` and redeploy so **Browser AI → Setup → Download Setup ZIP** ships them.
+
+### Reverse proxy (1000+ Guards)
+
+Guard long-polls `POST /api/browser-ai/agents/wait-command` (~25s server hold, ~35s client). Set reverse-proxy / ALB **idle or read timeout ≥ 45s** (e.g. nginx `proxy_read_timeout 60s`) so the chain stays: server 25s < client 35s < proxy 45–60s.

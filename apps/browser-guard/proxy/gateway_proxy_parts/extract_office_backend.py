@@ -4022,6 +4022,10 @@ def classify_client_monitor(domain: str = "") -> str:
                     "substrate.office.com",
                     "cr.m365copilotapp.svc.cloud.microsoft",
                     "m365copilotapp.svc.cloud.microsoft",
+                    # Copilot desktop files land on OneDrive/SharePoint — must stay App.
+                    "my.microsoftpersonalcontent.com",
+                    "microsoftpersonalcontent.com",
+                    "sharepoint.com",
                     "gemini.google.com",
                     "bard.google.com",
                     "generativelanguage.googleapis.com",
@@ -4043,6 +4047,8 @@ def classify_client_monitor(domain: str = "") -> str:
                     return "app"
                 # Copilot.app WKWebView chats hit substrate/sydney with a browser-like UA.
                 # Prefer sticky App on those chat backends so MitM Redact toasts fire.
+                # OneDrive/SharePoint PUTs use the same WebKit process + browser-like UA —
+                # without these hosts here, files cached as browser and Send (app) miss.
                 d_wk = (domain or "").strip().lower()
                 if d_wk.startswith("www."):
                     d_wk = d_wk[4:]
@@ -4052,6 +4058,9 @@ def classify_client_monitor(domain: str = "") -> str:
                     "edgeservices.bing.com",
                     "cr.m365copilotapp.svc.cloud.microsoft",
                     "m365copilotapp.svc.cloud.microsoft",
+                    "my.microsoftpersonalcontent.com",
+                    "microsoftpersonalcontent.com",
+                    "sharepoint.com",
                 )
                 if _sticky_app() and d_wk and any(
                     d_wk == h or d_wk.endswith("." + h) for h in _copilot_wire

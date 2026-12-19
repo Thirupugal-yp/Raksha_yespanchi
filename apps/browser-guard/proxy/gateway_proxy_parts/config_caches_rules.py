@@ -780,10 +780,17 @@ def bulk_extract_workers(n_jobs: int, *, floor: int = 4, ceiling: int = 64) -> i
     target = max(floor, min(ceiling, max(cpu * 2, 8), n_jobs))
     return max(1, min(n_jobs, target))
 
-# Sticky map: client IP → last admin Target Website (CDN uploads often omit Referer).
-_CLIENT_TARGET_STICKY: dict[str, tuple[str, float]] = {}
+# Sticky map for Referer-less CDN uploads.
+# Values are rings of recent {domain, ts, port, conn_id} — NOT a single last-wins slot.
+# On laptops every peer is 127.0.0.1; last-wins alone cross-bound ChatGPT↔Claude CDN PUTs.
+_CLIENT_TARGET_STICKY: dict[str, list] = {}
 _CLIENT_TARGET_STICKY_LOCK = threading.Lock()
 _CLIENT_TARGET_STICKY_TTL = 10 * 60
+# When 2+ distinct Target domains were sticky-active this recently, refuse IP-level guess.
+_CLIENT_TARGET_STICKY_AMBIGUOUS_S = 90.0
+_CLIENT_TARGET_STICKY_RING = 12
+# Shared disk lock for recent_extension_evals.json (proxy + extension same process).
+_RECENT_EVALS_DISK_LOCK = threading.RLock()
 
 
 def _fetch_json(url: str, timeout: float | None = None) -> dict | None:
@@ -987,6 +994,10 @@ def _apply_targets_from_data(data: dict) -> None:
         "generativelanguage.googleapis.com", "www.googleapis.com",  # no bare googleapis.com (all Google APIs)
         "clients6.google.com", "alkalimakersuite-pa.clients6.google.com",
         "content-alkalicore-pa.googleapis.com", "aitk.googleapis.com",
+        # Browser Gemini File API upload host (Referer=gemini.google.com).
+        "content-push.googleapis.com",
+        # Ask Gemini Chrome side-panel chat host.
+        "geminiweb-pa.clients6.google.com",
     )
     def _target_hit(needles: tuple[str, ...], *, apps_only: bool = False) -> str:
         """Match Target host. apps_only=True → Apps Monitor ON (even when Browser Monitor OFF)."""
@@ -1053,6 +1064,8 @@ def _apply_targets_from_data(data: dict) -> None:
         "content-alkalicore-pa.googleapis.com",
         "aitk.googleapis.com",
         "oauth2.googleapis.com",
+        "content-push.googleapis.com",
+        "geminiweb-pa.clients6.google.com",
     )
     _gem_app = _target_hit(("gemini.google.com", "bard.google.com"), apps_only=True)
     if _gem_app:
@@ -2222,7 +2235,15 @@ def _text_eval_claim_ok(item: dict) -> bool:
             first = _TEXT_EVAL_CLAIMS.get(key)
             if first is None:
                 if len(_TEXT_EVAL_CLAIMS) > 500:
-                    _TEXT_EVAL_CLAIMS.clear()
+                    # Prune stale claims — do not clear the whole map under burst load.
+                    cutoff = now - max(5.0, float(REPEAT_SEND_GAP) * 4)
+                    dead = [k for k, ts in _TEXT_EVAL_CLAIMS.items() if ts < cutoff]
+                    for k in dead:
+                        _TEXT_EVAL_CLAIMS.pop(k, None)
+                    if len(_TEXT_EVAL_CLAIMS) > 500:
+                        oldest = sorted(_TEXT_EVAL_CLAIMS.items(), key=lambda kv: kv[1])[:250]
+                        for k, _ in oldest:
+                            _TEXT_EVAL_CLAIMS.pop(k, None)
                 _TEXT_EVAL_CLAIMS[key] = now
                 return True
             return (now - first) <= REPEAT_SEND_GAP
@@ -2539,8 +2560,8 @@ def is_already_handled_by_extension(domain: str, prompt: str = "", file_name: st
     return True
 
 
-def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blocked: bool = False) -> None:
-    """Record a proxy-handled prompt or file upload to recent_extension_evals.json so extension does not double-log."""
+def recent_evals_disk_paths() -> list[str]:
+    """Paths where proxy + extension share recent_extension_evals.json."""
     try:
         if sys.platform == "win32":
             base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
@@ -2548,10 +2569,67 @@ def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blo
             base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
         else:
             base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
-        candidates = [
+        return [
             os.path.join(base, "Gateway", "Guard", "recent_extension_evals.json"),
             os.path.join(base, "YP", "Raksha", "recent_extension_evals.json"),
         ]
+    except Exception:
+        return []
+
+
+def merge_recent_evals_disk(new_entries: list, *, max_age: float = 60.0) -> None:
+    """Atomically merge eval rows into recent_extension_evals.json (proxy + extension)."""
+    entries = [e for e in (new_entries or []) if isinstance(e, dict)]
+    if not entries:
+        return
+    paths = recent_evals_disk_paths()
+    if not paths:
+        return
+    now = time.time()
+    with _RECENT_EVALS_DISK_LOCK:
+        for cp in paths:
+            try:
+                if cp.endswith("YP/Raksha/recent_extension_evals.json") or cp.endswith(
+                    f"YP{os.sep}Raksha{os.sep}recent_extension_evals.json"
+                ):
+                    if not os.path.isdir(os.path.dirname(cp)):
+                        continue
+                os.makedirs(os.path.dirname(cp), exist_ok=True)
+                evals: list = []
+                if os.path.isfile(cp):
+                    try:
+                        with open(cp, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        if isinstance(data, list):
+                            evals = [
+                                e for e in data
+                                if isinstance(e, dict) and now - float(e.get("time") or 0) < max_age
+                            ]
+                    except Exception:
+                        evals = []
+                evals.extend(entries)
+                # Cap length so a burst cannot grow the file without bound.
+                if len(evals) > 400:
+                    evals = evals[-400:]
+                tmp = cp + f".tmp.{os.getpid()}"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(evals, f)
+                    f.flush()
+                    try:
+                        os.fsync(f.fileno())
+                    except Exception:
+                        pass
+                os.replace(tmp, cp)
+            except Exception:
+                try:
+                    os.remove(cp + f".tmp.{os.getpid()}")
+                except Exception:
+                    pass
+
+
+def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blocked: bool = False) -> None:
+    """Record a proxy-handled prompt or file upload to recent_extension_evals.json so extension does not double-log."""
+    try:
         clean_d = (domain or "").lower().strip(".")
         if clean_d.startswith("www."):
             clean_d = clean_d[4:]
@@ -2566,25 +2644,7 @@ def record_proxy_eval(domain: str, prompt: str = "", file_name: str = "", is_blo
             "is_blocked": bool(is_blocked),
             "action": "Blocked" if is_blocked else "Allowed",
         }
-        for cp in candidates:
-            try:
-                os.makedirs(os.path.dirname(cp), exist_ok=True)
-                evals = []
-                if os.path.isfile(cp):
-                    try:
-                        with open(cp, "r", encoding="utf-8") as f:
-                            data = json.load(f)
-                            if isinstance(data, list):
-                                evals = [e for e in data if now - float(e.get("time") or 0) < 60]
-                    except Exception:
-                        pass
-                evals.append(entry)
-                tmp = cp + f".tmp.{os.getpid()}"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(evals, f)
-                os.replace(tmp, cp)
-            except Exception:
-                pass
+        merge_recent_evals_disk([entry])
     except Exception:
         pass
 
@@ -2903,15 +2963,28 @@ def _evaluate_prompt_coalesced_raw(
             except Exception:
                 _coalesce_cap = 600.0
             # Large-file multi-chunk Ollama needs the full budget (was hard-capped at 125s).
-            wait_ev.wait(timeout=max(45.0, min(_coalesce_cap + 5.0, 620.0)))
+            _wait_s = max(45.0, min(_coalesce_cap + 5.0, 620.0))
         else:
-            wait_ev.wait(timeout=max(3.0, min(_coalesce_cap + 2.0, 20.0)))
-        cached = get_remembered_guard_decision(domain, prompt)
-        if cached is not None:
-            return cached
-        # First call failed to publish — still enforce local regex (never silent allow).
+            _wait_s = max(3.0, min(_coalesce_cap + 2.0, 20.0))
+        wait_ev.wait(timeout=_wait_s)
+        # Leader may publish just after wait returns — re-poll with a TTL covering the wait.
+        _mem_ttl = max(float(REPEAT_SEND_GAP), float(_wait_s) + 2.0)
+        for _ in range(12):
+            cached = get_remembered_guard_decision(domain, prompt, ttl=_mem_ttl)
+            if cached is not None:
+                return cached
+            if wait_ev.is_set():
+                cached = get_remembered_guard_decision(domain, prompt, ttl=_mem_ttl)
+                if cached is not None:
+                    return cached
+                break
+            time.sleep(0.05)
+        # Leader still unpublished — enforce local regex. Never remember a soft Allow that
+        # can race ahead of the leader's later Block (same domain|prompt).
         local = decide_prompt_locally(prompt)
-        remember_guard_decision(domain, prompt, local if (not local[0] or (local[2] or "").lower() == "blocked" or local[2] in ("Redacted", "Warned")) else local)
+        _act = str(local[2] or "").lower()
+        if (not local[0]) or _act in ("blocked", "block", "redacted", "warned", "warn", "alert"):
+            remember_guard_decision(domain, prompt, local)
         return local
 
     try:
@@ -2930,8 +3003,20 @@ def _log_proxy_block_once(platform: str, domain: str, prompt: str, client_ip: st
     (The extension did not stop it, so nobody else logged it.) Browsers retry the same
     send 2-3 times; one row per prompt per 20 s.
     """
+    p = (prompt or "").strip()
+    # Full-body / unfurl dumps that start with SharePoint drive-item ids must never become
+    # Prompt Log "User Prompt" rows (SP0_… Blocked noise next to the real file row).
     try:
-        if is_duplicate_event(domain, "proxy-block-log|" + (prompt or "")[:500], ttl=1.2):
+        head = (p.split("\n", 1)[0] or "").strip()
+        if _is_sharepoint_item_id(p) or _is_sharepoint_item_id(head) or head.startswith("SP0_") or head.startswith("SP1_"):
+            return
+        if _is_opaque_wire_blob(p) or _is_opaque_wire_blob(head):
+            return
+    except Exception:
+        if p.startswith("SP0_") or p.startswith("SP1_"):
+            return
+    try:
+        if is_duplicate_event(domain, "proxy-block-log|" + p[:500], ttl=1.2):
             return
     except Exception:
         pass
@@ -2991,6 +3076,9 @@ def evaluate_prompt(platform: str, domain: str, prompt: str, client_ip: str, url
 
     p_strip = (prompt or "").strip()
     p_low = p_strip.lower()
+    # SharePoint / Copilot drive-item ids are never typed prompts (and must not Block-log).
+    if _is_sharepoint_item_id(p_strip) or _is_opaque_wire_blob(p_strip):
+        return True, "", "Allowed", prompt, ""
     if (
         not p_strip
         or "/contrib_service" in p_low
@@ -4397,6 +4485,34 @@ def _count_digits(t: str) -> int:
     return sum(1 for c in t if c.isdigit())
 
 
+def _is_sharepoint_item_id(text: str) -> bool:
+    """Copilot / SharePoint library item ids (SP0_HEX…) — never user-typed chat."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    # Pure drive-item token (often ends with !s + more id chars — `s` is not hex).
+    if re.fullmatch(r"SP[0-9]_[A-Za-z0-9._!-]{8,}", t):
+        return True
+    # Drive-item + filename blob: "SP0_HEX!sHEX realname.pdf" (Prompt Log noise).
+    if re.match(r"^SP[0-9]_[A-Za-z0-9._!-]{8,}\s+\S+", t):
+        return True
+    return False
+
+
+def strip_sharepoint_drive_item_prefix(text: str) -> str:
+    """Pull the real filename out of Copilot 'SP0_…!s… Name.pdf' labels."""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    # Copilot labels: "SP0_<id>!s<id> Report.pdf" — keep only the real filename.
+    m = re.match(r"^SP[0-9]_[A-Za-z0-9._!-]{8,}\s+(.+)$", t)
+    if m:
+        return (m.group(1) or "").strip()
+    if re.fullmatch(r"SP[0-9]_[A-Za-z0-9._!-]{8,}", t):
+        return ""
+    return t
+
+
 def _is_digit_heavy_user_text(text: str) -> bool:
     """Mostly digits (OTP / ID / number+light separators) — always treat as user prompt."""
     t = (text or "").strip()
@@ -4404,6 +4520,9 @@ def _is_digit_heavy_user_text(text: str) -> bool:
         return False
     # Hex UUIDs / action tokens are wire IDs, not user numbers
     if re.fullmatch(r"(\$a?|\$)?[0-9a-fA-F]{4,16}(?:-[0-9a-fA-F]{4,16}){2,6}", t, re.I):
+        return False
+    # SharePoint item ids are hex-heavy and must not count as OTPs / numeric prompts.
+    if _is_sharepoint_item_id(t):
         return False
     digits = _count_digits(t)
     if digits < 1:
@@ -4415,6 +4534,8 @@ def _is_typed_numeric_prompt(text: str) -> bool:
     """User-typed digits / numeric IDs — keep as prompts (do not classify as opaque wire)."""
     t = (text or "").strip()
     if not t:
+        return False
+    if _is_sharepoint_item_id(t):
         return False
     if t.isdigit():
         return True
@@ -4582,6 +4703,10 @@ def _is_opaque_wire_blob(text: str) -> bool:
     if _is_session_token_text(t):
         return True
     if _is_google_wire_blob(t):
+        return True
+    # SharePoint / Copilot library item ids (SP0_HEX…, SP1_…) — never Prompt Log text.
+    # Shorter than 32 chars used to slip past the generic opaque-token heuristic.
+    if _is_sharepoint_item_id(t):
         return True
     if (t.startswith('{"type":"action"') or t.startswith('{"type": "action"')) and ("_dd" in t or "format_version" in t):
         return True

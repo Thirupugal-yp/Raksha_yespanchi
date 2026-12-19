@@ -101,3 +101,18 @@ func TestBrowserAIRateLimitStillCapsUnkeyedFlood(t *testing.T) {
 		t.Fatal("unkeyed flood must be rate limited")
 	}
 }
+
+func TestInterceptRateLimitUsesDedicatedBucket(t *testing.T) {
+	h := &BrowserAIHandler{}
+	var ctx fasthttp.RequestCtx
+	ctx.Request.Header.SetMethod("POST")
+	ctx.Request.Header.Set("X-Gateway-Guard-Key", "test-shared-secret-that-is-at-least-32-bytes")
+	ctx.Request.SetRequestURI("/api/browser-ai/intercept")
+	ctx.Request.SetBodyString(`{"agent_id":"agent-intercept-1","prompt":"hi"}`)
+	// Dedicated intercept budget is higher than the general keyed 600 bucket.
+	for i := 0; i < browserAIMaxKeyedRequestsPerAgent+10; i++ {
+		if !h.verifyInterceptSecurity(&ctx) {
+			t.Fatalf("intercept limited early at %d (dedicated budget should be %d)", i, browserAIMaxInterceptRequestsPerAgent)
+		}
+	}
+}

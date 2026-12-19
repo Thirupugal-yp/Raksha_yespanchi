@@ -306,7 +306,7 @@ func releasePromptInFlight(keys []string) {
 }
 
 func (h *BrowserAIHandler) intercept(ctx *fasthttp.RequestCtx) {
-	if !h.verifyGuardSecurity(ctx) {
+	if !h.verifyInterceptSecurity(ctx) {
 		return
 	}
 	if !featureflags.ActiveEnabled(featureflags.FlagBrowserPromptGuard) {
@@ -1307,7 +1307,7 @@ func writeGuardFeatureOff(ctx *fasthttp.RequestCtx, prompt string) {
 }
 
 func (h *BrowserAIHandler) interceptFile(ctx *fasthttp.RequestCtx) {
-	if !h.verifyGuardSecurity(ctx) {
+	if !h.verifyInterceptSecurity(ctx) {
 		return
 	}
 	if !featureflags.ActiveEnabled(featureflags.FlagBrowserFileScan) {

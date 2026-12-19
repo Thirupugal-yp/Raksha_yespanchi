@@ -19,7 +19,12 @@ const (
 	guardEventPolicy = "policy"
 
 	// guardCommandWait stays under common reverse-proxy read timeouts (60s).
+	// Deploy: reverse proxy / ALB idle|read timeout must be ≥ 45s so the chain is
+	// server 25s < client ~35s < proxy 45–60s.
 	guardCommandWait = 25 * time.Second
+
+	// Coalesce bulk admin writes (rule import, multi-target edits) into one fleet wake.
+	policyBroadcastDebounce = 3 * time.Second
 )
 
 // guardEventHub wakes Guards parked on /agents/wait-command so admin actions (remote
@@ -31,6 +36,11 @@ type guardEventHub struct {
 }
 
 var guardEvents = &guardEventHub{waiters: map[string]map[chan string]struct{}{}}
+
+var (
+	policyBroadcastMu    sync.Mutex
+	policyBroadcastTimer *time.Timer
+)
 
 func (g *guardEventHub) subscribe(agentID string) chan string {
 	ch := make(chan string, 1)
@@ -78,23 +88,37 @@ func (g *guardEventHub) broadcast(event string) {
 	}
 }
 
+// schedulePolicyBroadcast coalesces rapid admin writes into one fleet-wide wake.
+func schedulePolicyBroadcast() {
+	policyBroadcastMu.Lock()
+	defer policyBroadcastMu.Unlock()
+	if policyBroadcastTimer != nil {
+		policyBroadcastTimer.Stop()
+	}
+	policyBroadcastTimer = time.AfterFunc(policyBroadcastDebounce, func() {
+		guardEvents.broadcast(guardEventPolicy)
+		policyBroadcastMu.Lock()
+		policyBroadcastTimer = nil
+		policyBroadcastMu.Unlock()
+	})
+}
+
 // withPolicyBroadcast wraps an admin write handler (rules, targets, controls) and wakes
-// every Guard after a successful change, so laptops apply it in about a second.
+// every Guard after a successful change (debounced), so laptops apply it quickly without
+// a full-fleet stampede on every row of a bulk import.
 func withPolicyBroadcast(next fasthttp.RequestHandler) fasthttp.RequestHandler {
 	return func(ctx *fasthttp.RequestCtx) {
 		next(ctx)
 		if status := ctx.Response.StatusCode(); status >= 200 && status < 300 {
-			guardEvents.broadcast(guardEventPolicy)
+			schedulePolicyBroadcast()
 		}
 	}
 }
 
 // agentWaitCommand long-polls until an admin action targets this Guard (or the fleet),
 // returning {"event": "uninstall"|"rebuild"} — or {"event": ""} after guardCommandWait.
+// Rate limit: middleware isGuardSyncRateLimited (not intercept verifyGuardSecurity).
 func (h *BrowserAIHandler) agentWaitCommand(ctx *fasthttp.RequestCtx) {
-	if !h.verifyGuardSecurity(ctx) {
-		return
-	}
 	var req struct {
 		AgentID string `json:"agent_id"`
 	}
@@ -123,5 +147,8 @@ func (h *BrowserAIHandler) agentWaitCommand(ctx *fasthttp.RequestCtx) {
 	case <-timer.C:
 		SendJSON(ctx, map[string]any{"event": ""})
 	case <-ctx.Done():
+		// Proxy/client aborted — still emit empty event so the agent reconnects
+		// immediately instead of waiting out its full HTTP timeout.
+		SendJSON(ctx, map[string]any{"event": ""})
 	}
 }

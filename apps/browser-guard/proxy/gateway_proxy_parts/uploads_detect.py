@@ -333,6 +333,7 @@ def _name_fits_upload_bytes(name: str, raw: bytes = b"", content_type: str = "")
         (len(data) >= 3 and data[0] == 0xFF and data[1] == 0xD8 and data[2] == 0xFF)
         or data.startswith(b"\x89PNG\r\n\x1a\n")
         or data.startswith(b"GIF87a") or data.startswith(b"GIF89a")
+        or (data[:4] == b"RIFF" and len(data) >= 12 and data[8:12] == b"WEBP")
         or "image/" in ct
     )
     is_office = data[:2] == b"PK"
@@ -481,6 +482,19 @@ def _is_real_user_upload_name(name: str) -> bool:
     a site host or chat-tab title leaked from ChatGPT wire.
     """
     n = (name or "").strip()
+    # Copilot drive-item blobs: "SP0_HEX!sHEX Report.pdf" → "Report.pdf"
+    try:
+        from config_caches_rules import strip_sharepoint_drive_item_prefix
+
+        stripped = strip_sharepoint_drive_item_prefix(n)
+        if stripped != n:
+            n = stripped
+    except Exception:
+        m = re.match(r"^SP[0-9]_[A-Za-z0-9._!-]{8,}\s+(.+)$", n)
+        if m:
+            n = (m.group(1) or "").strip()
+        elif re.fullmatch(r"SP[0-9]_[A-Za-z0-9._!-]{8,}", n):
+            return False
     if n and is_attached_name(n):
         return True
     if not n or _is_fake_upload_name(n):
@@ -495,6 +509,9 @@ def _is_real_user_upload_name(name: str) -> bool:
     # CDN page assets cut out of a URL ("...%2Fen_badge_web_generic_3943bbffa169559934849.png"
     # leaves "2Fen_badge_..."): leading URL-escape remnant + long hash suffix. Never a user file.
     if re.match(r"^(?:2[Ff]|3[Aa]|5[Ff])[A-Za-z]", n) and re.search(r"[_-][0-9a-fA-F]{16,}(?:\.[A-Za-z0-9]{2,5})?$", n):
+        return False
+    # SharePoint / Copilot library item ids (never a user-picked filename).
+    if re.fullmatch(r"SP[0-9]_[A-Za-z0-9._!-]{8,}", n):
         return False
     # Reject opaque ids mistaken for names
     if re.fullmatch(r"(?:file-)?[A-Za-z0-9_-]{20,}", n):
@@ -1247,12 +1264,25 @@ def extract_all_attachment_filenames_from_send(raw_text: str) -> list[str]:
                 names.append(n)
     except Exception:
         pass
-    # Regex fallback for positional filenames in raw string (e.g. from decoded RPC / binary bodies)
+    # Regex fallback for positional filenames in raw string (e.g. from decoded RPC / binary bodies).
+    # Allow spaces so "RBI_QSAFE … - Copy - Copy.pdf" is not cut down to "Copy.pdf" (cache miss → VF).
     try:
         raw_str = raw_text if isinstance(raw_text, str) else raw_text.decode("utf-8", errors="ignore")
         if any(ext in raw_str.lower() for ext in (".pdf", ".docx", ".xlsx", ".pptx", ".csv", ".txt", ".png", ".jpg")):
-            for m in re.finditer(r'[\w\.-]+\.(?:pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|txt|md|rtf|json|zip|png|jpe?g|gif|webp|mp3|wav|m4a|py)', raw_str, re.I):
+            for m in re.finditer(
+                # Optional Copilot drive-item prefix (ids use !s… — not hex-only).
+                r"(?:SP[0-9]_[A-Za-z0-9._!-]{8,}\s+)?"
+                r"[\w][\w\s.\-()']{0,180}\.(?:pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|txt|md|rtf|json|zip|png|jpe?g|gif|webp|mp3|wav|m4a|py)",
+                raw_str,
+                re.I,
+            ):
                 cand = m.group(0).strip()
+                try:
+                    from config_caches_rules import strip_sharepoint_drive_item_prefix
+
+                    cand = strip_sharepoint_drive_item_prefix(cand) or cand
+                except Exception:
+                    pass
                 if _is_real_user_upload_name(cand) and cand.lower() not in [x.lower() for x in names]:
                     names.append(cand)
     except Exception:
@@ -3605,11 +3635,29 @@ def _purge_upload_file_cache(now: float | None = None) -> None:
 
 def _current_monitor_surface(domain: str = "") -> str:
     """'app' or 'browser' — keeps desktop Copilot file state off browser Copilot sites."""
+    d = (domain or "").strip().lower()
+    if d.startswith("www."):
+        d = d[4:]
     try:
         from extract_office_backend import classify_client_monitor
 
-        m = str(classify_client_monitor(domain or "") or "").strip().lower()
+        m = str(classify_client_monitor(d) or "").strip().lower()
         if m == "app":
+            return "app"
+    except Exception:
+        pass
+    # Copilot desktop OneDrive/SharePoint PUTs often look like a browser UA on WebKit.
+    # If Copilot sticky is active for this host family, force App so Send finds the bytes.
+    try:
+        from guard_platform import is_desktop_monitor_active
+
+        _ms_cdn = (
+            d.endswith("microsoftpersonalcontent.com")
+            or d.endswith("-my.sharepoint.com")
+            or d == "sharepoint.com"
+            or d.endswith(".sharepoint.com")
+        )
+        if _ms_cdn and is_desktop_monitor_active(d):
             return "app"
     except Exception:
         pass
@@ -4129,6 +4177,24 @@ def _judge_upload_now(entry: dict) -> None:
         _rw_upload_verdicts(_put)
         print(f"[Gateway Proxy] UPLOAD VERDICT | {domain} | {name} | {len(raw)} bytes | {verdict}"
               + (f" ({rule_name})" if rule_name else ""))
+        # Gemini/Copilot: Allowed Prompt Log must not wait for Send (Send often omits file bytes).
+        # If upload-time row was HOLDed for incomplete extract, backfill once judge finishes.
+        if verdict in ("Allowed", "Warned") and evaluated:
+            try:
+                from responses_addon import maybe_log_allowed_upload_after_judge as _log_allow
+
+                _log_allow(
+                    entry,
+                    scanned=_scanned,
+                    hit=bool(hit),
+                    rule=rule_name or "",
+                    action=act,
+                    images=_imgs,
+                    evaluated=bool(evaluated),
+                    err=err or "",
+                )
+            except Exception as _log_ex:
+                print(f"[Gateway Proxy WARNING] Allowed upload log backfill failed: {_log_ex}", flush=True)
     except Exception as exc:
         print(f"[Gateway Proxy WARNING] upload-time judge failed: {exc}")
 
@@ -4763,6 +4829,7 @@ def cache_upload_file(
         f"rule_hit={rule_hit} | aliases={len(keys)}"
     )
     # Do NOT re-queue real name into pending — that caused duplicate entries on subsequent chunks.
+    return str(entry.get("file_name") or "")
 
 
 # API path crumbs that look like /file/<endpoint> — never real attach ids.
@@ -5843,7 +5910,7 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
         ok, domain, _plat = detect_target(ref_host)
         if ok and domain:
             try:
-                remember_client_target_domain(get_client_ip(flow), domain)
+                remember_client_target_domain(get_client_ip(flow), domain, flow=flow)
             except Exception:
                 pass
             return domain
@@ -5860,7 +5927,7 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
             for _cand in ("substrate.office.com", "copilot.microsoft.com", "copilot.cloud.microsoft"):
                 ok_c, dom_c, _p = detect_target(_cand)
                 if ok_c and dom_c:
-                    remember_client_target_domain(get_client_ip(flow), dom_c)
+                    remember_client_target_domain(get_client_ip(flow), dom_c, flow=flow)
                     return dom_c
     except Exception:
         pass
@@ -5869,7 +5936,7 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
     ok, domain, _plat = detect_target(upload_host)
     if ok and domain:
         try:
-            remember_client_target_domain(get_client_ip(flow), domain)
+            remember_client_target_domain(get_client_ip(flow), domain, flow=flow)
         except Exception:
             pass
         return domain
@@ -5888,7 +5955,7 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
                 break
     if best:
         try:
-            remember_client_target_domain(get_client_ip(flow), best)
+            remember_client_target_domain(get_client_ip(flow), best, flow=flow)
         except Exception:
             pass
         return best
@@ -5901,7 +5968,7 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
     if not _sticky_upload_bind_allowed(flow, upload_host):
         return ""
     try:
-        sticky = lookup_client_target_domain(get_client_ip(flow))
+        sticky = lookup_client_target_domain(get_client_ip(flow), flow=flow)
         if sticky:
             return sticky
     except Exception:
@@ -5909,40 +5976,137 @@ def _resolve_upload_bind_domain(flow: http.HTTPFlow, upload_host: str) -> str:
     return ""
 
 
-def remember_client_target_domain(client_ip: str, domain: str) -> None:
+def _sticky_flow_coords(flow) -> tuple[int, str]:
+    """Client ephemeral port + mitm conn id for this flow (0 / '' when unknown)."""
+    port = 0
+    conn_id = ""
+    if flow is None:
+        return 0, ""
+    try:
+        peer = flow.client_conn.peername
+        port = int(peer[1])
+    except Exception:
+        port = 0
+    try:
+        conn_id = str(getattr(flow.client_conn, "id", "") or "")
+    except Exception:
+        conn_id = ""
+    if not conn_id:
+        try:
+            from extract_office_backend import _client_ua_tls
+            conn_id = str(getattr(_client_ua_tls, "conn_id", "") or "")
+            if not port:
+                port = int(getattr(_client_ua_tls, "port", 0) or 0)
+        except Exception:
+            pass
+    return port, conn_id
+
+
+def _sticky_key_variants(client_ip: str, flow=None) -> list[str]:
+    """Most-specific sticky keys first: conn → port → bare IP."""
+    ip = (client_ip or "").strip()
+    if not ip or ip in ("-", "unknown"):
+        return []
+    port, conn_id = _sticky_flow_coords(flow)
+    keys: list[str] = []
+    if conn_id:
+        keys.append(f"{ip}|c:{conn_id}")
+    if port > 0:
+        keys.append(f"{ip}|p:{port}")
+    keys.append(ip)
+    return keys
+
+
+def _sticky_prune_ring(ring: list, now: float) -> list:
+    out = []
+    for item in ring or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            ts = float(item.get("ts") or 0)
+        except Exception:
+            continue
+        if now - ts > _CLIENT_TARGET_STICKY_TTL:
+            continue
+        d = _normalize_domain(str(item.get("domain") or ""))
+        if not d:
+            continue
+        out.append({"domain": d, "ts": ts, "port": int(item.get("port") or 0), "conn_id": str(item.get("conn_id") or "")})
+    if len(out) > _CLIENT_TARGET_STICKY_RING:
+        out = out[-_CLIENT_TARGET_STICKY_RING:]
+    return out
+
+
+def remember_client_target_domain(client_ip: str, domain: str, flow=None) -> None:
     """Remember which Target Website this client is actively using (for CDN bind).
 
-    Endpoint Guard (laptop) peers are almost always 127.0.0.1 / ::1 — must keep
-    sticky so Claude/Gemini CDN uploads without Referer still bind to the chat
-    Target Website the employee just used.
+    Endpoint Guard (laptop) peers are almost always 127.0.0.1 / ::1 — sticky must
+    still bind Referer-less CDN PUTs, but MUST NOT last-wins across parallel AI sites.
+    Stores a per-key ring (conn / port / IP) so lookup can refuse ambiguous IP guesses.
     """
     ip = (client_ip or "").strip()
     d = _normalize_domain(domain or "")
     if not ip or not d or ip in ("-", "unknown"):
         return
+    port, conn_id = _sticky_flow_coords(flow)
+    now = time.time()
+    entry = {"domain": d, "ts": now, "port": port, "conn_id": conn_id}
+    keys = _sticky_key_variants(ip, flow)
+    if not keys:
+        return
     with _CLIENT_TARGET_STICKY_LOCK:
-        _CLIENT_TARGET_STICKY[ip] = (d, time.time())
-        if len(_CLIENT_TARGET_STICKY) > 2000:
-            now = time.time()
-            dead = [k for k, (_dd, ts) in _CLIENT_TARGET_STICKY.items() if now - ts > _CLIENT_TARGET_STICKY_TTL]
+        for key in keys:
+            ring = _sticky_prune_ring(list(_CLIENT_TARGET_STICKY.get(key) or []), now)
+            if ring and str(ring[-1].get("domain") or "") == d:
+                ring[-1] = entry
+            else:
+                ring.append(entry)
+            _CLIENT_TARGET_STICKY[key] = _sticky_prune_ring(ring, now)
+        if len(_CLIENT_TARGET_STICKY) > 4000:
+            dead = [k for k, ring in _CLIENT_TARGET_STICKY.items() if not _sticky_prune_ring(list(ring or []), now)]
             for k in dead:
                 _CLIENT_TARGET_STICKY.pop(k, None)
 
 
-def lookup_client_target_domain(client_ip: str) -> str:
-    """Return sticky Target Website for this client, or ''."""
+def lookup_client_target_domain(client_ip: str, flow=None) -> str:
+    """Return sticky Target Website for this client, or ''.
+
+    Prefer conn/port match. Bare-IP fallback only when a single Target family is
+    active recently — parallel ChatGPT+Claude on 127.0.0.1 returns '' instead of
+    cross-binding the wrong CDN upload.
+    """
     ip = (client_ip or "").strip()
     if not ip:
         return ""
+    keys = _sticky_key_variants(ip, flow)
+    now = time.time()
     with _CLIENT_TARGET_STICKY_LOCK:
-        item = _CLIENT_TARGET_STICKY.get(ip)
-        if not item:
+        # 1) Exact conn / port — unambiguous for this TCP client.
+        for key in keys:
+            if key == ip:
+                continue
+            ring = _sticky_prune_ring(list(_CLIENT_TARGET_STICKY.get(key) or []), now)
+            _CLIENT_TARGET_STICKY[key] = ring
+            if ring:
+                return str(ring[-1].get("domain") or "")
+
+        # 2) IP-level ring: safe only when not multi-site ambiguous.
+        ring = _sticky_prune_ring(list(_CLIENT_TARGET_STICKY.get(ip) or []), now)
+        _CLIENT_TARGET_STICKY[ip] = ring
+        if not ring:
             return ""
-        domain, ts = item
-        if time.time() - float(ts) > _CLIENT_TARGET_STICKY_TTL:
-            _CLIENT_TARGET_STICKY.pop(ip, None)
-            return ""
-        return domain or ""
+        recent = [r for r in ring if now - float(r.get("ts") or 0) <= _CLIENT_TARGET_STICKY_AMBIGUOUS_S]
+        if not recent:
+            recent = ring[-1:]
+        domains = []
+        for r in recent:
+            d = str(r.get("domain") or "")
+            if d and d not in domains:
+                domains.append(d)
+        if len(domains) == 1:
+            return domains[0]
+        # Multiple Targets active on this laptop IP → do not guess.
+        return ""
 
 
 _FILE_SEND_BLOCK_LOCK = threading.Lock()
@@ -7849,6 +8013,14 @@ def _scan_upload_for_rules(
     upload_images: list[str] = []
     scan_evaluated = False
     scan_eval_error = ""
+    # Import once at the top — a later `from … import is_ollama…` made Python treat the
+    # name as local and raised UnboundLocalError on the early-block path (fail-open Allowed).
+    try:
+        from config_caches_rules import is_ollama_inspection_enabled as _ollama_on_fn
+        from config_caches_rules import has_ai_bot_rules as _has_bot_fn
+    except Exception:
+        _ollama_on_fn = lambda domain="": False  # noqa: E731
+        _has_bot_fn = lambda: False  # noqa: E731
     try:
         _bg = cached.get("_extract_evt") if cached else None
         ready = bool(cached and str(cached.get("extracted_text") or "").strip() and (_bg is None or _bg.is_set()))
@@ -7858,7 +8030,7 @@ def _scan_upload_for_rules(
             (cached.get("_wake_evt") or _bg).wait()
             early = str(cached.get("_early_rule") or "")
             # Ollama ON reads the whole file before its verdict; a pattern hit alone does not stop it early.
-            if early and not _bg.is_set() and not is_ollama_inspection_enabled(domain or ""):
+            if early and not _bg.is_set() and not _ollama_on_fn(domain or ""):
                 so_far = str(cached.get("_early_text") or "")
                 print(f"[Gateway Proxy] FILE blocked before fully read | {(file_label or '')[:80]} | rule={early}")
                 return so_far, True, early, "BLOCK", re.sub(r"\s+", " ", so_far).strip()[:180], [], True, ""
@@ -7899,8 +8071,7 @@ def _scan_upload_for_rules(
             # Vision payloads only when Layer-2 Ollama / AI bot will actually consume them.
             _want_vision = False
             try:
-                from config_caches_rules import is_ollama_inspection_enabled, has_ai_bot_rules as _has_bot
-                _want_vision = bool(_has_bot() or is_ollama_inspection_enabled(domain or ""))
+                _want_vision = bool(_has_bot_fn() or _ollama_on_fn(domain or ""))
             except Exception:
                 _want_vision = False
             upload_images = (
@@ -7963,17 +8134,14 @@ def _scan_upload_for_rules(
         has_regex = bool(get_guard_rules())
         plat = (platform or domain or "Browser AI").strip()
         dom = (domain or "").strip()
-        _ollama_on = False
-        try:
-            from config_caches_rules import is_ollama_inspection_enabled
-            _ollama_on = bool(is_ollama_inspection_enabled(dom))
-        except Exception:
-            _ollama_on = False
+        # Use the top-of-fn import alias only — a nested `import is_ollama…` re-binds
+        # that name as local for the whole function and caused UnboundLocalError → fail-open Allowed.
+        _ollama_on = bool(_ollama_on_fn(dom))
         run_backend = bool(
             (not skip_backend)
             and dom
             and (eval_blob_for_rules or upload_images)
-            and (has_ai_bot_rules() or _ollama_on)
+            and (_has_bot_fn() or _ollama_on)
             and (_ollama_on or not (rule_hit and rule_action == "BLOCK"))  # Ollama ON: its verdict is final
         )
         # Local BLOCK already decided — no backend call needed (gated above via run_backend).
