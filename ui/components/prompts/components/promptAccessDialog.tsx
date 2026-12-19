@@ -92,9 +92,9 @@ export function PromptAccessDialog() {
 			setSelectedTeamIds(accessData.team_ids || []);
 			setSelectedUserIds(accessData.user_ids || []);
 		} else {
-			setSelectedCustomerIds([]);
-			setSelectedTeamIds([]);
-			setSelectedUserIds([]);
+			setSelectedCustomerIds((prev) => (prev.length === 0 ? prev : []));
+			setSelectedTeamIds((prev) => (prev.length === 0 ? prev : []));
+			setSelectedUserIds((prev) => (prev.length === 0 ? prev : []));
 		}
 	}, [accessData, isOpen]);
 
@@ -189,7 +189,9 @@ export function PromptAccessDialog() {
 
 	useEffect(() => {
 		if (!isOpen) {
-			setTeamMembersMap({});
+			// A fresh {} is a new reference every time, and this effect depends on
+			// teamMembersMap, so resetting an already-empty map loops forever after close.
+			setTeamMembersMap((prev) => (Object.keys(prev).length === 0 ? prev : {}));
 			return;
 		}
 		const missingTeamIds = relevantTeamIds.filter((tid) => !(tid in teamMembersMap));

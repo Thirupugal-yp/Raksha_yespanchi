@@ -19,7 +19,6 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/fasthttp/router"
-	"github.com/google/uuid"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
@@ -31,6 +30,7 @@ import (
 	"github.com/gateway/gateway/plugins/governance/complexity"
 	"github.com/gateway/gateway/plugins/logging"
 	"github.com/gateway/gateway/transports/gateway-http/lib"
+	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -3580,6 +3580,10 @@ func (h *GovernanceHandler) createCustomer(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	// Validate rate limit if provided
+	if req.RateLimit == nil || req.RateLimit.TokenMaxLimit == nil || req.RateLimit.RequestMaxLimit == nil {
+		SendError(ctx, 400, "Maximum tokens and maximum requests are required")
+		return
+	}
 	if req.RateLimit != nil {
 		rateLimit := configstoreTables.TableRateLimit{
 			TokenMaxLimit:        req.RateLimit.TokenMaxLimit,
@@ -3599,6 +3603,10 @@ func (h *GovernanceHandler) createCustomer(ctx *fasthttp.RequestCtx) {
 			MaxLimit:      req.Budget.MaxLimit,
 			ResetDuration: req.Budget.ResetDuration,
 		}}
+	}
+	if len(budgetRequests) == 0 {
+		SendError(ctx, 400, "Budget is required")
+		return
 	}
 	var customer configstoreTables.TableCustomer
 	if err := h.configStore.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
@@ -3974,8 +3982,8 @@ func validateRateLimit(rateLimit *configstoreTables.TableRateLimit) error {
 }
 
 func rateLimitValidationError(rateLimit *configstoreTables.TableRateLimit) error {
-	if rateLimit.TokenMaxLimit != nil && (*rateLimit.TokenMaxLimit < 0 || *rateLimit.TokenMaxLimit == 0) {
-		return fmt.Errorf("rate limit token max limit cannot be negative or zero: %d", *rateLimit.TokenMaxLimit)
+	if rateLimit.TokenMaxLimit != nil && *rateLimit.TokenMaxLimit < 0 {
+		return fmt.Errorf("rate limit token max limit cannot be negative: %d", *rateLimit.TokenMaxLimit)
 	}
 	// Only require token reset duration if token limit is set
 	if rateLimit.TokenMaxLimit != nil {
@@ -3986,8 +3994,8 @@ func rateLimitValidationError(rateLimit *configstoreTables.TableRateLimit) error
 			return fmt.Errorf("invalid rate limit token reset duration format: %s", *rateLimit.TokenResetDuration)
 		}
 	}
-	if rateLimit.RequestMaxLimit != nil && (*rateLimit.RequestMaxLimit < 0 || *rateLimit.RequestMaxLimit == 0) {
-		return fmt.Errorf("rate limit request max limit cannot be negative or zero: %d", *rateLimit.RequestMaxLimit)
+	if rateLimit.RequestMaxLimit != nil && *rateLimit.RequestMaxLimit < 0 {
+		return fmt.Errorf("rate limit request max limit cannot be negative: %d", *rateLimit.RequestMaxLimit)
 	}
 	// Only require request reset duration if request limit is set
 	if rateLimit.RequestMaxLimit != nil {
@@ -4026,8 +4034,8 @@ func validateBudget(budget *configstoreTables.TableBudget) error {
 }
 
 func budgetValidationError(budget *configstoreTables.TableBudget) error {
-	if budget.MaxLimit < 0 || budget.MaxLimit == 0 {
-		return fmt.Errorf("budget max limit cannot be negative or zero: %.2f", budget.MaxLimit)
+	if budget.MaxLimit < 0 {
+		return fmt.Errorf("budget max limit cannot be negative: %.2f", budget.MaxLimit)
 	}
 	if budget.ResetDuration == "" {
 		return fmt.Errorf("budget reset duration is required")

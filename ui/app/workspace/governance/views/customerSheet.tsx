@@ -214,33 +214,43 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 		});
 	}, [isEditing, formData.budgets, allottedByPeriod]);
 
-	const validator = useMemo(
-		() =>
-			new Validator([
-				Validator.required(formData.name.trim(), "Customer name is required"),
-				Validator.custom(formData.isDirty, "No changes to save"),
-				Validator.custom(!hasDuplicateDuration, "Each budget must have a unique reset period"),
-				...(formData.budgets.some((b) => b.max_limit !== undefined && b.max_limit !== null && b.max_limit < 0.01)
-					? [Validator.custom(false, "Budget max limit must be greater than $0.01")]
-					: []),
-				...childBudgetValidators,
-				...(formData.tokenMaxLimit !== undefined && formData.tokenMaxLimit !== null
-					? [
-							Validator.minValue(tokenMaxLimitNum ?? 0, 1, "Token max limit must be at least 1"),
-							Validator.custom(Number.isInteger(tokenMaxLimitNum), "Token max limit must be a whole number"),
-							Validator.required(formData.tokenResetDuration, "Token reset duration is required"),
-						]
-					: []),
-				...(formData.requestMaxLimit !== undefined && formData.requestMaxLimit !== null
-					? [
-							Validator.minValue(requestMaxLimitNum ?? 0, 1, "Request max limit must be at least 1"),
-							Validator.custom(Number.isInteger(requestMaxLimitNum), "Request max limit must be a whole number"),
-							Validator.required(formData.requestResetDuration, "Request reset duration is required"),
-						]
-					: []),
-			]),
-		[formData, hasDuplicateDuration, tokenMaxLimitNum, requestMaxLimitNum, childBudgetValidators],
-	);
+	const validator = useMemo(() => {
+		const limitsRequired = !isEditing;
+		const budgetProvided = formData.budgets.some((b) => b.max_limit !== undefined && b.max_limit !== null);
+		const budgetLinesComplete = formData.budgets.every((b) => b.max_limit !== undefined && b.max_limit !== null);
+		const tokenProvided = formData.tokenMaxLimit !== undefined && formData.tokenMaxLimit !== null;
+		const requestProvided = formData.requestMaxLimit !== undefined && formData.requestMaxLimit !== null;
+		return new Validator([
+			Validator.required(formData.name.trim(), "Customer name is required"),
+			Validator.custom(formData.isDirty, "No changes to save"),
+			Validator.custom(!hasDuplicateDuration, "Each budget must have a unique reset period"),
+			...(limitsRequired
+				? [
+						Validator.custom(budgetProvided && budgetLinesComplete, "Budget is required"),
+						Validator.custom(tokenProvided, "Maximum Tokens is required"),
+						Validator.custom(requestProvided, "Maximum Requests is required"),
+					]
+				: []),
+			...(formData.budgets.some((b) => b.max_limit !== undefined && b.max_limit !== null && b.max_limit < 0)
+				? [Validator.custom(false, "Budget max limit cannot be negative")]
+				: []),
+			...childBudgetValidators,
+			...(tokenProvided
+				? [
+						Validator.minValue(tokenMaxLimitNum ?? 0, 0, "Token max limit cannot be negative"),
+						Validator.custom(Number.isInteger(tokenMaxLimitNum), "Token max limit must be a whole number"),
+						Validator.required(formData.tokenResetDuration, "Token reset duration is required"),
+					]
+				: []),
+			...(requestProvided
+				? [
+						Validator.minValue(requestMaxLimitNum ?? 0, 0, "Request max limit cannot be negative"),
+						Validator.custom(Number.isInteger(requestMaxLimitNum), "Request max limit must be a whole number"),
+						Validator.required(formData.requestResetDuration, "Request reset duration is required"),
+					]
+				: []),
+		]);
+	}, [formData, hasDuplicateDuration, tokenMaxLimitNum, requestMaxLimitNum, childBudgetValidators, isEditing]);
 
 	const updateField = <K extends keyof CustomerFormData>(field: K, value: CustomerFormData[K]) => {
 		if (field === "name") {
@@ -378,7 +388,7 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 
 							<MultiBudgetLines
 								data-testid="customer-budgets"
-								label="Budget Limits"
+								label={isEditing ? "Budget Limits" : "Budget Limits *"}
 								lines={formData.budgets}
 								disabled={!hasPermission}
 								onChange={(lines) => updateField("budgets", lines)}
@@ -405,7 +415,7 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 
 							<NumberAndSelect
 								id="tokenMaxLimit"
-								label="Maximum Tokens"
+								label={isEditing ? "Maximum Tokens" : "Maximum Tokens *"}
 								value={formData.tokenMaxLimit}
 								selectValue={formData.tokenResetDuration}
 								disabled={!hasPermission}
@@ -416,7 +426,7 @@ export default function CustomerSheet({ open, onOpenChange, customer, onSuccess 
 
 							<NumberAndSelect
 								id="requestMaxLimit"
-								label="Maximum Requests"
+								label={isEditing ? "Maximum Requests" : "Maximum Requests *"}
 								value={formData.requestMaxLimit}
 								selectValue={formData.requestResetDuration}
 								disabled={!hasPermission}

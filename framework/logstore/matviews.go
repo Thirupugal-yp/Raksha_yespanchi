@@ -781,7 +781,8 @@ func canUseMatViewFilters(f SearchFilters) bool {
 		len(f.CacheHitTypes) == 0 &&
 		len(f.TeamIDs) == 0 &&
 		len(f.BusinessUnitIDs) == 0 &&
-		len(f.CustomerIDs) == 0
+		len(f.CustomerIDs) == 0 &&
+		len(f.UserIDs) == 0
 }
 
 // canUseMatView checks both that materialized views are ready (created and

@@ -73,14 +73,13 @@ func (rl *TableRateLimit) BeforeSave(tx *gorm.DB) error {
 		return fmt.Errorf("request_reset_duration is required when request_max_limit is set")
 	}
 
-	// Making sure token limit is greater than zero
-	if rl.TokenMaxLimit != nil && *rl.TokenMaxLimit <= 0 {
-		return fmt.Errorf("token_max_limit cannot be zero or negative: %d", *rl.TokenMaxLimit)
+	// Zero is a valid hard stop. Negative limits are rejected.
+	if rl.TokenMaxLimit != nil && *rl.TokenMaxLimit < 0 {
+		return fmt.Errorf("token_max_limit cannot be negative: %d", *rl.TokenMaxLimit)
 	}
 
-	// Making sure request limit is greater than zero
-	if rl.RequestMaxLimit != nil && *rl.RequestMaxLimit <= 0 {
-		return fmt.Errorf("request_max_limit cannot be zero or negative: %d", *rl.RequestMaxLimit)
+	if rl.RequestMaxLimit != nil && *rl.RequestMaxLimit < 0 {
+		return fmt.Errorf("request_max_limit cannot be negative: %d", *rl.RequestMaxLimit)
 	}
 
 	return nil

@@ -492,7 +492,7 @@ export function BusinessUnitsView() {
 
 	return (
 		<TooltipProvider>
-			<div className="grid h-full grid-cols-1 gap-4 lg:grid-cols-[1fr_360px]">
+			<div className="grid h-full min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(220px,320px)]">
 			<AlertDialog open={showBulkDeleteDialog} onOpenChange={setShowBulkDeleteDialog}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
@@ -515,8 +515,8 @@ export function BusinessUnitsView() {
 				</AlertDialogContent>
 			</AlertDialog>
 
-			<div className="flex flex-col gap-4">
-				<div className="flex items-center justify-between">
+			<div className="flex min-w-0 flex-col gap-4">
+				<div className="flex flex-wrap items-center justify-between gap-3">
 					<div>
 						<h1 className="flex items-center gap-2 text-2xl font-semibold">
 							<Building2 className="h-6 w-6" />
@@ -587,6 +587,7 @@ export function BusinessUnitsView() {
 					) : null}
 				</div>
 
+				<div className="min-w-0 overflow-x-auto">
 				<Table>
 					<TableHeader>
 						<TableRow>
@@ -604,7 +605,7 @@ export function BusinessUnitsView() {
 							<TableHead>Tokens</TableHead>
 							<TableHead>Requests</TableHead>
 							<TableHead>Teams</TableHead>
-							<TableHead />
+							<TableHead className="sticky right-0 z-10 bg-muted/50 text-right">Actions</TableHead>
 						</TableRow>
 					</TableHeader>
 					<TableBody>
@@ -672,7 +673,7 @@ export function BusinessUnitsView() {
 											return <span className="text-sm">{count}</span>;
 										})()}
 									</TableCell>
-									<TableCell className="text-right">
+									<TableCell className="sticky right-0 z-10 bg-background text-right">
 										<div className="flex items-center justify-end gap-1">
 											<Button
 												size="icon"
@@ -707,6 +708,7 @@ export function BusinessUnitsView() {
 						)}
 					</TableBody>
 				</Table>
+				</div>
 				<DataTablePagination
 					offset={offset}
 					limit={limit}
@@ -722,7 +724,7 @@ export function BusinessUnitsView() {
 				/>
 			</div>
 
-			<div className="rounded-xl border p-4">
+			<div className="min-w-0 rounded-xl border p-4">
 				{!selected ? (
 					<p className="text-muted-foreground text-sm">Select a business unit to see its teams.</p>
 				) : (

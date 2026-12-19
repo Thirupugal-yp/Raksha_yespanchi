@@ -963,6 +963,7 @@ function TeamFilter({ filters, onFiltersChange, defaultOpen }: FilterComponentPr
 				inputRef={searchInputRef}
 				placeholder="Search or add a team"
 				items={dedup(availableTeams).map((name) => ({ key: name, label: name }))}
+				allowCustom
 				isSelected={isSelected}
 				onToggle={toggle}
 				onSearch={setSearchQuery}

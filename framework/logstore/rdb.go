@@ -231,13 +231,15 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 		baseQuery = baseQuery.Where("routing_rule_id IN ?", filters.RoutingRuleIDs)
 	}
 	if len(filters.TeamIDs) > 0 {
+		var sql string
+		var args []interface{}
 		if s.dialect() == "postgres" {
-			sql, args := multiValueDimensionFilterSQL("team_id", "team_ids", filters.TeamIDs)
-			baseQuery = baseQuery.Where(sql, args...)
+			sql, args = multiValueDimensionFilterSQL("team_id", "team_ids", filters.TeamIDs)
 		} else {
-			sql, args := nonPostgresMultiValueDimensionFilterSQL(s.dialect(), "team_id", "team_ids", filters.TeamIDs)
-			baseQuery = baseQuery.Where(sql, args...)
+			sql, args = nonPostgresMultiValueDimensionFilterSQL(s.dialect(), "team_id", "team_ids", filters.TeamIDs)
 		}
+		args = append(args, filters.TeamIDs)
+		baseQuery = baseQuery.Where("("+sql+" OR team_name IN ?)", args...)
 	}
 	if len(filters.CustomerIDs) > 0 {
 		if s.dialect() == "postgres" {
@@ -249,7 +251,7 @@ func (s *RDBLogStore) applyFilters(baseQuery *gorm.DB, filters SearchFilters) *g
 		}
 	}
 	if len(filters.UserIDs) > 0 {
-		baseQuery = baseQuery.Where("user_id IN ?", filters.UserIDs)
+		baseQuery = baseQuery.Where("(user_id IN ? OR user_name IN ?)", filters.UserIDs, filters.UserIDs)
 	}
 	if len(filters.BusinessUnitIDs) > 0 {
 		if s.dialect() == "postgres" {
@@ -3219,6 +3221,30 @@ func (s *RDBLogStore) applyLikeFilter(q *gorm.DB, column, search string) *gorm.D
 	}
 }
 
+func (s *RDBLogStore) applyLikeFilterAny(q *gorm.DB, columns []string, search string) *gorm.DB {
+	pattern := "%" + search + "%"
+	parts := make([]string, 0, len(columns))
+	args := make([]interface{}, 0, len(columns))
+	for _, column := range columns {
+		switch s.dialect() {
+		case "postgres":
+			parts = append(parts, column+" ILIKE ?")
+		case "oracle":
+			parts = append(parts, fmt.Sprintf("LOWER(DBMS_LOB.SUBSTR(%s, 4000, 1)) LIKE LOWER(?)", column))
+		case "sqlserver":
+			parts = append(parts, fmt.Sprintf("LOWER(%s) LIKE LOWER(?)", column))
+		default:
+			parts = append(parts, column+" LIKE ?")
+		}
+		args = append(args, pattern)
+	}
+	return q.Where("("+strings.Join(parts, " OR ")+")", args...)
+}
+
+func identityFilterPair(idCol, nameCol string) bool {
+	return (idCol == "user_id" && nameCol == "user_name") || (idCol == "team_id" && nameCol == "team_name")
+}
+
 // GetDistinctModels returns all unique non-empty model values using SELECT DISTINCT.
 // Scoped to recent data to avoid full table scans.
 func (s *RDBLogStore) GetDistinctModels(ctx context.Context, limit int, query string) ([]string, error) {
@@ -3289,26 +3315,42 @@ var allowedKeyPairColumns = map[string]struct{}{
 // matViewsReady the raw-table fallback (also ScopedDB-aware) serves
 // requests.
 func (s *RDBLogStore) GetDistinctKeyPairs(ctx context.Context, idCol, nameCol string, limit int, query string) ([]KeyPairResult, error) {
-	if s.dialect() == "postgres" && s.matViewsReady.Load() {
-		results, served, err := s.getDistinctKeyPairsFromMatView(ctx, idCol, nameCol, limit, query)
-		if served {
-			return results, err
-		}
-	}
 	if _, ok := allowedKeyPairColumns[idCol]; !ok {
 		return nil, fmt.Errorf("invalid id column: %s", idCol)
 	}
 	if _, ok := allowedKeyPairColumns[nameCol]; !ok {
 		return nil, fmt.Errorf("invalid name column: %s", nameCol)
 	}
+	// User filter dropdowns must include rows that only stored a user name.
+	// mv_filter_users requires both user_id and user_name, and CREATE IF NOT EXISTS
+	// will not rebuild an existing view, so user pairs read the raw table.
+	if s.dialect() == "postgres" && s.matViewsReady.Load() && !(idCol == "user_id" && nameCol == "user_name") {
+		results, served, err := s.getDistinctKeyPairsFromMatView(ctx, idCol, nameCol, limit, query)
+		if served {
+			return results, err
+		}
+	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -defaultFilterDataCutoffDays)
 	var results []KeyPairResult
 	dial := s.dialect()
-	q := s.ScopedDB(ctx).Model(&Log{}).
-		Select(fmt.Sprintf("DISTINCT %s as id, %s as name", idCol, nameCol)).
-		Where(dbdialect.NonEmptyColumn(dial, idCol)+" AND "+dbdialect.NonEmptyColumn(dial, nameCol)+" AND timestamp >= ?", cutoff)
-	if query != "" {
-		q = s.applyLikeFilter(q, nameCol, query)
+	q := s.ScopedDB(ctx).Model(&Log{})
+	if identityFilterPair(idCol, nameCol) {
+		q = q.Select(fmt.Sprintf(
+			"DISTINCT COALESCE(NULLIF(%s, ''), %s) as id, COALESCE(NULLIF(%s, ''), %s) as name",
+			idCol, nameCol, nameCol, idCol,
+		)).Where(
+			"("+dbdialect.NonEmptyColumn(dial, idCol)+" OR "+dbdialect.NonEmptyColumn(dial, nameCol)+") AND timestamp >= ?",
+			cutoff,
+		)
+		if query != "" {
+			q = s.applyLikeFilterAny(q, []string{nameCol, idCol}, query)
+		}
+	} else {
+		q = q.Select(fmt.Sprintf("DISTINCT %s as id, %s as name", idCol, nameCol)).
+			Where(dbdialect.NonEmptyColumn(dial, idCol)+" AND "+dbdialect.NonEmptyColumn(dial, nameCol)+" AND timestamp >= ?", cutoff)
+		if query != "" {
+			q = s.applyLikeFilter(q, nameCol, query)
+		}
 	}
 	if err := q.Order("name ASC").Limit(limit).Find(&results).Error; err != nil {
 		return nil, fmt.Errorf("failed to get distinct key pairs (%s, %s): %w", idCol, nameCol, err)

@@ -871,64 +871,61 @@ export function SettingsPanel() {
 	const showKeySelector = true;
 	// Members always get the budget strip (user budget always; VK meters only when a key is assigned).
 	const showMemberBudgetStrip = isMemberOnly;
+	const keySelectorProps = {
+		virtualKeys: providerVirtualKeys,
+		virtualKeyValue: virtualKeyId,
+		onVirtualKeyChange: (v: string | null) => {
+			if (isMemberOnly) setVirtualKeyId(v ?? "__auto__");
+			else onVirtualKeyChange(v ?? "__auto__");
+		},
+		virtualKeyValues: isMemberOnly
+			? virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__"
+				? [virtualKeyId]
+				: []
+			: allowedVirtualKeys && allowedVirtualKeys.length > 0
+				? allowedVirtualKeys
+				: virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__"
+					? [virtualKeyId]
+					: [],
+		onVirtualKeyValuesChange: isMemberOnly
+			? (next: string[]) => {
+					if (next.length > 0) {
+						setVirtualKeyId(next[next.length - 1]);
+					} else {
+						setVirtualKeyId("__auto__");
+					}
+				}
+			: (next: string[]) => {
+					const selectedValues = next.includes("*") ? providerVirtualKeys.map((vk) => vk.id) : next;
+					setAllowedVirtualKeys(selectedValues);
+					setMcpIncludeTools(null);
+					if (selectedValues.length === 0) {
+						setVirtualKeyId("__none__");
+						return;
+					}
+					const selectedKeys = providerVirtualKeys.filter((vk) => selectedValues.includes(vk.id));
+					const activeKey = selectedKeys.find((vk) => vk.id === virtualKeyId) || selectedKeys[0];
+					if (!activeKey) return;
+					setVirtualKeyId(activeKey.id);
+					pruneSelectionToKeys(selectedKeys);
+				},
+		provider,
+		model,
+		providerLabel: getProviderLabel(provider),
+		targetUserBudget,
+		targetUserUsage,
+		targetUserRateLimit: isMemberOnly ? undefined : targetUser?.rate_limit !== undefined ? Number(targetUser.rate_limit) : undefined,
+		targetUserRequestUsage: isMemberOnly ? undefined : (targetUser?.request_current_usage ?? targetUser?.rate_limit_current_usage),
+		targetUserTokenUsage: isMemberOnly ? undefined : targetUser?.token_current_usage,
+		targetUserLabel,
+		onRefreshBudgets: handleRefreshBudgets,
+		isRefreshingBudgets,
+		disabled: !canUpdate,
+	};
 	const keySelector =
-		showKeySelector || showMemberBudgetStrip ? (
-			<ApiKeySelectorView
-				virtualKeys={providerVirtualKeys}
-				virtualKeyValue={virtualKeyId}
-				onVirtualKeyChange={(v) => {
-					if (isMemberOnly) setVirtualKeyId(v ?? "__auto__");
-					else onVirtualKeyChange(v ?? "__auto__");
-				}}
-				virtualKeyValues={
-					isMemberOnly
-						? virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__"
-							? [virtualKeyId]
-							: []
-						: allowedVirtualKeys && allowedVirtualKeys.length > 0
-							? allowedVirtualKeys
-							: virtualKeyId && virtualKeyId !== "__auto__" && virtualKeyId !== "__none__"
-								? [virtualKeyId]
-								: []
-				}
-				onVirtualKeyValuesChange={
-					isMemberOnly
-						? (next) => {
-								if (next.length > 0) {
-									setVirtualKeyId(next[next.length - 1]);
-								} else {
-									setVirtualKeyId("__auto__");
-								}
-							}
-						: (next) => {
-								const selectedValues = next.includes("*") ? providerVirtualKeys.map((vk) => vk.id) : next;
-								setAllowedVirtualKeys(selectedValues);
-								setMcpIncludeTools(null);
-								if (selectedValues.length === 0) {
-									setVirtualKeyId("__none__");
-									return;
-								}
-								const selectedKeys = providerVirtualKeys.filter((vk) => selectedValues.includes(vk.id));
-								const activeKey = selectedKeys.find((vk) => vk.id === virtualKeyId) || selectedKeys[0];
-								if (!activeKey) return;
-								setVirtualKeyId(activeKey.id);
-								pruneSelectionToKeys(selectedKeys);
-						  }
-				}
-				provider={provider}
-				model={model}
-				providerLabel={getProviderLabel(provider)}
-				targetUserBudget={targetUserBudget}
-				targetUserUsage={targetUserUsage}
-				targetUserRateLimit={isMemberOnly ? undefined : (targetUser?.rate_limit !== undefined ? Number(targetUser.rate_limit) : undefined)}
-				targetUserRequestUsage={isMemberOnly ? undefined : (targetUser?.request_current_usage ?? targetUser?.rate_limit_current_usage)}
-				targetUserTokenUsage={isMemberOnly ? undefined : targetUser?.token_current_usage}
-				targetUserLabel={targetUserLabel}
-				onRefreshBudgets={handleRefreshBudgets}
-				isRefreshingBudgets={isRefreshingBudgets}
-				disabled={!canUpdate}
-			/>
-		) : null;
+		showKeySelector || showMemberBudgetStrip ? <ApiKeySelectorView {...keySelectorProps} part="vk" /> : null;
+	const keyLimitCards =
+		showKeySelector || showMemberBudgetStrip ? <ApiKeySelectorView {...keySelectorProps} part="limits" /> : null;
 
 	type SettingsSection = "parameters" | "deployments";
 	const [openSection, setOpenSection] = useState<SettingsSection | undefined>("parameters");
@@ -1013,6 +1010,13 @@ export function SettingsPanel() {
 							className="min-h-0 flex-1 overflow-y-auto pt-0 pb-8 pr-1.5 custom-scrollbar"
 						>
 							<div className="space-y-3.5">
+								{keySelector}
+								{isMemberOnly && providerVirtualKeys.length === 0 && (
+									<p className="text-amber-600 text-xs" data-testid="settings-no-member-key">
+										No virtual key or API key is available for this prompt.
+									</p>
+								)}
+
 								<div className="flex flex-col gap-1.5" data-testid="settings-provider">
 									<Label className="text-muted-foreground text-xs font-medium uppercase">Provider</Label>
 									<ComboboxSelect
@@ -1105,12 +1109,8 @@ export function SettingsPanel() {
 									/>
 								</div>
 
-								{keySelector}
-								{isMemberOnly && providerVirtualKeys.length === 0 && (
-									<p className="text-amber-600 text-xs" data-testid="settings-no-member-key">
-										No virtual key or API key is available for this prompt.
-									</p>
-								)}
+								{keyLimitCards}
+
 								{isVkSelected && (!isMemberOnly || mcpIncludeTools === null || mcpIncludeTools.length > 0) && (
 									<div className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/20 p-2" data-testid="settings-mcp-status">
 										<div className="flex items-center justify-between">

@@ -704,7 +704,7 @@ export default function UsersView() {
 					{selectedGuardEmail ? (
 						<span className="font-mono text-foreground">{selectedGuardEmail}</span>
 					) : (
-						<span className="text-amber-400">
+						<span className="text-amber-700 dark:text-amber-400">
 							No email on this Guard yet — will save this user&apos;s email as the warning-mail default on save.
 						</span>
 					)}
@@ -1582,7 +1582,7 @@ export default function UsersView() {
 			<div className="border-border/40 flex flex-col items-start justify-between gap-4 border-b pb-6 md:flex-row md:items-center">
 				<div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
 					<h1 className="text-primary flex items-center gap-2 text-2xl font-semibold tracking-tight">
-						<Users className="h-6 w-6 text-teal-400" />
+						<Users className="h-6 w-6 text-teal-700 dark:text-teal-400" />
 						User Governance
 					</h1>
 					{!hasUpdateAccess && (
@@ -1596,15 +1596,15 @@ export default function UsersView() {
 							className={cn(
 								"inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border shadow-sm",
 								userQuota.remaining <= 0
-									? "border-red-500/40 bg-red-500/10 text-red-400"
-									: "border-teal-500/30 bg-teal-500/10 text-teal-300",
+									? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400"
+									: "border-teal-500/30 bg-teal-500/10 text-teal-800 dark:text-teal-300",
 							)}
 							title={`License allocation: ${userQuota.used}/${userQuota.max} users in use`}
 						>
 							{userQuota.remaining <= 0 ? (
 								<Shield className="h-3.5 w-3.5 text-red-400" />
 							) : (
-								<ShieldCheck className="h-3.5 w-3.5 text-teal-400" />
+								<ShieldCheck className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
 							)}
 							License Quota: {userQuota.used}/{userQuota.max} Users
 							{userQuota.remaining <= 0 ? " (Capacity Reached)" : ` (${userQuota.remaining} left)`}
@@ -1650,8 +1650,8 @@ export default function UsersView() {
 			) : null}
 
 			{/* Search + role filter */}
-			<div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-				<div className="relative w-full max-w-sm">
+			<div className="flex w-full flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+				<div className="relative w-full min-w-[16rem] max-w-md shrink-0 sm:w-80">
 					<Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
 					<Input
 						placeholder={
@@ -1661,7 +1661,7 @@ export default function UsersView() {
 						}
 						value={searchQuery}
 						onChange={(e) => setSearchQuery(e.target.value)}
-						className="bg-muted/30 border-border/50 rounded-lg pl-9 pr-9 focus:border-teal-500/50"
+						className="bg-background text-foreground border-border/50 rounded-lg pl-9 pr-9 focus:border-teal-500/50"
 						data-testid="users-search-input"
 					/>
 					{searchQuery ? (
@@ -1721,8 +1721,8 @@ export default function UsersView() {
 			</div>
 
 			{roleFilter === "allowed" && userQuota ? (
-				<div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
-					<Key className="h-4 w-4 text-emerald-400 shrink-0" />
+				<div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
+					<Key className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
 					<span>
 						<strong>License Key Capacity:</strong> {userQuota.limited ? `${userQuota.max} users allowed` : "Unlimited users allowed"} — Currently {userQuota.used} active ({userQuota.remaining} remaining seats available).
 					</span>
@@ -1738,7 +1738,7 @@ export default function UsersView() {
 					className="flex flex-col items-center justify-center gap-3 rounded-xl border border-red-500/30 bg-red-500/5 py-16 text-center"
 					data-testid="users-load-error"
 				>
-					<p className="text-base font-medium text-red-400">Could not load users</p>
+					<p className="text-base font-medium text-red-700 dark:text-red-400">Could not load users</p>
 					<p className="text-muted-foreground max-w-md text-sm">{getErrorMessage(usersErrorDetail)}</p>
 					<Button variant="outline" size="sm" onClick={() => refetchUsers()}>
 						Retry
@@ -1750,8 +1750,8 @@ export default function UsersView() {
 					<div className="flex flex-col gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 sm:flex-row sm:items-center sm:justify-between">
 						<div className="space-y-1">
 							<div className="flex items-center gap-2">
-								<Clock className="h-5 w-5 text-amber-400" />
-								<h2 className="text-base font-semibold text-amber-300">
+								<Clock className="h-5 w-5 text-amber-700 dark:text-amber-400" />
+								<h2 className="text-base font-semibold text-amber-800 dark:text-amber-300">
 									Pending Approvals ({pendingUsers.length}{searchQuery && pendingUsers.length !== unapprovedUsers.length ? ` of ${unapprovedUsers.length}` : ""})
 								</h2>
 							</div>
@@ -1792,7 +1792,7 @@ export default function UsersView() {
 											<TableCell className="text-sm text-muted-foreground">
 												{user.email || "—"}
 												{user.status === "email_unverified" && (
-													<span className="ml-2 inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+													<span className="ml-2 inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
 														Email not verified
 													</span>
 												)}
@@ -1805,10 +1805,10 @@ export default function UsersView() {
 											<TableCell>
 												<span
 													className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${user.role === "admin"
-															? "border-teal-500/20 bg-teal-500/10 text-teal-400"
+															? "border-teal-500/20 bg-teal-500/10 text-teal-700 dark:text-teal-400"
 															: user.role === "sub_admin"
-																? "border-purple-500/20 bg-purple-500/10 text-purple-400"
-																: "border-blue-500/20 bg-blue-500/10 text-blue-400"
+																? "border-purple-500/20 bg-purple-500/10 text-purple-700 dark:text-purple-400"
+																: "border-blue-500/20 bg-blue-500/10 text-blue-700 dark:text-blue-400"
 														}`}
 												>
 													{user.role === "admin" ? <Shield className="h-3 w-3" /> : user.role === "sub_admin" ? <ShieldCheck className="h-3 w-3" /> : <Users className="h-3 w-3" />}
@@ -1878,8 +1878,8 @@ export default function UsersView() {
 					<div className="flex flex-col gap-2 rounded-xl border border-rose-500/20 bg-rose-500/5 p-4 sm:flex-row sm:items-center sm:justify-between">
 						<div className="space-y-1">
 							<div className="flex items-center gap-2">
-								<UserX className="h-5 w-5 text-rose-400" />
-								<h2 className="text-base font-semibold text-rose-300">
+								<UserX className="h-5 w-5 text-rose-600 dark:text-rose-400" />
+								<h2 className="text-base font-semibold text-rose-700 dark:text-rose-300">
 									Rejected Users ({filteredRejectedUsers.length}{searchQuery && filteredRejectedUsers.length !== rejectedUsers.length ? ` of ${rejectedUsers.length}` : ""})
 								</h2>
 							</div>
@@ -1925,7 +1925,7 @@ export default function UsersView() {
 												</TableCell>
 												<TableCell className="font-medium">
 													<div className="flex items-center gap-2">
-														<div className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/10 text-xs font-bold text-rose-400 uppercase">
+														<div className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/10 text-xs font-bold text-rose-600 dark:text-rose-400 uppercase">
 															{user.username.slice(0, 2)}
 														</div>
 														{user.username}
@@ -1937,10 +1937,10 @@ export default function UsersView() {
 												<TableCell>
 													<span
 														className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${user.role === "admin"
-																? "border-teal-500/20 bg-teal-500/10 text-teal-400"
+																? "border-teal-500/20 bg-teal-500/10 text-teal-700 dark:text-teal-400"
 																: user.role === "sub_admin"
-																	? "border-purple-500/20 bg-purple-500/10 text-purple-400"
-																	: "border-blue-500/20 bg-blue-500/10 text-blue-400"
+																	? "border-purple-500/20 bg-purple-500/10 text-purple-700 dark:text-purple-400"
+																	: "border-blue-500/20 bg-blue-500/10 text-blue-700 dark:text-blue-400"
 															}`}
 													>
 														{user.role === "admin" ? <Shield className="h-3 w-3" /> : user.role === "sub_admin" ? <ShieldCheck className="h-3 w-3" /> : <Users className="h-3 w-3" />}
@@ -1979,8 +1979,8 @@ export default function UsersView() {
 					<div className="flex flex-col gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 sm:flex-row sm:items-center sm:justify-between">
 						<div className="space-y-1">
 							<div className="flex items-center gap-2">
-								<Ban className="h-5 w-5 text-amber-400" />
-								<h2 className="text-base font-semibold text-amber-300">
+								<Ban className="h-5 w-5 text-amber-700 dark:text-amber-400" />
+								<h2 className="text-base font-semibold text-amber-800 dark:text-amber-300">
 									Blocked Accounts ({filteredBlockedUsers.length}{searchQuery && filteredBlockedUsers.length !== blockedUsers.length ? ` of ${blockedUsers.length}` : ""})
 								</h2>
 							</div>
@@ -2019,11 +2019,11 @@ export default function UsersView() {
 											</TableCell>
 											<TableCell className="font-medium">
 												<div className="flex items-center gap-2">
-													<div className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-500/10 text-xs font-bold text-amber-400 uppercase">
+													<div className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-500/10 text-xs font-bold text-amber-700 dark:text-amber-400 uppercase">
 														{user.username.slice(0, 2)}
 													</div>
 													{user.username}
-													<span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-400">
+													<span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400">
 														Blocked
 													</span>
 												</div>
@@ -2034,10 +2034,10 @@ export default function UsersView() {
 											<TableCell>
 												<span
 													className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${user.role === "admin"
-															? "border-teal-500/20 bg-teal-500/10 text-teal-400"
+															? "border-teal-500/20 bg-teal-500/10 text-teal-700 dark:text-teal-400"
 															: user.role === "sub_admin"
-																? "border-purple-500/20 bg-purple-500/10 text-purple-400"
-																: "border-blue-500/20 bg-blue-500/10 text-blue-400"
+																? "border-purple-500/20 bg-purple-500/10 text-purple-700 dark:text-purple-400"
+																: "border-blue-500/20 bg-blue-500/10 text-blue-700 dark:text-blue-400"
 														}`}
 												>
 													{user.role === "admin" ? <Shield className="h-3 w-3" /> : user.role === "sub_admin" ? <ShieldCheck className="h-3 w-3" /> : <Users className="h-3 w-3" />}
@@ -2143,7 +2143,7 @@ export default function UsersView() {
 													/>
 												</TableCell>
 												<TableCell className="flex items-center gap-2 font-medium">
-													<div className="flex h-8 w-8 items-center justify-center rounded-full bg-teal-500/10 text-xs font-bold text-teal-400 uppercase">
+													<div className="flex h-8 w-8 items-center justify-center rounded-full bg-teal-500/10 text-xs font-bold text-teal-700 dark:text-teal-400 uppercase">
 														{user.username.slice(0, 2)}
 													</div>
 													{user.username}
@@ -2153,7 +2153,7 @@ export default function UsersView() {
 														</span>
 													)}
 													{user.status === "disabled" && (
-														<span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-400">
+														<span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400">
 															Disabled
 														</span>
 													)}
@@ -2162,10 +2162,10 @@ export default function UsersView() {
 												<TableCell>
 													<span
 														className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${user.role === "admin"
-																? "border-teal-500/20 bg-teal-500/10 text-teal-400"
+																? "border-teal-500/20 bg-teal-500/10 text-teal-700 dark:text-teal-400"
 																: user.role === "sub_admin"
-																	? "border-purple-500/20 bg-purple-500/10 text-purple-400"
-																	: "border-blue-500/20 bg-blue-500/10 text-blue-400"
+																	? "border-purple-500/20 bg-purple-500/10 text-purple-700 dark:text-purple-400"
+																	: "border-blue-500/20 bg-blue-500/10 text-blue-700 dark:text-blue-400"
 															}`}
 													>
 														<Shield className="h-3 w-3" />
@@ -2276,7 +2276,7 @@ export default function UsersView() {
 			<Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
 				<DialogContent className="bg-background border-border/80 text-foreground sm:max-w-[520px]">
 					<DialogHeader>
-						<DialogTitle className="flex items-center gap-2 text-teal-400">
+						<DialogTitle className="flex items-center gap-2 text-teal-700 dark:text-teal-400">
 							<Users className="h-5 w-5" /> Add New User
 						</DialogTitle>
 						{userQuota?.limited && (
@@ -2284,8 +2284,8 @@ export default function UsersView() {
 								className={cn(
 									"mt-2 rounded-lg border p-2.5 text-xs",
 									userQuota.remaining <= 0
-										? "border-red-500/40 bg-red-500/10 text-red-400"
-										: "border-teal-500/30 bg-teal-500/10 text-teal-300",
+										? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400"
+										: "border-teal-500/30 bg-teal-500/10 text-teal-800 dark:text-teal-300",
 								)}
 							>
 								<strong>Enterprise License Quota:</strong> {userQuota.used} of {userQuota.max} accounts allocated (
@@ -2312,7 +2312,7 @@ export default function UsersView() {
 								}
 							/>
 							{formFieldErrors.username ? (
-								<p className="text-rose-400 text-xs">{formFieldErrors.username}</p>
+								<p className="text-rose-600 dark:text-rose-400 text-xs">{formFieldErrors.username}</p>
 							) : null}
 						</div>
 						<div className="space-y-2">
@@ -2334,7 +2334,7 @@ export default function UsersView() {
 								}
 							/>
 							{formFieldErrors.email ? (
-								<p className="text-rose-400 text-xs">{formFieldErrors.email}</p>
+								<p className="text-rose-600 dark:text-rose-400 text-xs">{formFieldErrors.email}</p>
 							) : (
 								<p className="text-muted-foreground text-xs">
 									A temporary password is emailed here. First login asks them to set a new password (no OTP on that step).
@@ -2346,7 +2346,7 @@ export default function UsersView() {
 							<label className="text-muted-foreground text-sm font-medium">Role</label>
 							<p className="text-muted-foreground text-xs">
 								Permission role from Roles &amp; Permissions. Team membership is chosen separately below.{" "}
-								<a href="/workspace/governance/rbac" className="text-teal-400 underline-offset-2 hover:underline">
+								<a href="/workspace/governance/rbac" className="text-teal-700 dark:text-teal-400 underline-offset-2 hover:underline">
 									Manage roles
 								</a>
 							</p>
@@ -2470,7 +2470,7 @@ export default function UsersView() {
 			<Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
 				<DialogContent className="bg-background border-border/80 text-foreground sm:max-w-[520px]">
 					<DialogHeader>
-						<DialogTitle className="flex items-center gap-2 text-teal-400">
+						<DialogTitle className="flex items-center gap-2 text-teal-700 dark:text-teal-400">
 							<Key className="h-5 w-5" /> Edit User Settings
 						</DialogTitle>
 					</DialogHeader>
@@ -2499,7 +2499,7 @@ export default function UsersView() {
 								}
 							/>
 							{formFieldErrors.username ? (
-								<p className="text-rose-400 text-xs">{formFieldErrors.username}</p>
+								<p className="text-rose-600 dark:text-rose-400 text-xs">{formFieldErrors.username}</p>
 							) : null}
 						</div>
 						<div className="space-y-2">
@@ -2521,7 +2521,7 @@ export default function UsersView() {
 								}
 							/>
 							{formFieldErrors.email ? (
-								<p className="text-rose-400 text-xs">{formFieldErrors.email}</p>
+								<p className="text-rose-600 dark:text-rose-400 text-xs">{formFieldErrors.email}</p>
 							) : null}
 						</div>
 						{guardAgentPicker}
@@ -2541,7 +2541,7 @@ export default function UsersView() {
 							<label className="text-muted-foreground text-sm font-medium">Role</label>
 							<p className="text-muted-foreground text-xs">
 								Permission role from Roles &amp; Permissions. Team membership is chosen separately below.{" "}
-								<a href="/workspace/governance/rbac" className="text-teal-400 underline-offset-2 hover:underline">
+								<a href="/workspace/governance/rbac" className="text-teal-700 dark:text-teal-400 underline-offset-2 hover:underline">
 									Manage roles
 								</a>
 							</p>
