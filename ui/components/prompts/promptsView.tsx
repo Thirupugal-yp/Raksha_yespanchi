@@ -87,47 +87,52 @@ export default function PromptsView() {
 				)}
 
 				<ResizablePanel defaultSize={isSidebarOpen ? "78%" : "100%"} minSize="40%" className="flex min-h-0 flex-col overflow-hidden">
-					<div className="bg-card flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-md">
-						{selectedPromptId ? (
-							<div className="flex h-full min-h-0 flex-col">
-								<PromptsViewHeader />
+					{selectedPromptId ? (
+						<ResizablePanelGroup
+							key={`settings-group-${isSettingsOpen ? "expanded" : "collapsed"}`}
+							direction="horizontal"
+							className="h-full min-h-0 flex-1"
+						>
+							<ResizablePanel
+								defaultSize={isSettingsOpen ? "72%" : "100%"}
+								minSize="40%"
+								className="flex min-h-0 flex-col overflow-hidden"
+							>
+								<div className="bg-card flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-md">
+									<PromptsViewHeader />
 
-								{playgroundError ? (
-									<div className="flex flex-1 items-center justify-center p-4">
-										<Alert variant="destructive" className="max-w-md">
-											<AlertCircle className="h-4 w-4" />
-											<AlertDescription>{playgroundError}</AlertDescription>
-										</Alert>
-									</div>
-								) : isLoadingPlayground ? (
-									<div className="flex flex-1 items-center justify-center">
-										<Loader2 className="text-muted-foreground h-5 w-5 animate-spin" />
-									</div>
-								) : (
-									<ResizablePanelGroup
-										key={`inner-group-${isSettingsOpen ? "expanded" : "collapsed"}`}
-										direction="horizontal"
-										className="min-h-0 flex-1"
+									{playgroundError ? (
+										<div className="flex flex-1 items-center justify-center p-4">
+											<Alert variant="destructive" className="max-w-md">
+												<AlertCircle className="h-4 w-4" />
+												<AlertDescription>{playgroundError}</AlertDescription>
+											</Alert>
+										</div>
+									) : isLoadingPlayground ? (
+										<div className="flex flex-1 items-center justify-center">
+											<Loader2 className="text-muted-foreground h-5 w-5 animate-spin" />
+										</div>
+									) : (
+										<PlaygroundPanel />
+									)}
+								</div>
+							</ResizablePanel>
+							{isSettingsOpen && (
+								<>
+									<ResizableHandle className="ml-1 bg-transparent" />
+									<ResizablePanel
+										defaultSize="28%"
+										minSize="20%"
+										maxSize="40%"
+										className="bg-card ml-1 overflow-hidden rounded-l-md"
 									>
-										<ResizablePanel
-											defaultSize={isSettingsOpen ? "68%" : "100%"}
-											minSize="35%"
-											className="flex min-h-0 flex-col overflow-hidden"
-										>
-											<PlaygroundPanel />
-										</ResizablePanel>
-										{isSettingsOpen && (
-											<>
-												<ResizableHandle />
-												<ResizablePanel defaultSize="32%" minSize="22%" maxSize="50%" className="flex min-h-0 flex-col overflow-hidden">
-													<SettingsPanel />
-												</ResizablePanel>
-											</>
-										)}
-									</ResizablePanelGroup>
-								)}
-							</div>
-						) : (
+										<SettingsPanel />
+									</ResizablePanel>
+								</>
+							)}
+						</ResizablePanelGroup>
+					) : (
+						<div className="bg-card flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-md">
 							<div className="flex h-full flex-col">
 								<div className="flex items-center justify-between gap-4 border-b px-4 py-3">
 									{!isSidebarOpen ? (
@@ -162,8 +167,8 @@ export default function PromptsView() {
 									<EmptyState />
 								</div>
 							</div>
-						)}
-					</div>
+						</div>
+					)}
 				</ResizablePanel>
 			</ResizablePanelGroup>
 		</div>

@@ -99,6 +99,29 @@ function mcpClientForTool(value: string, clientNames: string[]): string | undefi
 	return [...clientNames].sort((a, b) => b.length - a.length).find((name) => value === `${name}-*` || value.startsWith(`${name}-`));
 }
 
+function SettingsPanelHeader({ onClose }: { onClose: () => void }) {
+	return (
+		<div className="flex items-center justify-between gap-2 border-b p-3">
+			<span className="text-sm font-semibold">Settings & Keys</span>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant="ghost"
+						size="icon"
+						className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+						onClick={onClose}
+						data-testid="settings-panel-close-btn"
+						aria-label="Collapse settings"
+					>
+						<PanelRightClose className="h-4 w-4" />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent side="left">Collapse settings</TooltipContent>
+			</Tooltip>
+		</div>
+	);
+}
+
 export function SettingsPanel() {
 	const {
 		provider,
@@ -937,7 +960,8 @@ export function SettingsPanel() {
 
 	if (isInitialLoading) {
 		return (
-			<div className="flex h-full flex-col">
+			<div className="flex h-full min-h-0 flex-col">
+				<SettingsPanelHeader onClose={toggleSettings} />
 				<div className="space-y-6 p-4">
 					<div className="flex flex-col gap-2">
 						<Skeleton className="h-4 w-16" />
@@ -954,6 +978,7 @@ export function SettingsPanel() {
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
+			<SettingsPanelHeader onClose={toggleSettings} />
 			<div className="flex min-h-0 flex-1 flex-col px-4 pt-2 pb-4">
 				{settingsQueryFailed ? (
 					<div className="mb-3">
@@ -963,24 +988,6 @@ export function SettingsPanel() {
 						/>
 					</div>
 				) : null}
-				<div className="flex items-center justify-between pb-2 border-b mb-1">
-					<span className="text-xs font-semibold uppercase text-muted-foreground tracking-wider">Settings & Keys</span>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								variant="ghost"
-								size="icon"
-								className="h-6 w-6 text-muted-foreground hover:text-foreground"
-								onClick={toggleSettings}
-								data-testid="settings-panel-close-btn"
-								aria-label="Collapse settings"
-							>
-								<PanelRightClose className="h-3.5 w-3.5" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="left">Collapse settings</TooltipContent>
-					</Tooltip>
-				</div>
 				{!canUpdate && (
 					<div className="flex items-center gap-2 rounded-md bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs text-amber-600 dark:text-amber-400 font-medium mb-2 mt-1" data-testid="settings-view-only-banner">
 						<Eye className="h-4 w-4 shrink-0" />

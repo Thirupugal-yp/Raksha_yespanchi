@@ -16,7 +16,6 @@ import { Message, MessageRole } from "@/lib/message";
 import { getErrorMessage, useIsAuthEnabledQuery, useGetProviderGovernanceQuery } from "@/lib/store";
 import {
 	useCreateSessionMutation,
-	useDeleteSessionMutation,
 	useGetAssignableVirtualKeysQuery,
 	useGetSessionsQuery,
 	useGetVersionsQuery,
@@ -30,14 +29,14 @@ import {
 	Check,
 	Eye,
 	GitCommit,
-	History,
 	MoreHorizontal,
 	PanelLeftClose,
 	PanelLeftOpen,
+	PanelRightClose,
+	PanelRightOpen,
 	PencilIcon,
 	Save,
 	ShieldCheck,
-	SlidersHorizontal,
 	Trash2,
 } from "lucide-react";
 import { parseAsInteger, useQueryStates } from "nuqs";
@@ -190,7 +189,6 @@ export default function PromptsViewHeader() {
 	}, [isUserRole, selectedPrompt?.latest_version, provider, model, virtualKeyId, allowedProviders, allowedModels, allowedVirtualKeys]);
 
 	const [sessionsOpen, setSessionsOpen] = useState(false);
-	const [retrieveOpen, setRetrieveOpen] = useState(false);
 
 	const onSessionSaved = useCallback(
 		(session: PromptSession) => {
@@ -223,23 +221,6 @@ export default function PromptsViewHeader() {
 	const [createSession, { isLoading: isCreatingSession }] = useCreateSessionMutation();
 	const [updateSession, { isLoading: isUpdatingSession }] = useUpdateSessionMutation();
 	const [renameSession] = useRenameSessionMutation();
-	const [deleteSession] = useDeleteSessionMutation();
-
-	const handleDeleteSession = useCallback(
-		async (sessionId: number) => {
-			if (!selectedPrompt) return;
-			try {
-				await deleteSession({ id: sessionId, promptId: selectedPrompt.id }).unwrap();
-				if (selectedSessionId === sessionId) {
-					setUrlState({ sessionId: null, versionId: null });
-				}
-				toast.success("Chat deleted");
-			} catch (err) {
-				toast.error("Failed to delete chat", { description: getErrorMessage(err) });
-			}
-		},
-		[selectedPrompt, deleteSession, selectedSessionId, setUrlState],
-	);
 
 	const versions = versionsData?.versions ?? [];
 	const sessions = sessionsData?.sessions ?? [];
@@ -503,64 +484,24 @@ export default function PromptsViewHeader() {
 						</Badge>
 					)}
 				</div>
-				<div className="flex flex-wrap items-center gap-2">
-					{messages.length > 1 && (
-						<Button
-							variant="ghost"
-							size="sm"
-							className="h-8 gap-1.5"
-							data-testid="header-clear"
-							onClick={handleClearConversation}
-							disabled={isStreaming}
-						>
-							<Trash2 className="h-4 w-4" />
-							Clear Chat
-						</Button>
-					)}
-					<PromptHistoryControls />
-					<DropdownMenu open={retrieveOpen} onOpenChange={setRetrieveOpen}>
-						<DropdownMenuTrigger asChild>
+				<div className="flex w-full flex-wrap items-center gap-2">
+					<Tooltip>
+						<TooltipTrigger asChild>
 							<Button
-								variant="outline"
-								size="sm"
-								className="h-8 gap-1.5 bg-transparent"
-								data-testid="header-retrieve-chat"
-								disabled={!selectedPrompt || isStreaming}
+								variant="ghost"
+								size="icon"
+								className="text-muted-foreground hover:text-foreground h-8 w-8"
+								data-testid="header-clear"
+								aria-label="Clear Chat"
+								onClick={handleClearConversation}
+								disabled={isStreaming}
 							>
-								<History className="h-4 w-4" />
-								Retrieve Chat
+								<Trash2 className="h-4 w-4" />
 							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end" className="w-[22rem] p-0">
-							<div className="border-b px-3 py-2">
-								<p className="text-sm font-medium">Retrieve Chat</p>
-								<p className="text-muted-foreground text-xs">Search, open, rename, or delete a previous chat.</p>
-							</div>
-							<Command>
-								<CommandInput placeholder="Search by name, date, or user..." data-testid="header-retrieve-chat-search" />
-								<CommandList className="max-h-72">
-									<CommandEmpty>{sessions.length === 0 ? "No saved chats yet. Save a session first." : "No matching chats."}</CommandEmpty>
-									<CommandGroup>
-										{[...sessions].reverse().map((session) => (
-											<SessionItem
-												key={session.id}
-												session={session}
-												isSelected={selectedSessionId === session.id}
-												showPreview
-												onSelect={() => {
-													setUrlState({ sessionId: session.id, versionId: null });
-													setRetrieveOpen(false);
-													toast.success("Chat retrieved");
-												}}
-												onRename={canUpdate ? (name) => handleRenameSession(session.id, name) : undefined}
-												onDelete={canUpdate || canDelete ? () => handleDeleteSession(session.id) : undefined}
-											/>
-										))}
-									</CommandGroup>
-								</CommandList>
-							</Command>
-						</DropdownMenuContent>
-					</DropdownMenu>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">Clear Chat</TooltipContent>
+					</Tooltip>
+					<PromptHistoryControls />
 					{!isUserRole && (
 						<>
 							<SplitButton
@@ -655,18 +596,6 @@ export default function PromptsViewHeader() {
 								<GitCommit className="h-4 w-4" />
 								Commit Version
 							</SplitButton>
-							{!isUserRole && canUpdate && selectedPrompt && (
-								<Button
-									variant="outline"
-									size="sm"
-									className="h-8 gap-1.5 bg-transparent"
-									data-testid="header-prompt-access-btn"
-									onClick={() => setPromptAccessDialog({ open: true, prompt: selectedPrompt })}
-								>
-									<ShieldCheck className="text-primary h-4 w-4" />
-									Access
-								</Button>
-							)}
 							{selectedPrompt && ((!isUserRole && canUpdate) || canDelete) && (
 								<DropdownMenu>
 									<DropdownMenuTrigger asChild>
@@ -710,17 +639,17 @@ export default function PromptsViewHeader() {
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
-								variant={isSettingsOpen ? "secondary" : "ghost"}
+								variant="outline"
 								size="icon"
-								className="text-muted-foreground hover:text-foreground h-8 w-8 shrink-0"
+								className="text-muted-foreground hover:text-foreground ml-auto h-8 w-8 shrink-0"
 								onClick={toggleSettings}
 								data-testid="header-toggle-settings"
-								aria-label={isSettingsOpen ? "Hide Settings panel" : "Show Settings panel"}
+								aria-label={isSettingsOpen ? "Collapse settings" : "Expand settings"}
 							>
-								<SlidersHorizontal className="h-4 w-4" />
+								{isSettingsOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent side="bottom">{isSettingsOpen ? "Hide Settings panel" : "Show Settings panel"}</TooltipContent>
+						<TooltipContent side="bottom">{isSettingsOpen ? "Collapse settings panel" : "Expand settings panel"}</TooltipContent>
 					</Tooltip>
 				</div>
 			</div>
@@ -739,33 +668,16 @@ function formatSessionDate(dateStr: string): string {
 	return `${month} ${day}, ${displayHours}:${minutes}${ampm}`;
 }
 
-function sessionPreview(session: PromptSession): string {
-	const messages = Message.deserializeAll((session.messages || []).map((entry) => entry.message));
-	for (const message of messages) {
-		const content = message.content.trim();
-		if (message.role === MessageRole.USER && content) return content.slice(0, 90);
-	}
-	for (const message of messages) {
-		const content = message.content.trim();
-		if (content) return content.slice(0, 90);
-	}
-	return session.model ? `${session.provider}/${session.model}` : "No messages yet";
-}
-
 function SessionItem({
 	session,
 	isSelected,
 	onSelect,
 	onRename,
-	onDelete,
-	showPreview = false,
 }: {
 	session: PromptSession;
 	isSelected: boolean;
 	onSelect: () => void;
 	onRename?: (name: string) => void;
-	onDelete?: () => void;
-	showPreview?: boolean;
 }) {
 	const [isEditing, setIsEditing] = useState(false);
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -781,7 +693,6 @@ function SessionItem({
 	};
 
 	const dateLabel = formatSessionDate(session.created_at);
-	const preview = showPreview ? sessionPreview(session) : "";
 
 	if (isEditing) {
 		return (
@@ -805,7 +716,7 @@ function SessionItem({
 
 	return (
 		<CommandItem
-			value={`${session.id}-${dateLabel}-${session.name}-${session.user_id || ""}-${preview}`}
+			value={`${session.id}-${dateLabel}-${session.name}-${session.user_id || ""}`}
 			onSelect={onSelect}
 			className="group/item flex items-start justify-between gap-2 py-2"
 		>
@@ -822,7 +733,6 @@ function SessionItem({
 						</span>
 					)}
 				</span>
-				{showPreview && preview ? <span className="text-muted-foreground line-clamp-2 text-[11px] leading-snug">{preview}</span> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-0.5 pt-0.5">
 				{onRename && (
@@ -842,25 +752,6 @@ function SessionItem({
 						className="hover:bg-muted focus:bg-muted rounded-sm p-1 opacity-0 transition-opacity group-hover/item:opacity-100 focus:opacity-100"
 					>
 						<PencilIcon className="text-muted-foreground hover:text-foreground h-3.5 w-3.5 cursor-pointer" />
-					</button>
-				)}
-				{onDelete && (
-					<button
-						type="button"
-						aria-label="Delete session"
-						data-testid="session-delete"
-						onPointerDown={(e) => {
-							e.preventDefault();
-							e.stopPropagation();
-						}}
-						onClick={(e) => {
-							e.preventDefault();
-							e.stopPropagation();
-							onDelete();
-						}}
-						className="hover:bg-muted focus:bg-muted rounded-sm p-1 opacity-0 transition-opacity group-hover/item:opacity-100 focus:opacity-100"
-					>
-						<Trash2 className="text-muted-foreground hover:text-destructive h-3.5 w-3.5 cursor-pointer" />
 					</button>
 				)}
 				{isSelected && <Check className="text-primary h-4 w-4" />}
