@@ -46,6 +46,8 @@ export type TargetDesktopAppDef = {
 	domain: string;
 	/** Alternate hosts that map to the same desktop app. */
 	aliases?: string[];
+	windows_exes?: string[];
+	mac_bundle_ids?: string[];
 	platform: string;
 	description: string;
 	builtin?: boolean;
@@ -118,6 +120,8 @@ function appFromDbRow(row: BrowserTargetApp): TargetDesktopAppDef {
 		name: row.name,
 		domain: row.domain,
 		aliases: row.aliases || [],
+		windows_exes: row.windows_exes || [],
+		mac_bundle_ids: row.mac_bundle_ids || [],
 		platform: row.platform,
 		description: row.description || "",
 		builtin: !!row.builtin,
@@ -171,6 +175,8 @@ type AppFormState = {
 	name: string;
 	domain: string;
 	aliases: string;
+	windows_exes: string;
+	mac_bundle_ids: string;
 	platform: string;
 	description: string;
 	app_key: string;
@@ -180,6 +186,8 @@ const emptyForm = (): AppFormState => ({
 	name: "",
 	domain: "",
 	aliases: "",
+	windows_exes: "",
+	mac_bundle_ids: "",
 	platform: "",
 	description: "",
 	app_key: "",
@@ -244,6 +252,8 @@ export function TargetDesktopApps({
 			name: app.name,
 			domain: app.domain,
 			aliases: (app.aliases || []).join(", "),
+			windows_exes: (app.windows_exes || []).join(", "),
+			mac_bundle_ids: (app.mac_bundle_ids || []).join(", "),
 			platform: app.platform,
 			description: app.description,
 			app_key: app.app_key || app.id,
@@ -252,6 +262,9 @@ export function TargetDesktopApps({
 	};
 
 	const saveApp = async () => {
+		const splitIds = (s: string) => s.split(/[,;\n]/).map((v) => v.trim()).filter(Boolean);
+		const windows_exes = splitIds(form.windows_exes);
+		const mac_bundle_ids = splitIds(form.mac_bundle_ids);
 		const aliases = form.aliases
 			.split(/[,;\n]/)
 			.map((s) => s.trim())
@@ -265,6 +278,8 @@ export function TargetDesktopApps({
 						name: form.name.trim(),
 						domain: form.domain.trim(),
 						aliases,
+						windows_exes,
+						mac_bundle_ids,
 						platform: form.platform.trim() || form.domain.trim(),
 						description: form.description.trim(),
 						app_key: form.app_key.trim() || undefined,
@@ -276,6 +291,8 @@ export function TargetDesktopApps({
 					name: form.name.trim(),
 					domain: form.domain.trim(),
 					aliases,
+					windows_exes,
+					mac_bundle_ids,
 					platform: form.platform.trim() || form.domain.trim(),
 					description: form.description.trim(),
 					app_key: form.app_key.trim() || undefined,
@@ -519,6 +536,14 @@ export function TargetDesktopApps({
 							<Label>Aliases (comma-separated)</Label>
 							<Input value={form.aliases} onChange={(e) => setForm((f) => ({ ...f, aliases: e.target.value }))} />
 						</div>
+					<div className="space-y-2">
+						<Label>Windows EXE names</Label>
+						<Input placeholder="example.exe, example-helper.exe" value={form.windows_exes} onChange={(e) => setForm((f) => ({ ...f, windows_exes: e.target.value }))} />
+					</div>
+					<div className="space-y-2">
+						<Label>Mac bundle IDs</Label>
+						<Input placeholder="com.example.desktop" value={form.mac_bundle_ids} onChange={(e) => setForm((f) => ({ ...f, mac_bundle_ids: e.target.value }))} />
+					</div>
 						<div className="grid grid-cols-2 gap-3">
 							<div className="space-y-1.5">
 								<Label>Platform</Label>

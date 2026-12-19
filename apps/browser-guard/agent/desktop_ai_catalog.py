@@ -139,7 +139,7 @@ def desktop_ai_firewall_basenames() -> tuple[str, ...]:
     still recognizes the process when the admin Target App is enabled.
     """
     return tuple(
-        sorted(name for name in DESKTOP_AI_WIN_EXES if name.lower() not in DESKTOP_AI_IDE_EXES)
+        sorted(name for name in desktop_ai_windows_apps() if name.lower() not in DESKTOP_AI_IDE_EXES)
     )
 
 
@@ -151,29 +151,63 @@ def desktop_ai_ide_basenames() -> tuple[str, ...]:
 # Runtime overlay from GET /api/browser-ai/target-apps?for=agent so UI DB catalog
 # and agent domain aliases stay aligned (EXE→host maps remain local).
 _GATEWAY_TARGET_APP_HOSTS: dict[str, str] = {}
+_GATEWAY_WINDOWS_APPS: dict[str, tuple[str, str]] = {}
+_GATEWAY_MAC_APPS: dict[str, tuple[str, str]] = {}
+_GATEWAY_APP_ALIASES: dict[str, set[str]] = {}
 
 
 def apply_gateway_target_apps_catalog(apps: list | None) -> None:
     """Merge admin Target Apps catalog domains/aliases into the runtime host map."""
-    global _GATEWAY_TARGET_APP_HOSTS
+    global _GATEWAY_TARGET_APP_HOSTS, _GATEWAY_WINDOWS_APPS, _GATEWAY_MAC_APPS, _GATEWAY_APP_ALIASES
     merged: dict[str, str] = {}
+    windows: dict[str, tuple[str, str]] = {}
+    mac: dict[str, tuple[str, str]] = {}
+    groups: dict[str, set[str]] = {}
     if not isinstance(apps, list):
         _GATEWAY_TARGET_APP_HOSTS = merged
+        _GATEWAY_WINDOWS_APPS, _GATEWAY_MAC_APPS = windows, mac
+        _GATEWAY_APP_ALIASES = groups
         return
     for row in apps:
         if not isinstance(row, dict):
             continue
         platform = str(row.get("platform") or row.get("app_key") or "").strip() or "custom"
         hosts = [str(row.get("domain") or "")]
+        primary = hosts[0].strip().lower().lstrip("*.")
+        if primary:
+            pair = (primary, f"https://{primary}/")
+            for field, dest, suffix in (("windows_exes", windows, ".exe"), ("mac_bundle_ids", mac, "")):
+                values = row.get(field) or []
+                if isinstance(values, list):
+                    for value in values:
+                        key = str(value or "").strip().lower()
+                        if key and (not suffix or key.endswith(suffix)):
+                            dest.setdefault(key, pair)
         aliases = row.get("aliases") or []
         if isinstance(aliases, list):
             hosts.extend(str(a) for a in aliases)
+        group = {h.strip().lower().lstrip("*.") for h in hosts if h.strip()}
         for h in hosts:
             host = h.strip().lower().lstrip("*.")
             if not host:
                 continue
             merged[host] = platform
+            groups[host] = group
     _GATEWAY_TARGET_APP_HOSTS = merged
+    _GATEWAY_WINDOWS_APPS, _GATEWAY_MAC_APPS = windows, mac
+    _GATEWAY_APP_ALIASES = groups
+
+
+def desktop_ai_host_aliases(host: str) -> set[str]:
+    return set(_GATEWAY_APP_ALIASES.get((host or "").strip().lower(), set()))
+
+
+def desktop_ai_windows_apps() -> dict[str, tuple[str, str]]:
+    return {**DESKTOP_AI_WIN_EXES, **_GATEWAY_WINDOWS_APPS}
+
+
+def desktop_ai_mac_bundles() -> dict[str, tuple[str, str]]:
+    return {**{k.lower(): v for k, v in DESKTOP_AI_MAC_BUNDLE_IDS.items()}, **_GATEWAY_MAC_APPS}
 
 
 def gateway_target_app_hosts() -> dict[str, str]:

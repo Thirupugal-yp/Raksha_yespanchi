@@ -3855,7 +3855,7 @@ export default function BrowserAiPage() {
 		const domain = normalizeTargetDomain(newTargetDomain);
 		if (!domain) {
 			setTargetError(
-				"Enter a valid domain only (e.g. chatgpt.com or chat.example.com). URLs are cleaned automatically; spaces and invalid hosts are rejected.",
+				"Enter a valid domain or URL (e.g. chatgpt.com or https://chatgpt.com). Spaces and invalid hosts are rejected.",
 			);
 			return;
 		}
@@ -7149,7 +7149,7 @@ export default function BrowserAiPage() {
 										<DialogHeader>
 											<DialogTitle>Add Target Web Domain</DialogTitle>
 											<DialogDescription>
-												Any domain you add gets the same rules: exact prompt logging, DLP guardrails, and optional upload blocking. Enter hostname only (no https://).
+												Any domain you add gets the same rules: exact prompt logging, DLP guardrails, and optional upload blocking. Enter a domain or an HTTP or HTTPS URL. The hostname is extracted automatically.
 											</DialogDescription>
 										</DialogHeader>
 
@@ -7160,6 +7160,10 @@ export default function BrowserAiPage() {
 										)}
 
 										<div className="space-y-4 py-3">
+									<div className="space-y-2">
+										<Label>Platform Name</Label>
+										<Input placeholder="e.g. Gemini" value={newTargetPlatform} onChange={(e) => setNewTargetPlatform(e.target.value)} />
+									</div>
 											<div className="space-y-2">
 												<Label>Domain Name</Label>
 												<Input
@@ -7270,10 +7274,6 @@ export default function BrowserAiPage() {
 														<Plus className="h-3.5 w-3.5" /> Add related host
 													</Button>
 												</div>
-											</div>
-											<div className="space-y-2">
-												<Label>Platform Name</Label>
-												<Input placeholder="e.g. Gemini" value={newTargetPlatform} onChange={(e) => setNewTargetPlatform(e.target.value)} />
 											</div>
 											<div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
 												<div>

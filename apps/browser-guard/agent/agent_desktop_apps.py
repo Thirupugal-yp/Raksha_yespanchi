@@ -28,6 +28,9 @@ from desktop_ai_catalog import (
     DESKTOP_AI_WIN_WALK_ROOTS,
     desktop_ai_firewall_basenames,
     desktop_ai_ide_basenames,
+    desktop_ai_windows_apps,
+    desktop_ai_mac_bundles,
+    desktop_ai_host_aliases,
 )
 from guard_platform import IS_MAC, IS_WIN
 
@@ -173,6 +176,7 @@ def _desktop_host_candidates(host: str) -> set[str]:
     out: set[str] = set()
     if primary:
         out.add(primary)
+        out.update(desktop_ai_host_aliases(primary))
         if primary.startswith("www."):
             out.add(primary[4:])
         else:
@@ -294,6 +298,11 @@ def desktop_app_for_process(basename: str, hwnd: int = 0) -> tuple[str, str] | N
     base = (basename or "").strip().lower()
     if not base:
         return None
+    dynamic_pair = desktop_ai_windows_apps().get(base)
+    if dynamic_pair:
+        hit = _require_apps_monitor(dynamic_pair)
+        if hit:
+            return hit
     h = 0
     title = ""
     try:
@@ -937,7 +946,7 @@ def _running_desktop_exes() -> dict[str, str]:
         while True:
             base = (entry.szExeFile or "").lower()
             pid = int(entry.th32ProcessID or 0)
-            want = base in _DESKTOP_APPS
+            want = base in desktop_ai_windows_apps()
             if not want and base.endswith(".exe"):
                 # Dynamic: any Target Websites Apps Monitor match (poe / grok / …)
                 stem = base[:-4].replace(".", " ")
@@ -963,6 +972,23 @@ def _env_join(env_key: str, rel: str) -> str:
 
 def _installed_desktop_exes() -> dict[str, str]:
     seeds: list[str] = []
+    # Custom apps can register their executable under Windows App Paths.
+    if IS_WIN:
+        try:
+            import winreg
+
+            for exe in desktop_ai_windows_apps():
+                for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                    for view in (0, winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+                        try:
+                            with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}", 0, winreg.KEY_READ | view) as key:
+                                candidate = str(winreg.QueryValueEx(key, "")[0]).strip().strip('"')
+                            if os.path.basename(candidate).lower() == exe and os.path.isfile(candidate):
+                                seeds.append(candidate)
+                        except OSError:
+                            continue
+        except ImportError:
+            pass
     for env_key, rel in DESKTOP_AI_WIN_PATH_SEEDS:
         p = _env_join(env_key, rel)
         if p:
@@ -1013,7 +1039,7 @@ def _installed_desktop_exes() -> dict[str, str]:
                         ]
                     continue
             for filename in files:
-                if filename.lower() in _DESKTOP_APPS:
+                if filename.lower() in desktop_ai_windows_apps():
                     seeds.append(os.path.join(dirpath, filename))
     found: dict[str, str] = {}
     for path in seeds:
@@ -1147,7 +1173,7 @@ def enforce_desktop_proxy_path() -> None:
     try:
         from agent_extension import apps_monitor_hosts, host_monitored
         from agent_extension import blocked_app_hosts as blocked_hosts  # app lock only, not website Block
-        from desktop_ai_catalog import DESKTOP_AI_WIN_EXES
+        DESKTOP_AI_WIN_EXES = desktop_ai_windows_apps()
     except Exception:
         apps_monitor_hosts = lambda: []  # type: ignore
         blocked_hosts = lambda: []  # type: ignore
@@ -1200,6 +1226,13 @@ def enforce_desktop_proxy_path() -> None:
     except Exception as exc:
         print(f"[Gateway Guard WARNING] Desktop 443 coverage check failed: {exc}")
 
+    for basename in list(_applied_paths):
+        if basename not in paths:
+            for protocol in ("TCP", "UDP"):
+                name = _rule_name(basename, protocol)
+                _netsh(["advfirewall", "firewall", "delete", "rule", f"name={name}"])
+                _active_rule_names.discard(name)
+            _applied_paths.pop(basename, None)
     if not paths:
         return
     changed = False
@@ -1498,10 +1531,11 @@ _MAC_BROWSER_TOKENS = ("safari", "chrome", "edge", "brave", "firefox", "opera", 
 def _mac_desktop_app_host(name: str, bid: str) -> str:
     """Catalog host for a macOS desktop AI / IDE app, else ''."""
     low_n = (name or "").lower()
-    if any(t in low_n for t in _MAC_BROWSER_TOKENS):
+    bundles = desktop_ai_mac_bundles()
+    if (bid or "").strip().lower() in bundles:
+        return str(bundles[(bid or "").strip().lower()][0])
+    if any(re.search(r"\b" + re.escape(t) + r"\b", low_n) for t in _MAC_BROWSER_TOKENS):
         return ""
-    if bid in _DESKTOP_MAC_BUNDLES:
-        return str(_DESKTOP_MAC_BUNDLES[bid][0])
     if name in _DESKTOP_MAC_APPS:
         return str(_DESKTOP_MAC_APPS[name][0])
     low_b = (bid or "").lower()
@@ -1578,11 +1612,12 @@ def _running_desktop_hosts() -> set[str]:
     try:
         if IS_WIN:
             for exe in (_running_desktop_exes() or {}):
-                pair = _DESKTOP_APPS.get(exe) or _DESKTOP_APPS.get(str(exe).lower())
+                pair = desktop_ai_windows_apps().get(str(exe).lower())
                 if pair and pair[0]:
                     hosts.add(str(pair[0]).strip().lower())
         elif IS_MAC:
             import subprocess
+            import plistlib
 
             out = subprocess.run(
                 ["ps", "-axo", "comm="],
@@ -1592,6 +1627,19 @@ def _running_desktop_hosts() -> set[str]:
                 check=False,
             )
             names = {(ln or "").strip().lower() for ln in (out.stdout or "").splitlines() if ln.strip()}
+            # Resolve running custom apps by their bundle ID as well as their name.
+            for line in (out.stdout or "").splitlines():
+                if ".app/Contents/" not in line:
+                    continue
+                bundle = line.split(".app/Contents/", 1)[0] + ".app"
+                try:
+                    with open(os.path.join(bundle, "Contents", "Info.plist"), "rb") as f:
+                        bid = str(plistlib.load(f).get("CFBundleIdentifier") or "")
+                    pair = desktop_ai_mac_bundles().get(bid.lower())
+                    if pair:
+                        hosts.add(pair[0].lower())
+                except (OSError, ValueError, plistlib.InvalidFileException):
+                    continue
             for app_name, pair in (_DESKTOP_MAC_APPS or {}).items():
                 key = str(app_name or "").strip().lower()
                 if key and any(key in n or n.endswith(key) for n in names):

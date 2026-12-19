@@ -17,22 +17,43 @@ import (
 // Enable/Block runtime still syncs onto browser_target_websites.apps_monitor_enabled / block_site
 // so the Guard agent host map keeps working without a separate agent protocol.
 type BrowserTargetApp struct {
-	ID          string `gorm:"primaryKey;type:varchar(128)" json:"id"`
-	AppKey      string `gorm:"column:app_key;type:varchar(128);index" json:"app_key"` // stable catalog key (chatgpt-desktop, …)
-	Name        string `gorm:"type:varchar(255);not null" json:"name"`
-	Domain      string `gorm:"type:varchar(255);index" json:"domain"`
-	AliasesJSON string `gorm:"column:aliases_json;type:text" json:"-"`
-	Aliases     []string `gorm:"-" json:"aliases,omitempty"`
-	Platform    string `gorm:"type:varchar(128)" json:"platform"`
-	Description string `gorm:"type:text" json:"description"`
-	Builtin     bool   `gorm:"not null;default:false" json:"builtin"`
+	ID           string   `gorm:"primaryKey;type:varchar(128)" json:"id"`
+	AppKey       string   `gorm:"column:app_key;type:varchar(128);index" json:"app_key"` // stable catalog key (chatgpt-desktop, …)
+	Name         string   `gorm:"type:varchar(255);not null" json:"name"`
+	Domain       string   `gorm:"type:varchar(255);index" json:"domain"`
+	AliasesJSON  string   `gorm:"column:aliases_json;type:text" json:"-"`
+	Aliases      []string `gorm:"-" json:"aliases,omitempty"`
+	WindowsExes  []string `gorm:"serializer:json;type:text" json:"windows_exes,omitempty"`
+	MacBundleIDs []string `gorm:"serializer:json;type:text" json:"mac_bundle_ids,omitempty"`
+	Platform     string   `gorm:"type:varchar(128)" json:"platform"`
+	Description  string   `gorm:"type:text" json:"description"`
+	Builtin      bool     `gorm:"not null;default:false" json:"builtin"`
 	// Soft-deleted catalog rows stay out of the UI list but keep history.
-	DeletedAt *time.Time `gorm:"index" json:"deleted_at,omitempty"`
-	ScopeType  string    `gorm:"type:varchar(32);index;default:common" json:"scope_type"`
-	ScopeID    string    `gorm:"type:varchar(191);index" json:"scope_id"`
-	ScopeLabel string    `json:"scope_label"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	DeletedAt  *time.Time `gorm:"index" json:"deleted_at,omitempty"`
+	ScopeType  string     `gorm:"type:varchar(32);index;default:common" json:"scope_type"`
+	ScopeID    string     `gorm:"type:varchar(191);index" json:"scope_id"`
+	ScopeLabel string     `json:"scope_label"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+func normalizeDesktopIdentities(values []string, windows bool) ([]string, error) {
+	result := []string{}
+	seen := map[string]bool{}
+	for _, value := range values {
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "" {
+			continue
+		}
+		if strings.ContainsAny(v, "/\\:*?\"<>| \t\r\n") || (windows && !strings.HasSuffix(v, ".exe")) || (!windows && !strings.Contains(v, ".")) {
+			return nil, fmt.Errorf("invalid desktop identity %q", value)
+		}
+		if !seen[v] {
+			seen[v] = true
+			result = append(result, v)
+		}
+	}
+	return result, nil
 }
 
 func (BrowserTargetApp) TableName() string { return "browser_target_apps" }
@@ -287,6 +308,15 @@ func (m *BrowserAIManager) CreateTargetApp(ctx context.Context, app *BrowserTarg
 		normalizedAliases = append(normalizedAliases, d)
 	}
 	app.Aliases = normalizedAliases
+	var err error
+	app.WindowsExes, err = normalizeDesktopIdentities(app.WindowsExes, true)
+	if err != nil {
+		return err
+	}
+	app.MacBundleIDs, err = normalizeDesktopIdentities(app.MacBundleIDs, false)
+	if err != nil {
+		return err
+	}
 
 	var dup int64
 	dupQ := db.WithContext(ctx).Model(&BrowserTargetApp{}).
@@ -316,15 +346,17 @@ func (m *BrowserAIManager) UpdateTargetApp(ctx context.Context, id string, updat
 	}
 	m.ensureBrowserTargetAppSchema(ctx)
 	allowed := map[string]bool{
-		"name":        true,
-		"domain":      true,
-		"aliases":     true,
-		"platform":    true,
-		"description": true,
-		"scope_type":  true,
-		"scope_id":    true,
-		"scope_label": true,
-		"app_key":     true,
+		"name":           true,
+		"domain":         true,
+		"aliases":        true,
+		"windows_exes":   true,
+		"mac_bundle_ids": true,
+		"platform":       true,
+		"description":    true,
+		"scope_type":     true,
+		"scope_id":       true,
+		"scope_label":    true,
+		"app_key":        true,
 	}
 	filtered := map[string]any{}
 	for k, v := range updates {
@@ -332,6 +364,34 @@ func (m *BrowserAIManager) UpdateTargetApp(ctx context.Context, id string, updat
 			continue
 		}
 		filtered[k] = v
+	}
+	for _, key := range []string{"windows_exes", "mac_bundle_ids"} {
+		if raw, ok := filtered[key]; ok {
+			var values []string
+			switch list := raw.(type) {
+			case []string:
+				values = list
+			case []any:
+				for _, item := range list {
+					s, ok := item.(string)
+					if !ok {
+						return fmt.Errorf("invalid %s", key)
+					}
+					values = append(values, s)
+				}
+			default:
+				return fmt.Errorf("invalid %s", key)
+			}
+			values, err := normalizeDesktopIdentities(values, key == "windows_exes")
+			if err != nil {
+				return err
+			}
+			b, err := json.Marshal(values)
+			if err != nil {
+				return err
+			}
+			filtered[key] = string(b)
+		}
 	}
 	if raw, ok := filtered["domain"].(string); ok {
 		d := NormalizeDomain(raw)

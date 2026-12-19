@@ -487,6 +487,8 @@ export interface BrowserTargetApp {
 	name: string;
 	domain: string;
 	aliases?: string[];
+	windows_exes?: string[];
+	mac_bundle_ids?: string[];
 	platform: string;
 	description?: string;
 	builtin?: boolean;

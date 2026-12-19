@@ -35,16 +35,18 @@ func (h *BrowserAIHandler) getTargetApps(ctx *fasthttp.RequestCtx) {
 				continue
 			}
 			out = append(out, map[string]any{
-				"id":          a.ID,
-				"app_key":     a.AppKey,
-				"name":        a.Name,
-				"domain":      a.Domain,
-				"aliases":     a.Aliases,
-				"platform":    a.Platform,
-				"description": a.Description,
-				"builtin":     a.Builtin,
-				"scope_type":  a.ScopeType,
-				"scope_id":    a.ScopeID,
+				"id":             a.ID,
+				"app_key":        a.AppKey,
+				"name":           a.Name,
+				"domain":         a.Domain,
+				"aliases":        a.Aliases,
+				"windows_exes":   a.WindowsExes,
+				"mac_bundle_ids": a.MacBundleIDs,
+				"platform":       a.Platform,
+				"description":    a.Description,
+				"builtin":        a.Builtin,
+				"scope_type":     a.ScopeType,
+				"scope_id":       a.ScopeID,
 			})
 		}
 		SendJSON(ctx, map[string]any{"apps": out})
