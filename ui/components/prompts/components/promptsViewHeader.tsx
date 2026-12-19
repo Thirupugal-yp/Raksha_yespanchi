@@ -483,6 +483,21 @@ export default function PromptsViewHeader() {
 							View Only
 						</Badge>
 					)}
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="outline"
+								size="icon"
+								className="text-muted-foreground hover:text-foreground ml-auto h-8 w-8 shrink-0"
+								onClick={toggleSettings}
+								data-testid="header-toggle-settings"
+								aria-label={isSettingsOpen ? "Collapse settings" : "Expand settings"}
+							>
+								{isSettingsOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{isSettingsOpen ? "Collapse settings panel" : "Expand settings panel"}</TooltipContent>
+					</Tooltip>
 				</div>
 				<div className="flex w-full flex-wrap items-center gap-2">
 					<Tooltip>
@@ -636,21 +651,6 @@ export default function PromptsViewHeader() {
 							)}
 						</>
 					)}
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								variant="outline"
-								size="icon"
-								className="text-muted-foreground hover:text-foreground ml-auto h-8 w-8 shrink-0"
-								onClick={toggleSettings}
-								data-testid="header-toggle-settings"
-								aria-label={isSettingsOpen ? "Collapse settings" : "Expand settings"}
-							>
-								{isSettingsOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="bottom">{isSettingsOpen ? "Collapse settings panel" : "Expand settings panel"}</TooltipContent>
-					</Tooltip>
 				</div>
 			</div>
 		</div>
