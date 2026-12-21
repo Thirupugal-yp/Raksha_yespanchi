@@ -22,7 +22,8 @@ import { getProviderLabel } from "@/lib/constants/logs";
 import { PRODUCT_NAME } from "@/lib/constants/config";
 import { QueryErrorBanner } from "@/components/queryErrorBanner";
 import { getErrorMessage } from "@/lib/store";
-import { useGetProvidersQuery } from "@/lib/store/apis/providersApi";
+import { providerNamesWithSuccessfulKeys } from "@/lib/connectedProviders";
+import { useGetAllKeysQuery, useGetProvidersQuery } from "@/lib/store/apis/providersApi";
 import {
 	useCreateCircuitBreakerPolicyMutation,
 	useDeleteCircuitBreakerPolicyMutation,
@@ -113,17 +114,18 @@ export default function CircuitBreakerView() {
 	const pagedPolicies = policies.slice(offset, offset + limit);
 	const states = stateData?.circuits || {};
 	const { data: providersData = [], isError: isProvidersError, error: providersError } = useGetProvidersQuery();
+	const { data: allKeysData = [], isSuccess: keysReady, isError: isKeysError, error: keysError } = useGetAllKeysQuery();
 
 	const availableProviders = useMemo(
 		() =>
 			Array.from(
 				new Set([
-					...providersData.map((p) => p.name),
+					...(keysReady ? providerNamesWithSuccessfulKeys(providersData, allKeysData) : []),
 					form.primary_provider,
 					form.fallback_provider,
 				].filter(Boolean)),
 			),
-		[providersData, form.primary_provider, form.fallback_provider],
+		[providersData, allKeysData, keysReady, form.primary_provider, form.fallback_provider],
 	);
 
 	const providerOptions = useMemo(
@@ -280,6 +282,12 @@ export default function CircuitBreakerView() {
 				<QueryErrorBanner
 					testId="circuit-breaker-providers-error"
 					message={getErrorMessage(providersError) || "Failed to load providers for policy forms."}
+				/>
+			) : null}
+			{isKeysError ? (
+				<QueryErrorBanner
+					testId="circuit-breaker-keys-error"
+					message={getErrorMessage(keysError) || "Failed to load provider keys for policy forms."}
 				/>
 			) : null}
 			{isStateError ? (

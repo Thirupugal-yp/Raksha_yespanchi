@@ -9,7 +9,9 @@ import { ModelMultiselect } from "@/components/ui/modelMultiselect";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getProviderLabel } from "@/lib/constants/logs";
+import { providerNamesWithSuccessfulKeys } from "@/lib/connectedProviders";
 import { getErrorMessage, useGetMCPClientsQuery, useGetProvidersQuery, useGetVirtualKeysQuery } from "@/lib/store";
+import { useGetAllKeysQuery } from "@/lib/store/apis/providersApi";
 import {
 	useActivateAccessProfileMutation,
 	useCloneAccessProfileMutation,
@@ -144,6 +146,7 @@ export default function AccessProfilesIndexView() {
 		search: search || undefined,
 	});
 	const { data: providersData = [], isError: providersFailed, error: providersError } = useGetProvidersQuery();
+	const { data: allKeysData = [], isSuccess: keysReady, isError: keysFailed, error: keysError } = useGetAllKeysQuery();
 	const { data: vkData, isLoading: isLoadingVK, isError: vkFailed, error: vkError } = useGetVirtualKeysQuery({
 		limit: 200,
 		offset: 0,
@@ -166,10 +169,8 @@ export default function AccessProfilesIndexView() {
 	const profiles = data?.access_profiles || [];
 
 	const providerOptions = useMemo(() => {
-		const names = new Set<string>([
-			...providersData.map((p) => p.name),
-			...(form.providerName ? [form.providerName] : []),
-		]);
+		const connected = keysReady ? providerNamesWithSuccessfulKeys(providersData, allKeysData) : [];
+		const names = new Set<string>([...connected, ...(form.providerName ? [form.providerName] : [])]);
 		return Array.from(names)
 			.filter(Boolean)
 			.sort((a, b) => a.localeCompare(b))
@@ -177,7 +178,7 @@ export default function AccessProfilesIndexView() {
 				value: name,
 				label: getProviderLabel(name) || name,
 			}));
-	}, [providersData, form.providerName]);
+	}, [providersData, allKeysData, keysReady, form.providerName]);
 
 	const resetForm = () => {
 		setForm(emptyForm());
@@ -462,12 +463,12 @@ export default function AccessProfilesIndexView() {
 				</Button>
 			</div>
 			<Input className="max-w-sm" placeholder="Search profiles…" value={search} onChange={(e) => setSearch(e.target.value)} />
-			{profilesFailed || providersFailed || vkFailed || mcpFailed ? (
+			{profilesFailed || providersFailed || keysFailed || vkFailed || mcpFailed ? (
 				<div className="flex flex-col gap-2">
 					<QueryErrorBanner
 						testId="access-profiles-query-error"
 						message={
-							getErrorMessage(profilesError || providersError || vkError || mcpError) || "Failed to load access profiles."
+							getErrorMessage(profilesError || providersError || keysError || vkError || mcpError) || "Failed to load access profiles."
 						}
 					/>
 					{profilesFailed ? (

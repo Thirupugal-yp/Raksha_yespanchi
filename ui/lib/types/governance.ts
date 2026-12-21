@@ -69,6 +69,7 @@ export interface DBKey {
 	provider_id: string; // identifier for the provider
 	models: string[]; // List of models this key can access
 	provider: ModelProviderName; // Provider name
+	status?: "unknown" | "success" | "list_models_failed" | "";
 }
 
 export interface RedactedDBKey {

@@ -6200,6 +6200,8 @@ func (c *Config) GetAllKeys() ([]configstoreTables.TableKey, error) {
 				Weight:            gateway.Ptr(key.Weight),
 				Provider:          string(providerKey),
 				ConfigHash:        key.ConfigHash,
+				Status:            string(key.Status),
+				Description:       key.Description,
 			}
 			if key.AzureKeyConfig != nil {
 				cfg := *key.AzureKeyConfig // safe copy
