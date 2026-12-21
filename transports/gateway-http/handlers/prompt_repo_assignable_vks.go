@@ -169,6 +169,7 @@ func assignableVirtualKeysFor(ctx context.Context, store configstore.ConfigStore
 		if restrictConfigured && !slices.Contains(extra, vk.ID) && !virtualKeyMatchesPromptScope(restrict, vk) {
 			continue
 		}
+		hydrateAssignableVKBudgets(ctx, store, vk)
 		out = append(out, toAssignableVirtualKey(vk, source))
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -178,6 +179,22 @@ func assignableVirtualKeysFor(ctx context.Context, store configstore.ConfigStore
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
+}
+
+// hydrateAssignableVKBudgets copies the VK dollar budget onto the key. Admin VK
+// reads do the same: the live limit and usage live on the VK-scoped all-models
+// config, not on the virtual-key row returned by GetVirtualKey.
+func hydrateAssignableVKBudgets(ctx context.Context, store configstore.ConfigStore, vk *tables.TableVirtualKey) {
+	if store == nil || vk == nil || vk.ID == "" {
+		return
+	}
+	mc, err := store.GetModelConfig(ctx, tables.ModelConfigScopeVirtualKey, &vk.ID, tables.ModelConfigAllModels, nil)
+	if err != nil || mc == nil {
+		return
+	}
+	if len(mc.Budgets) > 0 || len(vk.Budgets) == 0 {
+		vk.Budgets = mc.Budgets
+	}
 }
 
 // getAssignableVirtualKeys handles GET /api/prompt-repo/assignable-virtual-keys?prompt_id=.

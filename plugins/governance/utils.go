@@ -120,28 +120,41 @@ func (p *GovernancePlugin) stampGovernanceCtx(ctx *schemas.GatewayContext, vk *c
 	}
 }
 
-// stampBilledTeam re-points the request's team/customer context at the team the request is
-// billed to (see billedTeamID) when that differs from the VK's primary team, so logs, rankings
-// and the pre-request team/customer checks match what is charged afterwards.
+// stampBilledTeam writes the team, business unit, and customer this request is charged to.
+// Membership alone is not a charge: a user-only key clears team/BU/customer, and a team-only
+// key keeps the billed team while clearing the parent customer and business unit.
 func (gs *LocalGovernanceStore) stampBilledTeam(ctx *schemas.GatewayContext, vk *configstoreTables.TableVirtualKey) {
 	if ctx == nil || vk == nil {
 		return
 	}
+	member, _ := ctx.Value(governanceUserTeamIDsContextKey).([]string)
 	teamID := gs.billedTeam(ctx, vk)
-	if teamID == "" || teamID == teamIDFromVK(vk) {
+	// No session membership: keep the VK-derived labels used by raw key calls.
+	if teamID == "" && len(member) == 0 {
 		return
 	}
-	ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamID, teamID)
+
 	teamName := ""
-	if v, ok := gs.teams.Load(teamID); ok && v != nil {
-		if team, ok := v.(*configstoreTables.TableTeam); ok && team != nil {
-			teamName = team.Name
+	if teamID != "" {
+		if v, ok := gs.teams.Load(teamID); ok && v != nil {
+			if team, ok := v.(*configstoreTables.TableTeam); ok && team != nil {
+				teamName = team.Name
+			}
+		}
+		if teamName == "" {
+			teamName = teamID
 		}
 	}
+	ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamID, teamID)
 	ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamName, teamName)
+	if teamID == "" {
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamIDs, []string{})
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamNames, []string{})
+	} else {
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamIDs, []string{teamID})
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamNames, []string{teamName})
+	}
 
-	// The primary team's customer was stamped earlier; replace it with the billed one
-	// so customer policies, logs and charging all agree.
 	customerID, customerName := "", ""
 	if ids := gs.billedCustomerIDs(ctx, vk, teamID); len(ids) > 0 {
 		customerID = ids[0]
@@ -150,10 +163,49 @@ func (gs *LocalGovernanceStore) stampBilledTeam(ctx *schemas.GatewayContext, vk 
 				customerName = customer.Name
 			}
 		}
+		if customerName == "" {
+			customerName = customerID
+		}
 	}
 	ctx.SetValue(schemas.GatewayContextKeyGovernanceCustomerID, customerID)
 	ctx.SetValue(schemas.GatewayContextKeyGovernanceCustomerName, customerName)
-	gs.stampBusinessUnitsForTeam(ctx, teamID)
+	if customerID == "" {
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceCustomerIDs, []string{})
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceCustomerNames, []string{})
+	} else {
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceCustomerIDs, []string{customerID})
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceCustomerNames, []string{customerName})
+	}
+
+	buIDs := gs.billedBusinessUnitIDs(vk, teamID)
+	buNames := make([]string, 0, len(buIDs))
+	if index := gs.businessUnitsByTeam.Load(); index != nil && teamID != "" {
+		for _, buID := range buIDs {
+			name := buID
+			for _, bu := range (*index)[teamID] {
+				if bu.ID == buID && bu.Name != "" {
+					name = bu.Name
+					break
+				}
+			}
+			buNames = append(buNames, name)
+		}
+	} else {
+		for _, buID := range buIDs {
+			buNames = append(buNames, buID)
+		}
+	}
+	if len(buIDs) == 0 {
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitID, "")
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitName, "")
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitIDs, []string{})
+		ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitNames, []string{})
+		return
+	}
+	ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitID, buIDs[0])
+	ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitName, buNames[0])
+	ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitIDs, buIDs)
+	ctx.SetValue(schemas.GatewayContextKeyGovernanceBusinessUnitNames, buNames)
 }
 
 // stampUserFromVKAssignment sets user_id/user_name from governance_virtual_key_users when
@@ -193,8 +245,9 @@ func (p *GovernancePlugin) stampUserFromVKAssignment(ctx *schemas.GatewayContext
 	}
 }
 
-// stampUserOrgMembership loads governance_team_members for the request user and stamps
-// multi-team / multi-BU context keys used by LLM rankings and observability filters.
+// stampUserOrgMembership loads governance_team_members for the request user.
+// The membership list is only for billing decisions. Log team/BU/customer labels
+// are written later from the entities the request is actually charged to.
 func (p *GovernancePlugin) stampUserOrgMembership(ctx *schemas.GatewayContext) {
 	if ctx == nil || p.configStore == nil {
 		return
@@ -234,60 +287,6 @@ func (p *GovernancePlugin) stampUserOrgMembership(ctx *schemas.GatewayContext) {
 		}
 	}
 	ctx.SetValue(governanceUserTeamIDsContextKey, memberTeamIDs)
-
-	teamIDs := make([]string, 0, len(links)+1)
-	teamNames := make([]string, 0, len(links)+1)
-	seen := map[string]bool{}
-
-	// Keep VK primary team first when already stamped.
-	if primary := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamID); primary != "" {
-		teamIDs = append(teamIDs, primary)
-		seen[primary] = true
-		if name := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamName); name != "" {
-			teamNames = append(teamNames, name)
-		} else {
-			teamNames = append(teamNames, primary)
-		}
-	}
-
-	local, _ := p.store.(*LocalGovernanceStore)
-	for _, link := range links {
-		if link.TeamID == "" || seen[link.TeamID] {
-			continue
-		}
-		seen[link.TeamID] = true
-		name := link.TeamID
-		if local != nil {
-			if v, ok := local.teams.Load(link.TeamID); ok {
-				if t, ok := v.(*configstoreTables.TableTeam); ok && t != nil && t.Name != "" {
-					name = t.Name
-				}
-			}
-		}
-		if name == link.TeamID {
-			if team, gerr := p.configStore.GetTeam(ctx, link.TeamID); gerr == nil && team != nil && team.Name != "" {
-				name = team.Name
-			}
-		}
-		teamIDs = append(teamIDs, link.TeamID)
-		teamNames = append(teamNames, name)
-	}
-	if len(teamIDs) == 0 {
-		return
-	}
-
-	ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamIDs, teamIDs)
-	ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamNames, teamNames)
-
-	// If no VK team was stamped, use the user's first membership team as primary.
-	if gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyGovernanceTeamID) == "" {
-		ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamID, teamIDs[0])
-		ctx.SetValue(schemas.GatewayContextKeyGovernanceTeamName, teamNames[0])
-	}
-
-	if local != nil {
-		local.stampBusinessUnitsForTeams(ctx, teamIDs)
-	}
 }
 
 // filterModelsForVirtualKey filters models based on virtual key's provider configs

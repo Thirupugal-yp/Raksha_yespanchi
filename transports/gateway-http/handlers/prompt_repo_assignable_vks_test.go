@@ -124,4 +124,42 @@ func TestAssignableVirtualKeys_InheritRestrictAndExtraGrant(t *testing.T) {
 			t.Fatalf("expected 401, got %d", status)
 		}
 	})
+
+	t.Run("member sees the VK dollar budget stored on the model config", func(t *testing.T) {
+		mcID := "mc-vk-team"
+		vkID := "vk-team"
+		if err := e.store.CreateModelConfig(ctx, &tables.TableModelConfig{
+			ID:        mcID,
+			ModelName: tables.ModelConfigAllModels,
+			Scope:     tables.ModelConfigScopeVirtualKey,
+			ScopeID:   &vkID,
+			Budgets: []tables.TableBudget{{
+				ID:            "b-vk-team",
+				MaxLimit:      3,
+				CurrentUsage:  0.25,
+				ResetDuration: "1d",
+				LastReset:     e.now,
+				ModelConfigID: &mcID,
+			}},
+		}); err != nil {
+			t.Fatalf("CreateModelConfig: %v", err)
+		}
+		status, body, resp := callAssignable(t, h, aliceTok, "")
+		if status != fasthttp.StatusOK {
+			t.Fatalf("status %d body %s", status, body)
+		}
+		var found *assignableVirtualKey
+		for i := range resp.VirtualKeys {
+			if resp.VirtualKeys[i].ID == vkID {
+				found = &resp.VirtualKeys[i]
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("vk-team missing from assignable keys: %s", body)
+		}
+		if len(found.Budgets) != 1 || found.Budgets[0].MaxLimit != 3 || found.Budgets[0].CurrentUsage != 0.25 {
+			t.Fatalf("vk-team budgets = %+v, want max 3 usage 0.25", found.Budgets)
+		}
+	})
 }
