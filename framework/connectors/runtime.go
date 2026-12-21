@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/configstore"
 	"github.com/segmentio/kafka-go"
+	"golang.org/x/oauth2"
 	"google.golang.org/api/bigquery/v2"
 	pubsubapi "google.golang.org/api/pubsub/v1"
 )
@@ -149,6 +151,9 @@ func (r *Runtime) acquireKafkaWriter(cfg Settings) (*cachedKafkaClient, error) {
 }
 
 func (r *Runtime) getBigQueryClient(ctx context.Context, cfg Settings) (*cachedBQClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	fp := settingsFingerprint(cfg)
 	r.clientMu.Lock()
 	if r.bqClient != nil && r.bqClient.fingerprint == fp {
@@ -158,7 +163,7 @@ func (r *Runtime) getBigQueryClient(ctx context.Context, cfg Settings) (*cachedB
 	}
 	r.clientMu.Unlock()
 
-	svc, projectID, dataset, table, err := bigqueryService(ctx, cfg)
+	svc, projectID, dataset, table, err := bigqueryService(googleClientContext(), cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +181,9 @@ func (r *Runtime) getBigQueryClient(ctx context.Context, cfg Settings) (*cachedB
 }
 
 func (r *Runtime) getPubSubClient(ctx context.Context, cfg Settings) (*cachedPubSubClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	fp := settingsFingerprint(cfg)
 	r.clientMu.Lock()
 	if r.pubsubClient != nil && r.pubsubClient.fingerprint == fp {
@@ -185,7 +193,7 @@ func (r *Runtime) getPubSubClient(ctx context.Context, cfg Settings) (*cachedPub
 	}
 	r.clientMu.Unlock()
 
-	svc, projectID, topic, err := pubsubService(ctx, cfg)
+	svc, projectID, topic, err := pubsubService(googleClientContext(), cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -255,45 +263,54 @@ func (r *Runtime) settings(name string) (Settings, bool) {
 // exportTimeout bounds one connector export so a slow destination cannot stall trace completion.
 const exportTimeout = 15 * time.Second
 
+// Cached Google clients must not retain a per-export context, which is
+// canceled as soon as that export completes. Bound token requests separately.
+func googleClientContext() context.Context {
+	return context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: exportTimeout})
+}
+
 // ExportTrace forwards a completed trace to all enabled connectors and returns the
 // joined per-connector errors (export is best-effort; callers only log them).
 func (r *Runtime) ExportTrace(ctx context.Context, trace *schemas.Trace) error {
 	if trace == nil {
 		return nil
 	}
-	var errs []error
-	for _, name := range ConnectorNames {
+	errs := make([]error, len(ConnectorNames))
+	var wg sync.WaitGroup
+	for i, name := range ConnectorNames {
 		cfg, ok := r.settings(name)
 		if !ok || !cfg.Enabled {
 			continue
 		}
-		exportCtx, cancel := context.WithTimeout(ctx, exportTimeout)
-		var err error
-		switch name {
-		case "datadog":
-			err = exportDatadog(exportCtx, cfg, trace)
-		case "kafka":
-			err = exportKafkaWithRuntime(exportCtx, r, cfg, trace)
-		case "bigquery":
-			err = exportBigQueryWithRuntime(exportCtx, r, cfg, trace)
-		case "pubsub":
-			err = exportPubSubWithRuntime(exportCtx, r, cfg, trace)
-		case "newrelic":
-			err = exportNewRelic(exportCtx, cfg, trace)
-		}
-		cancel()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s connector export failed: %w", name, err))
-		}
+		wg.Add(1)
+		go func(i int, name string, cfg Settings) {
+			defer wg.Done()
+			exportCtx, cancel := context.WithTimeout(ctx, exportTimeout)
+			defer cancel()
+			var err error
+			switch name {
+			case "datadog":
+				err = exportDatadog(exportCtx, cfg, trace)
+			case "kafka":
+				err = exportKafkaWithRuntime(exportCtx, r, cfg, trace)
+			case "bigquery":
+				err = exportBigQueryWithRuntime(exportCtx, r, cfg, trace)
+			case "pubsub":
+				err = exportPubSubWithRuntime(exportCtx, r, cfg, trace)
+			case "newrelic":
+				err = exportNewRelic(exportCtx, cfg, trace)
+			}
+			if err != nil {
+				errs[i] = fmt.Errorf("%s connector export failed: %w", name, err)
+			}
+		}(i, name, cfg)
 	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 
 // Test validates connectivity for a connector by name using current or supplied settings.
 func (r *Runtime) Test(ctx context.Context, name string, cfg Settings) TestResult {
-	if !cfg.Enabled {
-		return TestResult{OK: true}
-	}
 	var err error
 	switch name {
 	case "datadog":

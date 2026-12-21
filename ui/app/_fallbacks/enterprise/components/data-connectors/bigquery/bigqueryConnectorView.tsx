@@ -10,7 +10,7 @@ export default function BigQueryConnectorView({ onDelete, isDeleting }: BigQuery
 		<ConnectorForm
 			name="bigquery"
 			title="BigQuery"
-			description="Stream inference logs into a BigQuery dataset."
+			description="Stream inference logs into an existing BigQuery table. Its columns must match the exported fields. Connection tests insert a synthetic row."
 			fields={[
 				{ key: "project_id", label: "Project ID" },
 				{ key: "dataset", label: "Dataset", placeholder: "gateway" },

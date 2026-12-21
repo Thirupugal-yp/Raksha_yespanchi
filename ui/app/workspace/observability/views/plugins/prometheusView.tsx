@@ -32,7 +32,7 @@ export default function PrometheusView({ onDelete, isDeleting }: PrometheusViewP
 	const currentConfig = useMemo(() => {
 		const telemetryConfig = (selectedPlugin?.config as TelemetryConfig) ?? {};
 		const pushGateway = telemetryConfig.push_gateway ?? {};
-		const metricsEnabled = telemetryConfig.metrics_enabled ?? false;
+		const metricsEnabled = telemetryConfig.metrics_enabled ?? true;
 		return {
 			...pushGateway,
 			metrics_enabled: metricsEnabled,

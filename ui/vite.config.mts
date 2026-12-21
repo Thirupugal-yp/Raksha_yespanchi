@@ -143,6 +143,11 @@ export default defineConfig(({ mode }) => {
 		host: "0.0.0.0",
 		port: uiPort,
 		proxy: {
+			"/metrics": {
+				target: backendTarget,
+				changeOrigin: true,
+				secure: false,
+			},
 			"/api": {
 				target: backendTarget,
 				changeOrigin: true,

@@ -143,8 +143,9 @@ const baseQueryWithErrorHandling: typeof baseQueryWithRefresh = async (args: any
 			error: {
 				...error,
 				data: {
+					...(error.data && typeof error.data === "object" ? error.data : {}),
 					error: {
-						message: "An unexpected error occurred",
+						message: typeof error.data?.connection?.error === "string" ? error.data.connection.error : "An unexpected error occurred",
 					},
 				},
 			},

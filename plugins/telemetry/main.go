@@ -533,7 +533,7 @@ func Init(config *Config, pricingManager *modelcatalog.ModelCatalog, logger sche
 	plugin.metricsEnabled.Store(metricsEnabled)
 
 	// Start push gateway if configured
-	if config.PushGateway != nil && config.PushGateway.Enabled && config.PushGateway.PushGatewayURL.IsSet() {
+	if config.PushGateway != nil && config.PushGateway.Enabled {
 		if err := plugin.EnablePushGateway(config.PushGateway); err != nil {
 			return nil, fmt.Errorf("failed to start push gateway: %w", err)
 		}
@@ -1000,6 +1000,13 @@ func (p *PrometheusPlugin) PostLLMHook(ctx *schemas.GatewayContext, result *sche
 //   - Gateway upstream requests and errors
 func (p *PrometheusPlugin) HTTPMiddleware(handler fasthttp.RequestHandler) fasthttp.RequestHandler {
 	return func(ctx *fasthttp.RequestCtx) {
+		// Browser AI has its own logging and policy processing. Keep its API
+		// requests out of the gateway's Prometheus HTTP metrics.
+		path := string(ctx.Path())
+		if path == "/api/browser-ai" || strings.HasPrefix(path, "/api/browser-ai/") {
+			handler(ctx)
+			return
+		}
 		start := time.Now()
 
 		// Collect request metrics and headers

@@ -42,8 +42,8 @@ export type LogoAsset = {
 export async function loadLogoAsset(logoSrc = LOGO_SRC): Promise<LogoAsset | null> {
 	const candidates = Array.from(
 		new Set(
-			[logoSrc, COMPANY_LOGO, "/yp-raksha-logo.png", "/company-logo.png", "/logo.png"].filter(
-				(s): s is string => Boolean(s && String(s).trim()),
+			[logoSrc, COMPANY_LOGO, "/yp-raksha-logo.png", "/company-logo.png", "/logo.png"].filter((s): s is string =>
+				Boolean(s && String(s).trim()),
 			),
 		),
 	);
@@ -102,13 +102,19 @@ function buildHtmlDocument(opts: {
 }): string {
 	const { title, subtitle, columns, rows, logoAsset } = opts;
 	const headerCells = columns
-		.map((c) => `<th style="border:1px solid #d1d5db;padding:6pt 8pt;background:#f3f4f6;text-align:left;font-size:9pt;font-weight:bold;color:#1f2937;">${escapeHtml(c.header)}</th>`)
+		.map(
+			(c) =>
+				`<th style="border:1px solid #d1d5db;padding:6pt 8pt;background:#f3f4f6;text-align:left;font-size:9pt;font-weight:bold;color:#1f2937;">${escapeHtml(c.header)}</th>`,
+		)
 		.join("");
 	const bodyRows = rows
 		.map((row, idx) => {
 			const bg = idx % 2 === 1 ? "background:#f9fafb;" : "background:#ffffff;";
 			const cells = columns
-				.map((c) => `<td style="border:1px solid #e5e7eb;padding:5pt 7pt;font-size:8.5pt;vertical-align:top;color:#111827;${bg}">${escapeHtml(cellValue(row, c.key))}</td>`)
+				.map(
+					(c) =>
+						`<td style="border:1px solid #e5e7eb;padding:5pt 7pt;font-size:8.5pt;vertical-align:top;color:#111827;${bg}">${escapeHtml(cellValue(row, c.key))}</td>`,
+				)
 				.join("");
 			return `<tr>${cells}</tr>`;
 		})
@@ -141,8 +147,8 @@ export async function downloadExcelTable(opts: {
 	columns: ExportTableColumn[];
 	rows: ExportTableRow[];
 }): Promise<void> {
-	const XLSXmod: any = await import("xlsx");
-	const XLSX = XLSXmod.default ?? XLSXmod;
+	const XLSXmod = await import("xlsx");
+	const XLSX = (XLSXmod.default ?? XLSXmod) as typeof import("xlsx");
 	const headers = opts.columns.map((c) => c.header);
 	const data = opts.rows.map((row) => opts.columns.map((c) => cellValue(row, c.key)));
 	const aoa: (string | number)[][] = [];
@@ -241,6 +247,13 @@ table {
     width: 100%;
     mso-table-layout-alt: fixed;
 }
+thead {
+    display: table-header-group;
+}
+tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
 th {
     background-color: #f3f4f6;
     border: 1px solid #d1d5db;
@@ -258,6 +271,7 @@ td {
     font-size: 8.5pt;
     color: #111827;
     vertical-align: top;
+    overflow-wrap: anywhere;
 }
 tr:nth-child(even) td {
     background-color: #f9fafb;
@@ -271,17 +285,14 @@ ${html}
 </body>
 </html>`;
 
-	triggerDownload(
-		new Blob([wordHtml], { type: "application/msword;charset=utf-8" }),
-		`${opts.filename}-${dateStamp()}.doc`,
-	);
+	triggerDownload(new Blob([wordHtml], { type: "application/msword;charset=utf-8" }), `${opts.filename}-${dateStamp()}.doc`);
 }
 
-/** Truncate for PDF cells — long regex/bot prompts must not blow page layout. */
-function pdfCellText(raw: string, maxChars: number): string {
-	const s = String(raw ?? "").replace(/\s+/g, " ").trim();
-	if (s.length <= maxChars) return s;
-	return s.slice(0, Math.max(0, maxChars - 1)) + "…";
+/** Normalize whitespace while preserving every character of exported values. */
+function pdfCellText(raw: string): string {
+	return String(raw ?? "")
+		.replace(/\s+/g, " ")
+		.trim();
 }
 
 /**
@@ -320,28 +331,35 @@ export async function downloadPdfTable(opts: {
 	});
 	const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
 	const colWidths = weights.map((w) => (w / weightSum) * usableW);
-	const maxCharsPerCol = colWidths.map((w) => Math.max(12, Math.floor(w / 1.35)));
 
 	const rowLineH = 3.6;
 	const headerLineH = 4.2;
 	const cellPadX = 1.2;
 
 	const drawHeaderBand = (y: number) => {
-		pdf.setFillColor(243, 244, 246);
-		pdf.rect(margin, y - 3.2, usableW, headerLineH + 1.5, "F");
 		pdf.setFont("helvetica", "bold");
 		pdf.setFontSize(8);
 		pdf.setTextColor(30, 30, 30);
+		const labels = cols.map((col, i) => {
+			const lines = pdf.splitTextToSize(pdfCellText(col.header) || " ", Math.max(8, colWidths[i] - cellPadX * 2));
+			return Array.isArray(lines) ? lines : [String(lines)];
+		});
+		const lineCount = Math.max(1, ...labels.map((lines) => lines.length));
+		const bandHeight = lineCount * headerLineH + 1.5;
+		pdf.setFillColor(243, 244, 246);
+		pdf.rect(margin, y - 3.2, usableW, bandHeight, "F");
 		let x = margin;
 		for (let i = 0; i < colCount; i++) {
-			const label = pdfCellText(cols[i].header, maxCharsPerCol[i]);
-			pdf.text(label, x + cellPadX, y);
+			for (let line = 0; line < labels[i].length; line++) {
+				pdf.text(labels[i][line], x + cellPadX, y + line * headerLineH);
+			}
 			x += colWidths[i];
 		}
 		pdf.setDrawColor(200, 200, 200);
 		pdf.setLineWidth(0.2);
-		pdf.line(margin, y + 1.8, margin + usableW, y + 1.8);
-		return y + headerLineH + 1.2;
+		const bottomY = y + lineCount * headerLineH;
+		pdf.line(margin, bottomY + 1.8, margin + usableW, bottomY + 1.8);
+		return bottomY + 3;
 	};
 
 	const drawFooter = (pageNum: number, totalHint: string) => {
@@ -359,9 +377,7 @@ export async function downloadPdfTable(opts: {
 			const aspect = (logoAsset.width || 1) / (logoAsset.height || 1);
 			const logoH = 6.5;
 			const logoW = Math.min(26, Math.max(10, logoH * aspect));
-			const fmt = logoAsset.dataUrl.includes("image/jpeg") || logoAsset.dataUrl.includes("image/jpg")
-				? "JPEG"
-				: "PNG";
+			const fmt = logoAsset.dataUrl.includes("image/jpeg") || logoAsset.dataUrl.includes("image/jpg") ? "JPEG" : "PNG";
 			pdf.addImage(logoAsset.dataUrl, fmt, margin, y - 2, logoW, logoH);
 			y += logoH + 2;
 		} catch {
@@ -376,9 +392,7 @@ export async function downloadPdfTable(opts: {
 	pdf.setFont("helvetica", "normal");
 	pdf.setFontSize(9);
 	pdf.setTextColor(100, 100, 100);
-	const sub = [opts.subtitle, `Exported ${new Date().toLocaleString()}`, `${opts.rows.length} row(s)`]
-		.filter(Boolean)
-		.join(" · ");
+	const sub = [opts.subtitle, `Exported ${new Date().toLocaleString()}`, `${opts.rows.length} row(s)`].filter(Boolean).join(" · ");
 	pdf.text(sub, margin, y);
 	y += 7;
 
@@ -392,41 +406,48 @@ export async function downloadPdfTable(opts: {
 
 	for (let r = 0; r < opts.rows.length; r++) {
 		const row = opts.rows[r];
-		const cells = cols.map((c, i) => pdfCellText(cellValue(row, c.key), maxCharsPerCol[i]));
+		const cells = cols.map((c) => pdfCellText(cellValue(row, c.key)));
 
-		// Wrap long cells within column width
+		// Wrap every cell in full. Long content is continued on later pages instead
+		// of being truncated or drawn underneath the footer.
 		const wrapped: string[][] = cells.map((text, i) => {
 			const lines = pdf.splitTextToSize(text || "—", Math.max(8, colWidths[i] - cellPadX * 2));
-			return Array.isArray(lines) ? lines.slice(0, 4) : [String(lines)];
+			return Array.isArray(lines) ? lines : [String(lines)];
 		});
 		const linesUsed = Math.max(1, ...wrapped.map((w) => w.length));
-		const blockH = linesUsed * rowLineH + 1.2;
-
-		if (y + blockH > pageH - margin - footerH) {
-			drawFooter(pageNum, totalHint);
-			pdf.addPage();
-			pageNum += 1;
-			y = margin;
-			y = drawHeaderBand(y);
-			pdf.setFont("helvetica", "normal");
-			pdf.setFontSize(7.5);
-			pdf.setTextColor(20, 20, 20);
-		}
-
-		if (r % 2 === 1) {
-			pdf.setFillColor(249, 250, 251);
-			pdf.rect(margin, y - 2.6, usableW, blockH, "F");
-		}
-
-		let x = margin;
-		for (let i = 0; i < colCount; i++) {
-			const lines = wrapped[i];
-			for (let li = 0; li < lines.length; li++) {
-				pdf.text(lines[li], x + cellPadX, y + li * rowLineH);
+		let lineOffset = 0;
+		while (lineOffset < linesUsed) {
+			const pageContentBottom = pageH - margin - footerH;
+			let availableLines = Math.floor((pageContentBottom - y - 1.2) / rowLineH);
+			if (availableLines < 1) {
+				drawFooter(pageNum, totalHint);
+				pdf.addPage();
+				pageNum += 1;
+				y = drawHeaderBand(margin);
+				pdf.setFont("helvetica", "normal");
+				pdf.setFontSize(7.5);
+				pdf.setTextColor(20, 20, 20);
+				continue;
 			}
-			x += colWidths[i];
+
+			const chunkLines = Math.min(availableLines, linesUsed - lineOffset);
+			const blockH = chunkLines * rowLineH + 1.2;
+			if (r % 2 === 1) {
+				pdf.setFillColor(249, 250, 251);
+				pdf.rect(margin, y - 2.6, usableW, blockH, "F");
+			}
+
+			let x = margin;
+			for (let i = 0; i < colCount; i++) {
+				const lines = wrapped[i].slice(lineOffset, lineOffset + chunkLines);
+				for (let li = 0; li < lines.length; li++) {
+					pdf.text(lines[li], x + cellPadX, y + li * rowLineH);
+				}
+				x += colWidths[i];
+			}
+			y += blockH;
+			lineOffset += chunkLines;
 		}
-		y += blockH;
 	}
 
 	drawFooter(pageNum, totalHint);

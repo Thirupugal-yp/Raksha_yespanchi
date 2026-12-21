@@ -39,6 +39,26 @@ export interface PdfOptions {
 	branding?: PdfBranding;
 }
 
+export interface PdfImagePlacement {
+	width: number;
+	height: number;
+	xOffset: number;
+}
+
+/** Fit a whole capture inside a page content box without cropping any edge. */
+export function fitPdfImage(imageWidth: number, imageHeight: number, boxWidth: number, boxHeight: number): PdfImagePlacement {
+	if (![imageWidth, imageHeight, boxWidth, boxHeight].every((value) => Number.isFinite(value) && value > 0)) {
+		throw new Error("PDF image and page dimensions must be positive numbers");
+	}
+	const fitScale = Math.min(boxWidth / imageWidth, boxHeight / imageHeight);
+	const width = imageWidth * fitScale;
+	return {
+		width,
+		height: imageHeight * fitScale,
+		xOffset: (boxWidth - width) / 2,
+	};
+}
+
 /** Load an image and return its data URL + natural dimensions. */
 async function loadImage(src: string): Promise<{ dataUrl: string; width: number; height: number }> {
 	return new Promise((resolve, reject) => {
@@ -80,11 +100,14 @@ export async function generatePdf(sections: PdfSection[], filename: string, opti
 	const pageWidth = pdf.internal.pageSize.getWidth();
 	const pageHeight = pdf.internal.pageSize.getHeight();
 	const contentWidth = pageWidth - margin * 2;
-	let cursorY = margin;
+	const headingHeight = 10;
+	const footerHeight = branding ? 12 : 0;
+	const contentTop = margin + headingHeight;
+	const contentBottom = pageHeight - margin - footerHeight;
+	const contentHeight = contentBottom - contentTop;
+	let renderedSections = 0;
 
-	for (let i = 0; i < sections.length; i++) {
-		const { element, label } = sections[i];
-
+	for (const { element, label } of sections) {
 		// Yield between sections so the UI stays responsive
 		await new Promise((r) => setTimeout(r, 0));
 
@@ -95,55 +118,22 @@ export async function generatePdf(sections: PdfSection[], filename: string, opti
 			backgroundColor: "#ffffff",
 		});
 
-		const imgHeight = (canvas.height * contentWidth) / canvas.width;
-		const headingHeight = label ? 10 : 0;
-
-		// Start a new page if the heading + a meaningful chunk won't fit
-		if (cursorY + headingHeight + 20 > pageHeight - margin) {
-			pdf.addPage();
-			cursorY = margin;
-		}
+		if (canvas.width <= 0 || canvas.height <= 0) continue;
+		if (renderedSections > 0) pdf.addPage();
 
 		if (label) {
 			pdf.setFontSize(14);
 			pdf.setTextColor(30, 30, 30);
-			pdf.text(label, margin, cursorY + 5);
-			cursorY += headingHeight;
+			pdf.text(label, margin, margin + 5);
 		}
 
-		// Slice the captured image into page-sized chunks
-		let yOffset = 0;
-		while (yOffset < imgHeight) {
-			const remainingOnPage = pageHeight - cursorY - margin;
-			const sliceHeight = Math.min(remainingOnPage, imgHeight - yOffset);
-
-			const sourceY = (yOffset / imgHeight) * canvas.height;
-			const sourceH = (sliceHeight / imgHeight) * canvas.height;
-
-			const sliceCanvas = document.createElement("canvas");
-			sliceCanvas.width = canvas.width;
-			sliceCanvas.height = Math.max(1, Math.round(sourceH));
-			const ctx = sliceCanvas.getContext("2d");
-			if (ctx) {
-				// Always paint white first — empty/oversized captures otherwise become solid black pages.
-				ctx.fillStyle = "#ffffff";
-				ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-				ctx.drawImage(canvas, 0, sourceY, canvas.width, sourceH, 0, 0, canvas.width, sliceCanvas.height);
-				const sliceImg = sliceCanvas.toDataURL("image/jpeg", quality);
-				pdf.addImage(sliceImg, "JPEG", margin, cursorY, contentWidth, sliceHeight);
-			}
-
-			cursorY += sliceHeight;
-			yOffset += sliceHeight;
-
-			if (yOffset < imgHeight) {
-				pdf.addPage();
-				cursorY = margin;
-			}
-		}
-
-		// Small gap between sections
-		cursorY += 4;
+		// Keep each dashboard section intact on one page. Scaling the full capture
+		// avoids splitting chart cards or table rows at an arbitrary page boundary.
+		const placement = fitPdfImage(canvas.width, canvas.height, contentWidth, contentHeight);
+		const imageX = margin + placement.xOffset;
+		const imageData = canvas.toDataURL("image/jpeg", quality);
+		pdf.addImage(imageData, "JPEG", imageX, contentTop, placement.width, placement.height);
+		renderedSections += 1;
 	}
 
 	// Stamp branding on every page
@@ -162,12 +152,12 @@ export async function generatePdf(sections: PdfSection[], filename: string, opti
 		for (let p = 1; p <= totalPages; p++) {
 			pdf.setPage(p);
 			const x = pageWidth - margin - totalW;
-			const y = pageHeight - margin + 2;
+			const y = pageHeight - margin - logoH;
 
 			if (brandingText) {
 				pdf.setFontSize(8);
 				pdf.setTextColor(150, 150, 150);
-				pdf.text(brandingText, x, y + logoH / 2 + 1);
+				pdf.text(brandingText, x, y + logoH / 2 + 1.5);
 			}
 
 			if (logoData) {

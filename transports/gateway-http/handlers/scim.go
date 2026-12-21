@@ -358,8 +358,9 @@ func (h *WorkspaceHandler) updateConnector(ctx *fasthttp.RequestCtx) {
 		}
 	}
 	connectors.Default.ApplySettings(settings)
-	test := connectors.Default.Test(ctx, name, settings)
-	payload["connection"] = test
+	if settings.Enabled {
+		payload["connection"] = connectors.Default.Test(ctx, name, settings)
+	}
 	redactConnectorPayload(payload)
 	// Always 200 after a successful save. A failed connectivity probe must not look like
 	// an HTTP failure to the UI — the form shows connection.ok / connection.error instead.

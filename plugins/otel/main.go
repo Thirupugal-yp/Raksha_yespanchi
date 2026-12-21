@@ -3,6 +3,7 @@ package otel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -662,6 +663,8 @@ func (p *OtelPlugin) Inject(ctx context.Context, trace *schemas.Trace) error {
 	// each profile's exporter. Conversion is per-target because the resource service name
 	// differs per profile; everything else (filter, instance attrs) is shared.
 	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var exportErrors []error
 	for _, t := range p.targets {
 		wg.Add(1)
 		go func(t *otelTarget) {
@@ -670,6 +673,9 @@ func (p *OtelPlugin) Inject(ctx context.Context, trace *schemas.Trace) error {
 				resourceSpan := p.convertTraceToResourceSpan(t.serviceName, trace, t.requestHeaders, t.disableContentLogging, t.groupTracesBySession, t.disableRootSpanContent)
 				if err := t.client.Emit(ctx, []*ResourceSpan{resourceSpan}); err != nil {
 					logger.Error("failed to emit trace %s to %s: %v", trace.TraceID, t.url, err)
+					mu.Lock()
+					exportErrors = append(exportErrors, fmt.Errorf("otel trace export: %w", err))
+					mu.Unlock()
 				}
 			}
 			if t.metricsExporter != nil {
@@ -678,7 +684,7 @@ func (p *OtelPlugin) Inject(ctx context.Context, trace *schemas.Trace) error {
 		}(t)
 	}
 	wg.Wait()
-	return nil
+	return errors.Join(exportErrors...)
 }
 
 // RequestHeaderPatterns returns the deduplicated union of request-header name patterns

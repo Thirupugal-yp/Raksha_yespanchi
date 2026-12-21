@@ -66,8 +66,9 @@ func insertBigQueryRow(ctx context.Context, svc *bigquery.Service, projectID, da
 		return err
 	}
 	req := &bigquery.TableDataInsertAllRequest{
-		// Columns the admin's table does not define are dropped instead of failing the row.
-		IgnoreUnknownValues: true,
+		// Reject rows with missing columns so an incomplete table schema cannot
+		// silently discard trace fields.
+		IgnoreUnknownValues: false,
 		Rows: []*bigquery.TableDataInsertAllRequestRows{
 			{
 				InsertId: trace.TraceID,
@@ -143,6 +144,13 @@ func testBigQuery(ctx context.Context, cfg Settings) error {
 	_, err = svc.Tables.Get(projectID, dataset, table).Context(testCtx).Do()
 	if err != nil {
 		return fmt.Errorf("bigquery table %s.%s.%s not reachable: %w", projectID, dataset, table, err)
+	}
+	now := time.Now().UTC()
+	if err := insertBigQueryRow(testCtx, svc, projectID, dataset, table, &schemas.Trace{
+		TraceID: "gateway-connector-test", RequestID: "gateway-connector-test",
+		StartTime: now, EndTime: now,
+	}); err != nil {
+		return fmt.Errorf("bigquery test row could not be inserted: %w", err)
 	}
 	return nil
 }

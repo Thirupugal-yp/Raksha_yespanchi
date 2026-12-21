@@ -76,7 +76,9 @@ export function ConnectorForm({ name, title, description, fields, onDelete, isDe
 				toast.error(connection?.error || `${title} connection failed`);
 			}
 		} catch (err) {
-			toast.error(getErrorMessage(err));
+			const connection = (err as { data?: { connection?: { ok?: boolean; error?: string } } })?.data?.connection;
+			if (connection) setLastProbe(connection);
+			toast.error(connection?.error || getErrorMessage(err));
 		}
 	};
 
@@ -109,6 +111,7 @@ export function ConnectorForm({ name, title, description, fields, onDelete, isDe
 				<p className="text-muted-foreground text-sm">{description}</p>
 				<p className="text-muted-foreground mt-2 text-xs">
 					Credentials are stored in the workspace DB. When enabled, inference traces are exported live on each request.
+					Testing a connection or saving it enabled sends a synthetic event to the destination.
 				</p>
 			</div>
 			{isLoading ? <p className="text-muted-foreground text-sm">Loading connector…</p> : null}
