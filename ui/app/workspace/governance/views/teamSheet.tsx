@@ -62,6 +62,7 @@ interface TeamBudgetRow {
 interface TeamFormData {
 	name: string;
 	customerId: string;
+	businessUnitId: string;
 	// Multi-budget: each row has a unique reset_duration on submit
 	budgets: TeamBudgetRow[];
 	// Rate Limit
@@ -79,6 +80,7 @@ const createInitialState = (team?: Team | null): Omit<TeamFormData, "isDirty"> =
 	return {
 		name: team?.name || "",
 		customerId: team?.customer_id || "",
+		businessUnitId: team?.business_unit_id || "",
 		budgets:
 			team?.budgets?.map((b) => ({
 				id: b.id,
@@ -208,6 +210,7 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 		const currentData: Omit<TeamFormData, "isDirty"> = {
 			name: formData.name,
 			customerId: formData.customerId,
+			businessUnitId: formData.businessUnitId,
 			budgets: formData.budgets,
 			tokenMaxLimit: formData.tokenMaxLimit,
 			tokenResetDuration: formData.tokenResetDuration,
@@ -222,6 +225,7 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 	}, [
 		formData.name,
 		formData.customerId,
+		formData.businessUnitId,
 		formData.budgets,
 		formData.tokenMaxLimit,
 		formData.tokenResetDuration,
@@ -241,9 +245,31 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 		error: customerTeamsError,
 	} = useGetTeamsQuery({ customer_id: formData.customerId, limit: 500, offset: 0 }, { skip: !formData.customerId });
 	const hasBusinessUnitsAccess = useRbacAny([RbacResource.BusinessUnits, RbacResource.Teams, RbacResource.Governance], RbacOperation.View);
-	const { data: businessUnitsData } = useGetBusinessUnitsQuery(undefined, { skip: !hasBusinessUnitsAccess });
-	const linkedBusinessUnitId = team?.business_unit_id || "";
+	const { data: businessUnitsData, isError: businessUnitsFailed, error: businessUnitsError } = useGetBusinessUnitsQuery(undefined, {
+		skip: !hasBusinessUnitsAccess,
+	});
+	const businessUnits = businessUnitsData?.business_units || [];
+	const linkedBusinessUnitId = formData.businessUnitId;
+
+	// Some team rows only appear on the business unit's team list. Fill the select once that list loads.
+	useEffect(() => {
+		if (!teamId || formData.isDirty || formData.businessUnitId) return;
+		const fromTeam = team?.business_unit_id || "";
+		const fromUnit = businessUnits.find((unit) => (unit.team_ids || []).includes(teamId))?.id || "";
+		const nextId = fromTeam || fromUnit;
+		if (!nextId) return;
+		setInitialState((prev) => ({ ...prev, businessUnitId: nextId }));
+		setFormData((prev) => ({ ...prev, businessUnitId: nextId }));
+	}, [teamId, team?.business_unit_id, businessUnitsData, formData.isDirty, formData.businessUnitId]);
 	const { data: allTeamsData } = useGetTeamsQuery({ limit: 500, offset: 0 }, { skip: !linkedBusinessUnitId });
+	const selectableBusinessUnits = useMemo(() => {
+		return businessUnits.filter((unit) => {
+			if (unit.id === formData.businessUnitId) return true;
+			if (!formData.customerId) return true;
+			if (!unit.customer_id) return true;
+			return unit.customer_id === formData.customerId;
+		});
+	}, [businessUnits, formData.businessUnitId, formData.customerId]);
 	const customerAllocation = useMemo(() => {
 		const byPeriod = new Map<string, { limit: number; available: number }>();
 		const customer = customers.find((c) => c.id === formData.customerId);
@@ -262,7 +288,7 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 	const buAllocation = useMemo(() => {
 		const byPeriod = new Map<string, { limit: number; available: number }>();
 		if (!linkedBusinessUnitId) return byPeriod;
-		const bu = (businessUnitsData?.business_units || []).find((u) => u.id === linkedBusinessUnitId);
+		const bu = businessUnits.find((u) => u.id === linkedBusinessUnitId);
 		if (!bu?.budget?.max_limit || !bu.budget.reset_duration) return byPeriod;
 		const siblingTeams = (allTeamsData?.teams ?? []).filter((t) => t.business_unit_id === linkedBusinessUnitId && t.id !== teamId);
 		const allotted = siblingTeams
@@ -274,7 +300,7 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 			available: Math.max(0, bu.budget.max_limit - allotted),
 		});
 		return byPeriod;
-	}, [linkedBusinessUnitId, businessUnitsData, allTeamsData, teamId]);
+	}, [linkedBusinessUnitId, businessUnits, allTeamsData, teamId]);
 
 	// Validation
 	const validator = useMemo(() => {
@@ -364,6 +390,8 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 					name: formData.name,
 					// "" is how the backend unlinks the customer; undefined would leave it unchanged.
 					customer_id: formData.customerId || "",
+					// "" unlinks the business unit; undefined would leave it unchanged.
+					business_unit_id: formData.businessUnitId || "",
 					// Always send: backend treats `budgets` as a full replacement.
 					budgets: submittableBudgets,
 					// Team-wide setting that governs both team budgets and the team rate limit.
@@ -394,6 +422,7 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 				const createData: CreateTeamRequest = {
 					name: formData.name,
 					customer_id: formData.customerId || undefined,
+					business_unit_id: formData.businessUnitId || undefined,
 					budgets: submittableBudgets.length > 0 ? submittableBudgets : undefined,
 					// Team-wide setting that governs both team budgets and the team rate limit.
 					calendar_aligned: formData.calendarAligned,
@@ -473,31 +502,84 @@ export default function TeamSheet({ team, customers, onSave, onCancel }: TeamShe
 							</div>
 
 							{/* Customer Assignment */}
-							{customers?.length > 0 && (
-								<div className="space-y-2">
-									<Label htmlFor="customer">Customer (optional)</Label>
-									<Select
-										value={formData.customerId || "__none__"}
-										disabled={!hasPermission}
-										onValueChange={(value) => updateField("customerId", value === "__none__" ? "" : value)}
-									>
-										<SelectTrigger id="customer" className="w-full" disabled={!hasPermission} data-testid="team-customer-select-trigger">
-											<SelectValue placeholder="Select a customer" />
-										</SelectTrigger>
-										<SelectContent>
-											<SelectItem value="__none__" data-testid="team-customer-option-none">
-												None
+							<div className="space-y-2">
+								<Label htmlFor="customer">Customer (optional)</Label>
+								<Select
+									value={formData.customerId || "__none__"}
+									disabled={!hasPermission}
+									onValueChange={(value) => {
+										const nextCustomerId = value === "__none__" ? "" : value;
+										const selectedUnit = businessUnits.find((unit) => unit.id === formData.businessUnitId);
+										const unitCustomerId = selectedUnit?.customer_id || "";
+										const keepBusinessUnit =
+											!formData.businessUnitId || !unitCustomerId || !nextCustomerId || unitCustomerId === nextCustomerId;
+										setFormData((prev) => ({
+											...prev,
+											customerId: nextCustomerId,
+											businessUnitId: keepBusinessUnit ? prev.businessUnitId : "",
+										}));
+									}}
+								>
+									<SelectTrigger id="customer" className="w-full" disabled={!hasPermission} data-testid="team-customer-select-trigger">
+										<SelectValue placeholder="Select a customer" />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="__none__" data-testid="team-customer-option-none">
+											None
+										</SelectItem>
+										{customers.map((customer) => (
+											<SelectItem key={customer.id} value={customer.id} data-testid={`team-customer-option-${customer.id}`}>
+												{customer.name}
 											</SelectItem>
-											{customers.map((customer) => (
-												<SelectItem key={customer.id} value={customer.id} data-testid={`team-customer-option-${customer.id}`}>
-													{customer.name}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
-									<p className="text-muted-foreground text-sm">Assign to a customer or leave independent.</p>
-								</div>
-							)}
+										))}
+									</SelectContent>
+								</Select>
+								<p className="text-muted-foreground text-sm">Assign to a customer or leave independent.</p>
+							</div>
+
+							{/* Business unit assignment */}
+							<div className="space-y-2">
+								<Label htmlFor="business-unit">Business unit (optional)</Label>
+								{businessUnitsFailed ? (
+									<QueryErrorBanner
+										testId="team-sheet-business-units-query-error"
+										message={getErrorMessage(businessUnitsError) || "Failed to load business units."}
+									/>
+								) : null}
+								<Select
+									value={formData.businessUnitId || "__none__"}
+									disabled={!hasPermission}
+									onValueChange={(value) => {
+										const nextBusinessUnitId = value === "__none__" ? "" : value;
+										const selectedUnit = businessUnits.find((unit) => unit.id === nextBusinessUnitId);
+										setFormData((prev) => ({
+											...prev,
+											businessUnitId: nextBusinessUnitId,
+											customerId: selectedUnit?.customer_id || prev.customerId,
+										}));
+									}}
+								>
+									<SelectTrigger
+										id="business-unit"
+										className="w-full"
+										disabled={!hasPermission}
+										data-testid="team-business-unit-select-trigger"
+									>
+										<SelectValue placeholder="Select a business unit" />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="__none__" data-testid="team-business-unit-option-none">
+											None
+										</SelectItem>
+										{selectableBusinessUnits.map((unit) => (
+											<SelectItem key={unit.id} value={unit.id} data-testid={`team-business-unit-option-${unit.id}`}>
+												{unit.name}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+								<p className="text-muted-foreground text-sm">Assign to a business unit or leave independent.</p>
+							</div>
 						</div>
 
 						{/* Multi-budget configuration: one row per budget, each keyed by reset_duration */}

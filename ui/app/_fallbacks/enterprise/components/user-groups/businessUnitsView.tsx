@@ -11,7 +11,6 @@ import {
 } from "@/components/ui/alertDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ComboboxSelect } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import NumberAndSelect from "@/components/ui/numberAndSelect";
@@ -23,13 +22,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getErrorMessage, useGetCustomersQuery, useGetTeamsQuery } from "@/lib/store";
 import {
-	useAssignBusinessUnitTeamMutation,
 	useCreateBusinessUnitMutation,
 	useUpdateBusinessUnitMutation,
 	useDeleteBusinessUnitMutation,
 	useGetBusinessUnitTeamsQuery,
 	useGetBusinessUnitsQuery,
-	useRemoveBusinessUnitTeamMutation,
 } from "@enterprise/lib/store/apis/businessUnitsApi";
 import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { BusinessUnit } from "@enterprise/lib/types/workspace";
@@ -81,6 +78,7 @@ function CustomerSelect({
 				value={value}
 				onChange={(e) => onChange(e.target.value)}
 				className="border-input bg-background h-9 w-full rounded-md border px-3 text-sm"
+				data-testid="bu-customer-select"
 			>
 				<option value="">No customer</option>
 				{missingSelectedCustomer ? <option value={value}>{value}</option> : null}
@@ -90,37 +88,6 @@ function CustomerSelect({
 					</option>
 				))}
 			</select>
-		</div>
-	);
-}
-
-function TeamPicker({
-	teams,
-	selected,
-	onChange,
-	labelFor,
-}: {
-	teams: { id: string; name: string }[];
-	selected: string[];
-	onChange: (ids: string[]) => void;
-	labelFor: (id: string, name?: string) => string;
-}) {
-	return (
-		<div className="space-y-1">
-			<Label>Teams</Label>
-			<ComboboxSelect
-				multiple
-				noPortal
-				options={teams.map((team) => ({ value: team.id, label: labelFor(team.id, team.name) }))}
-				value={selected}
-				onValueChange={onChange}
-				placeholder="Select teams"
-				searchPlaceholder="Search teams"
-				selectAllValue="__all_teams__"
-				selectAllLabel="All teams"
-				selectAllTriggerLabel="All teams"
-				emptyMessage="No teams yet."
-			/>
 		</div>
 	);
 }
@@ -201,7 +168,6 @@ export function BusinessUnitsView() {
 	const [tokenReset, setTokenReset] = useState("1h");
 	const [requestLimit, setRequestLimit] = useState<number | undefined>(undefined);
 	const [requestReset, setRequestReset] = useState("1h");
-	const [createTeamIds, setCreateTeamIds] = useState<string[]>([]);
 	const [createCustomerId, setCreateCustomerId] = useState("");
 	const [open, setOpen] = useState(false);
 	const [unitToDelete, setUnitToDelete] = useState<BusinessUnit | null>(null);
@@ -213,7 +179,6 @@ export function BusinessUnitsView() {
 	const [editTokenReset, setEditTokenReset] = useState("1h");
 	const [editRequestLimit, setEditRequestLimit] = useState<number | undefined>(undefined);
 	const [editRequestReset, setEditRequestReset] = useState("1h");
-	const [editTeamIds, setEditTeamIds] = useState<string[]>([]);
 	const [editCustomerId, setEditCustomerId] = useState("");
 	const [offset, setOffset] = useState(0);
 	const [limit, setLimit] = useState(10);
@@ -237,8 +202,6 @@ export function BusinessUnitsView() {
 	const [createUnit] = useCreateBusinessUnitMutation();
 	const [updateUnit, { isLoading: isUpdating }] = useUpdateBusinessUnitMutation();
 	const [deleteUnit] = useDeleteBusinessUnitMutation();
-	const [assignTeam] = useAssignBusinessUnitTeamMutation();
-	const [removeTeam] = useRemoveBusinessUnitTeamMutation();
 	const units = unitData?.business_units || [];
 	const teams = teamData?.teams || [];
 	const customers = customersData?.customers || [];
@@ -352,15 +315,12 @@ export function BusinessUnitsView() {
 		}
 		if (!assertBUBudgetFitsCustomer(createCustomerId, budgetLimit, budgetReset)) return;
 		try {
-			const created = await createUnit({
+			await createUnit({
 				name: name.trim(),
 				customer_id: createCustomerId,
 				budget: budgetPayload(budgetLimit, budgetReset),
 				rate_limit: ratePayload(tokenLimit, tokenReset, requestLimit, requestReset),
 			}).unwrap();
-			for (const team of createTeamIds) {
-				await assignTeam({ id: created.business_unit.id, team_id: team }).unwrap();
-			}
 			toast.success("Business unit created");
 			setOpen(false);
 			setName("");
@@ -370,7 +330,6 @@ export function BusinessUnitsView() {
 			setTokenReset("1h");
 			setRequestLimit(undefined);
 			setRequestReset("1h");
-			setCreateTeamIds([]);
 			setCreateCustomerId("");
 		} catch (err) {
 			toast.error(getErrorMessage(err));
@@ -386,7 +345,6 @@ export function BusinessUnitsView() {
 		setEditTokenReset(unit.rate_limit?.token_reset_duration || "1h");
 		setEditRequestLimit(unit.rate_limit?.request_max_limit || undefined);
 		setEditRequestReset(unit.rate_limit?.request_reset_duration || "1h");
-		setEditTeamIds(unit.team_ids || []);
 		setEditCustomerId(unit.customer_id || "");
 	};
 
@@ -412,60 +370,23 @@ export function BusinessUnitsView() {
 			return;
 		}
 		if (!assertBUBudgetFitsCustomer(editCustomerId, editBudgetLimit, editBudgetReset, unitToEdit.id)) return;
-		const previousIds = unitToEdit.team_ids || [];
-		const previous = new Set(previousIds);
-		const next = new Set(editTeamIds);
-		const teamsToRemove = previousIds.filter((id) => !next.has(id));
-		const teamsToAdd = editTeamIds.filter((id) => !previous.has(id));
-		const customerChanged = (editCustomerId || "") !== (unitToEdit.customer_id || "");
-		const removedBeforeUpdate: string[] = [];
 
 		try {
-			// When changing customers, detach unchecked teams before PUT so backend conflict check
-			// does not block removing an old-customer team in the same edit operation.
-			if (customerChanged) {
-				for (const team of teamsToRemove) {
-					await removeTeam({ id: unitToEdit.id, team_id: team }).unwrap();
-					removedBeforeUpdate.push(team);
-				}
-			}
-
-			let saved;
-			try {
-				saved = await updateUnit({
-					id: unitToEdit.id,
-					name: editName.trim(),
-					customer_id: editCustomerId,
-					budget: budgetPayload(editBudgetLimit, editBudgetReset),
-					rate_limit: ratePayload(editTokenLimit, editTokenReset, editRequestLimit, editRequestReset),
-				}).unwrap();
-			} catch (err) {
-				for (const team of removedBeforeUpdate) {
-					try {
-						await assignTeam({ id: unitToEdit.id, team_id: team }).unwrap();
-					} catch {
-						// Ignore rollback errors so the original update error surfaces.
-					}
-				}
-				throw err;
-			}
-
-			for (const team of teamsToAdd) {
-				await assignTeam({ id: unitToEdit.id, team_id: team }).unwrap();
-			}
-			if (!customerChanged) {
-				for (const team of teamsToRemove) {
-					await removeTeam({ id: unitToEdit.id, team_id: team }).unwrap();
-				}
-			}
+			const saved = await updateUnit({
+				id: unitToEdit.id,
+				name: editName.trim(),
+				customer_id: editCustomerId,
+				budget: budgetPayload(editBudgetLimit, editBudgetReset),
+				rate_limit: ratePayload(editTokenLimit, editTokenReset, editRequestLimit, editRequestReset),
+			}).unwrap();
 
 			toast.success("Business unit updated");
 			if (selected?.id === unitToEdit.id) {
 				setSelected({
 					...saved.business_unit,
 					customer_id: editCustomerId || null,
-					team_ids: editTeamIds,
-					team_count: editTeamIds.length,
+					team_ids: unitToEdit.team_ids,
+					team_count: unitToEdit.team_count,
 				});
 			}
 			setUnitToEdit(null);
@@ -756,7 +677,7 @@ export function BusinessUnitsView() {
 									message={getErrorMessage(assignedTeamsError) || "Failed to load assigned teams."}
 								/>
 							) : assigned.length === 0 ? (
-								<p className="text-muted-foreground text-sm">No teams assigned yet. Add teams from New unit or Edit.</p>
+								<p className="text-muted-foreground text-sm">No teams assigned yet. Assign a team from Team create or edit.</p>
 							) : (
 								assigned.map((team) => (
 									<div key={team.id} className="rounded-lg border px-3 py-2 text-sm">
@@ -823,8 +744,7 @@ export function BusinessUnitsView() {
 								options={resetDurationOptions}
 								placeholder="No limit"
 							/>
-							<TeamPicker teams={teams} selected={createTeamIds} onChange={setCreateTeamIds} labelFor={teamLabel} />
-							<p className="text-muted-foreground text-xs">Leave a limit blank for no limit. Checked teams share this unit budget.</p>
+							<p className="text-muted-foreground text-xs">Leave a limit blank for no limit. Assign teams from the Team form.</p>
 						</div>
 						<DialogFooter>
 							<Button type="button" variant="outline" onClick={() => setOpen(false)}>
@@ -898,8 +818,7 @@ export function BusinessUnitsView() {
 								options={resetDurationOptions}
 								placeholder="No limit"
 							/>
-							<TeamPicker teams={teams} selected={editTeamIds} onChange={setEditTeamIds} labelFor={teamLabel} />
-							<p className="text-muted-foreground text-xs">Clear a limit to remove it. Checked teams stay on this unit.</p>
+							<p className="text-muted-foreground text-xs">Clear a limit to remove it. Teams stay linked until changed on the Team form.</p>
 						</div>
 						<DialogFooter>
 							<Button type="button" variant="outline" onClick={() => setUnitToEdit(null)}>

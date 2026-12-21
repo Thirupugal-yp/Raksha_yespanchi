@@ -234,6 +234,7 @@ export interface BulkRotateVirtualKeysResponse {
 export interface CreateTeamRequest {
 	name: string;
 	customer_id?: string;
+	business_unit_id?: string;
 	budgets?: CreateBudgetRequest[]; // Multi-budget: each must have a unique reset_duration
 	rate_limit?: CreateRateLimitRequest;
 	calendar_aligned?: boolean; // Team-wide: applies to all team budgets and the team rate limit
@@ -242,6 +243,7 @@ export interface CreateTeamRequest {
 export interface UpdateTeamRequest {
 	name?: string;
 	customer_id?: string;
+	business_unit_id?: string;
 	budgets?: CreateBudgetRequest[]; // Replaces all team budgets; empty array clears
 	rate_limit?: UpdateRateLimitRequest;
 	calendar_aligned?: boolean;
