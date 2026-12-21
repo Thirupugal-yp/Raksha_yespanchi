@@ -103,6 +103,23 @@ func TestLogsCleaner_UpdateRetentionDaysAndTrigger(t *testing.T) {
 	}
 }
 
+func TestLogsCleaner_UnchangedRetentionDoesNotTriggerCleanup(t *testing.T) {
+	cleaner := NewLogsCleaner(&mockRetentionManager{}, CleanerConfig{RetentionDays: 30}, gateway.NewNoOpLogger())
+	cleaner.UpdateRetentionDays(30)
+	select {
+	case <-cleaner.triggerCh:
+		t.Fatal("unchanged retention should not trigger cleanup")
+	default:
+	}
+
+	cleaner.UpdateRetentionDays(0)
+	select {
+	case <-cleaner.triggerCh:
+		t.Fatal("disabling retention should not trigger cleanup")
+	default:
+	}
+}
+
 func TestLogsCleaner_StartAndStopRoutine(t *testing.T) {
 	mock := &mockRetentionManager{}
 	cleaner := NewLogsCleaner(mock, CleanerConfig{RetentionDays: 14}, gateway.NewNoOpLogger())
@@ -172,7 +189,7 @@ func TestLogsCleaner_RetentionStoreDeleteLoopSimulation(t *testing.T) {
 			{id: "log-mid-2d", createdAt: now.AddDate(0, 0, -2)},   // Within 7d -> keep
 		},
 		mcpLogs: []simulateLog{
-			{id: "mcp-old-8d", createdAt: now.AddDate(0, 0, -8)}, // Older than 7d -> will delete
+			{id: "mcp-old-8d", createdAt: now.AddDate(0, 0, -8)},     // Older than 7d -> will delete
 			{id: "mcp-new-12h", createdAt: now.Add(-12 * time.Hour)}, // 12h old: within 7d and within 1d -> keep
 		},
 	}

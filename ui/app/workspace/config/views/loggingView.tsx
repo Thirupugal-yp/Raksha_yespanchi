@@ -3,8 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { PRODUCT_NAME } from "@/lib/constants/config";
-import { getErrorMessage, useGetCoreConfigQuery, useTriggerLogCleanupMutation, useUpdateCoreConfigMutation } from "@/lib/store";
+import { getErrorMessage, useGetCoreConfigQuery, useUpdateCoreConfigMutation } from "@/lib/store";
 import { CoreConfig, DefaultCoreConfig } from "@/lib/types/config";
 import { parseArrayFromText } from "@/lib/utils/array";
 import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
@@ -15,12 +14,10 @@ import { toast } from "sonner";
 export default function LoggingView() {
 	const hasSettingsUpdateAccess =
 		useRbacAny([RbacResource.LogsSettings, RbacResource.Settings], RbacOperation.Update);
-	const { data: gatewayConfig } = useGetCoreConfigQuery({ fromDB: true });
+	const { data: gatewayConfig, isLoading: isConfigLoading, isError: configFailed, error: configError, refetch } = useGetCoreConfigQuery({ fromDB: true });
 	const config = gatewayConfig?.client_config;
 	const [updateCoreConfig, { isLoading }] = useUpdateCoreConfigMutation();
-	const [triggerLogCleanup, { isLoading: isCleaning }] = useTriggerLogCleanupMutation();
 	const [localConfig, setLocalConfig] = useState<CoreConfig>(DefaultCoreConfig);
-	const [needsRestart, setNeedsRestart] = useState<boolean>(false);
 	const [loggingHeadersText, setLoggingHeadersText] = useState<string>("");
 
 	useEffect(() => {
@@ -45,10 +42,6 @@ export default function LoggingView() {
 
 	const handleConfigChange = useCallback((field: keyof CoreConfig, value: boolean | number | string[]) => {
 		setLocalConfig((prev) => ({ ...prev, [field]: value }));
-		// enable_logging: logging plugin is registered/skipped at startup if store unconfigured.
-		if (field === "enable_logging") {
-			setNeedsRestart(true);
-		}
 	}, []);
 
 	const handleLoggingHeadersChange = useCallback((value: string) => {
@@ -69,26 +62,27 @@ export default function LoggingView() {
 		}
 
 		try {
+			const retentionChanged = localConfig.log_retention_days !== config?.log_retention_days;
 			await updateCoreConfig({ ...gatewayConfig, client_config: localConfig }).unwrap();
-			if (localConfig.log_retention_days > 0) {
-				try {
-					const cleanupRes = await triggerLogCleanup({ retention_days: localConfig.log_retention_days }).unwrap();
-					const totalDeleted = (cleanupRes?.deleted_logs || 0) + (cleanupRes?.deleted_mcp_logs || 0);
-					if (totalDeleted > 0) {
-						toast.success(`Logging configuration updated (${localConfig.log_retention_days} days retention, ${totalDeleted} older logs pruned)`);
-					} else {
-						toast.success("Logging configuration updated successfully.");
-					}
-				} catch {
-					toast.success("Logging configuration updated successfully.");
-				}
-			} else {
+			if (retentionChanged && localConfig.log_retention_days === 0) {
 				toast.info("Logging configuration updated (auto-delete disabled, logs retained indefinitely).");
+			} else {
+				toast.success("Logging configuration updated successfully.");
 			}
 		} catch (error) {
 			toast.error(getErrorMessage(error));
 		}
-	}, [gatewayConfig, localConfig, updateCoreConfig, triggerLogCleanup]);
+	}, [gatewayConfig, config, localConfig, updateCoreConfig]);
+
+	if (isConfigLoading) return <p className="p-4 text-sm">Loading logs settings…</p>;
+	if (configFailed || !config) {
+		return (
+			<div className="space-y-3 p-4">
+				<p className="text-destructive text-sm">Failed to load logs settings{configError ? `: ${getErrorMessage(configError)}` : "."}</p>
+				<Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+			</div>
+		);
+	}
 
 	return (
 		<div className="mx-auto w-full max-w-4xl space-y-4">
@@ -131,7 +125,6 @@ export default function LoggingView() {
 							}}
 						/>
 					</div>
-					{needsRestart && <RestartWarning />}
 				</div>
 
 				{/* Disable Content Logging - Only show when logging is enabled */}
@@ -291,9 +284,3 @@ export default function LoggingView() {
 		</div>
 	);
 }
-
-const RestartWarning = () => {
-	return (
-		<div className="text-muted-foreground mt-2 pl-4 text-xs font-semibold">Need to restart {PRODUCT_NAME} to apply changes.</div>
-	);
-};

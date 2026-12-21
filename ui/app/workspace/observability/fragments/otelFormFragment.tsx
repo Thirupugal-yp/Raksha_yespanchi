@@ -95,7 +95,7 @@ const emptyProfile = (): ProfileForm => ({
 	trace_type: "genai_extension",
 	protocol: "http",
 	tls_ca_cert: "",
-	insecure: true,
+	insecure: false,
 	metrics_enabled: false,
 	metrics_endpoint: emptySecretVar(),
 	metrics_push_interval: 15,
@@ -120,7 +120,7 @@ const toProfileForm = (p?: StoredOtelProfile): ProfileForm => {
 		trace_type: p?.trace_type ?? "genai_extension",
 		protocol: p?.protocol ?? "http",
 		tls_ca_cert: p?.tls_ca_cert ?? "",
-		insecure: p?.insecure ?? true,
+		insecure: p?.insecure ?? false,
 		metrics_enabled: p?.metrics_enabled ?? false,
 		metrics_endpoint: toSecretVarFormValue(p?.metrics_endpoint),
 		metrics_push_interval: p?.metrics_push_interval ?? 15,
@@ -170,9 +170,15 @@ export function OtelFormFragment({
 		name: "profiles",
 	});
 
-	const onSubmit = (data: OtelFormSchema) => {
+	const onSubmit = async (data: OtelFormSchema) => {
 		setIsSaving(true);
-		onSave(data).finally(() => setIsSaving(false));
+		try {
+			await onSave(data);
+		} catch {
+			// The save handler already displays the error.
+		} finally {
+			setIsSaving(false);
+		}
 	};
 
 	const handleProfileOpenChange = (index: number, open: boolean) => {

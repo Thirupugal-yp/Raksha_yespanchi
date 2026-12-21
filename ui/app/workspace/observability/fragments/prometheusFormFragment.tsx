@@ -93,6 +93,8 @@ export function PrometheusFormFragment({
 		setIsSaving(true);
 		try {
 			await onSave(data);
+		} catch {
+			// The save handler already displays the error.
 		} finally {
 			setIsSaving(false);
 		}

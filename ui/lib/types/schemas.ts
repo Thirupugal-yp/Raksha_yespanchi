@@ -874,7 +874,7 @@ export const otelConfigSchema = z
 			.default("http"),
 		// TLS configuration
 		tls_ca_cert: z.string().optional(),
-		insecure: z.boolean().default(true),
+		insecure: z.boolean().default(false),
 		// Metrics push configuration
 		metrics_enabled: z.boolean().default(false),
 		metrics_endpoint: secretVarSchema.optional(),

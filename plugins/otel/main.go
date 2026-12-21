@@ -71,7 +71,7 @@ type Profile struct {
 	TraceType    TraceType          `json:"trace_type"`
 	Protocol     Protocol           `json:"protocol"`
 	TLSCACert    string             `json:"tls_ca_cert,omitempty"`
-	Insecure     bool               `json:"insecure"` // Skip TLS when true; ignored if TLSCACert is set. Defaults to true when omitted.
+	Insecure     bool               `json:"insecure"` // Skip TLS when true; ignored if TLSCACert is set. Defaults to false when omitted.
 
 	// Metrics push configuration
 	MetricsEnabled      bool               `json:"metrics_enabled"`
@@ -104,8 +104,7 @@ type Profile struct {
 }
 
 // UnmarshalJSON applies field defaults that the zero-value wouldn't capture.
-// Specifically, Insecure defaults to true when the key is omitted so http://
-// collectors work out-of-the-box without forcing users to set it explicitly.
+// Insecure defaults to false when omitted so TLS verification stays enabled.
 func (p *Profile) UnmarshalJSON(data []byte) error {
 	type alias Profile
 	aux := struct {
@@ -119,7 +118,7 @@ func (p *Profile) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if aux.Insecure == nil {
-		p.Insecure = true
+		p.Insecure = false
 	} else {
 		p.Insecure = *aux.Insecure
 	}

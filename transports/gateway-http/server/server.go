@@ -1021,7 +1021,11 @@ func (s *GatewayHTTPServer) ReloadClientConfigFromConfigStore(ctx context.Contex
 	if config == nil {
 		return fmt.Errorf("client config not found")
 	}
-	*s.Config.ClientConfig = *config
+	if s.Config.ClientConfig == nil {
+		s.Config.ClientConfig = config
+	} else {
+		*s.Config.ClientConfig = *config
+	}
 	if meta, err := s.Config.ConfigStore.GetClientMetadata(ctx); err == nil {
 		s.Config.ApplyLargePayloadMetadata(meta["large_payload"])
 	}
@@ -1064,7 +1068,9 @@ func (s *GatewayHTTPServer) ReloadClientConfigFromConfigStore(ctx context.Contex
 	if s.Server != nil {
 		s.Server.MaxRequestBodySize = s.currentMaxRequestBodyBytes()
 	}
-	s.syncLoggingPlugin(ctx)
+	if err := s.syncLoggingPlugin(ctx); err != nil {
+		return fmt.Errorf("failed to apply logging configuration: %w", err)
+	}
 	if s.LogsCleaner == nil && s.Config != nil && s.Config.LogsStore != nil {
 		if rdbStore, ok := s.Config.LogsStore.(logstore.LogRetentionManager); ok {
 			cleanerConfig := logstore.CleanerConfig{
@@ -1076,9 +1082,6 @@ func (s *GatewayHTTPServer) ReloadClientConfigFromConfigStore(ctx context.Contex
 	}
 	if s.LogsCleaner != nil {
 		s.LogsCleaner.UpdateRetentionDays(s.Config.ClientConfig.LogRetentionDays)
-		if s.Config.ClientConfig.LogRetentionDays > 0 {
-			go s.LogsCleaner.TriggerCleanup(context.Background())
-		}
 	}
 	return nil
 }
@@ -1095,9 +1098,9 @@ func (s *GatewayHTTPServer) currentMaxRequestBodyBytes() int {
 
 // syncLoggingPlugin turns the logging plugin on or off from the saved client config
 // so a Logs Settings save applies on the next request.
-func (s *GatewayHTTPServer) syncLoggingPlugin(ctx context.Context) {
-	if s.Config == nil || s.Client == nil {
-		return
+func (s *GatewayHTTPServer) syncLoggingPlugin(ctx context.Context) error {
+	if s.Config == nil || s.Config.ClientConfig == nil || s.Client == nil {
+		return nil
 	}
 	want := s.Config.LogsStore != nil && (s.Config.ClientConfig.EnableLogging == nil || *s.Config.ClientConfig.EnableLogging)
 	plugin, err := s.Config.FindPluginByName(logging.PluginName)
@@ -1110,22 +1113,24 @@ func (s *GatewayHTTPServer) syncLoggingPlugin(ctx context.Context) {
 		if s.Config.LogsStoreConfig != nil {
 			cfg.Writer = s.Config.LogsStoreConfig.Writer
 		}
-		if err := s.registerPluginWithStatus(ctx, logging.PluginName, nil, cfg, false); err != nil {
-			logger.Warn("failed to enable logging plugin after config save: %v", err)
+		if err := s.ReloadPlugin(ctx, logging.PluginName, nil, cfg, nil, nil); err != nil {
+			return fmt.Errorf("failed to enable logging plugin: %w", err)
 		} else if loggerPlugin, findErr := lib.FindPluginAs[*logging.LoggerPlugin](s.Config, logging.PluginName); findErr == nil {
 			s.wireLoggingCallbacks(loggerPlugin)
+		} else {
+			return fmt.Errorf("failed to find enabled logging plugin: %w", findErr)
 		}
-		return
+		return nil
 	}
 	if !want && loaded {
 		if err := s.Config.UnregisterPlugin(logging.PluginName); err != nil {
-			logger.Warn("failed to disable logging plugin after config save: %v", err)
-			return
+			return fmt.Errorf("failed to disable logging plugin: %w", err)
 		}
 		if err := s.Client.RemovePlugin(logging.PluginName, InferPluginTypes(plugin)); err != nil {
-			logger.Warn("failed to detach logging plugin after config save: %v", err)
+			return fmt.Errorf("failed to detach logging plugin: %w", err)
 		}
 	}
+	return nil
 }
 
 // UpdateAuthConfig updates auth config in the config store and updates the AuthMiddleware's in-memory config

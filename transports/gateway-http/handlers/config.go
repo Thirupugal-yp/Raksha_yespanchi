@@ -655,11 +655,6 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 		updatedConfig.InitialPoolSize = payload.ClientConfig.InitialPoolSize
 	}
 	if payload.ClientConfig.EnableLogging != nil {
-		payloadLogging := *payload.ClientConfig.EnableLogging
-		currentLogging := currentConfig.EnableLogging == nil || *currentConfig.EnableLogging
-		if payloadLogging != currentLogging {
-			restartReasons = append(restartReasons, "Logging changed")
-		}
 		updatedConfig.EnableLogging = payload.ClientConfig.EnableLogging
 	}
 
@@ -801,7 +796,7 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 	}
 	if err := h.configManager.ReloadClientConfigFromConfigStore(ctx); err != nil {
 		logger.Warn("failed to reload client config from config store: %v", err)
-		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to reload client config from config store: %v", err))
+		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Configuration saved, but runtime reload failed: %v", err))
 		return
 	}
 	if shouldReloadFrameworkConfig {
@@ -845,7 +840,7 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 		}); err != nil {
 			logger.Warn("failed to set restart required config: %v", err)
 		}
-	} else if existing, err := h.store.ConfigStore.GetRestartRequiredConfig(ctx); err == nil && existing != nil && existing.Required && strings.HasPrefix(existing.Reason, "Max request body size ") {
+	} else if existing, err := h.store.ConfigStore.GetRestartRequiredConfig(ctx); err == nil && existing != nil && existing.Required && (strings.HasPrefix(existing.Reason, "Max request body size ") || strings.HasPrefix(existing.Reason, "Logging changed settings have been updated.")) {
 		if err := h.store.ConfigStore.ClearRestartRequiredConfig(ctx); err != nil {
 			logger.Warn("failed to clear restart required config: %v", err)
 		}

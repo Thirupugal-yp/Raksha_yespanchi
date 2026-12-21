@@ -127,8 +127,12 @@ func (c *LogsCleaner) StopCleanupRoutine() {
 // UpdateRetentionDays updates the retention period dynamically without requiring a restart
 func (c *LogsCleaner) UpdateRetentionDays(days int) {
 	c.mu.Lock()
+	changed := c.config.RetentionDays != days
 	c.config.RetentionDays = days
 	c.mu.Unlock()
+	if !changed {
+		return
+	}
 	c.logger.Info("updated log cleaner retention to %d days", days)
 	if days > 0 {
 		select {
