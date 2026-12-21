@@ -13,6 +13,8 @@ import { filesToAttachments, isImageFile, attachmentNeedsAudio, attachmentNeedsV
 import { AttachmentBadge } from "./messagesView/attachmentViews";
 import MessageRoleSwitcher from "./messagesView/messageRoleSwitcher";
 import { PromptFileImportBar } from "./promptFileImportBar";
+import { TemperatureSelector } from "./temperatureSelector";
+import { supportsTemperature } from "../utils/temperaturePresets";
 import { cn } from "@/lib/utils";
 
 export function NewMessageInputView() {
@@ -29,6 +31,8 @@ export function NewMessageInputView() {
 		customHeaders,
 		selectedPrompt,
 		virtualKeyId,
+		temperaturePreset,
+		setTemperaturePreset,
 	} = usePromptContext();
 	const [userInput, setUserInput] = useState("");
 	const [inputRole, setInputRole] = useState<string>("user");
@@ -488,7 +492,15 @@ export function NewMessageInputView() {
 					disabled={isStreaming}
 				/>
 
-				<div className="flex shrink-0 items-center self-end pb-0.5 pr-0.5">
+				<div className="flex shrink-0 items-center gap-1 self-end pb-0.5 pr-0.5">
+					{selectedPrompt && (
+						<TemperatureSelector
+							value={temperaturePreset}
+							onChange={setTemperaturePreset}
+							disabled={isStreaming || !model}
+							unsupported={!supportsTemperature(model)}
+						/>
+					)}
 					{isStreaming ? (
 						<Button
 							onClick={onStopStreaming}

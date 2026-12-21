@@ -26,6 +26,8 @@ import type { ModelParams } from "@/lib/types/prompts";
 import { transcribeAudioFile, voiceTranscriptAttachment } from "./transcribeAudio";
 import { ocrImageFile, ocrTextAttachment } from "./ocrImage";
 import { vkIdHeader } from "./promptVirtualKeys";
+import { supportsTemperature } from "./temperaturePresets";
+import { withoutResponseTokenLimit } from "./responseTokenLimits";
 
 export interface ExecutionConfig {
 	provider: string;
@@ -1062,7 +1064,7 @@ export async function executePrompt(
 			prompt_version: _promptVersion,
 			_retryWithoutImages: retryWithoutImages,
 			...rawParams
-		} = config.modelParams || {};
+		} = withoutResponseTokenLimit(config.modelParams || {});
 
 		let concreteModel = config.model;
 		if (!concreteModel || concreteModel === "*") {
@@ -1089,22 +1091,21 @@ export async function executePrompt(
 			model: `${config.provider}/${concreteModel}`,
 			messages: apiMessages,
 			...rawParams,
-			stream: rawParams.stream !== false,
+			stream: true,
 		};
 
 		if (rawParams.temperature !== undefined && rawParams.temperature !== null && !isNaN(Number(rawParams.temperature))) {
 			payload.temperature = Number(rawParams.temperature);
 		}
-		const rawMaxTokens = config._maxTokensOverride ?? rawParams.max_tokens ?? 4096;
-		if (rawMaxTokens !== undefined && rawMaxTokens !== null && !isNaN(Number(rawMaxTokens))) {
-			const tokens = Math.max(1, Math.round(Number(rawMaxTokens)));
+		// Only set an output cap when retrying a provider credit-limit error.
+		if (config._maxTokensOverride !== undefined && Number.isFinite(config._maxTokensOverride)) {
+			const tokens = Math.max(1, Math.round(config._maxTokensOverride));
 			payload.max_tokens = tokens;
 			payload.max_completion_tokens = tokens;
 		}
 
 		// Reasoning models (e.g. OpenAI o1, o3, o4) reject the 'temperature' parameter in chat completions API
-		const isReasoningModel = /(^|\/)(o1|o3|o4)(-|$)/i.test(config.model);
-		if (isReasoningModel) {
+		if (!supportsTemperature(config.model)) {
 			delete payload.temperature;
 		}
 

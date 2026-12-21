@@ -318,7 +318,6 @@ export function SettingsPanel() {
 			onModelParamsChange((prev) => ({
 				stream: true,
 				temperature: typeof prev?.temperature === "number" ? prev.temperature : 0.7,
-				max_tokens: typeof prev?.max_tokens === "number" ? prev.max_tokens : 4096,
 			}));
 		},
 		[setProvider, isMemberOnly, setAllowedProviders, allowedVirtualKeys, virtualKeyId, onModelChange, setAllowedModels, onModelParamsChange],
@@ -1242,7 +1241,7 @@ export function SettingsPanel() {
 									<>
 										<Separator />
 										<div className="flex flex-col gap-4">
-											<ModelParameters model={model} config={modelParams} onChange={handleModelParamsChange} hideFields={["promptTools"]} disabled={!canUpdate} />
+											<ModelParameters model={model} config={modelParams} onChange={handleModelParamsChange} hideFields={["promptTools", "temperature", "stream", "max_tokens", "max_completion_tokens", "max_output_tokens"]} disabled={!canUpdate} />
 										</div>
 									</>
 								)}

@@ -34,6 +34,8 @@ import { toast } from "sonner";
 import { executePrompt, executeToolCall, MCPAuthRequiredError } from "./utils/executor";
 import { isPromptMemberRole } from "./utils/memberRole";
 import { isVkSelection, toPromptVirtualKey } from "./utils/promptVirtualKeys";
+import { applyTemperaturePreset, type TemperaturePreset } from "./utils/temperaturePresets";
+import { withoutResponseTokenLimit } from "./utils/responseTokenLimits";
 import { FilePasswordModal } from "./components/filePasswordModal";
 
 /**
@@ -154,6 +156,8 @@ interface PromptContextValue {
 	setModel: React.Dispatch<React.SetStateAction<string>>;
 	modelParams: ModelParams;
 	setModelParams: React.Dispatch<React.SetStateAction<ModelParams>>;
+	temperaturePreset: TemperaturePreset;
+	setTemperaturePreset: React.Dispatch<React.SetStateAction<TemperaturePreset>>;
 	virtualKeyId: string;
 	setVirtualKeyId: React.Dispatch<React.SetStateAction<string>>;
 	/** Optional Skills Repository skill id for playground injection */
@@ -403,7 +407,14 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 	}, []);
 	const [provider, setProvider] = useState("");
 	const [model, setModel] = useState("");
-	const [modelParams, setModelParams] = useState<ModelParams>({ stream: true, temperature: 0.7, max_tokens: 4096 });
+	const [baseModelParams, setModelParams] = useState<ModelParams>({ stream: true, temperature: 0.7 });
+	const [temperaturePreset, setTemperaturePreset] = useState<TemperaturePreset>("auto");
+	useEffect(() => {
+		setTemperaturePreset("auto");
+	}, [selectedPromptId, model]);
+	const modelParams = useMemo<ModelParams>(() => {
+		return { ...applyTemperaturePreset(withoutResponseTokenLimit(baseModelParams), temperaturePreset, model), stream: true };
+	}, [baseModelParams, temperaturePreset, model]);
 	const [virtualKeyId, setVirtualKeyId] = useState("__auto__");
 	const [skillId, setSkillId] = useState("");
 	const [mcpIncludeTools, setMcpIncludeTools] = useState<string[] | null>(null);
@@ -597,10 +608,9 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			const asList = (value: unknown): string[] | null =>
 				Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : null;
 			setModelParams({
-				stream: true,
 				temperature: typeof rest.temperature === "number" ? rest.temperature : 0.7,
-				max_tokens: typeof rest.max_tokens === "number" ? rest.max_tokens : 4096,
-				...rest,
+				...withoutResponseTokenLimit(rest),
+				stream: true,
 			});
 			// Saved configs hold a VK id. A legacy raw secret is never reused (and never shown).
 			const resolvedVk = typeof virtual_key_id === "string" && isVkSelection(virtual_key_id) ? virtual_key_id : "";
@@ -679,7 +689,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			loadMessages([Message.system("")]);
 			setProvider("");
 			setModel("");
-			setModelParams({ stream: true, temperature: 0.7, max_tokens: 4096 });
+			setModelParams({ stream: true, temperature: 0.7 });
 			setVirtualKeyId("__auto__");
 			setSkillId("");
 			setMcpIncludeTools(null);
@@ -766,13 +776,12 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			if (!sameList(allowedSkills, refParams?.prompt_allowed_skills)) return true;
 			if (!sameList(mcpIncludeTools, refParams?.prompt_allowed_mcp_tools)) return true;
 
-			// Normalize: treat missing stream/temperature/max_tokens as defaults so legacy params don't appear changed
+			// Ignore legacy output limits and normalize streaming and temperature defaults.
 			const normalizeParams = (p: ModelParams): ModelParams => {
-				const { stream = true, temperature = 0.7, max_tokens = 4096, ...rest } = p || {};
+				const { stream: _stream, temperature = 0.7, ...rest } = withoutResponseTokenLimit(p || {});
 				return {
-					stream: Boolean(stream),
+					stream: true,
 					temperature: Number(temperature),
-					max_tokens: Number(max_tokens),
 					...rest,
 				};
 			};
@@ -853,7 +862,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 			setMessages([Message.system("")]);
 			setProvider("");
 			setModel("");
-			setModelParams({ stream: true, temperature: 0.7, max_tokens: 4096 });
+			setModelParams({ stream: true, temperature: 0.7 });
 			setUrlState({ promptId: id, sessionId: null, versionId: null });
 		},
 		[setUrlState],
@@ -1629,6 +1638,8 @@ export function PromptProvider({ children }: { children: ReactNode }) {
 		setModel,
 		modelParams,
 		setModelParams,
+		temperaturePreset,
+		setTemperaturePreset,
 		virtualKeyId,
 		setVirtualKeyId,
 		skillId,
