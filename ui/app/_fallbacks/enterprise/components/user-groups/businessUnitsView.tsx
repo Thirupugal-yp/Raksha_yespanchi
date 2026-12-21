@@ -468,7 +468,6 @@ export function BusinessUnitsView() {
 								setTokenReset("1h");
 								setRequestLimit(undefined);
 								setRequestReset("1h");
-								setCreateTeamIds([]);
 								setCreateCustomerId("");
 								setOpen(true);
 							}}

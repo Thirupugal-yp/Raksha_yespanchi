@@ -360,14 +360,16 @@ export function SettingsPanel() {
 		(id: string) => {
 			setVirtualKeyId(id);
 			if (!id || id === "__auto__" || id === "__none__") {
-				setAllowedVirtualKeys([]);
-			setMcpIncludeTools(null);
+				if (!isMemberOnly) {
+					setAllowedVirtualKeys([]);
+					setMcpIncludeTools(null);
+				}
 				return;
 			}
 			const targetVk = (virtualKeysData?.virtual_keys ?? []).find((vk) => vk.id === id);
 			if (!targetVk) return;
 			if (!isMemberOnly) setAllowedVirtualKeys([targetVk.id]);
-		setMcpIncludeTools(null);
+			if (!isMemberOnly) setMcpIncludeTools(null);
 			// A Virtual Key only narrows the options; it never selects a provider or model for the user.
 			if (!isMemberOnly) pruneSelectionToKeys([targetVk]);
 		},
