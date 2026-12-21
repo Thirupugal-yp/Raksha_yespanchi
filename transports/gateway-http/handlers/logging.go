@@ -220,6 +220,185 @@ func (h *LoggingHandler) shouldHideDeletedVirtualKeysInFilters() bool {
 	return h.config.ClientConfig.HideDeletedVirtualKeysInFilters
 }
 
+// keepLiveKeyPairs drops log-derived filter values whose IDs are no longer
+// present in the live governance tables, and replaces stale log names with the
+// current live name.
+func keepLiveKeyPairs(pairs []logging.KeyPair, live map[string]string) []logging.KeyPair {
+	if len(pairs) == 0 {
+		return pairs
+	}
+	out := make([]logging.KeyPair, 0, len(pairs))
+	seen := make(map[string]struct{}, len(pairs))
+	for _, pair := range pairs {
+		id := strings.TrimSpace(pair.ID)
+		if id == "" {
+			continue
+		}
+		name, ok := live[id]
+		if !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if strings.TrimSpace(name) != "" {
+			pair.Name = name
+		}
+		pair.ID = id
+		out = append(out, pair)
+	}
+	return out
+}
+
+func (h *LoggingHandler) configStore() configstore.ConfigStore {
+	if h == nil || h.config == nil {
+		return nil
+	}
+	return h.config.ConfigStore
+}
+
+func (h *LoggingHandler) liveVirtualKeyNames(ctx context.Context) (map[string]string, error) {
+	cs := h.configStore()
+	if cs == nil {
+		return nil, fmt.Errorf("config store unavailable")
+	}
+	keys, err := cs.GetVirtualKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]string, len(keys))
+	for _, key := range keys {
+		if key.ID == "" {
+			continue
+		}
+		live[key.ID] = key.Name
+	}
+	return live, nil
+}
+
+func (h *LoggingHandler) liveTeamNames(ctx context.Context) (map[string]string, error) {
+	cs := h.configStore()
+	if cs == nil {
+		return nil, fmt.Errorf("config store unavailable")
+	}
+	teams, err := cs.GetTeams(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]string, len(teams))
+	for _, team := range teams {
+		if team.ID == "" {
+			continue
+		}
+		live[team.ID] = team.Name
+	}
+	return live, nil
+}
+
+func (h *LoggingHandler) liveCustomerNames(ctx context.Context) (map[string]string, error) {
+	cs := h.configStore()
+	if cs == nil {
+		return nil, fmt.Errorf("config store unavailable")
+	}
+	customers, err := cs.GetCustomers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]string, len(customers))
+	for _, customer := range customers {
+		if customer.ID == "" {
+			continue
+		}
+		live[customer.ID] = customer.Name
+	}
+	return live, nil
+}
+
+func (h *LoggingHandler) liveUserNames(ctx context.Context) (map[string]string, error) {
+	cs := h.configStore()
+	if cs == nil {
+		return nil, fmt.Errorf("config store unavailable")
+	}
+	users, err := cs.GetUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]string, len(users))
+	for _, user := range users {
+		if user == nil || user.ID == "" {
+			continue
+		}
+		name := strings.TrimSpace(user.Username)
+		if name == "" {
+			name = strings.TrimSpace(user.Email)
+		}
+		live[user.ID] = name
+	}
+	return live, nil
+}
+
+func (h *LoggingHandler) liveBusinessUnitNames(ctx context.Context) (map[string]string, error) {
+	cs := h.configStore()
+	if cs == nil {
+		return nil, fmt.Errorf("config store unavailable")
+	}
+	ws, ok := configstore.AsWorkspaceStore(cs)
+	if !ok {
+		return nil, fmt.Errorf("business unit store unavailable")
+	}
+	units, err := ws.ListBusinessUnits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]string, len(units))
+	for _, unit := range units {
+		if unit.ID == "" {
+			continue
+		}
+		live[unit.ID] = unit.Name
+	}
+	return live, nil
+}
+
+func (h *LoggingHandler) liveSelectedKeyNames(ctx context.Context, ids []string) (map[string]string, error) {
+	cs := h.configStore()
+	if cs == nil {
+		return nil, fmt.Errorf("config store unavailable")
+	}
+	keys, err := cs.GetKeysByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]string, len(keys))
+	for _, key := range keys {
+		if key.KeyID == "" {
+			continue
+		}
+		live[key.KeyID] = key.Name
+	}
+	return live, nil
+}
+
+func (h *LoggingHandler) liveRoutingRuleNames(ctx context.Context) (map[string]string, error) {
+	cs := h.configStore()
+	if cs == nil {
+		return nil, fmt.Errorf("config store unavailable")
+	}
+	rules, err := cs.GetRoutingRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]string, len(rules))
+	for _, rule := range rules {
+		if rule.ID == "" {
+			continue
+		}
+		live[rule.ID] = rule.Name
+	}
+	return live, nil
+}
+
 // RegisterRoutes registers all logging-related routes
 func (h *LoggingHandler) RegisterRoutes(r *router.Router, middlewares ...schemas.GatewayHTTPMiddleware) {
 	// LLM Log retrieval with filtering, search, and pagination
@@ -1520,6 +1699,77 @@ func (h *LoggingHandler) getAvailableFilterData(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	// Filter dropdowns list entities that still exist. Deleted virtual keys,
+	// teams, customers, business units, users, provider keys, and routing rules
+	// stay on historical logs but must not appear as selectable filter options.
+	if _, ok := want[filterDimVirtualKeys]; ok {
+		live, err := h.liveVirtualKeyNames(ctx)
+		if err != nil {
+			logger.Error("failed to load live virtual keys for filters: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get filter data")
+			return
+		}
+		virtualKeys = keepLiveKeyPairs(virtualKeys, live)
+	}
+	if _, ok := want[filterDimTeams]; ok {
+		live, err := h.liveTeamNames(ctx)
+		if err != nil {
+			logger.Error("failed to load live teams for filters: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get filter data")
+			return
+		}
+		teams = keepLiveKeyPairs(teams, live)
+	}
+	if _, ok := want[filterDimCustomers]; ok {
+		live, err := h.liveCustomerNames(ctx)
+		if err != nil {
+			logger.Error("failed to load live customers for filters: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get filter data")
+			return
+		}
+		customers = keepLiveKeyPairs(customers, live)
+	}
+	if _, ok := want[filterDimUsers]; ok {
+		live, err := h.liveUserNames(ctx)
+		if err != nil {
+			logger.Error("failed to load live users for filters: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get filter data")
+			return
+		}
+		users = keepLiveKeyPairs(users, live)
+	}
+	if _, ok := want[filterDimBusinessUnits]; ok {
+		live, err := h.liveBusinessUnitNames(ctx)
+		if err != nil {
+			logger.Error("failed to load live business units for filters: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get filter data")
+			return
+		}
+		businessUnits = keepLiveKeyPairs(businessUnits, live)
+	}
+	if _, ok := want[filterDimSelectedKeys]; ok {
+		ids := make([]string, 0, len(selectedKeys))
+		for _, key := range selectedKeys {
+			ids = append(ids, key.ID)
+		}
+		live, err := h.liveSelectedKeyNames(ctx, ids)
+		if err != nil {
+			logger.Error("failed to load live selected keys for filters: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get filter data")
+			return
+		}
+		selectedKeys = keepLiveKeyPairs(selectedKeys, live)
+	}
+	if _, ok := want[filterDimRoutingRules]; ok {
+		live, err := h.liveRoutingRuleNames(ctx)
+		if err != nil {
+			logger.Error("failed to load live routing rules for filters: %v", err)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get filter data")
+			return
+		}
+		routingRules = keepLiveKeyPairs(routingRules, live)
+	}
+
 	// Redaction lookups are only needed for KeyPair-style dimensions; skip the
 	// extra calls when the caller didn't request them.
 	redactedSelectedKeys := make(map[string]schemas.Key)
@@ -1553,41 +1803,8 @@ func (h *LoggingHandler) getAvailableFilterData(ctx *fasthttp.RequestCtx) {
 		}
 	}
 
-	// Check if all selected key ids are present in the redacted selected keys (will not be present in case a key is deleted, but we still need to show its filter)
-	for _, selectedKey := range selectedKeys {
-		if _, ok := redactedSelectedKeys[selectedKey.ID]; !ok {
-			// Create a new key struct directly since we know it doesn't exist
-			redactedSelectedKeys[selectedKey.ID] = schemas.Key{
-				ID:   selectedKey.ID,
-				Name: selectedKey.Name + " (deleted)",
-			}
-		}
-	}
-
-	// Check if all virtual key ids are present in the redacted virtual keys (will not be present in case a virtual key is deleted, but we still need to show its filter)
-	for _, virtualKey := range virtualKeys {
-		if _, ok := redactedVirtualKeys[virtualKey.ID]; !ok {
-			if hideDeletedVirtualKeys {
-				continue
-			}
-			// Create a new virtual key struct directly since we know it doesn't exist
-			redactedVirtualKeys[virtualKey.ID] = tables.TableVirtualKey{
-				ID:   virtualKey.ID,
-				Name: virtualKey.Name + " (deleted)",
-			}
-		}
-	}
-
-	// Check if all routing rule ids are present in the redacted routing rules (will not be present in case a routing rule is deleted, but we still need to show its filter)
-	for _, routingRule := range routingRules {
-		if _, ok := redactedRoutingRules[routingRule.ID]; !ok {
-			// Create a new routing rule struct directly since we know it doesn't exist
-			redactedRoutingRules[routingRule.ID] = tables.TableRoutingRule{
-				ID:   routingRule.ID,
-				Name: routingRule.Name + " (deleted)",
-			}
-		}
-	}
+	// Deleted selected keys, virtual keys, and routing rules were already
+	// removed above. Do not add "(deleted)" placeholders back into the filters.
 
 	// Convert maps to arrays for frontend consumption
 	selectedKeysArray := make([]schemas.Key, 0, len(redactedSelectedKeys))
@@ -2469,15 +2686,16 @@ func (h *LoggingHandler) getMCPLogsFilterData(ctx *fasthttp.RequestCtx) {
 			redactedVirtualKeys[virtualKey.ID] = virtualKey
 		}
 
-		for _, virtualKey := range virtualKeys {
-			if _, ok := redactedVirtualKeys[virtualKey.ID]; !ok {
-				if hideDeletedVirtualKeys {
-					continue
-				}
-				redactedVirtualKeys[virtualKey.ID] = tables.TableVirtualKey{
-					ID:   virtualKey.ID,
-					Name: virtualKey.Name + " (deleted)",
-				}
+		live, liveErr := h.liveVirtualKeyNames(ctx)
+		if liveErr != nil {
+			logger.Error("failed to load live virtual keys for MCP filters: %v", liveErr)
+			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get available MCP virtual keys")
+			return
+		}
+		virtualKeys = keepLiveKeyPairs(virtualKeys, live)
+		for id := range redactedVirtualKeys {
+			if _, ok := live[id]; !ok {
+				delete(redactedVirtualKeys, id)
 			}
 		}
 

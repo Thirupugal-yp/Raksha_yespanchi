@@ -896,9 +896,8 @@ function UserFilter({ filters, onFiltersChange, defaultOpen }: FilterComponentPr
 		>
 			<SearchableCheckboxList
 				inputRef={searchInputRef}
-				placeholder="Search or add a user"
+				placeholder="Search users"
 				items={items}
-				allowCustom
 				isSelected={(id) => (filters.user_ids || []).includes(id)}
 				onToggle={(id) => {
 					const current = filters.user_ids || [];
@@ -961,9 +960,8 @@ function TeamFilter({ filters, onFiltersChange, defaultOpen }: FilterComponentPr
 		>
 			<SearchableCheckboxList
 				inputRef={searchInputRef}
-				placeholder="Search or add a team"
+				placeholder="Search teams"
 				items={dedup(availableTeams).map((name) => ({ key: name, label: name }))}
-				allowCustom
 				isSelected={isSelected}
 				onToggle={toggle}
 				onSearch={setSearchQuery}
@@ -1022,9 +1020,8 @@ function CustomerFilter({ filters, onFiltersChange, defaultOpen }: FilterCompone
 		>
 			<SearchableCheckboxList
 				inputRef={searchInputRef}
-				placeholder="Search or add a customer"
+				placeholder="Search customers"
 				items={dedup(availableCustomers).map((name) => ({ key: name, label: name }))}
-				allowCustom
 				isSelected={isSelected}
 				onToggle={toggle}
 				onSearch={setSearchQuery}
@@ -1083,9 +1080,8 @@ function BusinessUnitFilter({ filters, onFiltersChange, defaultOpen }: FilterCom
 		>
 			<SearchableCheckboxList
 				inputRef={searchInputRef}
-				placeholder="Search or add a business unit"
+				placeholder="Search business units"
 				items={dedup(availableBusinessUnits).map((name) => ({ key: name, label: name }))}
-				allowCustom
 				isSelected={isSelected}
 				onToggle={toggle}
 				onSearch={setSearchQuery}
