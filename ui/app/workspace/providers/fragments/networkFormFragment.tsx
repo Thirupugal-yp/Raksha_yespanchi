@@ -126,8 +126,8 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 				default_request_timeout_in_seconds:
 					data.network_config?.default_request_timeout_in_seconds ?? DefaultNetworkConfig.default_request_timeout_in_seconds,
 				max_retries: data.network_config?.max_retries ?? 0,
-				retry_backoff_initial: data.network_config?.retry_backoff_initial ?? 500,
-				retry_backoff_max: data.network_config?.retry_backoff_max ?? 10000,
+				retry_backoff_initial: data.network_config?.retry_backoff_initial ?? DefaultNetworkConfig.retry_backoff_initial,
+				retry_backoff_max: data.network_config?.retry_backoff_max ?? DefaultNetworkConfig.retry_backoff_max,
 				insecure_skip_verify: data.network_config?.insecure_skip_verify ?? false,
 				ca_cert_pem: toOptionalSecretVarPayload(data.network_config?.ca_cert_pem),
 				stream_idle_timeout_in_seconds:
