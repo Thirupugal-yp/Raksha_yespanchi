@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	gateway "github.com/gateway/gateway/core"
 	"github.com/gateway/gateway/core/schemas"
 	"github.com/gateway/gateway/framework/alerts"
@@ -24,14 +23,15 @@ import (
 	"github.com/gateway/gateway/framework/mcptoolgroups"
 	"github.com/gateway/gateway/framework/modelcatalog"
 	"github.com/gateway/gateway/plugins/governance/complexity"
+	"github.com/google/uuid"
 )
 
 // PluginName is the name of the governance plugin
 const PluginName = "governance"
 
 const (
-	governanceRejectedContextKey      schemas.GatewayContextKey = "gateway-governance-rejected"
-	mcpToolGroupProviderContextKey    schemas.GatewayContextKey = "gateway-governance-mcp-tool-group-provider"
+	governanceRejectedContextKey   schemas.GatewayContextKey = "gateway-governance-rejected"
+	mcpToolGroupProviderContextKey schemas.GatewayContextKey = "gateway-governance-mcp-tool-group-provider"
 
 	VirtualKeyPrefix = "sk-uf-"
 
@@ -476,8 +476,12 @@ func (p *GovernancePlugin) HTTPTransportPostHook(ctx *schemas.GatewayContext, re
 	return nil
 }
 
-// HTTPTransportStreamChunkHook passes through streaming chunks unchanged
+// HTTPTransportStreamChunkHook stops generation when the request would exceed
+// the remaining committed budget.
 func (p *GovernancePlugin) HTTPTransportStreamChunkHook(ctx *schemas.GatewayContext, req *schemas.HTTPRequest, chunk *schemas.GatewayStreamChunk) (*schemas.GatewayStreamChunk, error) {
+	if err := p.stopStreamIfBudgetReached(ctx, chunk); err != nil {
+		return nil, err
+	}
 	return chunk, nil
 }
 
@@ -1356,6 +1360,9 @@ func (p *GovernancePlugin) PreRequestHook(ctx *schemas.GatewayContext, req *sche
 	if req.RequestType == schemas.PassthroughRequest || req.RequestType == schemas.PassthroughStreamRequest {
 		return nil
 	}
+	defer func() {
+		_ = p.applyBudgetGenerationCap(ctx, req)
+	}()
 
 	virtualKeyValue := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyVirtualKey)
 	hasRoutingRules := p.store.HasRoutingRules(ctx)
@@ -1529,6 +1536,10 @@ func (p *GovernancePlugin) PreLLMHook(ctx *schemas.GatewayContext, req *schemas.
 		}, nil
 	}
 
+	if capErr := p.applyBudgetGenerationCap(ctx, req); capErr != nil {
+		return req, &schemas.LLMPluginShortCircuit{Error: capErr}, nil
+	}
+
 	return req, nil, nil
 }
 
@@ -1549,6 +1560,9 @@ func (p *GovernancePlugin) PostLLMHook(ctx *schemas.GatewayContext, result *sche
 
 	// Extract request type, provider, and model
 	requestType, provider, requestedModel, _ := gateway.GetResponseFields(result, err)
+	if err != nil {
+		err.ExtraFields.BilledUsage = p.billedUsageFromCap(ctx, err.ExtraFields.BilledUsage)
+	}
 
 	// Adaptive routing failure memory for prune / reroute toggles.
 	if provider != "" {
@@ -1579,6 +1593,11 @@ func (p *GovernancePlugin) PostLLMHook(ctx *schemas.GatewayContext, result *sche
 
 	// Build pricing scopes from context using the governance VK ID (not the raw VK token)
 	pricingScopes := modelcatalog.PricingLookupScopesFromContext(ctx, string(provider))
+	if pricingScopes != nil && pricingScopes.SelectedKeyID == "" {
+		if pinned := gateway.GetStringFromContext(ctx, schemas.GatewayContextKeyRoutingPinnedAPIKeyID); pinned != "" {
+			pricingScopes.SelectedKeyID = pinned
+		}
+	}
 
 	// Always process usage tracking. When both virtual key and user are present,
 	// track both scopes; callers that intentionally want user-only accounting can
@@ -1973,6 +1992,11 @@ func (p *GovernancePlugin) postHookWorker(result *schemas.GatewayResponse, gatew
 		var cost float64
 		if p.modelCatalog != nil && result != nil {
 			cost = p.modelCatalog.CalculateCost(result, pricingScopes)
+			if cost == 0 {
+				if usage := responseUsage(result); usage != nil {
+					cost = p.costFromAnyProviderKey(usage, provider, model, requestType, pricingScopes)
+				}
+			}
 		}
 		tokensUsed := 0
 		// The request failed/was cancelled but the provider still
@@ -1984,6 +2008,9 @@ func (p *GovernancePlugin) postHookWorker(result *schemas.GatewayResponse, gatew
 			billedReason = "partial_usage_on_error"
 			if p.modelCatalog != nil {
 				cost = p.modelCatalog.CalculateCostForUsage(billedUsage, provider, model, requestType, pricingScopes)
+				if cost == 0 {
+					cost = p.costFromAnyProviderKey(billedUsage, provider, model, requestType, pricingScopes)
+				}
 			}
 		}
 		if result != nil {

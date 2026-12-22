@@ -5,7 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getErrorMessage, setProviderFormDirtyState, useAppDispatch } from "@/lib/store";
 import { useUpdateProviderMutation } from "@/lib/store/apis/providersApi";
-import { BaseProvider, ModelProvider } from "@/lib/types/config";
+import { AllowedRequests, BaseProvider, CustomProviderConfig, ModelProvider } from "@/lib/types/config";
 import { formCustomProviderConfigSchema } from "@/lib/types/schemas";
 import { cleanPathOverrides } from "@/lib/utils/validation";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
@@ -20,6 +20,85 @@ import { AllowedRequestsFields } from "./allowedRequestsFields";
 // Type for form data
 type FormCustomProviderConfig = z.infer<typeof formCustomProviderConfigSchema>;
 
+// A nil AllowedRequests means the gateway allows every operation. Materialize
+// that same behavior when the form needs concrete switch values; when a list
+// already exists, overlay it on these defaults so hidden permissions survive.
+const DEFAULT_ALLOWED_REQUESTS: AllowedRequests = {
+	text_completion: true,
+	text_completion_stream: true,
+	chat_completion: true,
+	chat_completion_stream: true,
+	responses: true,
+	responses_stream: true,
+	responses_retrieve: true,
+	responses_delete: true,
+	responses_cancel: true,
+	responses_input_items: true,
+	embedding: true,
+	speech: true,
+	speech_stream: true,
+	transcription: true,
+	transcription_stream: true,
+	image_generation: true,
+	image_generation_stream: true,
+	image_edit: true,
+	image_edit_stream: true,
+	image_variation: true,
+	ocr: true,
+	ocr_stream: true,
+	rerank: true,
+	video_generation: true,
+	video_retrieve: true,
+	video_download: true,
+	video_delete: true,
+	video_list: true,
+	video_remix: true,
+	count_tokens: true,
+	list_models: true,
+	websocket_responses: true,
+	realtime: true,
+	compaction: true,
+	batch_create: true,
+	batch_list: true,
+	batch_retrieve: true,
+	batch_cancel: true,
+	batch_delete: true,
+	batch_results: true,
+	file_upload: true,
+	file_list: true,
+	file_retrieve: true,
+	file_delete: true,
+	file_content: true,
+	container_create: true,
+	container_list: true,
+	container_retrieve: true,
+	container_delete: true,
+	container_file_create: true,
+	container_file_list: true,
+	container_file_retrieve: true,
+	container_file_content: true,
+	container_file_delete: true,
+	passthrough: true,
+	passthrough_stream: true,
+	cached_content_create: true,
+	cached_content_list: true,
+	cached_content_retrieve: true,
+	cached_content_update: true,
+	cached_content_delete: true,
+};
+
+function getFormValues(config?: CustomProviderConfig): FormCustomProviderConfig {
+	return {
+		base_provider_type: config?.base_provider_type ?? "openai",
+		is_key_less: config?.is_key_less ?? false,
+		allowed_requests: {
+			...DEFAULT_ALLOWED_REQUESTS,
+			...config?.allowed_requests,
+		},
+		request_path_overrides: config?.request_path_overrides ?? undefined,
+	};
+}
+
 // Standalone usage (for provider configuration tabs)
 interface Props {
 	provider: ModelProvider;
@@ -33,40 +112,15 @@ export function ApiStructureFormFragment({ provider }: Props) {
 	const form = useForm<FormCustomProviderConfig>({
 		resolver: zodResolver(formCustomProviderConfigSchema),
 		mode: "onChange",
-		defaultValues: {
-			base_provider_type: provider.custom_provider_config?.base_provider_type ?? "openai",
-			is_key_less: provider.custom_provider_config?.is_key_less ?? false,
-			allowed_requests: {
-				text_completion: provider.custom_provider_config?.allowed_requests?.text_completion ?? true,
-				text_completion_stream: provider.custom_provider_config?.allowed_requests?.text_completion_stream ?? true,
-				chat_completion: provider.custom_provider_config?.allowed_requests?.chat_completion ?? true,
-				chat_completion_stream: provider.custom_provider_config?.allowed_requests?.chat_completion_stream ?? true,
-				responses: provider.custom_provider_config?.allowed_requests?.responses ?? true,
-				responses_stream: provider.custom_provider_config?.allowed_requests?.responses_stream ?? true,
-				responses_retrieve: provider.custom_provider_config?.allowed_requests?.responses_retrieve ?? false,
-				responses_delete: provider.custom_provider_config?.allowed_requests?.responses_delete ?? false,
-				responses_cancel: provider.custom_provider_config?.allowed_requests?.responses_cancel ?? false,
-				responses_input_items: provider.custom_provider_config?.allowed_requests?.responses_input_items ?? false,
-				embedding: provider.custom_provider_config?.allowed_requests?.embedding ?? true,
-				speech: provider.custom_provider_config?.allowed_requests?.speech ?? true,
-				speech_stream: provider.custom_provider_config?.allowed_requests?.speech_stream ?? true,
-				transcription: provider.custom_provider_config?.allowed_requests?.transcription ?? true,
-				transcription_stream: provider.custom_provider_config?.allowed_requests?.transcription_stream ?? true,
-				count_tokens: provider.custom_provider_config?.allowed_requests?.count_tokens ?? true,
-				list_models: provider.custom_provider_config?.allowed_requests?.list_models ?? true,
-				ocr: provider.custom_provider_config?.allowed_requests?.ocr ?? true,
-				ocr_stream: provider.custom_provider_config?.allowed_requests?.ocr_stream ?? true,
-			},
-			request_path_overrides: provider.custom_provider_config?.request_path_overrides ?? undefined,
-		},
+		defaultValues: getFormValues(provider.custom_provider_config),
 	});
 
 	useEffect(() => {
 		dispatch(setProviderFormDirtyState(form.formState.isDirty));
-	}, [form.formState.isDirty]);
+	}, [form.formState.isDirty, dispatch]);
 
 	useEffect(() => {
-		form.reset(provider.custom_provider_config);
+		form.reset(getFormValues(provider.custom_provider_config));
 	}, [form, provider.name, provider.custom_provider_config]);
 
 	const onSubmit = (data: FormCustomProviderConfig) => {

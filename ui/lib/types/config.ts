@@ -362,6 +362,37 @@ export interface AllowedRequests {
 	video_remix: boolean;
 	websocket_responses: boolean;
 	realtime: boolean;
+	// Provider operations that are persisted by the Go gateway but are not
+	// currently exposed as switches in the API Structure form. Keep them in the
+	// type so editing another request permission does not drop them.
+	compaction?: boolean;
+	batch_create?: boolean;
+	batch_list?: boolean;
+	batch_retrieve?: boolean;
+	batch_cancel?: boolean;
+	batch_delete?: boolean;
+	batch_results?: boolean;
+	file_upload?: boolean;
+	file_list?: boolean;
+	file_retrieve?: boolean;
+	file_delete?: boolean;
+	file_content?: boolean;
+	container_create?: boolean;
+	container_list?: boolean;
+	container_retrieve?: boolean;
+	container_delete?: boolean;
+	container_file_create?: boolean;
+	container_file_list?: boolean;
+	container_file_retrieve?: boolean;
+	container_file_content?: boolean;
+	container_file_delete?: boolean;
+	passthrough?: boolean;
+	passthrough_stream?: boolean;
+	cached_content_create?: boolean;
+	cached_content_list?: boolean;
+	cached_content_retrieve?: boolean;
+	cached_content_update?: boolean;
+	cached_content_delete?: boolean;
 }
 
 // CustomProviderConfig matching Go's schemas.CustomProviderConfig
@@ -429,9 +460,9 @@ export interface UpdateProviderRequest {
 	openai_config?: OpenAIConfig;
 }
 
-export interface CreateProviderKeyRequest extends ModelProviderKey { }
+export interface CreateProviderKeyRequest extends ModelProviderKey {}
 
-export interface UpdateProviderKeyRequest extends ModelProviderKey { }
+export interface UpdateProviderKeyRequest extends ModelProviderKey {}
 
 export interface ListProviderKeysResponse {
 	keys: ModelProviderKey[];
@@ -673,8 +704,6 @@ export interface EditorCacheConfig extends BaseCacheConfig {
 	embedding_model?: string;
 	dimension?: number;
 }
-
-
 
 // Form-specific custom provider config that allows any string for base_provider_type
 export interface FormCustomProviderConfig extends Omit<CustomProviderConfig, "base_provider_type"> {

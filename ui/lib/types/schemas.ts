@@ -395,7 +395,13 @@ export const networkConfigSchema = z
 		base_url: z
 			.union([
 				z.preprocess((val) => {
-					const s = typeof val === "string" ? val.trim().replace(/^['"`]+|['"`]+$/g, "").trim() : "";
+					const s =
+						typeof val === "string"
+							? val
+									.trim()
+									.replace(/^['"`]+|['"`]+$/g, "")
+									.trim()
+							: "";
 					if (!s) return s;
 					if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return s;
 					return `https://${s}`;
@@ -639,6 +645,37 @@ export const allowedRequestsSchema = z.object({
 	list_models: z.boolean(),
 	websocket_responses: z.boolean(),
 	realtime: z.boolean(),
+	// Keep the full gateway allow-list here, including operations that do not
+	// have a switch in the current API Structure form. Otherwise Zod strips them
+	// from the PUT payload and the backend treats the omitted booleans as false.
+	compaction: z.boolean().optional(),
+	batch_create: z.boolean().optional(),
+	batch_list: z.boolean().optional(),
+	batch_retrieve: z.boolean().optional(),
+	batch_cancel: z.boolean().optional(),
+	batch_delete: z.boolean().optional(),
+	batch_results: z.boolean().optional(),
+	file_upload: z.boolean().optional(),
+	file_list: z.boolean().optional(),
+	file_retrieve: z.boolean().optional(),
+	file_delete: z.boolean().optional(),
+	file_content: z.boolean().optional(),
+	container_create: z.boolean().optional(),
+	container_list: z.boolean().optional(),
+	container_retrieve: z.boolean().optional(),
+	container_delete: z.boolean().optional(),
+	container_file_create: z.boolean().optional(),
+	container_file_list: z.boolean().optional(),
+	container_file_retrieve: z.boolean().optional(),
+	container_file_content: z.boolean().optional(),
+	container_file_delete: z.boolean().optional(),
+	passthrough: z.boolean().optional(),
+	passthrough_stream: z.boolean().optional(),
+	cached_content_create: z.boolean().optional(),
+	cached_content_list: z.boolean().optional(),
+	cached_content_retrieve: z.boolean().optional(),
+	cached_content_update: z.boolean().optional(),
+	cached_content_delete: z.boolean().optional(),
 });
 
 // Custom provider config schema
@@ -977,8 +1014,6 @@ export const otelFormSchema = z.object({
 	enabled: z.boolean().default(true),
 	profiles: z.array(otelConfigSchema).min(1, "At least one profile is required"),
 });
-
-
 
 // Prometheus Push Gateway Configuration Schema
 export const prometheusConfigSchema = z

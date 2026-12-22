@@ -490,6 +490,9 @@ func (gs *LocalGovernanceStore) BumpBudgetUsage(ctx context.Context, budgetID st
 		}
 		clone := *old
 		clone.CurrentUsage += cost
+		if clone.MaxLimit > 0 && clone.CurrentUsage > clone.MaxLimit {
+			clone.CurrentUsage = clone.MaxLimit
+		}
 		if gs.budgets.CompareAndSwap(budgetID, raw, &clone) {
 			if ctx != nil {
 				if vkID, _ := ctx.Value(vkUsageContextKey{}).(string); vkID != "" {
