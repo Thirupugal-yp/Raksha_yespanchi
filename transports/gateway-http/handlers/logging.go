@@ -251,6 +251,42 @@ func keepLiveKeyPairs(pairs []logging.KeyPair, live map[string]string) []logging
 	return out
 }
 
+// virtualKeyFilterOptions returns the log-derived virtual-key options after
+// redaction. Existing keys use their current redacted config; deleted keys can
+// still be filtered by their historical name unless the admin setting hides them.
+func virtualKeyFilterOptions(
+	pairs []logging.KeyPair,
+	redacted map[string]tables.TableVirtualKey,
+	hideDeleted bool,
+) []tables.TableVirtualKey {
+	out := make([]tables.TableVirtualKey, 0, len(pairs))
+	seen := make(map[string]struct{}, len(pairs))
+	for _, pair := range pairs {
+		id := strings.TrimSpace(pair.ID)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+
+		if key, ok := redacted[id]; ok {
+			out = append(out, key)
+			continue
+		}
+		if hideDeleted {
+			continue
+		}
+		name := strings.TrimSpace(pair.Name)
+		if name == "" {
+			continue
+		}
+		out = append(out, tables.TableVirtualKey{ID: id, Name: name})
+	}
+	return out
+}
+
 func (h *LoggingHandler) configStore() configstore.ConfigStore {
 	if h == nil || h.config == nil {
 		return nil
@@ -1699,10 +1735,9 @@ func (h *LoggingHandler) getAvailableFilterData(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	// Filter dropdowns list entities that still exist. Deleted virtual keys,
-	// teams, customers, business units, users, provider keys, and routing rules
-	// stay on historical logs but must not appear as selectable filter options.
-	if _, ok := want[filterDimVirtualKeys]; ok {
+	// Deleted virtual keys are controlled by the Logs Settings toggle. Other
+	// entity filters below always resolve to currently existing entities.
+	if _, ok := want[filterDimVirtualKeys]; ok && hideDeletedVirtualKeys {
 		live, err := h.liveVirtualKeyNames(ctx)
 		if err != nil {
 			logger.Error("failed to load live virtual keys for filters: %v", err)
@@ -1803,8 +1838,8 @@ func (h *LoggingHandler) getAvailableFilterData(ctx *fasthttp.RequestCtx) {
 		}
 	}
 
-	// Deleted selected keys, virtual keys, and routing rules were already
-	// removed above. Do not add "(deleted)" placeholders back into the filters.
+	// Deleted selected keys and routing rules are always excluded. Deleted
+	// virtual keys follow the Logs Settings toggle below.
 
 	// Convert maps to arrays for frontend consumption
 	selectedKeysArray := make([]schemas.Key, 0, len(redactedSelectedKeys))
@@ -1812,10 +1847,7 @@ func (h *LoggingHandler) getAvailableFilterData(ctx *fasthttp.RequestCtx) {
 		selectedKeysArray = append(selectedKeysArray, key)
 	}
 
-	virtualKeysArray := make([]tables.TableVirtualKey, 0, len(redactedVirtualKeys))
-	for _, key := range redactedVirtualKeys {
-		virtualKeysArray = append(virtualKeysArray, key)
-	}
+	virtualKeysArray := virtualKeyFilterOptions(virtualKeys, redactedVirtualKeys, hideDeletedVirtualKeys)
 
 	routingRulesArray := make([]tables.TableRoutingRule, 0, len(redactedRoutingRules))
 	for _, rule := range redactedRoutingRules {
@@ -2712,23 +2744,22 @@ func (h *LoggingHandler) getMCPLogsFilterData(ctx *fasthttp.RequestCtx) {
 			redactedVirtualKeys[virtualKey.ID] = virtualKey
 		}
 
-		live, liveErr := h.liveVirtualKeyNames(ctx)
-		if liveErr != nil {
-			logger.Error("failed to load live virtual keys for MCP filters: %v", liveErr)
-			SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get available MCP virtual keys")
-			return
-		}
-		virtualKeys = keepLiveKeyPairs(virtualKeys, live)
-		for id := range redactedVirtualKeys {
-			if _, ok := live[id]; !ok {
-				delete(redactedVirtualKeys, id)
+		if hideDeletedVirtualKeys {
+			live, liveErr := h.liveVirtualKeyNames(ctx)
+			if liveErr != nil {
+				logger.Error("failed to load live virtual keys for MCP filters: %v", liveErr)
+				SendError(ctx, fasthttp.StatusInternalServerError, "Failed to get available MCP virtual keys")
+				return
+			}
+			virtualKeys = keepLiveKeyPairs(virtualKeys, live)
+			for id := range redactedVirtualKeys {
+				if _, ok := live[id]; !ok {
+					delete(redactedVirtualKeys, id)
+				}
 			}
 		}
 
-		virtualKeysArray = make([]tables.TableVirtualKey, 0, len(redactedVirtualKeys))
-		for _, key := range redactedVirtualKeys {
-			virtualKeysArray = append(virtualKeysArray, key)
-		}
+		virtualKeysArray = virtualKeyFilterOptions(virtualKeys, redactedVirtualKeys, hideDeletedVirtualKeys)
 	}
 
 	payload := make(map[string]interface{}, len(dims))
