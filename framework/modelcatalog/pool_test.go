@@ -87,3 +87,33 @@ func TestExtractModelIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestGetUnfilteredModelsForProviderIncludesKeyAllowedAndAliases(t *testing.T) {
+	cat := NewTestCatalog(nil)
+	enabled := true
+	disabled := false
+	cat.SetKeyConfigForProvider("my-custom", []schemas.Key{
+		{
+			ID:      "k1",
+			Enabled: &enabled,
+			Models:  schemas.WhiteList{"*", "manual-model-b"},
+			Aliases: schemas.KeyAliases{"deploy-alias-a": {ModelID: "manual-model-b"}},
+		},
+		{
+			ID:      "k2",
+			Enabled: &disabled,
+			Models:  schemas.WhiteList{"disabled-only"},
+		},
+	})
+
+	got := cat.GetUnfilteredModelsForProvider("my-custom")
+	want := []string{"deploy-alias-a", "manual-model-b"}
+	if len(got) != len(want) {
+		t.Fatalf("got=%v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d]=%q, want %q", i, got[i], want[i])
+		}
+	}
+}

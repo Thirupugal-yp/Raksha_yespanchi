@@ -166,6 +166,15 @@ export default function ModelLimitsTable({
 		() => (deleteModelConfigId ? (modelConfigs.find((mc) => mc.id === deleteModelConfigId) ?? null) : null),
 		[deleteModelConfigId, modelConfigs],
 	);
+	const providerByName = useMemo(() => {
+		const map = new Map<string, ModelProvider>();
+		for (const p of providers ?? []) {
+			if (p.name) {
+				map.set(p.name, p);
+			}
+		}
+		return map;
+	}, [providers]);
 
 	const hasCreateAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Create);
 	const hasUpdateAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Update);
@@ -222,7 +231,14 @@ export default function ModelLimitsTable({
 		return (
 			<>
 				{showModelLimitSheet && (
-					<ModelLimitSheet modelConfig={editingModelConfig} onSave={handleModelLimitSaved} onCancel={() => setShowModelLimitSheet(false)} />
+					<ModelLimitSheet
+						modelConfig={editingModelConfig}
+						onSave={handleModelLimitSaved}
+						onCancel={() => {
+							setShowModelLimitSheet(false);
+							setEditingModelConfigId(null);
+						}}
+					/>
 				)}
 				<ModelLimitsEmptyState onAddClick={handleAddModelLimit} canCreate={hasCreateAccess} />
 			</>
@@ -232,9 +248,16 @@ export default function ModelLimitsTable({
 	return (
 		<>
 			{showModelLimitSheet && (
-				<ModelLimitSheet modelConfig={editingModelConfig} onSave={handleModelLimitSaved} onCancel={() => setShowModelLimitSheet(false)} />
+				<ModelLimitSheet
+					modelConfig={editingModelConfig}
+					onSave={handleModelLimitSaved}
+					onCancel={() => {
+						setShowModelLimitSheet(false);
+						setEditingModelConfigId(null);
+					}}
+				/>
 			)}
-			<AlertDialog open={!!deletingModelConfig} onOpenChange={(open) => !open && setDeleteModelConfigId(null)}>
+			<AlertDialog open={!!deletingModelConfig} onOpenChange={(open) => !open && !isDeleting && setDeleteModelConfigId(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>Delete Model Limit</AlertDialogTitle>
@@ -247,9 +270,14 @@ export default function ModelLimitsTable({
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
 						<AlertDialogAction
-							onClick={() => deletingModelConfig && handleDelete(deletingModelConfig.id)}
+							onClick={(e) => {
+								e.preventDefault();
+								if (deletingModelConfig) {
+									handleDelete(deletingModelConfig.id);
+								}
+							}}
 							disabled={isDeleting}
 							className="bg-red-600 hover:bg-red-700"
 						>
@@ -317,8 +345,12 @@ export default function ModelLimitsTable({
 							{(providers ?? []).map((p) => (
 								<SelectItem key={p.name} value={p.name}>
 									<div className="flex items-center gap-2">
-										<RenderProviderIcon provider={p.name as ProviderIconType} size="sm" className="h-4 w-4" />
-										<span>{ProviderLabels[p.name as ProviderName] || p.name}</span>
+										<RenderProviderIcon
+											provider={(p.custom_provider_config?.base_provider_type || p.name) as ProviderIconType}
+											size="sm"
+											className="h-4 w-4"
+										/>
+										<span>{p.custom_provider_config ? p.name : ProviderLabels[p.name as ProviderName] || p.name}</span>
 									</div>
 								</SelectItem>
 							))}
@@ -411,10 +443,23 @@ export default function ModelLimitsTable({
 											</TableCell>
 											<TableCell>
 												{config.provider ? (
-													<div className="flex items-center gap-2">
-														<RenderProviderIcon provider={config.provider as ProviderIconType} size="sm" className="h-4 w-4" />
-														<span className="text-sm">{ProviderLabels[config.provider as ProviderName] || config.provider}</span>
-													</div>
+													(() => {
+														const matchedProvider = providerByName.get(config.provider);
+														return (
+															<div className="flex items-center gap-2">
+																<RenderProviderIcon
+																	provider={(matchedProvider?.custom_provider_config?.base_provider_type || config.provider) as ProviderIconType}
+																	size="sm"
+																	className="h-4 w-4"
+																/>
+																<span className="text-sm">
+																	{matchedProvider?.custom_provider_config
+																		? config.provider
+																		: ProviderLabels[config.provider as ProviderName] || config.provider}
+																</span>
+															</div>
+														);
+													})()
 												) : (
 													<span className="text-muted-foreground text-sm">All Providers</span>
 												)}

@@ -124,10 +124,10 @@ func TestSidebarResourcesReachTheirAPIs(t *testing.T) {
 		{"PUT", "/api/plugins/otel", "Update", []string{"Plugins", "Observability"}},
 		{"GET", "/api/feature-flags", "View", []string{"FeatureFlags", "Settings"}},
 		{"PUT", "/api/feature-flags/f1", "Update", []string{"FeatureFlags", "Settings"}},
-		{"GET", "/api/logs/stats", "Read", []string{"Logs", "Dashboard"}},
-		{"GET", "/api/logs/histogram/tokens", "Read", []string{"Logs", "Dashboard"}},
-		{"GET", "/api/logs/rankings", "Read", []string{"Logs", "Dashboard"}},
-		{"GET", "/api/logs/filterdata", "Read", []string{"Logs", "Dashboard"}},
+		{"GET", "/api/logs/stats", "Read", []string{"Logs", "Dashboard", "ModelCatalog"}},
+		{"GET", "/api/logs/histogram/tokens", "Read", []string{"Logs", "Dashboard", "ModelCatalog"}},
+		{"GET", "/api/logs/rankings", "Read", []string{"Logs", "Dashboard", "ModelCatalog"}},
+		{"GET", "/api/logs/filterdata", "Read", []string{"Logs", "Dashboard", "ModelCatalog"}},
 		{"GET", "/api/mcp-logs/filterdata", "Read", []string{"MCPLogs", "Logs", "Dashboard"}},
 		{"GET", "/api/mcp-logs/histogram/top-tools", "Read", []string{"MCPLogs", "Logs", "Dashboard"}},
 		{"GET", "/metrics", "View", []string{"Metrics", "Observability", "Dashboard"}},
@@ -301,5 +301,50 @@ func TestModelProviderKeyAndDiscoverRBAC(t *testing.T) {
 	}
 	if !PathRequirementFor("POST", "/api/providers").Allowed(createOnly) {
 		t.Fatal("ModelProvider Create must allow creating a new provider")
+	}
+
+	catalogViewOnly := PermissionSet{"ModelCatalog": {"View": true}}
+	for _, path := range []string{"/api/providers", "/api/models", "/api/models/details", "/api/models/base", "/api/models/catalog"} {
+		if !PathRequirementFor("GET", path).Allowed(catalogViewOnly) {
+			t.Fatalf("ModelCatalog View must allow GET %s", path)
+		}
+	}
+	if PathRequirementFor("GET", "/api/providers/openai/keys").Allowed(catalogViewOnly) {
+		t.Fatal("ModelCatalog View alone must not expose provider keys endpoint")
+	}
+
+	obsCreate := PermissionSet{"Observability": {"Create": true}}
+	obsUpdate := PermissionSet{"Observability": {"Update": true}}
+	obsDelete := PermissionSet{"Observability": {"Delete": true}}
+	if !PathRequirementFor("POST", "/api/plugins").Allowed(obsCreate) {
+		t.Fatal("Observability Create must allow adding OTEL/Prometheus plugins")
+	}
+	if !PathRequirementFor("PUT", "/api/connectors/datadog").Allowed(obsCreate) {
+		t.Fatal("Observability Create must allow adding connectors")
+	}
+	if PathRequirementFor("DELETE", "/api/connectors/datadog").Allowed(obsUpdate) {
+		t.Fatal("Observability Update must not delete connectors")
+	}
+	if !PathRequirementFor("DELETE", "/api/connectors/datadog").Allowed(obsDelete) {
+		t.Fatal("Observability Delete must allow deleting connectors")
+	}
+	if !PathRequirementFor("DELETE", "/api/plugins/otel").Allowed(obsDelete) {
+		t.Fatal("Observability Delete must allow deleting OTEL/Prometheus plugins")
+	}
+	if !PathRequirementFor("GET", "/api/logs/stats").Allowed(catalogViewOnly) ||
+		!PathRequirementFor("GET", "/api/logs/histogram/models").Allowed(catalogViewOnly) {
+		t.Fatal("ModelCatalog View must allow Model Catalog overview usage endpoints")
+	}
+
+	budgetsViewOnly := PermissionSet{"BudgetsLimits": {"View": true}}
+	for _, path := range []string{"/api/providers", "/api/models", "/api/models/base", "/api/governance/virtual-keys", "/api/governance/model-configs"} {
+		if !PathRequirementFor("GET", path).Allowed(budgetsViewOnly) {
+			t.Fatalf("BudgetsLimits View must allow GET %s", path)
+		}
+	}
+	for _, denied := range []string{"/api/providers/openai/keys", "/api/models/catalog", "/api/governance/budgets"} {
+		if PathRequirementFor("GET", denied).Allowed(budgetsViewOnly) {
+			t.Fatalf("BudgetsLimits View alone must not allow GET %s", denied)
+		}
 	}
 }

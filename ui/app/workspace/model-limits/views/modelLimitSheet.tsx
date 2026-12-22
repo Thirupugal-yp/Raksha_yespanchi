@@ -1,8 +1,19 @@
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alertDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils/governance";
 import { ModelMultiselect } from "@/components/ui/modelMultiselect";
 import NumberAndSelect from "@/components/ui/numberAndSelect";
 import MultiBudgetLines from "@/components/ui/multibudgets";
@@ -52,6 +63,20 @@ const formSchema = z
 					reset_duration: z.string().optional(),
 				}),
 			)
+			.refine(
+				(lines) => {
+					const seen = new Set<string>();
+					for (const line of lines) {
+						const duration = line.reset_duration || "1M";
+						if (seen.has(duration)) {
+							return false;
+						}
+						seen.add(duration);
+					}
+					return true;
+				},
+				{ message: "Duplicate reset period — each budget line must use a different interval." },
+			)
 			.optional(),
 		tokenMaxLimit: z.number().int().positive("Must be greater than 0").optional(),
 		tokenResetDuration: z.string().optional(),
@@ -67,6 +92,7 @@ type FormData = z.infer<typeof formSchema>;
 
 export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: ModelLimitSheetProps) {
 	const [isOpen, setIsOpen] = useState(true);
+	const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 	const isEditing = !!modelConfig;
 
 	const hasCreateAccess = useRbacAny([RbacResource.BudgetsLimits, RbacResource.Governance], RbacOperation.Create);
@@ -74,6 +100,7 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 	const canSubmit = isEditing ? hasUpdateAccess : hasCreateAccess;
 
 	const handleClose = () => {
+		setConfirmDiscardOpen(false);
 		setIsOpen(false);
 		setTimeout(() => {
 			onCancel();
@@ -140,6 +167,19 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 		(watchedBudgets?.some((b) => b.max_limit !== undefined && b.max_limit !== null) ?? false) ||
 		(form.watch("tokenMaxLimit") !== undefined && form.watch("tokenMaxLimit") !== null) ||
 		(form.watch("requestMaxLimit") !== undefined && form.watch("requestMaxLimit") !== null);
+	const hasUnsavedChanges = canSubmit && form.formState.isDirty;
+	const budgetLineAmountError = Array.isArray(form.formState.errors.budgets)
+		? form.formState.errors.budgets.map((e) => e?.max_limit?.message).find(Boolean)
+		: undefined;
+
+	const requestClose = () => {
+		if (isLoading) return;
+		if (hasUnsavedChanges) {
+			setConfirmDiscardOpen(true);
+			return;
+		}
+		handleClose();
+	};
 
 	useEffect(() => {
 		if (hasAnyLimit) form.clearErrors("root");
@@ -259,14 +299,18 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 	};
 
 	return (
-		<Sheet open={isOpen} onOpenChange={(open) => !open && handleClose()}>
+		<>
+		<Sheet open={isOpen} onOpenChange={(open) => !open && requestClose()}>
 			<SheetContent
 				className="flex w-full flex-col overflow-x-hidden pt-4"
 				onInteractOutside={(e) => {
-					if (isEditing ? form.formState.isDirty : !!form.watch("modelName") || hasAnyLimit) e.preventDefault();
+					if (hasUnsavedChanges || confirmDiscardOpen) e.preventDefault();
 				}}
 				onEscapeKeyDown={(e) => {
-					if (isEditing ? form.formState.isDirty : !!form.watch("modelName") || hasAnyLimit) e.preventDefault();
+					if (hasUnsavedChanges) {
+						e.preventDefault();
+						setConfirmDiscardOpen(true);
+					}
 				}}
 				data-testid="model-limit-sheet"
 			>
@@ -452,8 +496,9 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 										max_limit: b.max_limit,
 										reset_duration: b.reset_duration ?? "1M",
 									}))}
-									onChange={(lines) => form.setValue("budgets", lines, { shouldDirty: true })}
+									onChange={(lines) => form.setValue("budgets", lines, { shouldDirty: true, shouldValidate: true })}
 								/>
+								{budgetLineAmountError && <p className="text-destructive text-sm">{budgetLineAmountError}</p>}
 							</div>
 
 							<DottedSeparator />
@@ -515,7 +560,7 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 												<div key={b.id} className="space-y-1">
 													<p className="text-muted-foreground text-xs">Budget ({b.reset_duration})</p>
 													<p className="text-sm font-medium">
-														${(b.current_usage ?? 0).toFixed(2)} / ${(b.max_limit ?? 0).toFixed(2)}
+														{formatCurrency(b.current_usage)} / {formatCurrency(b.max_limit)}
 													</p>
 												</div>
 											))}
@@ -547,7 +592,7 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 						<div className="bg-card sticky bottom-0 shrink-0 border-t px-8 py-4">
 							<div className="flex items-center justify-end gap-3">
 								{!canSubmit && <p className="text-destructive text-sm">You don't have permission to perform this action</p>}
-								<Button type="button" variant="outline" onClick={handleClose}>
+								<Button type="button" variant="outline" onClick={requestClose}>
 									Cancel
 								</Button>
 								<Button type="submit" data-testid="model-limit-button-submit" disabled={isLoading || !form.formState.isDirty || !canSubmit}>
@@ -559,5 +604,20 @@ export default function ModelLimitSheet({ modelConfig, onSave, onCancel }: Model
 				</Form>
 			</SheetContent>
 		</Sheet>
+		<AlertDialog open={confirmDiscardOpen} onOpenChange={setConfirmDiscardOpen}>
+			<AlertDialogContent>
+				<AlertDialogHeader>
+					<AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+					<AlertDialogDescription>
+						You have unsaved model limit edits. Closing now will discard them.
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				<AlertDialogFooter>
+					<AlertDialogCancel onClick={() => setConfirmDiscardOpen(false)}>Keep Editing</AlertDialogCancel>
+					<AlertDialogAction onClick={handleClose}>Discard</AlertDialogAction>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
+		</>
 	);
 }

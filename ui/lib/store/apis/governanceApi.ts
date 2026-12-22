@@ -629,7 +629,7 @@ export const governanceApi = baseApi.injectEndpoints({
 			// Wildcard model configs back provider/VK/user governance; refresh those pages too.
 			// "Users" + "UserGovernance" are no-op tags in OSS builds (no consumer registers them);
 			// enterprise consumers pick them up via the userGovernanceApi / usersApi tag wiring.
-			invalidatesTags: ["ProviderGovernance", "VirtualKeys", "Users", "UserGovernance"],
+			invalidatesTags: ["ModelConfigs", "ProviderGovernance", "VirtualKeys", "Users", "UserGovernance"],
 			async onQueryStarted(arg, { dispatch, getState, queryFulfilled }) {
 				try {
 					const { data } = await queryFulfilled;
@@ -643,10 +643,14 @@ export const governanceApi = baseApi.injectEndpoints({
 						if (args?.provider && mc.provider !== args.provider) continue;
 						dispatch(
 							governanceApi.util.updateQueryData("getModelConfigs", entry.originalArgs, (draft) => {
+								draft.total_count = (draft.total_count || 0) + 1;
+								if (args?.offset && args.offset > 0) return;
 								if (!draft.model_configs) draft.model_configs = [];
 								draft.model_configs.unshift(mc);
-								draft.count = (draft.count || 0) + 1;
-								draft.total_count = (draft.total_count || 0) + 1;
+								if (args?.limit && draft.model_configs.length > args.limit) {
+									draft.model_configs.pop();
+								}
+								draft.count = draft.model_configs.length;
 							}),
 						);
 					}
@@ -665,26 +669,37 @@ export const governanceApi = baseApi.injectEndpoints({
 			// Wildcard model configs back provider/VK/user governance; refresh those pages too.
 			// "Users" + "UserGovernance" are no-op tags in OSS builds (no consumer registers them);
 			// enterprise consumers pick them up via the userGovernanceApi / usersApi tag wiring.
-			invalidatesTags: ["ProviderGovernance", "VirtualKeys", "Users", "UserGovernance"],
+			invalidatesTags: ["ModelConfigs", "ProviderGovernance", "VirtualKeys", "Users", "UserGovernance"],
 			async onQueryStarted({ id }, { dispatch, getState, queryFulfilled }) {
 				try {
 					const { data } = await queryFulfilled;
+					const updated = data.model_config;
 					const queries = (getState() as any).api.queries;
 					for (const entry of Object.values(queries) as any[]) {
 						if (entry?.endpointName !== "getModelConfigs" || entry?.status !== "fulfilled") continue;
+						const args = entry.originalArgs as GetModelConfigsParams | undefined;
+						const matchesQuery =
+							(!args?.search || updated.model_name.toLowerCase().includes(args.search.toLowerCase())) &&
+							(!args?.scope || updated.scope === args.scope) &&
+							(!args?.provider || updated.provider === args.provider);
 						dispatch(
 							governanceApi.util.updateQueryData("getModelConfigs", entry.originalArgs, (draft) => {
 								if (!draft.model_configs) return;
 								const index = draft.model_configs.findIndex((mc) => mc.id === id);
-								if (index !== -1) {
-									draft.model_configs[index] = data.model_config;
+								if (index === -1) return;
+								if (matchesQuery) {
+									draft.model_configs[index] = updated;
+								} else {
+									draft.model_configs.splice(index, 1);
+									draft.count = draft.model_configs.length;
+									draft.total_count = Math.max(0, (draft.total_count || 0) - 1);
 								}
 							}),
 						);
 					}
 					dispatch(
 						governanceApi.util.updateQueryData("getModelConfig", id, (draft) => {
-							draft.model_config = data.model_config;
+							draft.model_config = updated;
 						}),
 					);
 				} catch {
@@ -701,7 +716,7 @@ export const governanceApi = baseApi.injectEndpoints({
 			// Wildcard model configs back provider/VK/user governance; refresh those pages too.
 			// "Users" + "UserGovernance" are no-op tags in OSS builds (no consumer registers them);
 			// enterprise consumers pick them up via the userGovernanceApi / usersApi tag wiring.
-			invalidatesTags: ["ProviderGovernance", "VirtualKeys", "Users", "UserGovernance"],
+			invalidatesTags: ["ModelConfigs", "ProviderGovernance", "VirtualKeys", "Users", "UserGovernance"],
 			async onQueryStarted(id, { dispatch, getState, queryFulfilled }) {
 				try {
 					await queryFulfilled;

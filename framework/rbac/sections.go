@@ -20,7 +20,7 @@ func SectionRequirementFor(method, path string) []string {
 	case strings.HasPrefix(path, "/api/browser-ai"):
 		return []string{browserAISectionForPath(path)}
 	case strings.HasPrefix(path, "/api/models/catalog"):
-		return []string{"models/model-catalog"}
+		return []string{"models/model-catalog", "models/model-providers"}
 	case strings.HasPrefix(path, "/api/load-balancer"):
 		if strings.HasPrefix(path, "/api/load-balancer/routes") {
 			return []string{"adaptive-routing/dashboard"}

@@ -1073,14 +1073,18 @@ func (s *Store) resolvePricing(routingInfo schemas.RoutingInfo, requestType sche
 			continue
 		}
 		base, exists := s.getBasePricing(candidate, provider, requestType)
-		if !exists || base == nil {
-			// Custom providers (e.g. an OpenAI-compatible proxy) have no catalog rows of
-			// their own; price them like the standard provider they are built on.
+		if !exists || base == nil || !hasPricingRates(base) {
+			// Custom providers (e.g. an OpenAI-compatible proxy) have no catalog rates of
+			// their own (or may only hold an attribute-only stub row); price them like the
+			// standard provider they are built on.
 			if baseProvider := s.baseProviderOf(provider); baseProvider != "" {
-				base, exists = s.getBasePricing(candidate, baseProvider, requestType)
+				if fallback, ok := s.getBasePricing(candidate, baseProvider, requestType); ok && fallback != nil && hasPricingRates(fallback) {
+					base = fallback
+					exists = true
+				}
 			}
 		}
-		if exists && base != nil {
+		if exists && base != nil && hasPricingRates(base) {
 			result, _ := s.applyPricingOverrides(overrideKey, requestType, *base, scopes)
 			return &result
 		}
@@ -1380,4 +1384,79 @@ func passthroughUsageToCostInput(su *schemas.GatewayPassthroughUsage) costInput 
 		input.containerIdentifierString = su.ContainerIdentifier
 	}
 	return input
+}
+
+// hasPricingRates reports whether p carries at least one pricing rate field
+// (non-nil cost pointer). Catalog attribute stubs seed (model, provider, mode)
+// rows with nil cost rates; resolvePricing uses this to fall back to the base
+// provider or override-only pricing instead of treating stubs as $0 rates.
+func hasPricingRates(p *configstoreTables.TableModelPricing) bool {
+	if p == nil {
+		return false
+	}
+	return p.InputCostPerToken != nil ||
+		p.OutputCostPerToken != nil ||
+		p.InputCostPerTokenBatches != nil ||
+		p.OutputCostPerTokenBatches != nil ||
+		p.InputCostPerTokenPriority != nil ||
+		p.OutputCostPerTokenPriority != nil ||
+		p.InputCostPerTokenFlex != nil ||
+		p.OutputCostPerTokenFlex != nil ||
+		p.InputCostPerTokenFast != nil ||
+		p.OutputCostPerTokenFast != nil ||
+		p.InputCostPerCharacter != nil ||
+		p.InputCostPerTokenAbove128kTokens != nil ||
+		p.InputCostPerImageAbove128kTokens != nil ||
+		p.InputCostPerVideoPerSecondAbove128kTokens != nil ||
+		p.InputCostPerAudioPerSecondAbove128kTokens != nil ||
+		p.OutputCostPerTokenAbove128kTokens != nil ||
+		p.InputCostPerTokenAbove200kTokens != nil ||
+		p.InputCostPerTokenAbove200kTokensPriority != nil ||
+		p.OutputCostPerTokenAbove200kTokens != nil ||
+		p.OutputCostPerTokenAbove200kTokensPriority != nil ||
+		p.InputCostPerTokenAbove272kTokens != nil ||
+		p.InputCostPerTokenAbove272kTokensPriority != nil ||
+		p.OutputCostPerTokenAbove272kTokens != nil ||
+		p.OutputCostPerTokenAbove272kTokensPriority != nil ||
+		p.CacheCreationInputTokenCost != nil ||
+		p.CacheReadInputTokenCost != nil ||
+		p.CacheCreationInputTokenCostAbove200kTokens != nil ||
+		p.CacheReadInputTokenCostAbove200kTokens != nil ||
+		p.CacheReadInputTokenCostAbove200kTokensPriority != nil ||
+		p.CacheCreationInputTokenCostAbove1hr != nil ||
+		p.CacheCreationInputTokenCostAbove1hrAbove200kTokens != nil ||
+		p.CacheCreationInputAudioTokenCost != nil ||
+		p.CacheReadInputTokenCostPriority != nil ||
+		p.CacheReadInputTokenCostFlex != nil ||
+		p.CacheReadInputImageTokenCost != nil ||
+		p.CacheReadInputTokenCostAbove272kTokens != nil ||
+		p.CacheReadInputTokenCostAbove272kTokensPriority != nil ||
+		p.InputCostPerImage != nil ||
+		p.InputCostPerPixel != nil ||
+		p.OutputCostPerImage != nil ||
+		p.OutputCostPerPixel != nil ||
+		p.OutputCostPerImagePremiumImage != nil ||
+		p.OutputCostPerImageAbove512x512Pixels != nil ||
+		p.OutputCostPerImageAbove512x512PixelsPremium != nil ||
+		p.OutputCostPerImageAbove1024x1024Pixels != nil ||
+		p.OutputCostPerImageAbove1024x1024PixelsPremium != nil ||
+		p.OutputCostPerImageAbove2048x2048Pixels != nil ||
+		p.OutputCostPerImageAbove4096x4096Pixels != nil ||
+		p.OutputCostPerImageLowQuality != nil ||
+		p.OutputCostPerImageMediumQuality != nil ||
+		p.OutputCostPerImageHighQuality != nil ||
+		p.OutputCostPerImageAutoQuality != nil ||
+		p.InputCostPerImageToken != nil ||
+		p.OutputCostPerImageToken != nil ||
+		p.InputCostPerAudioToken != nil ||
+		p.InputCostPerAudioPerSecond != nil ||
+		p.InputCostPerSecond != nil ||
+		p.InputCostPerVideoPerSecond != nil ||
+		p.OutputCostPerAudioToken != nil ||
+		p.OutputCostPerVideoPerSecond != nil ||
+		p.OutputCostPerSecond != nil ||
+		p.SearchContextCostPerQuery != nil ||
+		p.CodeInterpreterCostPerSession != nil ||
+		p.OCRCostPerPage != nil ||
+		p.AnnotationCostPerPage != nil
 }

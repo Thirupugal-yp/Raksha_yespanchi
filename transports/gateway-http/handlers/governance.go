@@ -4276,6 +4276,7 @@ func (h *GovernanceHandler) getModelConfigs(ctx *fasthttp.RequestCtx) {
 			SendError(ctx, 500, "Failed to retrieve model configs")
 			return
 		}
+		h.overlayLiveModelConfigGovernance(ctx, modelConfigs)
 		h.enrichModelConfigScopeNames(ctx, modelConfigs)
 		SendJSON(ctx, map[string]any{
 			"model_configs": modelConfigs,
@@ -4343,6 +4344,7 @@ func (h *GovernanceHandler) getModelConfigs(ctx *fasthttp.RequestCtx) {
 		}
 		modelConfigs = modelConfigs[offset:end]
 	}
+	h.overlayLiveModelConfigGovernance(ctx, modelConfigs)
 	h.enrichModelConfigScopeNames(ctx, modelConfigs)
 	SendJSON(ctx, map[string]any{
 		"model_configs": modelConfigs,
@@ -4351,6 +4353,48 @@ func (h *GovernanceHandler) getModelConfigs(ctx *fasthttp.RequestCtx) {
 		"limit":         limit,
 		"offset":        offset,
 	})
+}
+
+// overlayLiveModelConfigGovernance stamps live in-memory budget and rate-limit
+// counters onto DB-loaded model configs so polled/fetched views reflect real-time usage.
+func (h *GovernanceHandler) overlayLiveModelConfigGovernance(ctx context.Context, configs []configstoreTables.TableModelConfig) {
+	if h.governanceManager == nil || len(configs) == 0 {
+		return
+	}
+	data := h.governanceManager.GetGovernanceData(ctx)
+	if data == nil {
+		return
+	}
+	for i := range configs {
+		applyLiveUsageToModelConfig(&configs[i], data)
+	}
+}
+
+func (h *GovernanceHandler) overlaySingleModelConfigGovernance(ctx context.Context, mc *configstoreTables.TableModelConfig) {
+	if h.governanceManager == nil || mc == nil {
+		return
+	}
+	data := h.governanceManager.GetGovernanceData(ctx)
+	if data == nil {
+		return
+	}
+	applyLiveUsageToModelConfig(mc, data)
+}
+
+func applyLiveUsageToModelConfig(mc *configstoreTables.TableModelConfig, data *governance.GovernanceData) {
+	if mc == nil || data == nil {
+		return
+	}
+	mc.Budgets = cloneAndOverlayBudgets(mc.Budgets, data.Budgets)
+	if mc.Budget != nil && len(data.Budgets) > 0 {
+		if live, ok := data.Budgets[mc.Budget.ID]; ok && live != nil {
+			bCopy := *mc.Budget
+			bCopy.CurrentUsage = live.CurrentUsage
+			bCopy.LastReset = live.LastReset
+			mc.Budget = &bCopy
+		}
+	}
+	mc.RateLimit = cloneAndOverlayRateLimit(mc.RateLimit, data.RateLimits)
 }
 
 // getModelConfig handles GET /api/governance/model-configs/{mc_id} - Get a specific model config
@@ -4373,6 +4417,7 @@ func (h *GovernanceHandler) getModelConfig(ctx *fasthttp.RequestCtx) {
 			return
 		}
 	}
+	h.overlaySingleModelConfigGovernance(ctx, mc)
 	h.resolveModelConfigScopeName(ctx, mc, map[string]string{})
 	SendJSON(ctx, map[string]interface{}{
 		"model_config": mc,
@@ -4420,8 +4465,14 @@ func (h *GovernanceHandler) createModelConfig(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	// Validate required fields
+	req.ModelName = strings.TrimSpace(req.ModelName)
 	if req.ModelName == "" {
 		SendError(ctx, 400, "Model name is required")
+		return
+	}
+	hasRateLimit := req.RateLimit != nil && (req.RateLimit.TokenMaxLimit != nil || req.RateLimit.RequestMaxLimit != nil)
+	if len(req.Budgets) == 0 && !hasRateLimit {
+		SendError(ctx, 400, "At least one budget or rate limit is required")
 		return
 	}
 	// Provider, when set, must name a configured provider (not a typo / orphan).
@@ -4525,7 +4576,7 @@ func (h *GovernanceHandler) createModelConfig(ctx *fasthttp.RequestCtx) {
 			UpdatedAt:       time.Now(),
 		}
 		// Create rate limit if provided (mc references it via RateLimitID, so create first).
-		if req.RateLimit != nil {
+		if hasRateLimit {
 			rateLimit := configstoreTables.TableRateLimit{
 				ID:                   uuid.NewString(),
 				TokenMaxLimit:        req.RateLimit.TokenMaxLimit,
@@ -4611,9 +4662,16 @@ func (h *GovernanceHandler) updateModelConfig(ctx *fasthttp.RequestCtx) {
 		// Track rate-limit ID to delete after updating the model config (to avoid FK constraint).
 		var rateLimitIDToDelete string
 
+		origModelName := mc.ModelName
+		origProvider := mc.Provider
+
 		// Update fields if provided
 		if req.ModelName != nil {
-			mc.ModelName = *req.ModelName
+			trimmedModel := strings.TrimSpace(*req.ModelName)
+			if trimmedModel == "" {
+				return &badRequestError{err: fmt.Errorf("Model name cannot be empty")}
+			}
+			mc.ModelName = trimmedModel
 		}
 		// Update provider if provided in request
 		if req.Provider != nil {
@@ -4628,6 +4686,23 @@ func (h *GovernanceHandler) updateModelConfig(ctx *fasthttp.RequestCtx) {
 				return perr
 			}
 			mc.Provider = &pname
+		}
+		providerChanged := (origProvider == nil) != (mc.Provider == nil) || (origProvider != nil && mc.Provider != nil && *origProvider != *mc.Provider)
+		if mc.ModelName != origModelName || providerChanged {
+			existing, dupErr := h.configStore.GetModelConfig(ctx, mc.Scope, mc.ScopeID, mc.ModelName, mc.Provider)
+			if dupErr != nil && !errors.Is(dupErr, configstore.ErrNotFound) {
+				return dupErr
+			}
+			if existing != nil && existing.ID != mc.ID {
+				scopeDesc := "global"
+				if mc.Scope != configstoreTables.ModelConfigScopeGlobal && mc.ScopeID != nil {
+					scopeDesc = fmt.Sprintf("%s '%s'", mc.Scope, *mc.ScopeID)
+				}
+				if mc.Provider != nil {
+					return &conflictError{err: fmt.Errorf("Model config for model '%s' with provider '%s' (%s) already exists", mc.ModelName, *mc.Provider, scopeDesc)}
+				}
+				return &conflictError{err: fmt.Errorf("Model config for model '%s' (%s) already exists", mc.ModelName, scopeDesc)}
+			}
 		}
 		// Handle budget updates: req.Budgets is the full desired set. A non-nil empty
 		// slice removes all budgets; omitting the field leaves them unchanged. Budgets
@@ -4687,6 +4762,9 @@ func (h *GovernanceHandler) updateModelConfig(ctx *fasthttp.RequestCtx) {
 				mc.RateLimit = &rateLimit
 			}
 		}
+		if len(mc.Budgets) == 0 && mc.RateLimitID == nil {
+			return &badRequestError{err: fmt.Errorf("at least one budget or rate limit is required")}
+		}
 		mc.UpdatedAt = time.Now()
 		if err := h.configStore.UpdateModelConfig(ctx, mc, tx); err != nil {
 			return err
@@ -4704,6 +4782,15 @@ func (h *GovernanceHandler) updateModelConfig(ctx *fasthttp.RequestCtx) {
 		var badReqErr *badRequestError
 		if errors.As(err, &badReqErr) {
 			SendError(ctx, 400, fmt.Sprintf("Failed to update model config: %v", err))
+			return
+		}
+		var dupConflictErr *conflictError
+		if errors.As(err, &dupConflictErr) {
+			SendError(ctx, 409, dupConflictErr.Error())
+			return
+		}
+		if IsUniqueConstraintError(err) {
+			SendError(ctx, 409, "Model config with the same model, provider, and scope already exists")
 			return
 		}
 		logger.Error("failed to update model config: %v", err)
@@ -4813,6 +4900,7 @@ func (h *GovernanceHandler) getProviderGovernance(ctx *fasthttp.RequestCtx) {
 			SendError(ctx, 500, "Failed to retrieve providers")
 			return
 		}
+		h.overlayLiveModelConfigGovernance(ctx, configs)
 		for i := range configs {
 			if r, ok := modelConfigToProviderGovernance(&configs[i]); ok {
 				result = append(result, r)

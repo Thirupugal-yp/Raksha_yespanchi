@@ -85,6 +85,15 @@ export default function AttributesTab({ hasAccess }: AttributesTabProps) {
 	}, [totalCount, offset]);
 
 	const providerOptions = useMemo(() => Array.from(new Set((providersData ?? []).map((p) => p.name))).sort(), [providersData]);
+	const baseProviderByName = useMemo(() => {
+		const map = new Map<string, string>();
+		for (const p of providersData ?? []) {
+			if (p.custom_provider_config?.base_provider_type) {
+				map.set(p.name, p.custom_provider_config.base_provider_type);
+			}
+		}
+		return map;
+	}, [providersData]);
 
 	// Clear the provider filter if the selected provider is no longer in the list
 	useEffect(() => {
@@ -109,7 +118,13 @@ export default function AttributesTab({ hasAccess }: AttributesTabProps) {
 
 	return (
 		<>
-			{editing && <AttributeSheet model={editing} onClose={() => setEditing(null)} />}
+			{editing && (
+				<AttributeSheet
+					model={editing}
+					baseProviderType={baseProviderByName.get(editing.provider)}
+					onClose={() => setEditing(null)}
+				/>
+			)}
 
 			<div className="flex min-h-0 w-full grow flex-col overflow-hidden">
 				<div className="mb-4 flex shrink-0 items-center justify-between">
@@ -183,7 +198,11 @@ export default function AttributesTab({ hasAccess }: AttributesTabProps) {
 										<TableRow key={`${m.provider}|${m.name}`} data-testid={`model-catalog-row-${testKey}`}>
 											<TableCell className="py-3">
 												<div className="flex items-center gap-2">
-													<RenderProviderIcon provider={m.provider as KnownProvider} size="sm" className="h-4 w-4" />
+													<RenderProviderIcon
+														provider={(baseProviderByName.get(m.provider) ?? m.provider) as KnownProvider}
+														size="sm"
+														className="h-4 w-4"
+													/>
 													<span className="text-sm">{ProviderLabels[m.provider as ProviderName] || m.provider}</span>
 												</div>
 											</TableCell>

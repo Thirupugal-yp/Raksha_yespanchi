@@ -1,3 +1,13 @@
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alertDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,13 +19,13 @@ import { ProviderLabels, ProviderName } from "@/lib/constants/logs";
 import { getErrorMessage, ModelDetails, useUpsertModelCatalogEntriesMutation } from "@/lib/store";
 import { KnownProvider } from "@/lib/types/config";
 import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
-import { Link } from "@tanstack/react-router";
 import { Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 interface AttributeSheetProps {
 	model: ModelDetails;
+	baseProviderType?: string;
 	onClose: () => void;
 }
 
@@ -45,8 +55,9 @@ function rowsFromAttributes(attrs?: Record<string, string>): AttributeRow[] {
 		.map(([key, value]) => ({ id: newRowId(), key, value }));
 }
 
-export default function AttributeSheet({ model, onClose }: AttributeSheetProps) {
+export default function AttributeSheet({ model, baseProviderType, onClose }: AttributeSheetProps) {
 	const [isOpen, setIsOpen] = useState(true);
+	const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 	const hasUpdateAccess = useRbacAny([RbacResource.ModelCatalog, RbacResource.ModelProvider], RbacOperation.Update);
 
 	const [upsertEntries, { isLoading }] = useUpsertModelCatalogEntriesMutation();
@@ -63,8 +74,17 @@ export default function AttributeSheet({ model, onClose }: AttributeSheetProps) 
 	const isDirty = description !== initialDescription || rowsDirty;
 
 	const handleClose = () => {
+		setConfirmDiscardOpen(false);
 		setIsOpen(false);
 		setTimeout(() => onClose(), 150);
+	};
+
+	const requestClose = () => {
+		if (isDirty && !isLoading) {
+			setConfirmDiscardOpen(true);
+			return;
+		}
+		handleClose();
 	};
 
 	const handleAddRow = () => setExtraRows((prev) => [...prev, { id: newRowId(), key: "", value: "" }]);
@@ -127,40 +147,44 @@ export default function AttributeSheet({ model, onClose }: AttributeSheetProps) 
 	};
 
 	return (
-		<Sheet open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-			<SheetContent
-				className="flex w-full flex-col overflow-x-hidden pt-4"
-				onInteractOutside={(e) => {
-					if (isDirty) e.preventDefault();
-				}}
-				onEscapeKeyDown={(e) => {
-					if (isDirty) e.preventDefault();
-				}}
-				data-testid="model-catalog-attribute-sheet"
-			>
-				<SheetHeader className="flex flex-col items-start p-0 px-8 py-4" headerClassName="mb-0 sticky -top-4 bg-card z-10">
-					<SheetTitle>Edit Model Attributes</SheetTitle>
-					<SheetDescription>
-						Update the description and other attributes for this model. Attributes are stored on the pricing row and kept across pricing
-						sync. If save fails with &quot;no pricing row&quot;, run Force Sync under{" "}
-						<Link to="/workspace/custom-pricing" className="text-primary underline underline-offset-2">
-							Model Settings
-						</Link>
-						.
-					</SheetDescription>
-				</SheetHeader>
+		<>
+			<Sheet open={isOpen} onOpenChange={(open) => !open && requestClose()}>
+				<SheetContent
+					className="flex w-full flex-col overflow-x-hidden pt-4"
+					onInteractOutside={(e) => {
+						if (isDirty || confirmDiscardOpen) e.preventDefault();
+					}}
+					onEscapeKeyDown={(e) => {
+						if (isDirty) {
+							e.preventDefault();
+							setConfirmDiscardOpen(true);
+						}
+					}}
+					data-testid="model-catalog-attribute-sheet"
+				>
+					<SheetHeader className="flex flex-col items-start p-0 px-8 py-4" headerClassName="mb-0 sticky -top-4 bg-card z-10">
+						<SheetTitle>Edit Model Attributes</SheetTitle>
+						<SheetDescription>
+							Update the description and other attributes for this model. Attributes are stored on the pricing row and kept across
+							pricing sync.
+						</SheetDescription>
+					</SheetHeader>
 
-				<div className="flex h-full flex-col gap-6">
-					<div className="grow space-y-4 px-8">
-						{/* Read-only provider / model header */}
-						<div className="grid grid-cols-2 gap-4">
-							<div>
-								<Label className="text-sm font-medium">Provider</Label>
-								<div className="bg-muted/30 mt-2 flex items-center gap-2 rounded-sm border px-3 py-2 text-sm">
-									<RenderProviderIcon provider={model.provider as KnownProvider} size="sm" className="h-4 w-4" />
-									<span>{ProviderLabels[model.provider as ProviderName] || model.provider}</span>
+					<div className="flex h-full flex-col gap-6">
+						<div className="grow space-y-4 px-8">
+							{/* Read-only provider / model header */}
+							<div className="grid grid-cols-2 gap-4">
+								<div>
+									<Label className="text-sm font-medium">Provider</Label>
+									<div className="bg-muted/30 mt-2 flex items-center gap-2 rounded-sm border px-3 py-2 text-sm">
+										<RenderProviderIcon
+											provider={(baseProviderType ?? model.provider) as KnownProvider}
+											size="sm"
+											className="h-4 w-4"
+										/>
+										<span>{ProviderLabels[model.provider as ProviderName] || model.provider}</span>
+									</div>
 								</div>
-							</div>
 							<div>
 								<Label className="text-sm font-medium">Model</Label>
 								<div className="bg-muted/30 mt-2 rounded-sm border px-3 py-2 font-mono text-sm">{model.name}</div>
@@ -234,7 +258,7 @@ export default function AttributeSheet({ model, onClose }: AttributeSheetProps) 
 					<div className="bg-card sticky bottom-0 shrink-0 border-t px-8 py-4">
 						<div className="flex items-center justify-end gap-3">
 							{!hasUpdateAccess && <p className="text-destructive text-sm">You don't have permission to perform this action</p>}
-							<Button type="button" variant="outline" onClick={handleClose} data-testid="model-catalog-attribute-cancel">
+							<Button type="button" variant="outline" onClick={requestClose} data-testid="model-catalog-attribute-cancel">
 								Cancel
 							</Button>
 							<Button
@@ -250,5 +274,20 @@ export default function AttributeSheet({ model, onClose }: AttributeSheetProps) 
 				</div>
 			</SheetContent>
 		</Sheet>
+		<AlertDialog open={confirmDiscardOpen} onOpenChange={setConfirmDiscardOpen}>
+			<AlertDialogContent>
+				<AlertDialogHeader>
+					<AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+					<AlertDialogDescription>
+						You have unsaved model attribute edits. Closing now will discard them.
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				<AlertDialogFooter>
+					<AlertDialogCancel onClick={() => setConfirmDiscardOpen(false)}>Keep Editing</AlertDialogCancel>
+					<AlertDialogAction onClick={handleClose}>Discard</AlertDialogAction>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
+		</>
 	);
 }

@@ -57,6 +57,12 @@ type badRequestError struct{ err error }
 func (e *badRequestError) Error() string { return e.err.Error() }
 func (e *badRequestError) Unwrap() error { return e.err }
 
+// conflictError wraps an identity/uniqueness conflict so outer handlers can return HTTP 409.
+type conflictError struct{ err error }
+
+func (e *conflictError) Error() string { return e.err.Error() }
+func (e *conflictError) Unwrap() error { return e.err }
+
 // IsUniqueConstraintError reports whether err looks like a DB unique-constraint violation.
 func IsUniqueConstraintError(err error, identifiers ...string) bool {
 	if err == nil {

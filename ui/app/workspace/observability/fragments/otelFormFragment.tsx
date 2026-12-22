@@ -156,6 +156,7 @@ export function OtelFormFragment({
 	isLoading = false,
 }: OtelFormFragmentProps) {
 	const hasOtelAccess = useRbac(RbacResource.Observability, RbacOperation.Update);
+	const hasDeleteAccess = useRbac(RbacResource.Observability, RbacOperation.Delete);
 	const [isSaving, setIsSaving] = useState(false);
 	const [profileOpenState, setProfileOpenState] = useState<Record<number, boolean>>({});
 	const form = useForm<OtelFormSchema, unknown, OtelFormSchema>({
@@ -260,7 +261,7 @@ export function OtelFormFragment({
 								type="button"
 								variant="outline"
 								onClick={onDelete}
-								disabled={isDeleting || !hasOtelAccess}
+								disabled={isDeleting || !hasDeleteAccess}
 								data-testid="otel-connector-delete-btn"
 								title="Remove connector"
 								aria-label="Remove connector"

@@ -75,6 +75,8 @@ func TestSectionRequirementFor(t *testing.T) {
 		{"MCP auth sessions section cannot revoke client OAuth config", "DELETE", "/api/oauth/config/o1", "mcp-gateway/auth-sessions", false},
 		{"MCP catalog section can check OAuth config", "GET", "/api/oauth/config/o1/status", "mcp-gateway/mcp-catalog", true},
 		{"OAuth grants section can list grants", "GET", "/api/oauth2/sessions", "mcp-gateway/oauth-grants", true},
+		{"model providers section can save catalog attributes", "PUT", "/api/models/catalog", "models/model-providers", true},
+		{"model catalog section can save catalog attributes", "PUT", "/api/models/catalog", "models/model-catalog", true},
 	}
 	for _, c := range cases {
 		if got := SectionsAllow(c.grants, SectionRequirementFor(c.method, c.path)); got != c.want {

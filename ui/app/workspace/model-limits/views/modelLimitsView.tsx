@@ -23,7 +23,12 @@ export default function ModelLimitsView() {
 		setOffset(0);
 	}, [debouncedSearch, scope, provider]);
 
-	const { data: providers, isError: providersFailed, error: providersError } = useGetProvidersQuery(undefined, {
+	const {
+		data: providers,
+		isError: providersFailed,
+		error: providersError,
+		refetch: refetchProviders,
+	} = useGetProvidersQuery(undefined, {
 		skip: !hasGovernanceAccess,
 	});
 	const [configsPollMs, setConfigsPollMs] = useState(POLLING_INTERVAL);
@@ -50,8 +55,8 @@ export default function ModelLimitsView() {
 	);
 
 	useEffect(() => {
-		setConfigsPollMs(isModelConfigsError || providersFailed ? 0 : POLLING_INTERVAL);
-	}, [isModelConfigsError, providersFailed]);
+		setConfigsPollMs(isModelConfigsError ? 0 : POLLING_INTERVAL);
+	}, [isModelConfigsError]);
 
 	const totalCount = modelConfigsData?.total_count ?? 0;
 
@@ -74,12 +79,8 @@ export default function ModelLimitsView() {
 		}
 	}, [providersFailed, providersError]);
 
-	const queryFailed = isModelConfigsError || providersFailed;
-	const queryErrorMessage = modelConfigsError
-		? getErrorMessage(modelConfigsError)
-		: providersFailed
-			? getErrorMessage(providersError)
-			: undefined;
+	const queryFailed = isModelConfigsError;
+	const queryErrorMessage = modelConfigsError ? getErrorMessage(modelConfigsError) : undefined;
 
 	return (
 		<ModelLimitsTable
@@ -99,7 +100,12 @@ export default function ModelLimitsView() {
 			isLoading={isModelConfigsLoading || (!modelConfigsData && isModelConfigsFetching)}
 			isError={queryFailed}
 			errorMessage={queryErrorMessage}
-			onRetry={() => refetch()}
+			onRetry={() => {
+				refetch();
+				if (providersFailed) {
+					refetchProviders();
+				}
+			}}
 		/>
 	);
 }

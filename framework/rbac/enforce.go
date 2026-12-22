@@ -202,7 +202,7 @@ func readRequirement(path string) *PathRequirement {
 	}
 	switch {
 	case isDashboardAggregatePath(path):
-		return &PathRequirement{Resource: "Logs", Operation: "Read", AnyOfResources: []string{"Logs", "Dashboard"}}
+		return &PathRequirement{Resource: "Logs", Operation: "Read", AnyOfResources: []string{"Logs", "Dashboard", "ModelCatalog"}}
 	case isDashboardMCPAggregatePath(path):
 		return &PathRequirement{Resource: "MCPLogs", Operation: "Read", AnyOfResources: []string{"MCPLogs", "Logs", "Dashboard"}}
 	case strings.HasPrefix(path, "/api/mcp-logs"):
@@ -260,7 +260,7 @@ func readRequirement(path string) *PathRequirement {
 		return &PathRequirement{
 			Resource:       "VirtualKeys",
 			Operation:      "View",
-			AnyOfResources: []string{"VirtualKeys", "APIKeys", "Governance"},
+			AnyOfResources: []string{"VirtualKeys", "APIKeys", "Governance", "BudgetsLimits"},
 		}
 	case strings.HasPrefix(path, "/api/governance"):
 		return governanceRequirement(path, "View")
@@ -288,7 +288,9 @@ func readRequirement(path string) *PathRequirement {
 		return &PathRequirement{Resource: "SkillsRepository", Operation: "View", AnyOfResources: []string{"SkillsRepository", "PromptRepository"}}
 	case strings.HasPrefix(path, "/api/models/catalog"):
 		return &PathRequirement{Resource: "ModelCatalog", Operation: "View", AnyOfResources: []string{"ModelCatalog", "ModelProvider"}}
-	case strings.HasPrefix(path, "/api/providers"), strings.HasPrefix(path, "/api/keys"), strings.HasPrefix(path, "/api/models"):
+	case path == "/api/providers" || strings.HasPrefix(path, "/api/models"):
+		return &PathRequirement{Resource: "ModelProvider", Operation: "View", AnyOfResources: []string{"ModelProvider", "ModelCatalog", "BudgetsLimits"}}
+	case strings.HasPrefix(path, "/api/providers"), strings.HasPrefix(path, "/api/keys"):
 		return &PathRequirement{Resource: "ModelProvider", Operation: "View"}
 	case strings.HasPrefix(path, "/api/vector-store-config"):
 		return &PathRequirement{Resource: "Caching", Operation: "View", AnyOfResources: []string{"Caching", "Settings"}}
@@ -456,6 +458,21 @@ func writeRequirement(method, path string) *PathRequirement {
 			AnyOfResources: []string{"Caching", "Settings", "Plugins", "Observability"},
 		}
 	case strings.HasPrefix(path, "/api/plugins"):
+		if method == "POST" {
+			return &PathRequirement{
+				Resource:        "Plugins",
+				Operation:       "Create",
+				AnyOfResources:  []string{"Plugins", "Observability"},
+				AnyOfOperations: []string{"Create", "Update"},
+			}
+		}
+		if method == "DELETE" {
+			return &PathRequirement{
+				Resource:       "Plugins",
+				Operation:      "Delete",
+				AnyOfResources: []string{"Plugins", "Observability"},
+			}
+		}
 		return &PathRequirement{Resource: "Plugins", Operation: "Update", AnyOfResources: []string{"Plugins", "Observability"}}
 	case strings.HasPrefix(path, "/api/alert-channels"):
 		if method == "POST" && strings.HasSuffix(path, "/test") {
@@ -463,6 +480,15 @@ func writeRequirement(method, path string) *PathRequirement {
 		}
 		return &PathRequirement{Resource: "AlertChannels", Operation: op, AnyOfResources: []string{"AlertChannels", "Observability"}}
 	case strings.HasPrefix(path, "/api/connectors"):
+		if method == "DELETE" {
+			return &PathRequirement{Resource: "Observability", Operation: "Delete"}
+		}
+		if method == "POST" && !strings.HasSuffix(path, "/test") {
+			return &PathRequirement{Resource: "Observability", Operation: "Create", AnyOfOperations: []string{"Create", "Update"}}
+		}
+		if method == "PUT" {
+			return &PathRequirement{Resource: "Observability", Operation: "Update", AnyOfOperations: []string{"Update", "Create"}}
+		}
 		return &PathRequirement{Resource: "Observability", Operation: "Update"}
 	case strings.HasPrefix(path, "/api/feature-flags"):
 		return &PathRequirement{Resource: "FeatureFlags", Operation: "Update", AnyOfResources: []string{"FeatureFlags", "Settings"}}

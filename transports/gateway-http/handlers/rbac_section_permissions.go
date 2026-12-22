@@ -50,7 +50,7 @@ func isSectionGrantedForPath(granted, path string) bool {
 		return hasGrant(browserAISectionForPath(path))
 
 	case strings.HasPrefix(path, "/api/governance/virtual-keys"):
-		return hasGrant("governance", "governance/virtual-keys", "settings/api-keys", "prompt-repository")
+		return hasGrant("governance", "governance/virtual-keys", "settings/api-keys", "prompt-repository", "models/budgets-limits")
 
 	case strings.HasPrefix(path, "/api/governance/users"),
 		strings.HasPrefix(path, "/api/session/users"),
@@ -166,7 +166,7 @@ func isSectionGrantedForPath(granted, path string) bool {
 		return hasGrant("adaptive-routing/settings")
 
 	case strings.HasPrefix(path, "/api/models/catalog"):
-		return hasGrant("models/model-catalog")
+		return hasGrant("models/model-catalog", "models/model-providers")
 
 	case strings.HasPrefix(path, "/api/mcp"), strings.HasPrefix(path, "/api/oauth/config"), strings.HasPrefix(path, "/api/oauth2/sessions"):
 		required := rbac.SectionRequirementFor("GET", path)

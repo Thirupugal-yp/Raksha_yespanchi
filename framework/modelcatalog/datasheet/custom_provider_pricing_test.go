@@ -101,3 +101,32 @@ func TestBaseProviderOfIgnoresSelfAndNil(t *testing.T) {
 		t.Fatalf("resolver returning itself => empty (no loop), got %q", got)
 	}
 }
+
+func TestAttributeStubFallsBackToBaseProviderPricingAndCapabilities(t *testing.T) {
+	store := storeWithOpenAIPricing()
+	ctxLen := 128000
+	baseRow := store.pricingData["gpt-4o|openai|chat"]
+	baseRow.ContextLength = &ctxLen
+	store.pricingData["gpt-4o|openai|chat"] = baseRow
+	store.SetBaseProviderResolver(resolverFor(map[string]string{"my-proxy": "openai"}))
+
+	// Attribute stub row inserted by Model Catalog (no cost rates, no context length).
+	store.pricingData["gpt-4o|my-proxy|chat"] = configstoreTables.TableModelPricing{
+		Model:                "gpt-4o",
+		Provider:             "my-proxy",
+		Mode:                 "chat",
+		AdditionalAttributes: map[string]string{"description": "proxy gpt-4o"},
+	}
+
+	if cost := store.CalculateCost(customProviderResp("my-proxy"), nil); math.Abs(cost-openAIExpected) > 1e-9 {
+		t.Fatalf("attribute stub must fall back to base provider pricing, got %v want %v", cost, openAIExpected)
+	}
+
+	capEntry := store.GetCapabilityEntry("gpt-4o", "my-proxy")
+	if capEntry == nil || capEntry.ContextLength == nil || *capEntry.ContextLength != ctxLen {
+		t.Fatalf("expected inherited context_length=%d on custom provider capability entry, got %+v", ctxLen, capEntry)
+	}
+	if capEntry.AdditionalAttributes["description"] != "proxy gpt-4o" {
+		t.Fatalf("expected preserved custom attribute description, got %+v", capEntry.AdditionalAttributes)
+	}
+}

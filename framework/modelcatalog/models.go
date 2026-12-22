@@ -116,28 +116,39 @@ func (mc *ModelCatalog) appendAllowedDatasheetModels(out []string, models []stri
 }
 
 // GetUnfilteredModelsForProvider returns the raw catalog view (no gate
-// applied): union of live unfiltered entries and the datasheet view.
+// applied): union of live unfiltered entries, the datasheet view, and any
+// explicit allowed models or deployment aliases configured on enabled keys.
 func (mc *ModelCatalog) GetUnfilteredModelsForProvider(provider schemas.ModelProvider) []string {
 	liveModels := mc.live.UnfilteredModelsForProvider(provider)
 	datasheetModels := mc.datasheet.DatasheetModelsForProvider(provider)
-	if len(liveModels) == 0 {
-		return datasheetModels
-	}
-	if len(datasheetModels) == 0 {
-		return liveModels
-	}
+	entries := mc.keyconf.EntriesFor(provider)
+
 	seen := make(map[string]struct{}, len(liveModels)+len(datasheetModels))
 	out := make([]string, 0, len(liveModels)+len(datasheetModels))
-	for _, m := range liveModels {
+	addUnique := func(m string) {
+		if m == "" || m == "*" {
+			return
+		}
 		if _, ok := seen[m]; !ok {
 			seen[m] = struct{}{}
 			out = append(out, m)
 		}
 	}
+	for _, m := range liveModels {
+		addUnique(m)
+	}
 	for _, m := range datasheetModels {
-		if _, ok := seen[m]; !ok {
-			seen[m] = struct{}{}
-			out = append(out, m)
+		addUnique(m)
+	}
+	for _, e := range entries {
+		if !e.Enabled {
+			continue
+		}
+		for alias := range e.Aliases {
+			addUnique(alias)
+		}
+		for _, m := range e.Allowed {
+			addUnique(m)
 		}
 	}
 	slices.Sort(out)

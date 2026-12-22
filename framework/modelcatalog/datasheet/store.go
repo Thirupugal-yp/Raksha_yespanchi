@@ -221,12 +221,43 @@ func (s *Store) GetPricingEntryForModel(model string, provider schemas.ModelProv
 // GetCapabilityEntry returns capability metadata (context length, supported
 // modes, etc.) for a (model, provider) pair. Prefers chat → responses →
 // text-completion entries; falls back to the lexicographically first mode if
-// none of the preferred modes match. Tries the exact model first, then the
-// canonical base model.
+// none of the preferred modes match. For custom providers, falls back to the
+// base provider's capability fields while keeping any per-provider attributes.
 func (s *Store) GetCapabilityEntry(model string, provider schemas.ModelProvider) *Entry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	own := s.lookupCapabilityEntryUnsafe(model, provider)
+	if baseProvider := s.baseProviderOf(string(provider)); baseProvider != "" {
+		base := s.lookupCapabilityEntryUnsafe(model, schemas.ModelProvider(baseProvider))
+		if own == nil {
+			return base
+		}
+		if base != nil {
+			merged := *base
+			if own.ContextLength != nil {
+				merged.ContextLength = own.ContextLength
+			}
+			if own.MaxInputTokens != nil {
+				merged.MaxInputTokens = own.MaxInputTokens
+			}
+			if own.MaxOutputTokens != nil {
+				merged.MaxOutputTokens = own.MaxOutputTokens
+			}
+			if own.Architecture != nil {
+				merged.Architecture = own.Architecture
+			}
+			if own.IsDeprecated {
+				merged.IsDeprecated = true
+			}
+			merged.AdditionalAttributes = own.AdditionalAttributes
+			return &merged
+		}
+	}
+	return own
+}
+
+func (s *Store) lookupCapabilityEntryUnsafe(model string, provider schemas.ModelProvider) *Entry {
 	if entry := s.capabilityEntryForExactUnsafe(model, provider); entry != nil {
 		return entry
 	}

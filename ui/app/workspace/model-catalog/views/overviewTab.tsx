@@ -64,7 +64,7 @@ export default function OverviewTab({ hasAccess }: OverviewTabProps) {
 		refetch: refetchProviders,
 	} = useGetProvidersQuery(undefined, { skip: !hasAccess });
 	const { data: modelsData, isError: modelsFailed, error: modelsError } = useGetModelsQuery(
-		{ unfiltered: true, limit: 1000 },
+		{ provider: providerFilter || undefined, unfiltered: true, limit: 1000 },
 		{ skip: !hasAccess },
 	);
 
@@ -188,6 +188,16 @@ export default function OverviewTab({ hasAccess }: OverviewTabProps) {
 		return rows.filter((r) => r.providerName === providerFilter);
 	}, [rows, providerFilter]);
 
+	const summaryRequests24h = useMemo(() => {
+		if (!providerFilter) return globalStats?.total_requests ?? 0;
+		return filteredRows.reduce((sum, r) => sum + r.totalTraffic24h, 0);
+	}, [providerFilter, globalStats?.total_requests, filteredRows]);
+
+	const summaryCost24h = useMemo(() => {
+		if (!providerFilter) return globalStats?.total_cost ?? 0;
+		return filteredRows.reduce((sum, r) => sum + r.totalCost24h, 0);
+	}, [providerFilter, globalStats?.total_cost, filteredRows]);
+
 	if (isLoadingProviders) {
 		return <FullPageLoader />;
 	}
@@ -224,10 +234,10 @@ export default function OverviewTab({ hasAccess }: OverviewTabProps) {
 				providers={(providers ?? []).map((p) => p.name)}
 				providerFilter={providerFilter}
 				onProviderFilterChange={setProviderFilter}
-				totalProviders={(providers ?? []).length}
+				totalProviders={filteredRows.length}
 				totalModels={modelsFailed ? 0 : (modelsData?.total ?? 0)}
-				totalRequests24h={globalStats?.total_requests ?? 0}
-				totalCost24h={globalStats?.total_cost ?? 0}
+				totalRequests24h={summaryRequests24h}
+				totalCost24h={summaryCost24h}
 				isLoadingModels={isLoadingModels}
 			/>
 		</>

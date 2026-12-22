@@ -75,6 +75,7 @@ export function PrometheusFormFragment({
 	metricsEndpoint,
 }: PrometheusFormFragmentProps) {
 	const hasPrometheusAccess = useRbac(RbacResource.Observability, RbacOperation.Update);
+	const hasDeleteAccess = useRbac(RbacResource.Observability, RbacOperation.Delete);
 	const [isSaving, setIsSaving] = useState(false);
 	const { copy, copied } = useCopyToClipboard();
 	const [showBasicAuth, setShowBasicAuth] = useState(
@@ -207,7 +208,7 @@ export function PrometheusFormFragment({
 							type="button"
 							variant="outline"
 							onClick={onDelete}
-							disabled={isDeleting || !hasPrometheusAccess}
+							disabled={isDeleting || !hasDeleteAccess}
 							data-testid="prometheus-connector-delete-btn"
 							title="Remove connector"
 							aria-label="Remove connector"

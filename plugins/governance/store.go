@@ -4992,15 +4992,81 @@ func (gs *LocalGovernanceStore) stampBusinessUnitsForTeams(ctx *schemas.GatewayC
 }
 
 // UpdateModelConfigInMemory adds or updates a model config in the in-memory store (lock-free)
-// Preserves existing usage values when updating budgets and rate limits
-// Returns the updated model config with potentially modified usage values
+// Preserves existing usage values when updating budgets and rate limits, removes any budgets,
+// rate limit, or prior lookup key dropped by an edit, and returns a detached clone.
 func (gs *LocalGovernanceStore) UpdateModelConfigInMemory(ctx context.Context, mc *configstoreTables.TableModelConfig) *configstoreTables.TableModelConfig {
 	if mc == nil {
 		return nil // Nothing to update
 	}
 
-	// Clone to avoid modifying the original
+	// Deep-copy slice and pointer fields so callers (e.g. ReloadModelConfig) and the live
+	// governance store never alias the same underlying array or structs.
 	clone := *mc
+	if mc.Provider != nil {
+		p := *mc.Provider
+		clone.Provider = &p
+	}
+	if mc.ScopeID != nil {
+		s := *mc.ScopeID
+		clone.ScopeID = &s
+	}
+	if len(mc.Budgets) > 0 {
+		clone.Budgets = make([]configstoreTables.TableBudget, len(mc.Budgets))
+		copy(clone.Budgets, mc.Budgets)
+	}
+	if mc.Budget != nil {
+		bCopy := *mc.Budget
+		clone.Budget = &bCopy
+	}
+	if mc.RateLimit != nil {
+		rlCopy := *mc.RateLimit
+		clone.RateLimit = &rlCopy
+	}
+
+	// Compute the target (scope-aware) map key first so we can remove any stale entry
+	// from an earlier model_name/provider as well as dropped budgets/rate limits.
+	scopeID := ""
+	if clone.ScopeID != nil {
+		scopeID = *clone.ScopeID
+	}
+	var newKey string
+	if clone.Provider != nil {
+		newKey = modelConfigStoreKey(clone.Scope, scopeID, clone.ModelName, clone.Provider)
+	} else {
+		modelKey := clone.ModelName
+		if gs.modelCatalog != nil && clone.ModelName != modelConfigWildcard {
+			modelKey = gs.modelCatalog.GetBaseModelName(clone.ModelName)
+		}
+		newKey = modelConfigStoreKey(clone.Scope, scopeID, modelKey, nil)
+	}
+
+	keepBudgetIDs := make(map[string]bool, len(clone.Budgets))
+	for i := range clone.Budgets {
+		keepBudgetIDs[clone.Budgets[i].ID] = true
+	}
+
+	// Clean up budgets, rate limit, or old key left behind by an earlier snapshot of this config.
+	gs.modelConfigs.Range(func(key, value interface{}) bool {
+		existing, ok := value.(*configstoreTables.TableModelConfig)
+		if !ok || existing == nil || existing.ID != clone.ID {
+			return true
+		}
+		for i := range existing.Budgets {
+			if !keepBudgetIDs[existing.Budgets[i].ID] {
+				gs.DeleteBudget(ctx, existing.Budgets[i].ID)
+			}
+		}
+		if existing.BudgetID != nil && !keepBudgetIDs[*existing.BudgetID] {
+			gs.DeleteBudget(ctx, *existing.BudgetID)
+		}
+		if existing.RateLimitID != nil && (clone.RateLimit == nil || clone.RateLimit.ID != *existing.RateLimitID) {
+			gs.DeleteRateLimit(ctx, *existing.RateLimitID)
+		}
+		if keyStr, ok := key.(string); ok && keyStr != newKey {
+			gs.modelConfigs.Delete(key)
+		}
+		return true
+	})
 
 	// Store associated budgets, preserving existing in-memory usage per budget ID and
 	// stamping calendar alignment from the model config (consumed by the reset path).
@@ -5031,24 +5097,7 @@ func (gs *LocalGovernanceStore) UpdateModelConfigInMemory(ctx context.Context, m
 		gs.UpsertRateLimitConfig(ctx, clone.RateLimit.ID, clone.RateLimit)
 	}
 
-	// Determine the (scope-aware) key. Global scope keeps the historical key format;
-	// non-global scopes are namespaced by modelConfigStoreKey. Scope/scope_id are part of
-	// a config's identity and do not change on update, so this matches the stored key.
-	scopeID := ""
-	if clone.ScopeID != nil {
-		scopeID = *clone.ScopeID
-	}
-	if clone.Provider != nil {
-		key := modelConfigStoreKey(clone.Scope, scopeID, clone.ModelName, clone.Provider)
-		gs.modelConfigs.Store(key, &clone)
-	} else {
-		modelKey := clone.ModelName
-		if gs.modelCatalog != nil && clone.ModelName != modelConfigWildcard {
-			modelKey = gs.modelCatalog.GetBaseModelName(clone.ModelName)
-		}
-		key := modelConfigStoreKey(clone.Scope, scopeID, modelKey, nil)
-		gs.modelConfigs.Store(key, &clone)
-	}
+	gs.modelConfigs.Store(newKey, &clone)
 
 	return &clone
 }
@@ -5059,7 +5108,7 @@ func (gs *LocalGovernanceStore) DeleteModelConfigInMemory(ctx context.Context, m
 		return // Nothing to delete
 	}
 
-	// Find and delete the model config by ID
+	// Find and delete all in-memory entries matching mcID
 	gs.modelConfigs.Range(func(key, value interface{}) bool {
 		mc, ok := value.(*configstoreTables.TableModelConfig)
 		if !ok || mc == nil {
@@ -5071,6 +5120,9 @@ func (gs *LocalGovernanceStore) DeleteModelConfigInMemory(ctx context.Context, m
 			for i := range mc.Budgets {
 				gs.DeleteBudget(ctx, mc.Budgets[i].ID)
 			}
+			if mc.BudgetID != nil {
+				gs.DeleteBudget(ctx, *mc.BudgetID)
+			}
 
 			// Delete associated rate limit if exists
 			if mc.RateLimitID != nil {
@@ -5078,7 +5130,6 @@ func (gs *LocalGovernanceStore) DeleteModelConfigInMemory(ctx context.Context, m
 			}
 
 			gs.modelConfigs.Delete(key)
-			return false // stop iteration
 		}
 		return true // continue iteration
 	})
