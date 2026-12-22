@@ -10,7 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getErrorMessage, useGetCoreConfigQuery, useTriggerLogCleanupMutation, useUpdateCoreConfigMutation } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { Clock, Loader2 } from "lucide-react";
 import React, { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -37,7 +37,7 @@ export function LogsAutoDeleteControl({
 	testIdPrefix = "logs",
 	compact = false,
 }: LogsAutoDeleteControlProps) {
-	const hasSettingsUpdateAccess = useRbac(RbacResource.Settings, RbacOperation.Update);
+	const hasSettingsUpdateAccess = useRbacAny([RbacResource.LogsSettings, RbacResource.Settings], RbacOperation.Update);
 	const { data: gatewayConfig, isLoading: isConfigLoading } = useGetCoreConfigQuery({ fromDB: true });
 	const [updateCoreConfig, { isLoading: isUpdating }] = useUpdateCoreConfigMutation();
 	const [triggerLogCleanup, { isLoading: isCleaning }] = useTriggerLogCleanupMutation();
