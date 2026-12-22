@@ -348,16 +348,20 @@ func (s *GatewayHTTPServer) markPluginDisabled(name string) error {
 
 // getGovernancePluginName returns the governance plugin name from context or default
 func (s *GatewayHTTPServer) getGovernancePluginName() string {
-	if name, ok := s.Ctx.Value(schemas.GatewayContextKeyGovernancePluginName).(string); ok && name != "" {
-		return name
+	if s.Ctx != nil {
+		if name, ok := s.Ctx.Value(schemas.GatewayContextKeyGovernancePluginName).(string); ok && name != "" {
+			return name
+		}
 	}
 	return governance.PluginName
 }
 
 // getPromptsPluginName returns the prompts plugin name from context or default
 func (s *GatewayHTTPServer) getPromptsPluginName() string {
-	if name, ok := s.Ctx.Value(schemas.GatewayContextKeyPromptsPluginName).(string); ok && name != "" {
-		return name
+	if s.Ctx != nil {
+		if name, ok := s.Ctx.Value(schemas.GatewayContextKeyPromptsPluginName).(string); ok && name != "" {
+			return name
+		}
 	}
 	return prompts.PluginName
 }
@@ -660,8 +664,8 @@ func (s *GatewayHTTPServer) RemoveModelConfig(ctx context.Context, id string) er
 }
 
 func (s *GatewayHTTPServer) ReloadProvider(ctx context.Context, provider schemas.ModelProvider) (*tables.TableProvider, error) {
-	if s.Config == nil || s.Config.ConfigStore == nil {
-		return nil, fmt.Errorf("config store not found")
+	if s.Config == nil {
+		return nil, fmt.Errorf("config not found")
 	}
 	if s.Config.ModelCatalog == nil {
 		return nil, fmt.Errorf("pricing manager not found")
@@ -670,11 +674,23 @@ func (s *GatewayHTTPServer) ReloadProvider(ctx context.Context, provider schemas
 		return nil, fmt.Errorf("gateway client not found")
 	}
 
-	// Load provider from DB
-	providerInfo, err := s.Config.ConfigStore.GetProvider(ctx, provider)
-	if err != nil {
-		logger.Error("failed to load provider: %v", err)
-		return nil, err
+	var providerInfo *tables.TableProvider
+	if s.Config.ConfigStore != nil {
+		var err error
+		providerInfo, err = s.Config.ConfigStore.GetProvider(ctx, provider)
+		if err != nil {
+			logger.Error("failed to load provider: %v", err)
+			return nil, err
+		}
+	} else {
+		rawCfg, err := s.Config.GetProviderConfigRaw(provider)
+		if err != nil {
+			return nil, err
+		}
+		providerInfo = &tables.TableProvider{
+			Name:                 string(provider),
+			CustomProviderConfig: rawCfg.CustomProviderConfig,
+		}
 	}
 
 	// Initialize updatedProvider

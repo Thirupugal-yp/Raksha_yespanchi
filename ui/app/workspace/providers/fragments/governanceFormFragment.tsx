@@ -69,7 +69,8 @@ function governanceToFormValues(provGov: ProviderGovernance | undefined): FormDa
 }
 
 export function GovernanceFormFragment({ provider }: GovernanceFormFragmentProps) {
-	const hasUpdateProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
+	const hasUpdateGovernanceAccess = useRbac(RbacResource.Governance, RbacOperation.Update);
+	const hasDeleteGovernanceAccess = useRbac(RbacResource.Governance, RbacOperation.Delete);
 	const hasViewAccess = useRbac(RbacResource.Governance, RbacOperation.View);
 
 	const [govPollMs, setGovPollMs] = useState(5000);
@@ -203,6 +204,7 @@ export function GovernanceFormFragment({ provider }: GovernanceFormFragmentProps
 					data-testid="provider-governance-budgets"
 					lines={watchedBudgets as BudgetLineEntry[]}
 					onChange={(lines) => form.setValue("budgets", lines, { shouldDirty: true })}
+					disabled={!hasUpdateGovernanceAccess}
 				/>
 
 				{/* Calendar Alignment — only shown when a budget uses a calendar-alignable period (day/week/month/year) */}
@@ -221,6 +223,7 @@ export function GovernanceFormFragment({ provider }: GovernanceFormFragmentProps
 							data-testid="provider-governance-calendar-aligned-switch"
 							checked={watchedCalendarAligned}
 							onCheckedChange={(checked) => form.setValue("calendarAligned", checked, { shouldDirty: true })}
+							disabled={!hasUpdateGovernanceAccess}
 						/>
 					</div>
 				)}
@@ -238,6 +241,7 @@ export function GovernanceFormFragment({ provider }: GovernanceFormFragmentProps
 						selectValue={form.watch("tokenResetDuration") || "1h"}
 						onChangeNumber={(value) => form.setValue("tokenMaxLimit", value, { shouldDirty: true })}
 						onChangeSelect={(value) => form.setValue("tokenResetDuration", value, { shouldDirty: true })}
+						disabled={!hasUpdateGovernanceAccess}
 					/>
 					<NumberAndSelect
 						id="providerRequestMaxLimit"
@@ -247,6 +251,7 @@ export function GovernanceFormFragment({ provider }: GovernanceFormFragmentProps
 						selectValue={form.watch("requestResetDuration") || "1h"}
 						onChangeNumber={(value) => form.setValue("requestMaxLimit", value, { shouldDirty: true })}
 						onChangeSelect={(value) => form.setValue("requestResetDuration", value, { shouldDirty: true })}
+						disabled={!hasUpdateGovernanceAccess}
 					/>
 				</div>
 
@@ -294,11 +299,11 @@ export function GovernanceFormFragment({ provider }: GovernanceFormFragmentProps
 						type="button"
 						variant="outline"
 						onClick={handleDelete}
-						disabled={!hasUpdateProviderAccess || isDeleting || !hasExistingGovernance}
+						disabled={!hasDeleteGovernanceAccess || isDeleting || !hasExistingGovernance}
 					>
 						Remove configuration
 					</Button>
-					<Button type="submit" disabled={!form.formState.isDirty || !hasUpdateProviderAccess || isUpdating} isLoading={isUpdating}>
+					<Button type="submit" disabled={!form.formState.isDirty || !hasUpdateGovernanceAccess || isUpdating} isLoading={isUpdating}>
 						Save Governance Configuration
 					</Button>
 				</div>

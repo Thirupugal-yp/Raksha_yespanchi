@@ -18,6 +18,8 @@ type PathRequirement struct {
 	AnyOfResources []string
 	// AllOfResources requires the Operation on every listed resource (takes precedence over AnyOf).
 	AllOfResources []string
+	// AnyOfOperations allows any listed operation on the matching resource(s) when non-empty.
+	AnyOfOperations []string
 }
 
 // Allowed reports whether perms satisfy the requirement.
@@ -25,9 +27,21 @@ func (r *PathRequirement) Allowed(perms PermissionSet) bool {
 	if r == nil {
 		return true
 	}
+	ops := []string{r.Operation}
+	if len(r.AnyOfOperations) > 0 {
+		ops = r.AnyOfOperations
+	}
+	hasAnyOp := func(resource string) bool {
+		for _, op := range ops {
+			if HasPermission(perms, resource, op) {
+				return true
+			}
+		}
+		return false
+	}
 	if len(r.AllOfResources) > 0 {
 		for _, resource := range r.AllOfResources {
-			if !HasPermission(perms, resource, r.Operation) {
+			if !hasAnyOp(resource) {
 				return false
 			}
 		}
@@ -35,13 +49,13 @@ func (r *PathRequirement) Allowed(perms PermissionSet) bool {
 	}
 	if len(r.AnyOfResources) > 0 {
 		for _, resource := range r.AnyOfResources {
-			if HasPermission(perms, resource, r.Operation) {
+			if hasAnyOp(resource) {
 				return true
 			}
 		}
 		return false
 	}
-	return HasPermission(perms, r.Resource, r.Operation)
+	return hasAnyOp(r.Resource)
 }
 
 // ResolvePermissions loads the permission set for a role name.
@@ -531,6 +545,18 @@ func writeRequirement(method, path string) *PathRequirement {
 	case strings.HasPrefix(path, "/api/models/catalog"):
 		return &PathRequirement{Resource: "ModelCatalog", Operation: "Update", AnyOfResources: []string{"ModelCatalog", "ModelProvider"}}
 	case strings.HasPrefix(path, "/api/providers"), strings.HasPrefix(path, "/api/keys"):
+		if method == "POST" && strings.HasPrefix(path, "/api/providers/") {
+			if strings.HasSuffix(path, "/discover") {
+				return &PathRequirement{Resource: "ModelProvider", Operation: "Update"}
+			}
+			if strings.HasSuffix(path, "/keys") {
+				return &PathRequirement{
+					Resource:        "ModelProvider",
+					Operation:       "Update",
+					AnyOfOperations: []string{"Update", "Create"},
+				}
+			}
+		}
 		return &PathRequirement{Resource: "ModelProvider", Operation: op}
 	case path == "/api/config/metadata":
 		return &PathRequirement{Resource: "ClientSettings", Operation: "Update", AnyOfResources: []string{"ClientSettings", "Settings"}}

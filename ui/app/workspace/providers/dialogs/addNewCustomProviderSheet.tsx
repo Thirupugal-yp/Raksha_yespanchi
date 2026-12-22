@@ -11,6 +11,7 @@ import {
 	PRODUCT_NAME,
 } from "@/lib/constants/config";
 import { getErrorMessage, useCreateProviderMutation } from "@/lib/store";
+import { KnownProvidersNames } from "@/lib/constants/logs";
 import { BaseProvider, ModelProviderName } from "@/lib/types/config";
 import { allowedRequestsSchema } from "@/lib/types/schemas";
 import { prepareProviderBaseURL, resolveProviderBaseURL } from "@/lib/utils/strings";
@@ -24,7 +25,15 @@ import { z } from "zod";
 import { AllowedRequestsFields } from "../fragments/allowedRequestsFields";
 
 const formSchema = z.object({
-	name: z.string().min(1),
+	name: z
+		.string()
+		.trim()
+		.min(1, "Provider name is required")
+		.refine((val) => !/[/?#\\]/.test(val), "Provider name cannot contain '/', '?', '#', or '\\'")
+		.refine(
+			(val) => !KnownProvidersNames.some((p) => p.toLowerCase() === val.toLowerCase()),
+			"Custom provider name cannot match a built-in provider",
+		),
 	baseFormat: z.string().min(1),
 	// transform+pipe (instead of preprocess) keeps the input type `string`, so the form
 	// input/output types stay identical and react-hook-form typing works.
@@ -314,6 +323,7 @@ export function AddCustomProviderSheetContent({ show = true, onClose, onSave }: 
 							control={form.control}
 							providerType={form.watch("baseFormat") as BaseProvider}
 							disabled={!hasProviderCreateAccess}
+							resetOnProviderTypeChange
 						/>
 					</div>
 					<div className="bg-card sticky bottom-0 ml-auto flex w-full flex-row gap-2 border-t px-8 py-4">

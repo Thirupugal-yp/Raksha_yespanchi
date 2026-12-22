@@ -6054,12 +6054,22 @@ func (c *Config) AddProviderKey(ctx context.Context, provider schemas.ModelProvi
 	c.Providers[provider] = updatedConfig
 
 	c.Mu.Unlock()
-	clientErr := c.client.UpdateProvider(provider)
+	var clientErr error
+	if c.client != nil {
+		clientErr = c.client.UpdateProvider(provider)
+	}
 	c.Mu.Lock()
 
 	if clientErr != nil {
 		if reflect.DeepEqual(c.Providers[provider], updatedConfig) {
 			c.Providers[provider] = existingConfig
+		}
+		if c.ConfigStore != nil && !skipDBUpdate {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if rbErr := c.ConfigStore.DeleteProviderKey(rollbackCtx, provider, key.ID); rbErr != nil {
+				logger.Error("failed to rollback created key %s in DB for provider %s: %v", key.ID, provider, rbErr)
+			}
 		}
 		return fmt.Errorf("failed to update provider: %w", clientErr)
 	}
@@ -6084,6 +6094,7 @@ func (c *Config) UpdateProviderKey(ctx context.Context, provider schemas.ModelPr
 	if index == -1 {
 		return ErrNotFound
 	}
+	existingKey := existingConfig.Keys[index]
 
 	updatedConfig := existingConfig
 	updatedConfig.Keys = append([]schemas.Key(nil), existingConfig.Keys...)
@@ -6124,12 +6135,22 @@ func (c *Config) UpdateProviderKey(ctx context.Context, provider schemas.ModelPr
 	c.Providers[provider] = updatedConfig
 
 	c.Mu.Unlock()
-	clientErr := c.client.UpdateProvider(provider)
+	var clientErr error
+	if c.client != nil {
+		clientErr = c.client.UpdateProvider(provider)
+	}
 	c.Mu.Lock()
 
 	if clientErr != nil {
 		if reflect.DeepEqual(c.Providers[provider], updatedConfig) {
 			c.Providers[provider] = existingConfig
+		}
+		if c.ConfigStore != nil && !skipDBUpdate {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if rbErr := c.ConfigStore.UpdateProviderKey(rollbackCtx, provider, keyID, existingKey); rbErr != nil {
+				logger.Error("failed to rollback updated key %s in DB for provider %s: %v", keyID, provider, rbErr)
+			}
 		}
 		return fmt.Errorf("failed to update provider: %w", clientErr)
 	}
@@ -6154,6 +6175,7 @@ func (c *Config) RemoveProviderKey(ctx context.Context, provider schemas.ModelPr
 	if index == -1 {
 		return ErrNotFound
 	}
+	removedKey := existingConfig.Keys[index]
 
 	updatedConfig := existingConfig
 	updatedConfig.Keys = append([]schemas.Key(nil), existingConfig.Keys[:index]...)
@@ -6177,12 +6199,22 @@ func (c *Config) RemoveProviderKey(ctx context.Context, provider schemas.ModelPr
 	c.Providers[provider] = updatedConfig
 
 	c.Mu.Unlock()
-	clientErr := c.client.UpdateProvider(provider)
+	var clientErr error
+	if c.client != nil {
+		clientErr = c.client.UpdateProvider(provider)
+	}
 	c.Mu.Lock()
 
 	if clientErr != nil {
 		if reflect.DeepEqual(c.Providers[provider], updatedConfig) {
 			c.Providers[provider] = existingConfig
+		}
+		if c.ConfigStore != nil && !skipDBUpdate {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if rbErr := c.ConfigStore.CreateProviderKey(rollbackCtx, provider, removedKey); rbErr != nil {
+				logger.Error("failed to restore deleted key %s in DB for provider %s: %v", keyID, provider, rbErr)
+			}
 		}
 		return fmt.Errorf("failed to update provider: %w", clientErr)
 	}

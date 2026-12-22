@@ -32,10 +32,12 @@ type ProviderKeyFormValues = z.infer<typeof modelProviderKeySchema>;
 
 export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: Props) {
 	const hasUpdateProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
+	const hasCreateProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Create);
 	const [createProviderKey, { isLoading: isCreatingProviderKey }] = useCreateProviderKeyMutation();
 	const [updateProviderKey, { isLoading: isUpdatingProviderKey }] = useUpdateProviderKeyMutation();
 	const { data: keys = [], isError: keysFailed, error: keysError } = useGetProviderKeysQuery(provider.name);
 	const isEditing = keyId !== null;
+	const canSubmit = isEditing ? hasUpdateProviderAccess : hasUpdateProviderAccess || hasCreateProviderAccess;
 	const currentKey = keyId ? keys.find((k) => k.id === keyId) : undefined;
 
 	const form = useForm({
@@ -69,7 +71,7 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 	}, [isEditing, form]);
 
 	const getTooltipContent = useCallback(() => {
-		if (!hasUpdateProviderAccess) {
+		if (!canSubmit) {
 			return "You do not have permission to modify provider keys";
 		}
 		if (!form.formState.isValid && form.formState.errors.root?.message) {
@@ -79,7 +81,7 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 			return "No changes made";
 		}
 		return null;
-	}, [form?.formState.errors, form?.formState.isValid, form?.formState.isDirty, hasUpdateProviderAccess]);
+	}, [form?.formState.errors, form?.formState.isValid, form?.formState.isDirty, canSubmit]);
 
 	const onSubmit = (value: any) => {
 		if (isEditing && !currentKey) return;
@@ -153,6 +155,7 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 						control={form.control}
 						providerName={provider.name}
 						baseProviderType={provider.custom_provider_config?.base_provider_type}
+						isEditing={isEditing}
 						form={form}
 					/>
 					{isEditing && currentKey?.config_hash && <ConfigSyncAlert className="mt-4" />}
@@ -168,7 +171,7 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 									<span>
 										<Button
 											type="submit"
-											disabled={!form.formState.isDirty || !hasUpdateProviderAccess}
+											disabled={!form.formState.isDirty || !canSubmit}
 											isLoading={form.formState.isSubmitting || isCreatingProviderKey || isUpdatingProviderKey}
 											data-testid="key-save-btn"
 										>

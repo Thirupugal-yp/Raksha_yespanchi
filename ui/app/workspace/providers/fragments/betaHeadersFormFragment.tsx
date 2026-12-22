@@ -120,7 +120,7 @@ export function BetaHeadersFormFragment({ provider }: BetaHeadersFormFragmentPro
 	const dispatch = useAppDispatch();
 	const hasUpdateProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
 	const [updateProvider, { isLoading: isUpdatingProvider }] = useUpdateProviderMutation();
-	const providerKey = getProviderKey(provider.name);
+	const providerKey = getProviderKey(provider.custom_provider_config?.base_provider_type ?? provider.name);
 	const [newPrefix, setNewPrefix] = useState("");
 	const [newPrefixError, setNewPrefixError] = useState<string | null>(null);
 

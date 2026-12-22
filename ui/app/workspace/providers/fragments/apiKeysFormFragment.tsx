@@ -22,6 +22,7 @@ interface Props {
 	// For custom providers, the underlying base provider type (e.g. "bedrock").
 	// Drives which credential UI renders; falls back to providerName for native providers.
 	baseProviderType?: string;
+	isEditing?: boolean;
 	form: UseFormReturn<any>;
 }
 
@@ -48,18 +49,18 @@ function BatchAPIFormField({ control }: { control: Control<any>; form: UseFormRe
 	);
 }
 
-export function ApiKeyFormFragment({ control, providerName, baseProviderType, form }: Props) {
+export function ApiKeyFormFragment({ control, providerName, baseProviderType, isEditing = false, form }: Props) {
 	// Credential UI keys off the base provider type for custom providers; the
 	// model list, deployments table, and API calls still use the real providerName.
-	const effectiveProvider = baseProviderType ?? providerName;
-	const isBedrock = providerName === "bedrock";
-	const isBedrockMantle = providerName === "bedrock_mantle";
-	const isVertex = providerName === "vertex";
-	const isAzure = providerName === "azure";
-	const isReplicate = providerName === "replicate";
-	const isVLLM = providerName === "vllm";
-	const isOllama = providerName === "ollama";
-	const isSGL = providerName === "sgl";
+	const effectiveProvider = (baseProviderType ?? providerName).toLowerCase();
+	const isBedrock = effectiveProvider === "bedrock";
+	const isBedrockMantle = effectiveProvider === "bedrock_mantle";
+	const isVertex = effectiveProvider === "vertex";
+	const isAzure = effectiveProvider === "azure";
+	const isReplicate = effectiveProvider === "replicate";
+	const isVLLM = effectiveProvider === "vllm";
+	const isOllama = effectiveProvider === "ollama";
+	const isSGL = effectiveProvider === "sgl";
 	const isKeylessProvider = isOllama || isSGL;
 	const supportsBatchAPI = BATCH_SUPPORTED_PROVIDERS.includes(effectiveProvider);
 
@@ -75,10 +76,15 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 	// Auth type state for Vertex: 'service_account', 'service_account_json', or 'api_key'
 	const [vertexAuthType, setVertexAuthType] = useState<"service_account" | "service_account_json" | "api_key">("service_account");
 
-	// Detect auth type from existing form values when editing
+	// Detect auth type from existing form values when editing; default new Azure keys to api_key.
 	useEffect(() => {
 		if (form.formState.isDirty) return;
 		if (isAzure) {
+			if (!isEditing) {
+				setAzureAuthType("api_key");
+				form.setValue("key.azure_key_config._auth_type", "api_key");
+				return;
+			}
 			const clientId = form.getValues("key.azure_key_config.client_id");
 			const clientSecret = form.getValues("key.azure_key_config.client_secret");
 			const tenantId = form.getValues("key.azure_key_config.tenant_id");
@@ -95,7 +101,7 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 			setAzureAuthType(detected);
 			form.setValue("key.azure_key_config._auth_type", detected);
 		}
-	}, [isAzure, form]);
+	}, [isAzure, isEditing, form, form.formState.defaultValues]);
 
 	useEffect(() => {
 		if (form.formState.isDirty) return;
@@ -113,7 +119,7 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 			setVertexAuthType(detected);
 			form.setValue("key.vertex_key_config._auth_type", detected);
 		}
-	}, [isVertex, form]);
+	}, [isVertex, form, form.formState.defaultValues]);
 
 	useEffect(() => {
 		if (form.formState.isDirty) return;
@@ -132,7 +138,7 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 			setBedrockAuthType(detected);
 			form.setValue("key.bedrock_key_config._auth_type", detected);
 		}
-	}, [isBedrock, form]);
+	}, [isBedrock, form, form.formState.defaultValues]);
 
 	useEffect(() => {
 		if (form.formState.isDirty) return;
@@ -368,6 +374,7 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 									<div data-testid="apikey-deployments-table">
 										<DeploymentsTable
 											providerName={providerName}
+											baseProviderType={baseProviderType}
 											value={field.value}
 											onChange={(next) => {
 												form.clearErrors("key.aliases");

@@ -261,13 +261,18 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	// Validate provider
+	payload.Provider = schemas.ModelProvider(strings.TrimSpace(string(payload.Provider)))
 	if payload.Provider == "" {
 		SendError(ctx, fasthttp.StatusBadRequest, "Missing provider")
 		return
 	}
+	if strings.ContainsAny(string(payload.Provider), "/?#\\") {
+		SendError(ctx, fasthttp.StatusBadRequest, "Provider name cannot contain '/', '?', '#', or '\\'")
+		return
+	}
 	if payload.CustomProviderConfig != nil {
-		// custom provider key should not be same as standard provider names
-		if gateway.IsStandardProvider(payload.Provider) {
+		// custom provider key should not be same as standard provider names (case-insensitive)
+		if gateway.IsStandardProvider(payload.Provider) || gateway.IsStandardProvider(schemas.ModelProvider(strings.ToLower(string(payload.Provider)))) {
 			SendError(ctx, fasthttp.StatusBadRequest, "Custom provider cannot be same as a standard provider")
 			return
 		}
@@ -360,7 +365,6 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("Failed to initialize provider after add: %v", err))
 		return
 	}
-	h.reloadAdaptiveRoutingKeys(ctx)
 	h.reloadAdaptiveRoutingKeys(ctx)
 
 	// Get redacted config for response (in-memory store is now updated by updateKeyStatus)

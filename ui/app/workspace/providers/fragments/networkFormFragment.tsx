@@ -578,15 +578,12 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 
 				{/* Form Actions */}
 				<div className="bg-card sticky bottom-0 flex justify-end space-x-2 rounded-b-sm border-t px-6 py-4">
-					{!hideBaseURL && (
+					{!hideBaseURL && !isCustomProvider && (
 						<Button
 							type="button"
 							variant="outline"
 							onClick={() => {
-								form.reset({
-									network_config: undefined,
-								});
-								onSubmit(form.getValues());
+								onSubmit({ network_config: undefined } as NetworkOnlyFormSchema);
 							}}
 							disabled={
 								!hasUpdateProviderAccess ||
@@ -602,7 +599,11 @@ export function NetworkFormFragment({ provider }: NetworkFormFragmentProps) {
 					<TooltipProvider>
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<Button type="submit" disabled={!form.formState.isDirty || !hasUpdateProviderAccess} isLoading={isUpdatingProvider}>
+								<Button
+									type="submit"
+									disabled={!form.formState.isDirty || !hasUpdateProviderAccess || isUpdatingProvider}
+									isLoading={isUpdatingProvider}
+								>
 									Save Network Configuration
 								</Button>
 							</TooltipTrigger>

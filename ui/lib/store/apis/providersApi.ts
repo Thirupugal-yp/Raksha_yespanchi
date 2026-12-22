@@ -168,13 +168,16 @@ export const providersApi = baseApi.injectEndpoints({
 				method: "POST",
 				body: data,
 			}),
+			invalidatesTags: ["Models"],
 			async onQueryStarted(arg, { dispatch, queryFulfilled }) {
 				try {
 					const { data: newProvider } = await queryFulfilled;
 					dispatch(
 						providersApi.util.updateQueryData("getProviders", undefined, (draft) => {
-							draft.push(newProvider);
-							draft.sort(sortProviders);
+							if (!draft.some((p) => p.name === newProvider.name)) {
+								draft.push(newProvider);
+								draft.sort(sortProviders);
+							}
 						}),
 					);
 				} catch {}
@@ -188,7 +191,7 @@ export const providersApi = baseApi.injectEndpoints({
 				method: "PUT",
 				body,
 			}),
-			invalidatesTags: (result, error, arg) => [{ type: "ProviderKeys", id: arg.name }, "DBKeys", "VirtualKeys"],
+			invalidatesTags: (result, error, arg) => [{ type: "ProviderKeys", id: arg.name }, "DBKeys", "VirtualKeys", "Models"],
 			async onQueryStarted(arg, { dispatch, queryFulfilled }) {
 				try {
 					const { data: updatedProvider } = await queryFulfilled;
@@ -211,8 +214,8 @@ export const providersApi = baseApi.injectEndpoints({
 				method: "POST",
 				body: key,
 			}),
-			// Live catalog is refreshed server-side via OnKeyAdded — bust Models so pickers/catalog refetch.
-			invalidatesTags: ["Models", "DBKeys"],
+			// Live catalog and provider_status refresh server-side on key add — refetch Providers + Models + DBKeys.
+			invalidatesTags: (result, error, { provider }) => ["Models", "DBKeys", "Providers", { type: "Providers", id: provider }],
 			async onQueryStarted({ provider }, { dispatch, queryFulfilled }) {
 				try {
 					const { data: newKey } = await queryFulfilled;
@@ -248,7 +251,7 @@ export const providersApi = baseApi.injectEndpoints({
 				method: "PUT",
 				body: key,
 			}),
-			invalidatesTags: ["Models", "DBKeys"],
+			invalidatesTags: (result, error, { provider }) => ["Models", "DBKeys", "Providers", { type: "Providers", id: provider }],
 			async onQueryStarted({ provider, keyId }, { dispatch, queryFulfilled }) {
 				try {
 					const { data: updatedKey } = await queryFulfilled;
@@ -278,7 +281,7 @@ export const providersApi = baseApi.injectEndpoints({
 				url: `/providers/${encodeURIComponent(provider)}/keys/${encodeURIComponent(keyId)}/discover`,
 				method: "POST",
 			}),
-			invalidatesTags: ["Models"],
+			invalidatesTags: (result, error, { provider }) => ["Models", "Providers", { type: "Providers", id: provider }],
 			async onQueryStarted({ provider, keyId }, { dispatch, queryFulfilled }) {
 				try {
 					const { data: updatedKey } = await queryFulfilled;
@@ -300,6 +303,7 @@ export const providersApi = baseApi.injectEndpoints({
 				url: `/providers/${encodeURIComponent(provider)}/keys/${encodeURIComponent(keyId)}`,
 				method: "DELETE",
 			}),
+			invalidatesTags: (result, error, { provider }) => ["Providers", { type: "Providers", id: provider }],
 			async onQueryStarted({ provider, keyId }, { dispatch, queryFulfilled }) {
 				try {
 					await queryFulfilled;
@@ -329,7 +333,7 @@ export const providersApi = baseApi.injectEndpoints({
 				url: `/providers/${encodeURIComponent(provider)}`,
 				method: "DELETE",
 			}),
-			invalidatesTags: ["VirtualKeys"],
+			invalidatesTags: ["VirtualKeys", "Models", "DBKeys"],
 			async onQueryStarted(providerName, { dispatch, queryFulfilled }) {
 				try {
 					await queryFulfilled;

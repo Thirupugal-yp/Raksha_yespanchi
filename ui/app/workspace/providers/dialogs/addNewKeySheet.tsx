@@ -1,7 +1,6 @@
 import Provider from "@/components/provider";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ModelProvider } from "@/lib/types/config";
-import { toast } from "sonner";
 import ProviderKeyForm from "../views/providerKeyForm";
 
 interface Props {
@@ -18,9 +17,7 @@ export default function AddNewKeySheet({ show, onCancel, provider, keyId, provid
 	const isVLLM = resolvedProviderName === "vllm";
 	const isOllamaOrSGL = resolvedProviderName === "ollama" || resolvedProviderName === "sgl";
 	const entityLabel = isVLLM ? "model" : isOllamaOrSGL ? "server" : "key";
-	const EntityLabel = entityLabel.charAt(0).toUpperCase() + entityLabel.slice(1);
 	const dialogTitle = isEditing ? `Edit ${entityLabel}` : `Add new ${entityLabel}`;
-	const successMessage = isEditing ? `${EntityLabel} updated successfully` : `${EntityLabel} added successfully`;
 
 	return (
 		<Sheet
@@ -44,10 +41,7 @@ export default function AddNewKeySheet({ show, onCancel, provider, keyId, provid
 					provider={provider}
 					keyId={keyId}
 					onCancel={onCancel}
-					onSave={() => {
-						toast.success(successMessage);
-						onCancel();
-					}}
+					onSave={onCancel}
 				/>
 			</SheetContent>
 		</Sheet>

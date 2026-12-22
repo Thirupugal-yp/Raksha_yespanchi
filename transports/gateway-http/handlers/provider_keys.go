@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strings"
 
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
@@ -109,7 +110,13 @@ func (h *ProviderHandler) createProviderKey(ctx *fasthttp.RequestCtx) {
 		baseProvider = providerConfig.CustomProviderConfig.BaseProviderType
 	}
 
-	if !gateway.CanProviderKeyValueBeEmpty(baseProvider) && key.Value.GetValue() == "" {
+	key.Name = strings.TrimSpace(key.Name)
+	if key.Name == "" {
+		SendError(ctx, fasthttp.StatusBadRequest, "Key name must not be empty")
+		return
+	}
+
+	if !gateway.CanProviderKeyValueBeEmpty(baseProvider) && !isKeySecretOrValueSet(key.Value) {
 		SendError(ctx, fasthttp.StatusBadRequest, "Key value must not be empty")
 		return
 	}
@@ -119,7 +126,7 @@ func (h *ProviderHandler) createProviderKey(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	if err := validateProviderKeyURL(provider, key); err != nil {
+	if err := validateProviderKeyConfig(baseProvider, key); err != nil {
 		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
@@ -233,7 +240,13 @@ func (h *ProviderHandler) updateProviderKey(ctx *fasthttp.RequestCtx) {
 		baseProvider = providerConfig.CustomProviderConfig.BaseProviderType
 	}
 
-	if !gateway.CanProviderKeyValueBeEmpty(baseProvider) && mergedKey.Value.GetValue() == "" {
+	mergedKey.Name = strings.TrimSpace(mergedKey.Name)
+	if mergedKey.Name == "" {
+		SendError(ctx, fasthttp.StatusBadRequest, "Key name must not be empty")
+		return
+	}
+
+	if !gateway.CanProviderKeyValueBeEmpty(baseProvider) && !isKeySecretOrValueSet(mergedKey.Value) {
 		SendError(ctx, fasthttp.StatusBadRequest, "Key value must not be empty")
 		return
 	}
@@ -253,7 +266,7 @@ func (h *ProviderHandler) updateProviderKey(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	if err := validateProviderKeyURL(provider, mergedKey); err != nil {
+	if err := validateProviderKeyConfig(baseProvider, mergedKey); err != nil {
 		SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
@@ -590,9 +603,19 @@ func getKeyIDFromCtx(ctx *fasthttp.RequestCtx) (string, error) {
 	return decoded, nil
 }
 
-// validateProviderKeyURL checks that Ollama/SGL keys have a server URL configured.
-func validateProviderKeyURL(provider schemas.ModelProvider, key schemas.Key) error {
-	switch provider {
+// isKeySecretOrValueSet returns true if the SecretVar carries an env/vault ref
+// (even when unresolved at save time) or a non-whitespace plaintext value.
+func isKeySecretOrValueSet(v schemas.SecretVar) bool {
+	if v.IsFromSecret() {
+		return v.GetRawRef() != ""
+	}
+	return strings.TrimSpace(v.GetValue()) != ""
+}
+
+// validateProviderKeyConfig validates provider-specific key configuration
+// (using baseProvider so custom providers inherit their base type checks).
+func validateProviderKeyConfig(baseProvider schemas.ModelProvider, key schemas.Key) error {
+	switch baseProvider {
 	case schemas.Ollama:
 		if key.OllamaKeyConfig == nil || !key.OllamaKeyConfig.URL.IsSet() {
 			return fmt.Errorf("ollama_key_config.url is required for Ollama keys")
@@ -600,6 +623,26 @@ func validateProviderKeyURL(provider schemas.ModelProvider, key schemas.Key) err
 	case schemas.SGL:
 		if key.SGLKeyConfig == nil || !key.SGLKeyConfig.URL.IsSet() {
 			return fmt.Errorf("sgl_key_config.url is required for SGL keys")
+		}
+	case schemas.VLLM:
+		if key.VLLMKeyConfig == nil || !key.VLLMKeyConfig.URL.IsSet() || strings.TrimSpace(key.VLLMKeyConfig.ModelName) == "" {
+			return fmt.Errorf("vllm_key_config.url and vllm_key_config.model_name are required for vLLM keys")
+		}
+	case schemas.Azure:
+		if key.AzureKeyConfig == nil || !key.AzureKeyConfig.Endpoint.IsSet() {
+			return fmt.Errorf("azure_key_config.endpoint is required for Azure keys")
+		}
+	case schemas.Vertex:
+		if key.VertexKeyConfig == nil || !key.VertexKeyConfig.ProjectID.IsSet() || !key.VertexKeyConfig.Region.IsSet() {
+			return fmt.Errorf("vertex_key_config.project_id and vertex_key_config.region are required for Vertex keys")
+		}
+	case schemas.Bedrock:
+		if key.BedrockKeyConfig != nil && (key.BedrockKeyConfig.AccessKey.IsSet() != key.BedrockKeyConfig.SecretKey.IsSet()) {
+			return fmt.Errorf("both bedrock_key_config.access_key and bedrock_key_config.secret_key are required for explicit credentials")
+		}
+	case schemas.BedrockMantle:
+		if key.BedrockMantleKeyConfig != nil && (key.BedrockMantleKeyConfig.AccessKey.IsSet() != key.BedrockMantleKeyConfig.SecretKey.IsSet()) {
+			return fmt.Errorf("both bedrock_mantle_key_config.access_key and bedrock_mantle_key_config.secret_key are required for explicit credentials")
 		}
 	}
 	return nil

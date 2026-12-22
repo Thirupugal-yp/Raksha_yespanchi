@@ -45,7 +45,9 @@ export default function ConfirmDeleteProviderDialog({ show, onCancel, onDelete, 
 					<AlertDialogDescription>Are you sure you want to delete this provider? This action cannot be undone.</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>
-					<AlertDialogCancel onClick={onCancel}>Cancel</AlertDialogCancel>
+					<AlertDialogCancel onClick={onCancel} disabled={isDeletingProvider}>
+						Cancel
+					</AlertDialogCancel>
 					<AlertDialogAction onClick={onDeleteHandler} disabled={isDeletingProvider || !hasDeleteAccess}>
 						{isDeletingProvider ? "Deleting..." : "Delete"}
 					</AlertDialogAction>

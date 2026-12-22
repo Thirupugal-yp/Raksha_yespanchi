@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { BaseProvider, RequestType } from "@/lib/types/config";
 import { isRequestTypeDisabled } from "@/lib/utils/validation";
 import { Settings2 } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Control, useFormContext } from "react-hook-form";
 
 interface AllowedRequestsFieldsProps {
@@ -15,6 +15,7 @@ interface AllowedRequestsFieldsProps {
 	pathOverridesPrefix?: string;
 	providerType?: BaseProvider;
 	disabled?: boolean;
+	resetOnProviderTypeChange?: boolean;
 }
 
 // Provider-specific endpoint paths
@@ -102,18 +103,25 @@ export function AllowedRequestsFields({
 	pathOverridesPrefix = "request_path_overrides",
 	providerType,
 	disabled = false,
+	resetOnProviderTypeChange = false,
 }: AllowedRequestsFieldsProps) {
 	const leftColumn = RequestTypes.slice(0, RequestTypes.length / 2);
 	const rightColumn = RequestTypes.slice(RequestTypes.length / 2);
-	const { getValues, setValue } = useFormContext();
+	const { setValue } = useFormContext();
+	const prevProviderTypeRef = useRef<BaseProvider | undefined>(providerType);
 
-	// Reset disabled fields when providerType changes
+	// Reset supported/disabled fields only when the user changes providerType (not on initial mount)
 	useEffect(() => {
+		const prev = prevProviderTypeRef.current;
+		prevProviderTypeRef.current = providerType;
+		if (!resetOnProviderTypeChange || prev === providerType || !providerType) {
+			return;
+		}
 		RequestTypes.forEach(({ key }) => {
 			const fieldName = `${namePrefix}.${key}`;
 			setValue(fieldName, !isRequestTypeDisabled(providerType, key), { shouldDirty: true });
 		});
-	}, [providerType, namePrefix, setValue, getValues]);
+	}, [providerType, namePrefix, resetOnProviderTypeChange, setValue]);
 
 	const isPathOverrideDisabled = useMemo(() => providerType === "gemini" || providerType === "bedrock", [providerType]);
 

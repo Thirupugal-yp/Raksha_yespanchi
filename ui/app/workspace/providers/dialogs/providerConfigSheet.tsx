@@ -74,8 +74,9 @@ export default function ProviderConfigSheet({ show, onCancel, provider }: Props)
 	const hasGovernanceAccess = useRbac(RbacResource.Governance, RbacOperation.View);
 	const hasUpdateProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
 	const hasCustomProviderConfig = !!provider.custom_provider_config;
+	const effectiveProviderName = (provider.custom_provider_config?.base_provider_type ?? provider.name).toLowerCase();
 	const isOpenAI = provider.name === "openai";
-	const isAnthropicFamily = ANTHROPIC_FAMILY_PROVIDERS.includes(provider.name.toLowerCase());
+	const isAnthropicFamily = ANTHROPIC_FAMILY_PROVIDERS.includes(effectiveProviderName);
 
 	const tabs = useMemo(() => {
 		return availableTabs(hasCustomProviderConfig, hasGovernanceAccess, isOpenAI, isAnthropicFamily);

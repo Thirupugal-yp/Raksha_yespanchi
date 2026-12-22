@@ -282,3 +282,24 @@ func TestHasPermission(t *testing.T) {
 		t.Fatalf("Sub-Admin should NOT be allowed to update Cluster")
 	}
 }
+
+func TestModelProviderKeyAndDiscoverRBAC(t *testing.T) {
+	updateOnly := PermissionSet{"ModelProvider": {"Update": true}}
+	createOnly := PermissionSet{"ModelProvider": {"Create": true}}
+
+	if !PathRequirementFor("POST", "/api/providers/openai/keys").Allowed(updateOnly) {
+		t.Fatal("ModelProvider Update must allow adding a key to a provider")
+	}
+	if !PathRequirementFor("POST", "/api/providers/openai/keys").Allowed(createOnly) {
+		t.Fatal("ModelProvider Create must also allow adding a key to a provider")
+	}
+	if !PathRequirementFor("POST", "/api/providers/openai/keys/k1/discover").Allowed(updateOnly) {
+		t.Fatal("ModelProvider Update must allow testing/rediscovering a provider key")
+	}
+	if PathRequirementFor("POST", "/api/providers").Allowed(updateOnly) {
+		t.Fatal("ModelProvider Update must not allow creating a new provider")
+	}
+	if !PathRequirementFor("POST", "/api/providers").Allowed(createOnly) {
+		t.Fatal("ModelProvider Create must allow creating a new provider")
+	}
+}

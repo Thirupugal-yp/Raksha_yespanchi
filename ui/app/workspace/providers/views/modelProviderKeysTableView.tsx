@@ -41,7 +41,6 @@ function ProviderKeyActionsMenu({
 	keyId,
 	hasUpdateAccess,
 	hasDeleteAccess,
-	showRetryDiscover,
 	onEdit,
 	onDelete,
 	onRetryDiscover,
@@ -49,7 +48,6 @@ function ProviderKeyActionsMenu({
 	keyId: string;
 	hasUpdateAccess: boolean;
 	hasDeleteAccess: boolean;
-	showRetryDiscover?: boolean;
 	onEdit: (keyId: string) => void;
 	onDelete: (keyId: string) => void;
 	onRetryDiscover?: (keyId: string) => void;
@@ -105,7 +103,7 @@ function ProviderKeyActionsMenu({
 }
 
 export default function ModelProviderKeysTableView({ provider, className, headerActions, isKeyless }: Props) {
-	const providerName = provider.name?.toLowerCase() ?? "";
+	const providerName = (provider.custom_provider_config?.base_provider_type ?? provider.name)?.toLowerCase() ?? "";
 	const isKeylessProvider = Boolean(isKeyless || provider.custom_provider_config?.is_key_less);
 	const isVLLM = providerName === "vllm";
 	const isOllamaOrSGL = providerName === "ollama" || providerName === "sgl";
@@ -113,7 +111,9 @@ export default function ModelProviderKeysTableView({ provider, className, header
 	const entityLabelPlural = isVLLM ? "models" : isOllamaOrSGL ? "servers" : "keys";
 	const EntityLabel = entityLabel.charAt(0).toUpperCase() + entityLabel.slice(1);
 	const hasUpdateProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
+	const hasCreateProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Create);
 	const hasDeleteProviderAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Delete);
+	const canAddProviderKey = hasUpdateProviderAccess || hasCreateProviderAccess;
 	const [updateProviderKey, { isLoading: isUpdatingProviderKey }] = useUpdateProviderKeyMutation();
 	const [deleteProviderKey, { isLoading: isDeletingProviderKey }] = useDeleteProviderKeyMutation();
 	const [rediscoverProviderKey, { isLoading: isRediscoveringKey }] = useRediscoverProviderKeyMutation();
@@ -198,9 +198,9 @@ export default function ModelProviderKeysTableView({ provider, className, header
 					<div className="flex items-center gap-2">Configured {entityLabelPlural}</div>
 					<div className="flex items-center gap-2">
 						{headerActions}
-						{!isKeylessProvider && hasUpdateProviderAccess ? (
+						{!isKeylessProvider && canAddProviderKey ? (
 							<Button
-								disabled={!hasUpdateProviderAccess}
+								disabled={!canAddProviderKey}
 								data-testid="add-key-btn"
 								onClick={() => {
 									handleAddKey();
