@@ -1,4 +1,5 @@
 import FullPageLoader from "@/components/fullPageLoader";
+import { QueryErrorBanner } from "@/components/queryErrorBanner";
 import { Badge } from "@/components/ui/badge";
 import {
 	getErrorMessage,
@@ -7,7 +8,6 @@ import {
 	useCreatePluginMutation,
 	useDeletePluginMutation,
 	useGetPluginsQuery,
-	useIsAuthEnabledQuery,
 } from "@/lib/store";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { cn } from "@/lib/utils";
@@ -139,11 +139,9 @@ export default function ObservabilityView() {
 	const [deleteConnector, { isLoading: isDeletingConnector }] = useDeleteConnectorMutation();
 	const [selectedPluginId, setSelectedPluginId] = useQueryState("plugin");
 	const { resolvedTheme } = useTheme();
-	const { data: authStatus } = useIsAuthEnabledQuery();
-	const isAdmin = authStatus?.role === "admin" || authStatus?.role === "sub_admin";
-	const hasCreateAccess = useRbac(RbacResource.Observability, RbacOperation.Create) || isAdmin;
-	const hasUpdateAccess = useRbac(RbacResource.Observability, RbacOperation.Update) || isAdmin;
-	const hasDeleteAccess = useRbac(RbacResource.Observability, RbacOperation.Delete) || isAdmin;
+	const hasCreateAccess = useRbac(RbacResource.Observability, RbacOperation.Create);
+	const hasUpdateAccess = useRbac(RbacResource.Observability, RbacOperation.Update);
+	const hasDeleteAccess = useRbac(RbacResource.Observability, RbacOperation.Delete);
 
 	const [addingId, setAddingId] = useState<string | null>(null);
 	const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
@@ -248,7 +246,13 @@ export default function ObservabilityView() {
 
 	const isDeleting = isDeletingConnector || isDeletingPlugin;
 	const isLoading = isLoadingPlugins || isLoadingConnectors;
-	const loadFailed = isPluginsError || isConnectorsError;
+	const loadFailed = isPluginsError && isConnectorsError;
+	const partialError =
+		isPluginsError && !isConnectorsError
+			? pluginsError
+			: isConnectorsError && !isPluginsError
+				? connectorsError
+				: null;
 
 	if (isLoading) {
 		return <FullPageLoader />;
@@ -280,7 +284,9 @@ export default function ObservabilityView() {
 		<AddConnectorDropdown
 			disabled={!!addingId || !hasCreateAccess}
 			existingInSidebar={existingInSidebar}
-			knownConnectors={supportedPlatforms.map(({ id, name, icon }) => ({ id, name, icon }))}
+			knownConnectors={supportedPlatforms
+				.filter((p) => (p.kind === "plugin" ? !isPluginsError : !isConnectorsError))
+				.map(({ id, name, icon }) => ({ id, name, icon }))}
 			onSelectConnector={handleAddConnector}
 			variant={addedPlatforms.length === 0 ? "empty" : "default"}
 		/>
@@ -289,6 +295,12 @@ export default function ObservabilityView() {
 	if (addedPlatforms.length === 0) {
 		return (
 			<div className="flex min-h-[60vh] w-full flex-col items-center justify-center gap-4 py-16 text-center">
+				{partialError ? (
+					<QueryErrorBanner
+						testId="connectors-partial-error"
+						message={getErrorMessage(partialError) || "Some connectors failed to load."}
+					/>
+				) : null}
 				<div className="text-muted-foreground">
 					<Cable className="h-[5.5rem] w-[5.5rem]" strokeWidth={1} />
 				</div>
@@ -360,6 +372,25 @@ export default function ObservabilityView() {
 				</div>
 			</div>
 			<div className="w-full pt-4">
+				{partialError ? (
+					<div className="mb-3 flex items-center justify-between gap-2">
+						<QueryErrorBanner
+							testId="connectors-partial-error"
+							message={getErrorMessage(partialError) || "Some connectors failed to load."}
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onClick={() => {
+								if (isPluginsError) void refetchPlugins();
+								if (isConnectorsError) void refetchConnectors();
+							}}
+						>
+							Retry
+						</Button>
+					</div>
+				) : null}
 				{!hasUpdateAccess && (
 					<div className="flex items-center gap-2 rounded-md bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs text-amber-600 dark:text-amber-400 font-medium mb-3" data-testid="observability-view-only-banner">
 						<Eye className="h-4 w-4 shrink-0" />

@@ -13,39 +13,71 @@ import (
 	"github.com/gateway/gateway/core/schemas"
 )
 
+var datadogHTTPClient = &http.Client{Timeout: exportTimeout}
+
 func exportDatadog(ctx context.Context, cfg Settings, trace *schemas.Trace) error {
-	apiKey := configValue(cfg.Config, "api_key")
-	if apiKey == "" {
-		return fmt.Errorf("datadog api_key is required")
-	}
-	site := configValue(cfg.Config, "site")
-	if site == "" {
-		site = "datadoghq.com"
-	}
-	service := configValue(cfg.Config, "service")
-	if service == "" {
-		service = "gateway"
-	}
-	event := traceEvent(trace)
-	payload, err := sonic.Marshal([]map[string]any{{
-		"ddsource": "gateway",
-		"service":  service,
-		"message":  "gateway inference trace",
-		"status":   "info",
-		"trace_id": trace.TraceID,
-		"attributes": event,
-	}})
+	return sendDatadog(ctx, cfg, func(service string) any {
+		return []map[string]any{{
+			"ddsource":   "gateway",
+			"service":    service,
+			"message":    "gateway inference trace",
+			"status":     "info",
+			"trace_id":   trace.TraceID,
+			"attributes": traceEvent(trace),
+		}}
+	})
+}
+
+func testDatadog(ctx context.Context, cfg Settings) error {
+	testCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return sendDatadog(testCtx, cfg, func(service string) any {
+		return []map[string]any{{
+			"ddsource": "gateway",
+			"service":  service,
+			"message":  "gateway connector test",
+			"status":   "info",
+		}}
+	})
+}
+
+func sendDatadog(ctx context.Context, cfg Settings, buildPayload func(service string) any) error {
+	apiKey, err := configValueChecked(cfg.Config, "api_key")
 	if err != nil {
 		return err
 	}
-	url := fmt.Sprintf("https://http-intake.logs.%s/api/v2/logs", strings.TrimPrefix(site, "https://"))
+	if apiKey == "" {
+		return fmt.Errorf("datadog api_key is required")
+	}
+	site, err := configValueChecked(cfg.Config, "site")
+	if err != nil {
+		return err
+	}
+	site = strings.TrimPrefix(site, "https://")
+	site = strings.TrimPrefix(site, "http://")
+	site = strings.TrimRight(site, "/")
+	if site == "" {
+		site = "datadoghq.com"
+	}
+	service, err := configValueChecked(cfg.Config, "service")
+	if err != nil {
+		return err
+	}
+	if service == "" {
+		service = "gateway"
+	}
+	payload, err := sonic.Marshal(buildPayload(service))
+	if err != nil {
+		return err
+	}
+	url := fmt.Sprintf("https://http-intake.logs.%s/api/v2/logs", site)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("DD-API-KEY", apiKey)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := datadogHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -53,45 +85,6 @@ func exportDatadog(ctx context.Context, cfg Settings, trace *schemas.Trace) erro
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("datadog intake returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	return nil
-}
-
-func testDatadog(ctx context.Context, cfg Settings) error {
-	apiKey := configValue(cfg.Config, "api_key")
-	if apiKey == "" {
-		return fmt.Errorf("api_key is required")
-	}
-	site := configValue(cfg.Config, "site")
-	if site == "" {
-		site = "datadoghq.com"
-	}
-	service := configValue(cfg.Config, "service")
-	if service == "" {
-		service = "gateway"
-	}
-	payload, _ := sonic.Marshal([]map[string]any{{
-		"ddsource": "gateway",
-		"service":  service,
-		"message":  "gateway connector test",
-		"status":   "info",
-	}})
-	url := fmt.Sprintf("https://http-intake.logs.%s/api/v2/logs", strings.TrimPrefix(site, "https://"))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("DD-API-KEY", apiKey)
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("datadog returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
 }

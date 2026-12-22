@@ -14,6 +14,7 @@ export default function KafkaConnectorView({ onDelete, isDeleting }: KafkaConnec
 			fields={[
 				{ key: "brokers", label: "Brokers", placeholder: "localhost:9092" },
 				{ key: "topic", label: "Topic", placeholder: "gateway-logs" },
+				{ key: "tls", label: "Use TLS", type: "switch" },
 				{ key: "username", label: "Username" },
 				{ key: "password", label: "Password", type: "password" },
 			]}

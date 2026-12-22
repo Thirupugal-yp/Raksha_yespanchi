@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { TriStateCheckbox } from "@/components/ui/tristateCheckbox";
-import { getErrorMessage, useGetLoadedPluginsQuery, useGetPluginQuery, useIsAuthEnabledQuery, useUpdatePluginMutation } from "@/lib/store";
+import { getErrorMessage, useGetLoadedPluginsQuery, useGetPluginQuery, useUpdatePluginMutation } from "@/lib/store";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { PluginSpanFilter } from "@/lib/types/config";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -63,9 +63,7 @@ function PluginRow({ name, checked, onChange, disabled }: { name: string; checke
 }
 
 export default function PluginTracingSheet({ open, onClose, pluginName, destination }: PluginTracingSheetProps) {
-	const { data: authStatus } = useIsAuthEnabledQuery();
-	const isAdmin = authStatus?.role === "admin" || authStatus?.role === "sub_admin";
-	const hasUpdateAccess = useRbac(RbacResource.Observability, RbacOperation.Update) || isAdmin;
+	const hasUpdateAccess = useRbac(RbacResource.Observability, RbacOperation.Update);
 
 	// All currently loaded plugins (built-in, enterprise, custom, and auto-loaded) that can
 	// emit spans, named to match the connector's span filter. One flat list — the backend

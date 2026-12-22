@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -238,8 +239,11 @@ func ReloadFromStore(ctx context.Context, store configstore.WorkspaceStore) erro
 		}
 		cfg := map[string]string{}
 		for k, v := range payload.Config {
-			if s, ok := v.(string); ok {
-				cfg[k] = s
+			switch tv := v.(type) {
+			case string:
+				cfg[k] = tv
+			case bool:
+				cfg[k] = strconv.FormatBool(tv)
 			}
 		}
 		loaded[name] = Settings{Name: name, Enabled: payload.Enabled, Config: cfg}

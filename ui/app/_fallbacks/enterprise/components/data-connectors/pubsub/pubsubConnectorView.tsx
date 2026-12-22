@@ -14,7 +14,7 @@ export default function PubSubConnectorView({ onDelete, isDeleting }: PubSubConn
 			fields={[
 				{ key: "project_id", label: "Project ID" },
 				{ key: "topic", label: "Topic", placeholder: "gateway-events" },
-				{ key: "credentials_json", label: "Service account JSON", type: "password" },
+				{ key: "credentials_json", label: "Service account JSON", type: "textarea", placeholder: '{"type":"service_account",...}' },
 			]}
 			onDelete={onDelete}
 			isDeleting={isDeleting}

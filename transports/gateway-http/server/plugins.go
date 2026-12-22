@@ -217,16 +217,19 @@ func (s *GatewayHTTPServer) loadBuiltinPlugins(ctx context.Context) error {
 
 	// 3. Logging (if enabled)
 	if (s.Config.ClientConfig.EnableLogging == nil || *s.Config.ClientConfig.EnableLogging) && s.Config.LogsStore != nil {
+		disableContent := s.Config.ClientConfig.DisableContentLogging
+		headers := slices.Clone(s.Config.ClientConfig.LoggingHeaders)
 		config := &logging.Config{
-			DisableContentLogging: &s.Config.ClientConfig.DisableContentLogging,
-			LoggingHeaders:        &s.Config.ClientConfig.LoggingHeaders,
+			DisableContentLogging: &disableContent,
+			LoggingHeaders:        &headers,
 		}
 		if s.Config.LogsStoreConfig != nil {
 			config.Writer = s.Config.LogsStoreConfig.Writer
 		}
 		s.registerPluginWithStatus(ctx, logging.PluginName, nil, config, false)
 	} else {
-		s.markPluginDisabled(logging.PluginName)
+		s.Config.UpdatePluginOverallStatus(logging.PluginName, logging.PluginName, schemas.PluginStatusDisabled,
+			[]string{"logging plugin is disabled"}, []schemas.PluginType{})
 	}
 	s.Config.SetPluginOrderInfo(logging.PluginName, builtinPlacement, schemas.Ptr(3))
 

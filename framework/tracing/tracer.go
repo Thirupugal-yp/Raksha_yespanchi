@@ -68,6 +68,17 @@ func (t *Tracer) SetObservabilityPlugins(obsPlugins []schemas.ObservabilityPlugi
 	t.cachedHdrPatterns.Store(&patterns)
 }
 
+// ObservabilityPlugins returns the current slice of observability plugins wired into the tracer.
+func (t *Tracer) ObservabilityPlugins() []schemas.ObservabilityPlugin {
+	if t == nil {
+		return nil
+	}
+	if loaded := t.obsPlugins.Load(); loaded != nil {
+		return *loaded
+	}
+	return nil
+}
+
 // ShouldCaptureRequestHeaders reports whether any observability plugin has opted into
 // request-header capture (by implementing RequestHeaderPatterns). Derived from the cached
 // pattern union computed in SetObservabilityPlugins, so there is no per-request recompute.

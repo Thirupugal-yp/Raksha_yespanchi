@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/gateway/gateway/framework/configstore"
@@ -199,6 +202,7 @@ func isConnectorSecretKey(key string) bool {
 }
 
 // redactConnectorPayload masks secret config values before a connector is returned to a client.
+// Env references ("env.VAR_NAME") are preserved so the UI can display and round-trip them.
 func redactConnectorPayload(payload map[string]any) {
 	cfg, ok := payload["config"].(map[string]any)
 	if !ok {
@@ -206,13 +210,31 @@ func redactConnectorPayload(payload map[string]any) {
 	}
 	redacted := make(map[string]any, len(cfg))
 	for k, v := range cfg {
-		if s, isStr := v.(string); isStr && s != "" && isConnectorSecretKey(k) {
+		if s, isStr := v.(string); isStr && s != "" && isConnectorSecretKey(k) && !strings.HasPrefix(strings.TrimSpace(s), "env.") {
 			redacted[k] = connectorSecretPlaceholder
 			continue
 		}
 		redacted[k] = v
 	}
 	payload["config"] = redacted
+}
+
+func connectorSettingsFromPayload(name string, payload map[string]any) connectors.Settings {
+	settings := connectors.Settings{Name: name, Enabled: false, Config: map[string]string{}}
+	if enabled, ok := payload["enabled"].(bool); ok {
+		settings.Enabled = enabled
+	}
+	if cfgMap, ok := payload["config"].(map[string]any); ok {
+		for k, v := range cfgMap {
+			switch tv := v.(type) {
+			case string:
+				settings.Config[k] = tv
+			case bool:
+				settings.Config[k] = strconv.FormatBool(tv)
+			}
+		}
+	}
+	return settings
 }
 
 // restoreConnectorSecrets swaps redaction placeholders sent back by the UI for the stored values.
@@ -308,7 +330,6 @@ func (h *WorkspaceHandler) deleteConnector(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	connectors.Default.Remove(name)
-	ReloadEnterpriseRuntimeFromStore(store, h.store)
 	SendJSON(ctx, map[string]any{"name": name, "deleted": true})
 }
 
@@ -328,14 +349,14 @@ func (h *WorkspaceHandler) updateConnector(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	payload["name"] = name
+	var stored map[string]any
 	if row, err := store.GetWorkspaceSetting(ctx, configstore.WorkspaceSettingConnector(name)); err == nil && row != nil {
-		var stored map[string]any
-		if json.Unmarshal([]byte(row.Data), &stored) == nil {
-			restoreConnectorSecrets(payload, stored)
-		}
-	} else {
-		restoreConnectorSecrets(payload, nil)
+		_ = json.Unmarshal([]byte(row.Data), &stored)
 	}
+	if payload["config"] == nil && stored != nil && stored["config"] != nil {
+		payload["config"] = stored["config"]
+	}
+	restoreConnectorSecrets(payload, stored)
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to save connector")
@@ -345,21 +366,10 @@ func (h *WorkspaceHandler) updateConnector(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to save connector")
 		return
 	}
-	ReloadEnterpriseRuntimeFromStore(store, h.store)
-	settings := connectors.Settings{Name: name, Enabled: false, Config: map[string]string{}}
-	if enabled, ok := payload["enabled"].(bool); ok {
-		settings.Enabled = enabled
-	}
-	if cfgMap, ok := payload["config"].(map[string]any); ok {
-		for k, v := range cfgMap {
-			if s, ok := v.(string); ok {
-				settings.Config[k] = s
-			}
-		}
-	}
+	settings := connectorSettingsFromPayload(name, payload)
 	connectors.Default.ApplySettings(settings)
 	if settings.Enabled {
-		payload["connection"] = connectors.Default.Test(ctx, name, settings)
+		payload["connection"] = connectors.Default.Test(context.Background(), name, settings)
 	}
 	redactConnectorPayload(payload)
 	// Always 200 after a successful save. A failed connectivity probe must not look like
@@ -377,32 +387,41 @@ func (h *WorkspaceHandler) testConnector(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusNotFound, "unknown connector")
 		return
 	}
+	var stored map[string]any
 	row, err := store.GetWorkspaceSetting(ctx, configstore.WorkspaceSettingConnector(name))
-	if isStoreNotFound(err) {
-		SendError(ctx, fasthttp.StatusNotFound, "connector not configured")
-		return
-	}
-	if err != nil {
+	if err != nil && !isStoreNotFound(err) {
 		SendError(ctx, fasthttp.StatusInternalServerError, "failed to load connector")
 		return
 	}
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(row.Data), &payload); err != nil {
-		SendError(ctx, fasthttp.StatusInternalServerError, "failed to parse connector")
-		return
-	}
-	settings := connectors.Settings{Name: name, Config: map[string]string{}}
-	if enabled, ok := payload["enabled"].(bool); ok {
-		settings.Enabled = enabled
-	}
-	if cfgMap, ok := payload["config"].(map[string]any); ok {
-		for k, v := range cfgMap {
-			if s, ok := v.(string); ok {
-				settings.Config[k] = s
-			}
+	if err == nil && row != nil {
+		if err := json.Unmarshal([]byte(row.Data), &stored); err != nil {
+			SendError(ctx, fasthttp.StatusInternalServerError, "failed to parse connector")
+			return
 		}
 	}
-	result := connectors.Default.Test(ctx, name, settings)
+
+	var target map[string]any
+	if body := bytes.TrimSpace(ctx.PostBody()); len(body) > 0 {
+		var incoming map[string]any
+		if err := json.Unmarshal(body, &incoming); err != nil {
+			SendError(ctx, fasthttp.StatusBadRequest, "invalid request payload")
+			return
+		}
+		if incoming["config"] == nil && stored != nil && stored["config"] != nil {
+			incoming["config"] = stored["config"]
+		}
+		restoreConnectorSecrets(incoming, stored)
+		target = incoming
+	} else {
+		if stored == nil {
+			SendError(ctx, fasthttp.StatusNotFound, "connector not configured")
+			return
+		}
+		target = stored
+	}
+
+	settings := connectorSettingsFromPayload(name, target)
+	result := connectors.Default.Test(context.Background(), name, settings)
 	if !result.OK {
 		SendJSONWithStatus(ctx, map[string]any{"connection": result}, fasthttp.StatusBadGateway)
 		return

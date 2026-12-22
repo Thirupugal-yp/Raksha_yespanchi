@@ -29,8 +29,20 @@ export const connectorsApi = baseApi.injectEndpoints({
 				{ type: "Connectors", id: name },
 			],
 		}),
-		testConnector: builder.mutation<{ connection?: { ok?: boolean; error?: string; detail?: string } }, string>({
-			query: (name) => ({ url: `/connectors/${name}/test`, method: "POST" }),
+		testConnector: builder.mutation<
+			{ connection?: { ok?: boolean; error?: string; detail?: string } },
+			string | { name: string; config?: Record<string, string> }
+		>({
+			query: (arg) => {
+				if (typeof arg === "string") {
+					return { url: `/connectors/${arg}/test`, method: "POST" };
+				}
+				return {
+					url: `/connectors/${arg.name}/test`,
+					method: "POST",
+					body: arg.config !== undefined ? { config: arg.config } : undefined,
+				};
+			},
 		}),
 	}),
 });

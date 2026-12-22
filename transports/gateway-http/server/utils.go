@@ -84,19 +84,34 @@ func (s *GatewayHTTPServer) registerPluginWithStatus(ctx context.Context, name s
 // CollectObservabilityPlugins gathers all loaded plugins that implement ObservabilityPlugin interface
 func (s *GatewayHTTPServer) CollectObservabilityPlugins() []schemas.ObservabilityPlugin {
 	var observabilityPlugins []schemas.ObservabilityPlugin
-
-	// Check LLM plugins
-	for _, plugin := range s.Config.GetLoadedLLMPlugins() {
+	seen := make(map[string]struct{})
+	add := func(plugin schemas.BasePlugin) {
 		if observabilityPlugin, ok := plugin.(schemas.ObservabilityPlugin); ok {
+			name := plugin.GetName()
+			if _, exists := seen[name]; exists {
+				return
+			}
+			seen[name] = struct{}{}
 			observabilityPlugins = append(observabilityPlugins, observabilityPlugin)
 		}
 	}
 
+	// Scan BasePlugins first so ObservabilityPlugin-only plugins (e.g. connectors)
+	// that do not implement LLMPlugin or MCPPlugin are still registered on the tracer.
+	if basePlugins := s.Config.BasePlugins.Load(); basePlugins != nil {
+		for _, plugin := range *basePlugins {
+			add(plugin)
+		}
+	}
+
+	// Check LLM plugins
+	for _, plugin := range s.Config.GetLoadedLLMPlugins() {
+		add(plugin)
+	}
+
 	// Check MCP plugins
 	for _, plugin := range s.Config.GetLoadedMCPPlugins() {
-		if observabilityPlugin, ok := plugin.(schemas.ObservabilityPlugin); ok {
-			observabilityPlugins = append(observabilityPlugins, observabilityPlugin)
-		}
+		add(plugin)
 	}
 
 	return observabilityPlugins

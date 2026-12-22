@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1026,6 +1027,7 @@ func (s *GatewayHTTPServer) ReloadClientConfigFromConfigStore(ctx context.Contex
 	} else {
 		*s.Config.ClientConfig = *config
 	}
+	s.Config.SyncClientConfigSnapshot()
 	if meta, err := s.Config.ConfigStore.GetClientMetadata(ctx); err == nil {
 		s.Config.ApplyLargePayloadMetadata(meta["large_payload"])
 	}
@@ -1105,10 +1107,18 @@ func (s *GatewayHTTPServer) syncLoggingPlugin(ctx context.Context) error {
 	want := s.Config.LogsStore != nil && (s.Config.ClientConfig.EnableLogging == nil || *s.Config.ClientConfig.EnableLogging)
 	plugin, err := s.Config.FindPluginByName(logging.PluginName)
 	loaded := err == nil && plugin != nil
+	if want && loaded {
+		if loggerPlugin, ok := plugin.(*logging.LoggerPlugin); ok {
+			loggerPlugin.UpdateRuntimeConfig(s.Config.ClientConfig.DisableContentLogging, s.Config.ClientConfig.LoggingHeaders)
+		}
+		return nil
+	}
 	if want && !loaded {
+		disableContent := s.Config.ClientConfig.DisableContentLogging
+		headers := slices.Clone(s.Config.ClientConfig.LoggingHeaders)
 		cfg := &logging.Config{
-			DisableContentLogging: &s.Config.ClientConfig.DisableContentLogging,
-			LoggingHeaders:        &s.Config.ClientConfig.LoggingHeaders,
+			DisableContentLogging: &disableContent,
+			LoggingHeaders:        &headers,
 		}
 		if s.Config.LogsStoreConfig != nil {
 			cfg.Writer = s.Config.LogsStoreConfig.Writer
@@ -1123,12 +1133,18 @@ func (s *GatewayHTTPServer) syncLoggingPlugin(ctx context.Context) error {
 		return nil
 	}
 	if !want && loaded {
+		_, isObservability := plugin.(schemas.ObservabilityPlugin)
 		if err := s.Config.UnregisterPlugin(logging.PluginName); err != nil {
 			return fmt.Errorf("failed to disable logging plugin: %w", err)
 		}
 		if err := s.Client.RemovePlugin(logging.PluginName, InferPluginTypes(plugin)); err != nil {
 			return fmt.Errorf("failed to detach logging plugin: %w", err)
 		}
+		if isObservability {
+			s.reloadObservabilityPlugins()
+		}
+		s.Config.UpdatePluginOverallStatus(logging.PluginName, logging.PluginName, schemas.PluginStatusDisabled,
+			[]string{"logging plugin is disabled"}, []schemas.PluginType{})
 	}
 	return nil
 }

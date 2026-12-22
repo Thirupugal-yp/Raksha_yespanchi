@@ -17,7 +17,7 @@ export default function DatadogConnectorView({ onDelete, isDeleting }: DatadogCo
 		<ConnectorForm
 			name="datadog"
 			title="Datadog"
-			description="Export traces and metrics to Datadog using an API key and site."
+			description="Export inference logs and trace events to Datadog Logs using an API key and site."
 			fields={[
 				{ key: "api_key", label: "API key", type: "password", placeholder: "env.DATADOG_API_KEY" },
 				{ key: "site", label: "Site", placeholder: "datadoghq.com" },

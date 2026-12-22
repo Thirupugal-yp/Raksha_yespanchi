@@ -13,6 +13,8 @@ import (
 	"github.com/gateway/gateway/core/schemas"
 )
 
+var newRelicHTTPClient = &http.Client{Timeout: exportTimeout}
+
 func exportNewRelic(ctx context.Context, cfg Settings, trace *schemas.Trace) error {
 	return sendNewRelic(ctx, cfg, traceEvent(trace))
 }
@@ -25,31 +27,46 @@ func testNewRelic(ctx context.Context, cfg Settings) error {
 }
 
 func sendNewRelic(ctx context.Context, cfg Settings, attributes map[string]any) error {
-	apiKey := configValue(cfg.Config, "api_key")
+	apiKey, err := configValueChecked(cfg.Config, "api_key")
+	if err != nil {
+		return err
+	}
 	if apiKey == "" {
 		return fmt.Errorf("new relic api_key is required")
 	}
-	accountID := configValue(cfg.Config, "account_id")
+	accountID, err := configValueChecked(cfg.Config, "account_id")
+	if err != nil {
+		return err
+	}
 	if accountID == "" {
 		return fmt.Errorf("new relic account_id is required")
 	}
-	region := configValue(cfg.Config, "region")
-	if region == "" {
-		region = "US"
+	region, err := configValueChecked(cfg.Config, "region")
+	if err != nil {
+		return err
 	}
-	host := "log-api.newrelic.com"
-	if strings.EqualFold(region, "EU") {
+	var host string
+	switch strings.ToUpper(region) {
+	case "", "US":
+		host = "log-api.newrelic.com"
+	case "EU":
 		host = "log-api.eu.newrelic.com"
+	default:
+		return fmt.Errorf("invalid new relic region %q: must be US or EU", region)
 	}
-	service := configValue(cfg.Config, "service")
+	service, err := configValueChecked(cfg.Config, "service")
+	if err != nil {
+		return err
+	}
 	if service == "" {
 		service = "gateway"
 	}
 	payload, err := sonic.Marshal([]map[string]any{{
 		"common": map[string]any{
 			"attributes": map[string]any{
-				"service": service,
-				"source":  "gateway",
+				"account_id": accountID,
+				"service":    service,
+				"source":     "gateway",
 			},
 		},
 		"logs": []map[string]any{{
@@ -68,8 +85,7 @@ func sendNewRelic(ctx context.Context, cfg Settings, attributes map[string]any) 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Api-Key", apiKey)
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := newRelicHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

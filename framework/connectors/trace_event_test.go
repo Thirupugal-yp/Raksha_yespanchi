@@ -74,3 +74,59 @@ func TestTraceEventExtractsLLMSpanAndMCPToolSpans(t *testing.T) {
 		t.Fatalf("expected mcp_tools slice with weather_lookup, got %#v", ev["mcp_tools"])
 	}
 }
+
+func TestTraceEventExtractsGatewayErrorAndMCPStatusMessage(t *testing.T) {
+	start := time.Unix(1700000000, 0).UTC()
+	trace := &schemas.Trace{
+		TraceID:   "trace-err",
+		RequestID: "req-err",
+		StartTime: start,
+		EndTime:   start.Add(100 * time.Millisecond),
+		Spans: []*schemas.Span{
+			{
+				SpanID:    "span-llm-err",
+				Name:      "chat.completion",
+				Kind:      schemas.SpanKindLLMCall,
+				StartTime: start,
+				EndTime:   start.Add(80 * time.Millisecond),
+				Status:    schemas.SpanStatusError,
+				StatusMsg: "upstream 429",
+				Attributes: map[string]any{
+					schemas.AttrError:             "rate limit exceeded",
+					schemas.AttrErrorTypeSpec:     "rate_limit_error",
+					schemas.AttrErrorCode:         "429",
+					schemas.AttrTimeToFirstChunk:  0.125,
+					schemas.AttrFinishReasons:     []string{"stop"},
+					"status_code":                 429,
+				},
+			},
+			{
+				SpanID:    "span-mcp-err",
+				Name:      "mcp.execute_tool",
+				Kind:      schemas.SpanKindMCPTool,
+				StartTime: start,
+				EndTime:   start.Add(20 * time.Millisecond),
+				Status:    schemas.SpanStatusError,
+				StatusMsg: "tool timed out",
+				Attributes: map[string]any{
+					schemas.AttrToolName: "slow_tool",
+				},
+			},
+		},
+	}
+
+	ev := traceEvent(trace)
+	if ev[schemas.AttrError] != "rate limit exceeded" || ev["error"] != "rate limit exceeded" {
+		t.Fatalf("expected error attributes preserved, got %#v", ev)
+	}
+	if ev[schemas.AttrErrorTypeSpec] != "rate_limit_error" || ev[schemas.AttrErrorCode] != "429" {
+		t.Fatalf("missing error type/code: %#v", ev)
+	}
+	if ev[schemas.AttrTimeToFirstChunk] != 0.125 {
+		t.Fatalf("missing time_to_first_chunk: %#v", ev)
+	}
+	mcpTools := ev["mcp_tools"].([]map[string]any)
+	if len(mcpTools) != 1 || mcpTools[0]["status_message"] != "tool timed out" {
+		t.Fatalf("expected MCP status_message preserved, got %#v", mcpTools)
+	}
+}

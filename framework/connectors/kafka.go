@@ -2,17 +2,22 @@ package connectors
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/gateway/gateway/core/schemas"
 	"github.com/segmentio/kafka-go"
 	"github.com/segmentio/kafka-go/sasl/plain"
-	"github.com/gateway/gateway/core/schemas"
 )
 
 func kafkaWriter(cfg Settings) (*kafka.Writer, error) {
-	brokers := strings.Split(configValue(cfg.Config, "brokers"), ",")
+	rawBrokers, err := configValueChecked(cfg.Config, "brokers")
+	if err != nil {
+		return nil, err
+	}
+	brokers := strings.Split(rawBrokers, ",")
 	clean := make([]string, 0, len(brokers))
 	for _, b := range brokers {
 		b = strings.TrimSpace(b)
@@ -23,14 +28,33 @@ func kafkaWriter(cfg Settings) (*kafka.Writer, error) {
 	if len(clean) == 0 {
 		return nil, fmt.Errorf("kafka brokers is required")
 	}
-	topic := configValue(cfg.Config, "topic")
+	topic, err := configValueChecked(cfg.Config, "topic")
+	if err != nil {
+		return nil, err
+	}
 	if topic == "" {
 		return nil, fmt.Errorf("kafka topic is required")
 	}
 	transport := &kafka.Transport{}
-	user := configValue(cfg.Config, "username")
-	pass := configValue(cfg.Config, "password")
-	if user != "" || pass != "" {
+	tlsVal, err := configValueChecked(cfg.Config, "tls")
+	if err != nil {
+		return nil, err
+	}
+	if strings.EqualFold(tlsVal, "true") || tlsVal == "1" || strings.EqualFold(tlsVal, "yes") {
+		transport.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	user, err := configValueChecked(cfg.Config, "username")
+	if err != nil {
+		return nil, err
+	}
+	pass, err := configValueChecked(cfg.Config, "password")
+	if err != nil {
+		return nil, err
+	}
+	if (user == "") != (pass == "") {
+		return nil, fmt.Errorf("both kafka username and password are required when using SASL")
+	}
+	if user != "" && pass != "" {
 		transport.SASL = plain.Mechanism{Username: user, Password: pass}
 	}
 	return &kafka.Writer{

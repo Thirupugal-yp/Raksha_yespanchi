@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { getErrorMessage, useIsAuthEnabledQuery } from "@/lib/store";
+import { Textarea } from "@/components/ui/textarea";
+import { getErrorMessage } from "@/lib/store";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import {
 	useGetConnectorQuery,
@@ -14,39 +15,54 @@ import { Cable, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+export interface ConnectorField {
+	key: string;
+	label: string;
+	type?: "text" | "password" | "textarea" | "switch";
+	placeholder?: string;
+}
+
 interface ConnectorFormProps {
 	name: "datadog" | "kafka" | "bigquery" | "pubsub" | "newrelic";
 	title: string;
 	description: string;
-	fields: { key: string; label: string; type?: string; placeholder?: string }[];
+	helperText?: string;
+	fields: ConnectorField[];
 	onDelete?: () => void;
 	isDeleting?: boolean;
 }
 
-export function ConnectorForm({ name, title, description, fields, onDelete, isDeleting }: ConnectorFormProps) {
-	const { data: authStatus } = useIsAuthEnabledQuery();
-	const isAdmin = authStatus?.role === "admin" || authStatus?.role === "sub_admin";
-	const hasUpdateAccess = useRbac(RbacResource.Observability, RbacOperation.Update) || isAdmin;
-	const hasDeleteAccess = useRbac(RbacResource.Observability, RbacOperation.Delete) || isAdmin;
+export function ConnectorForm({ name, title, description, helperText, fields, onDelete, isDeleting }: ConnectorFormProps) {
+	const hasUpdateAccess = useRbac(RbacResource.Observability, RbacOperation.Update);
+	const hasDeleteAccess = useRbac(RbacResource.Observability, RbacOperation.Delete);
 
 	const { data, isLoading, isError, error, refetch } = useGetConnectorQuery(name);
 	const [updateConnector, { isLoading: saving }] = useUpdateConnectorMutation();
 	const [testConnector, { isLoading: testing }] = useTestConnectorMutation();
 	const [enabled, setEnabled] = useState(false);
 	const [config, setConfig] = useState<Record<string, string>>({});
+	const [isDirty, setIsDirty] = useState(false);
 	const [lastProbe, setLastProbe] = useState<{ ok?: boolean; error?: string } | null>(null);
 
 	useEffect(() => {
-		if (!data) return;
+		setConfig({});
+		setEnabled(false);
+		setIsDirty(false);
+		setLastProbe(null);
+	}, [name]);
+
+	useEffect(() => {
+		if (!data || isDirty) return;
 		setEnabled(!!data.enabled);
 		setConfig(data.config || {});
 		const connection = (data as { connection?: { ok?: boolean; error?: string } }).connection;
 		if (connection) setLastProbe(connection);
-	}, [data]);
+	}, [data, isDirty]);
 
 	const save = async () => {
 		try {
 			const result = await updateConnector({ name, enabled, config }).unwrap();
+			setIsDirty(false);
 			const connection = (result as { connection?: { ok?: boolean; error?: string } }).connection;
 			if (connection) setLastProbe(connection);
 			if (connection && enabled && connection.ok === false) {
@@ -67,7 +83,7 @@ export function ConnectorForm({ name, title, description, fields, onDelete, isDe
 
 	const runTest = async () => {
 		try {
-			const result = await testConnector(name).unwrap();
+			const result = await testConnector({ name, config }).unwrap();
 			const connection = result.connection;
 			if (connection) setLastProbe(connection);
 			if (connection?.ok) {
@@ -87,6 +103,7 @@ export function ConnectorForm({ name, title, description, fields, onDelete, isDe
 		if (!data) return;
 		try {
 			const result = await updateConnector({ name, enabled: checked, config }).unwrap();
+			setIsDirty(false);
 			const connection = (result as { connection?: { ok?: boolean; error?: string } }).connection;
 			if (connection) setLastProbe(connection);
 			if (!checked) {
@@ -113,6 +130,7 @@ export function ConnectorForm({ name, title, description, fields, onDelete, isDe
 					Credentials are stored in the workspace DB. When enabled, inference traces are exported live on each request.
 					Testing a connection or saving it enabled sends a synthetic event to the destination.
 				</p>
+				{helperText ? <p className="text-muted-foreground mt-1 text-xs">{helperText}</p> : null}
 			</div>
 			{isLoading ? <p className="text-muted-foreground text-sm">Loading connector…</p> : null}
 			{isError ? (
@@ -142,23 +160,68 @@ export function ConnectorForm({ name, title, description, fields, onDelete, isDe
 					{lastProbe.ok ? "Connected — last probe succeeded" : `Disconnected — ${lastProbe.error || "probe failed"}`}
 				</div>
 			)}
-			{fields.map((field) => (
-				<div key={field.key} className="space-y-1">
-					<Label htmlFor={`${name}-${field.key}`}>{field.label}</Label>
-					<Input
-						id={`${name}-${field.key}`}
-						name={`${name}-${field.key}`}
-						type={field.type || "text"}
-						placeholder={field.placeholder}
-						value={config[field.key] || ""}
-						disabled={!hasUpdateAccess}
-						autoComplete={field.type === "password" ? "new-password" : "off"}
-						data-1p-ignore="true"
-						data-lpignore="true"
-						onChange={(e) => setConfig((current) => ({ ...current, [field.key]: e.target.value }))}
-					/>
-				</div>
-			))}
+			{fields.map((field) => {
+				if (field.type === "switch") {
+					const checked = config[field.key] === "true";
+					return (
+						<div key={field.key} className="flex items-center justify-between rounded-lg border p-3">
+							<Label htmlFor={`${name}-${field.key}`}>{field.label}</Label>
+							<Switch
+								id={`${name}-${field.key}`}
+								checked={checked}
+								disabled={!hasUpdateAccess}
+								onCheckedChange={(next) => {
+									setIsDirty(true);
+									setConfig((current) => ({ ...current, [field.key]: next ? "true" : "false" }));
+								}}
+							/>
+						</div>
+					);
+				}
+				const rawValue = config[field.key] || "";
+				if (field.type === "textarea") {
+					return (
+						<div key={field.key} className="space-y-1">
+							<Label htmlFor={`${name}-${field.key}`}>{field.label}</Label>
+							<Textarea
+								id={`${name}-${field.key}`}
+								name={`${name}-${field.key}`}
+								rows={4}
+								className="font-mono text-xs"
+								placeholder={field.placeholder}
+								value={rawValue}
+								disabled={!hasUpdateAccess}
+								onChange={(e) => {
+									setIsDirty(true);
+									setConfig((current) => ({ ...current, [field.key]: e.target.value }));
+								}}
+							/>
+						</div>
+					);
+				}
+				const inputType =
+					field.type === "password" && rawValue.trim().startsWith("env.") ? "text" : field.type || "text";
+				return (
+					<div key={field.key} className="space-y-1">
+						<Label htmlFor={`${name}-${field.key}`}>{field.label}</Label>
+						<Input
+							id={`${name}-${field.key}`}
+							name={`${name}-${field.key}`}
+							type={inputType}
+							placeholder={field.placeholder}
+							value={rawValue}
+							disabled={!hasUpdateAccess}
+							autoComplete={field.type === "password" ? "new-password" : "off"}
+							data-1p-ignore="true"
+							data-lpignore="true"
+							onChange={(e) => {
+								setIsDirty(true);
+								setConfig((current) => ({ ...current, [field.key]: e.target.value }));
+							}}
+						/>
+					</div>
+				);
+			})}
 			<div className="flex justify-end gap-2">
 				{onDelete && (
 					<Button variant="outline" onClick={onDelete} disabled={isDeleting || saving || testing || !hasDeleteAccess}>

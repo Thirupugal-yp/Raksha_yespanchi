@@ -586,7 +586,7 @@ func (h *PluginsHandler) deletePlugin(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, 400, "Empty 'name' parameter not allowed")
 		return
 	}
-	if lib.IsBuiltinPlugin(name) || criticalBuiltinPlugins[name] {
+	if criticalBuiltinPlugins[name] {
 		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Built-in plugin %q cannot be deleted", name))
 		return
 	}

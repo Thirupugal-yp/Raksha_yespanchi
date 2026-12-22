@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage, useGetCoreConfigQuery, useUpdateCoreConfigMutation } from "@/lib/store";
 import { CoreConfig, DefaultCoreConfig } from "@/lib/types/config";
 import { parseArrayFromText } from "@/lib/utils/array";
-import { RbacOperation, RbacResource, useRbac, useRbacAny } from "@enterprise/lib";
+import { RbacOperation, RbacResource, useRbacAny } from "@enterprise/lib";
 import { Eye } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -18,11 +18,13 @@ export default function LoggingView() {
 	const config = gatewayConfig?.client_config;
 	const [updateCoreConfig, { isLoading }] = useUpdateCoreConfigMutation();
 	const [localConfig, setLocalConfig] = useState<CoreConfig>(DefaultCoreConfig);
+	const [retentionDaysText, setRetentionDaysText] = useState<string>(String(DefaultCoreConfig.log_retention_days));
 	const [loggingHeadersText, setLoggingHeadersText] = useState<string>("");
 
 	useEffect(() => {
 		if (config) {
 			setLocalConfig(config);
+			setRetentionDaysText(String(config.log_retention_days));
 			setLoggingHeadersText(config.logging_headers?.join(", ") || "");
 		}
 	}, [config]);
@@ -35,13 +37,23 @@ export default function LoggingView() {
 			localConfig.allow_per_request_content_storage_override !== config.allow_per_request_content_storage_override ||
 			localConfig.allow_per_request_raw_override !== config.allow_per_request_raw_override ||
 			localConfig.log_retention_days !== config.log_retention_days ||
+			retentionDaysText.trim() !== String(config.log_retention_days) ||
 			localConfig.hide_deleted_virtual_keys_in_filters !== config.hide_deleted_virtual_keys_in_filters ||
 			JSON.stringify(localConfig.logging_headers || []) !== JSON.stringify(config.logging_headers || [])
 		);
-	}, [config, localConfig]);
+	}, [config, localConfig, retentionDaysText]);
 
 	const handleConfigChange = useCallback((field: keyof CoreConfig, value: boolean | number | string[]) => {
 		setLocalConfig((prev) => ({ ...prev, [field]: value }));
+	}, []);
+
+	const handleRetentionDaysChange = useCallback((value: string) => {
+		setRetentionDaysText(value);
+		const trimmed = value.trim();
+		if (/^\d+$/.test(trimmed)) {
+			const parsed = Number.parseInt(trimmed, 10);
+			setLocalConfig((prev) => ({ ...prev, log_retention_days: parsed }));
+		}
 	}, []);
 
 	const handleLoggingHeadersChange = useCallback((value: string) => {
@@ -55,16 +67,23 @@ export default function LoggingView() {
 			return;
 		}
 
-		// Validate log retention days
-		if (localConfig.log_retention_days < 0) {
+		// Validate log retention days explicitly so an empty input never saves as 0
+		const trimmedRetention = retentionDaysText.trim();
+		if (!/^\d+$/.test(trimmedRetention)) {
+			toast.error("Log retention days must be a non-negative whole number");
+			return;
+		}
+		const retentionDays = Number.parseInt(trimmedRetention, 10);
+		if (retentionDays < 0) {
 			toast.error("Log retention days cannot be negative");
 			return;
 		}
 
+		const nextConfig: CoreConfig = { ...localConfig, log_retention_days: retentionDays };
 		try {
-			const retentionChanged = localConfig.log_retention_days !== config?.log_retention_days;
-			await updateCoreConfig({ ...gatewayConfig, client_config: localConfig }).unwrap();
-			if (retentionChanged && localConfig.log_retention_days === 0) {
+			const retentionChanged = retentionDays !== config?.log_retention_days;
+			await updateCoreConfig({ ...gatewayConfig, client_config: nextConfig }).unwrap();
+			if (retentionChanged && retentionDays === 0) {
 				toast.info("Logging configuration updated (auto-delete disabled, logs retained indefinitely).");
 			} else {
 				toast.success("Logging configuration updated successfully.");
@@ -72,7 +91,7 @@ export default function LoggingView() {
 		} catch (error) {
 			toast.error(getErrorMessage(error));
 		}
-	}, [gatewayConfig, config, localConfig, updateCoreConfig]);
+	}, [gatewayConfig, config, localConfig, retentionDaysText, updateCoreConfig]);
 
 	if (isConfigLoading) return <p className="p-4 text-sm">Loading logs settings…</p>;
 	if (configFailed || !config) {
@@ -205,7 +224,7 @@ export default function LoggingView() {
 				</div>
 
 				{/* Log Retention Days */}
-				{localConfig.enable_logging && gatewayConfig?.is_logs_connected && (
+				{gatewayConfig?.is_logs_connected && (
 					<div className="flex items-center justify-between space-x-2 rounded-sm border p-4">
 						<div className="space-y-0.5">
 							<Label htmlFor="log-retention-days" className="text-sm font-medium">
@@ -220,11 +239,9 @@ export default function LoggingView() {
 							id="log-retention-days"
 							type="number"
 							min="0"
-							value={localConfig.log_retention_days}
-							onChange={(e) => {
-								const value = parseInt(e.target.value);
-								handleConfigChange("log_retention_days", isNaN(value) ? 0 : Math.max(0, value));
-							}}
+							step="1"
+							value={retentionDaysText}
+							onChange={(e) => handleRetentionDaysChange(e.target.value)}
 							disabled={!hasSettingsUpdateAccess}
 							className="w-24"
 						/>

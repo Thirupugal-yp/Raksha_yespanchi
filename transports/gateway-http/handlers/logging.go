@@ -217,7 +217,11 @@ func (h *LoggingHandler) shouldHideDeletedVirtualKeysInFilters() bool {
 	if h == nil || h.config == nil {
 		return false
 	}
-	return h.config.ClientConfig.HideDeletedVirtualKeysInFilters
+	cc := h.config.GetClientConfigSnapshot()
+	if cc == nil {
+		return false
+	}
+	return cc.HideDeletedVirtualKeysInFilters
 }
 
 // keepLiveKeyPairs drops log-derived filter values whose IDs are no longer

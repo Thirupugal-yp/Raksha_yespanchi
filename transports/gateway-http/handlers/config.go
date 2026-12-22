@@ -666,10 +666,13 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 		updatedConfig.MaxRequestBodySizeMB = payload.ClientConfig.MaxRequestBodySizeMB
 	}
 
-	newCompat := payload.ClientConfig.Compat
-	oldCompat := currentConfig.Compat
-	compatChanged := newCompat != oldCompat
-	updatedConfig.Compat = newCompat
+	newCompat := currentConfig.Compat
+	compatChanged := false
+	if clientConfigFieldPresent(ctx.PostBody(), "compat") {
+		newCompat = payload.ClientConfig.Compat
+		compatChanged = newCompat != currentConfig.Compat
+		updatedConfig.Compat = newCompat
+	}
 
 	if payload.ClientConfig.MCPAgentDepth > 0 {
 		updatedConfig.MCPAgentDepth = payload.ClientConfig.MCPAgentDepth
@@ -711,6 +714,11 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 	}
 	updatedConfig.LogRetentionDays = payload.ClientConfig.LogRetentionDays
 
+	if errMsg := h.validateUpdateConfigSectionPermissions(ctx, currentConfig, updatedConfig, shouldReloadFrameworkConfig, authChanged, compatChanged, headerFilterChanged, dropExcessChanged, mcpSyncIntervalChanged); errMsg != "" {
+		SendError(ctx, fasthttp.StatusForbidden, errMsg)
+		return
+	}
+
 	// Phase 2: Persist validated configs first before applying live runtime mutations.
 	if err := h.store.ConfigStore.UpdateClientConfig(ctx, updatedConfig); err != nil {
 		logger.Warn("failed to save configuration: %v", err)
@@ -725,7 +733,7 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 			return
 		}
 	}
-	if preparedAuthConfig != nil {
+	if preparedAuthConfig != nil && authChanged {
 		if err := h.configManager.UpdateAuthConfig(ctx, preparedAuthConfig); err != nil {
 			_ = h.store.ConfigStore.UpdateClientConfig(ctx, currentConfig)
 			if shouldReloadFrameworkConfig && storedFramework != nil {
@@ -743,6 +751,7 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 	} else {
 		h.store.ClientConfig = updatedConfig
 	}
+	h.store.SyncClientConfigSnapshot()
 	if dropExcessChanged {
 		h.configManager.UpdateDropExcessRequests(ctx, updatedConfig.DropExcessRequests)
 	}
@@ -840,7 +849,7 @@ func (h *ConfigHandler) updateConfig(ctx *fasthttp.RequestCtx) {
 		}); err != nil {
 			logger.Warn("failed to set restart required config: %v", err)
 		}
-	} else if existing, err := h.store.ConfigStore.GetRestartRequiredConfig(ctx); err == nil && existing != nil && existing.Required && (strings.HasPrefix(existing.Reason, "Max request body size ") || strings.HasPrefix(existing.Reason, "Logging changed settings have been updated.")) {
+	} else if existing, err := h.store.ConfigStore.GetRestartRequiredConfig(ctx); err == nil && existing != nil && existing.Required && strings.HasPrefix(existing.Reason, "Max request body size ") {
 		if err := h.store.ConfigStore.ClearRestartRequiredConfig(ctx); err != nil {
 			logger.Warn("failed to clear restart required config: %v", err)
 		}
@@ -1128,6 +1137,115 @@ func (h *ConfigHandler) updateProxyConfig(ctx *fasthttp.RequestCtx) {
 		"status":  "success",
 		"message": "proxy configuration updated successfully",
 	})
+}
+
+// validateUpdateConfigSectionPermissions ensures callers with section-scoped
+// permissions (such as LogsSettings alone) cannot mutate unrelated sections
+// through the shared PUT /api/config endpoint.
+func (h *ConfigHandler) validateUpdateConfigSectionPermissions(
+	ctx *fasthttp.RequestCtx,
+	currentConfig *configstore.ClientConfig,
+	updatedConfig *configstore.ClientConfig,
+	shouldReloadFrameworkConfig bool,
+	authChanged bool,
+	compatChanged bool,
+	headerFilterChanged bool,
+	dropExcessChanged bool,
+	mcpSyncIntervalChanged bool,
+) string {
+	store := h.store.ConfigStore
+	enableLoggingChanged := (updatedConfig.EnableLogging == nil || *updatedConfig.EnableLogging) !=
+		(currentConfig.EnableLogging == nil || *currentConfig.EnableLogging)
+	logsChanged := enableLoggingChanged ||
+		updatedConfig.DisableContentLogging != currentConfig.DisableContentLogging ||
+		updatedConfig.AllowPerRequestContentStorageOverride != currentConfig.AllowPerRequestContentStorageOverride ||
+		updatedConfig.AllowPerRequestRawOverride != currentConfig.AllowPerRequestRawOverride ||
+		updatedConfig.LogRetentionDays != currentConfig.LogRetentionDays ||
+		updatedConfig.HideDeletedVirtualKeysInFilters != currentConfig.HideDeletedVirtualKeysInFilters ||
+		!slices.Equal(updatedConfig.LoggingHeaders, currentConfig.LoggingHeaders)
+	if logsChanged && !callerHasAnyPermission(ctx, store, [2]string{"LogsSettings", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update logging settings"
+	}
+
+	if !slices.Equal(updatedConfig.PrometheusLabels, currentConfig.PrometheusLabels) &&
+		!callerHasAnyPermission(ctx, store, [2]string{"LogsSettings", "Update"}, [2]string{"Observability", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update observability settings"
+	}
+
+	if compatChanged && !callerHasAnyPermission(ctx, store, [2]string{"Compatibility", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update compatibility settings"
+	}
+
+	perfChanged := updatedConfig.InitialPoolSize != currentConfig.InitialPoolSize ||
+		updatedConfig.MaxRequestBodySizeMB != currentConfig.MaxRequestBodySizeMB
+	if perfChanged && !callerHasAnyPermission(ctx, store, [2]string{"PerformanceTuning", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update performance tuning settings"
+	}
+
+	securityChanged := authChanged ||
+		updatedConfig.EnforceAuthOnInference != currentConfig.EnforceAuthOnInference ||
+		updatedConfig.AllowDirectKeys != currentConfig.AllowDirectKeys ||
+		!slices.Equal(updatedConfig.AllowedOrigins, currentConfig.AllowedOrigins) ||
+		!slices.Equal(updatedConfig.AllowedHeaders, currentConfig.AllowedHeaders) ||
+		!slices.Equal(updatedConfig.RequiredHeaders, currentConfig.RequiredHeaders) ||
+		!slices.Equal(updatedConfig.WhitelistedRoutes, currentConfig.WhitelistedRoutes)
+	if securityChanged && !callerHasAnyPermission(ctx, store, [2]string{"Security", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update security settings"
+	}
+
+	clientChanged := dropExcessChanged ||
+		updatedConfig.DisableDBPingsInHealth != currentConfig.DisableDBPingsInHealth ||
+		updatedConfig.DumpErrorsInConsoleLogs != currentConfig.DumpErrorsInConsoleLogs ||
+		updatedConfig.AsyncJobResultTTL != currentConfig.AsyncJobResultTTL ||
+		headerFilterChanged
+	if clientChanged && !callerHasAnyPermission(ctx, store, [2]string{"ClientSettings", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update client settings"
+	}
+
+	mcpChanged := updatedConfig.MCPAgentDepth != currentConfig.MCPAgentDepth ||
+		updatedConfig.MCPToolExecutionTimeout != currentConfig.MCPToolExecutionTimeout ||
+		updatedConfig.MCPCodeModeBindingLevel != currentConfig.MCPCodeModeBindingLevel ||
+		updatedConfig.MCPDisableAutoToolInject != currentConfig.MCPDisableAutoToolInject ||
+		mcpSyncIntervalChanged ||
+		updatedConfig.MCPEnableTempTokenAuth != currentConfig.MCPEnableTempTokenAuth ||
+		!secretVarsConfigEqual(updatedConfig.MCPExternalClientURL, currentConfig.MCPExternalClientURL) ||
+		updatedConfig.MCPServerAuthMode != currentConfig.MCPServerAuthMode ||
+		!oauth2ServerConfigEqual(updatedConfig.OAuth2ServerConfig, currentConfig.OAuth2ServerConfig)
+	if mcpChanged && !callerHasAnyPermission(ctx, store, [2]string{"MCPSettings", "Update"}, [2]string{"MCPGateway", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update MCP settings"
+	}
+
+	if updatedConfig.RoutingChainMaxDepth != currentConfig.RoutingChainMaxDepth &&
+		!callerHasAnyPermission(ctx, store, [2]string{"ModelSettings", "Update"}, [2]string{"PricingOverrides", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update model settings"
+	}
+
+	if shouldReloadFrameworkConfig &&
+		!callerHasAnyPermission(ctx, store, [2]string{"ModelSettings", "Update"}, [2]string{"PricingOverrides", "Update"}, [2]string{"MCPSettings", "Update"}, [2]string{"Settings", "Update"}) {
+		return "insufficient permissions to update framework settings"
+	}
+
+	return ""
+}
+
+func secretVarsConfigEqual(a, b *schemas.SecretVar) bool {
+	if a.GetRawRef() != b.GetRawRef() {
+		return false
+	}
+	return a.GetValue() == b.GetValue()
+}
+
+func oauth2ServerConfigEqual(a, b *configstoreTables.OAuth2ServerConfig) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return secretVarsConfigEqual(a.IssuerURL, b.IssuerURL) &&
+		a.AuthCodeTTL == b.AuthCodeTTL &&
+		a.AccessTokenTTL == b.AccessTokenTTL &&
+		a.DisableVKIdentity == b.DisableVKIdentity
 }
 
 // headerFilterConfigEqual compares two GlobalHeaderFilterConfig for equality

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -142,7 +143,8 @@ func (p *LoggerPlugin) contentLoggingEnabled(ctx *schemas.GatewayContext) bool {
 			}
 		}
 	}
-	return p.disableContentLogging == nil || !*p.disableContentLogging
+	cfg := p.runtimeConfig.Load()
+	return cfg == nil || !cfg.disableContentLogging
 }
 
 // applyMCPGovernanceFieldsToEntry stamps MCP log ownership from the request context.
@@ -375,12 +377,16 @@ func validateWriterConfig(config logstore.WriterConfig) error {
 	return nil
 }
 
+type loggingRuntimeConfig struct {
+	disableContentLogging bool
+	loggingHeaders        []string
+}
+
 // LoggerPlugin implements the schemas.LLMPlugin and schemas.MCPPlugin interfaces
 type LoggerPlugin struct {
 	ctx                    context.Context
 	store                  logstore.LogStore
-	disableContentLogging  *bool
-	loggingHeaders         *[]string // Pointer to live config slice for headers to capture in metadata
+	runtimeConfig          atomic.Pointer[loggingRuntimeConfig]
 	pricingManager         *modelcatalog.ModelCatalog
 	mcpCatalog             *mcpcatalog.MCPCatalog // MCP catalog for tool cost calculation
 	mu                     sync.Mutex
@@ -437,20 +443,18 @@ func Init(ctx context.Context, config *Config, logger schemas.Logger, logsStore 
 
 	batchCtx, batchCancel := context.WithCancel(ctx)
 	plugin := &LoggerPlugin{
-		ctx:                   ctx,
-		store:                 logsStore,
-		pricingManager:        pricingManager,
-		mcpCatalog:            mcpCatalog,
-		disableContentLogging: config.DisableContentLogging,
-		loggingHeaders:        config.LoggingHeaders,
-		done:                  make(chan struct{}),
-		logger:                logger,
-		writerConfig:          writerConfig,
-		writeQueue:            make(chan *writeQueueEntry, writerConfig.WriteQueueCapacity),
-		deferredUsageSem:      make(chan struct{}, writerConfig.DeferredUsageConcurrency),
-		batchCtx:              batchCtx,
-		batchCancel:           batchCancel,
-		batchWriterDone:       make(chan struct{}),
+		ctx:              ctx,
+		store:            logsStore,
+		pricingManager:   pricingManager,
+		mcpCatalog:       mcpCatalog,
+		done:             make(chan struct{}),
+		logger:           logger,
+		writerConfig:     writerConfig,
+		writeQueue:       make(chan *writeQueueEntry, writerConfig.WriteQueueCapacity),
+		deferredUsageSem: make(chan struct{}, writerConfig.DeferredUsageConcurrency),
+		batchCtx:         batchCtx,
+		batchCancel:      batchCancel,
+		batchWriterDone:  make(chan struct{}),
 		logMsgPool: sync.Pool{
 			New: func() any {
 				return &LogMessage{}
@@ -462,6 +466,11 @@ func Init(ctx context.Context, config *Config, logger schemas.Logger, logsStore 
 			},
 		},
 	}
+	var loggingHeaders []string
+	if config.LoggingHeaders != nil {
+		loggingHeaders = *config.LoggingHeaders
+	}
+	plugin.UpdateRuntimeConfig(config.DisableContentLogging != nil && *config.DisableContentLogging, loggingHeaders)
 
 	// Prewarm the pools for better performance at startup
 	for range 1000 {
@@ -522,6 +531,18 @@ func (p *LoggerPlugin) cleanupOldProcessingLogs() {
 	p.cleanupStalePendingLogs()
 }
 
+// UpdateRuntimeConfig atomically replaces the live content-logging and header-capture
+// snapshot so concurrent requests observe a consistent configuration without racing ClientConfig reloads.
+func (p *LoggerPlugin) UpdateRuntimeConfig(disableContentLogging bool, loggingHeaders []string) {
+	if p == nil {
+		return
+	}
+	p.runtimeConfig.Store(&loggingRuntimeConfig{
+		disableContentLogging: disableContentLogging,
+		loggingHeaders:        slices.Clone(loggingHeaders),
+	})
+}
+
 // SetLogCallback sets a callback function that will be called for each log entry
 func (p *LoggerPlugin) SetLogCallback(callback LogCallback) {
 	p.mu.Lock()
@@ -561,8 +582,8 @@ func (p *LoggerPlugin) captureLoggingHeaders(ctx *schemas.GatewayContext) map[st
 	var metadata map[string]any
 
 	// Check configured logging headers (supports wildcard patterns like "x-custom-*")
-	if p.loggingHeaders != nil {
-		for _, h := range *p.loggingHeaders {
+	if cfg := p.runtimeConfig.Load(); cfg != nil {
+		for _, h := range cfg.loggingHeaders {
 			pattern := strings.ToLower(strings.TrimSpace(h))
 			for hKey, hVal := range allHeaders {
 				if schemas.MatchHeaderPattern(hKey, pattern) {

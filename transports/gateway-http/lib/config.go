@@ -546,9 +546,10 @@ type Config struct {
 	oauth2SigningKey atomic.Pointer[configstoreTables.OAuth2SigningKey]
 
 	// In-memory storage
-	ServerConfig     *ServerConfig
-	ClientConfig     *configstore.ClientConfig
-	Providers        map[schemas.ModelProvider]configstore.ProviderConfig
+	ServerConfig         *ServerConfig
+	ClientConfig         *configstore.ClientConfig
+	clientConfigSnapshot atomic.Pointer[configstore.ClientConfig]
+	Providers            map[schemas.ModelProvider]configstore.ProviderConfig
 	MCPConfig        *schemas.MCPConfig
 	GovernanceConfig *configstore.GovernanceConfig
 	FrameworkConfig  *framework.FrameworkConfig
@@ -4983,26 +4984,65 @@ func (c *Config) GetProviderConfigRaw(provider schemas.ModelProvider) (*configst
 
 // HandlerStore interface implementation
 
+// SyncClientConfigSnapshot publishes an immutable copy of ClientConfig for lock-free
+// hot-path readers so concurrent /api/config saves never race request handling.
+func (c *Config) SyncClientConfigSnapshot() {
+	if c == nil || c.ClientConfig == nil {
+		return
+	}
+	snap := *c.ClientConfig
+	if snap.EnableLogging != nil {
+		v := *snap.EnableLogging
+		snap.EnableLogging = &v
+	}
+	snap.PrometheusLabels = slices.Clone(snap.PrometheusLabels)
+	snap.AllowedOrigins = slices.Clone(snap.AllowedOrigins)
+	snap.AllowedHeaders = slices.Clone(snap.AllowedHeaders)
+	snap.RequiredHeaders = slices.Clone(snap.RequiredHeaders)
+	snap.LoggingHeaders = slices.Clone(snap.LoggingHeaders)
+	snap.WhitelistedRoutes = slices.Clone(snap.WhitelistedRoutes)
+	c.clientConfigSnapshot.Store(&snap)
+}
+
+// GetClientConfigSnapshot returns the latest immutable ClientConfig snapshot,
+// falling back to c.ClientConfig when initialized directly in tests.
+func (c *Config) GetClientConfigSnapshot() *configstore.ClientConfig {
+	if c == nil {
+		return nil
+	}
+	if snap := c.clientConfigSnapshot.Load(); snap != nil {
+		return snap
+	}
+	return c.ClientConfig
+}
+
 // ShouldAllowPerRequestStorageOverride returns whether per-request content storage overrides are permitted.
 func (c *Config) ShouldAllowPerRequestStorageOverride() bool {
-	return c.ClientConfig.AllowPerRequestContentStorageOverride
+	cc := c.GetClientConfigSnapshot()
+	return cc != nil && cc.AllowPerRequestContentStorageOverride
 }
 
 // ShouldAllowPerRequestRawOverride returns whether per-request raw request/response overrides are permitted.
 func (c *Config) ShouldAllowPerRequestRawOverride() bool {
-	return c.ClientConfig.AllowPerRequestRawOverride
+	cc := c.GetClientConfigSnapshot()
+	return cc != nil && cc.AllowPerRequestRawOverride
 }
 
 // ShouldAllowDirectKeys returns whether callers may bypass the registered key pool via x-uf-direct-key header.
 func (c *Config) ShouldAllowDirectKeys() bool {
-	return c.ClientConfig.AllowDirectKeys
+	cc := c.GetClientConfigSnapshot()
+	return cc != nil && cc.AllowDirectKeys
 }
 
 // GetMCPExternalClientURL returns the configured external base URL Gateway uses as the
 // redirect_uri when acting as an OAuth client to upstream MCP servers, or empty string
 // if not configured. Resolves env var references automatically.
 func (c *Config) GetMCPExternalClientURL() string {
-	return c.ClientConfig.MCPExternalClientURL.GetValue()
+	cc := c.GetClientConfigSnapshot()
+	if cc == nil {
+		return ""
+	}
+	return cc.MCPExternalClientURL.GetValue()
 }
 
 // GetHeaderMatcher returns the precompiled header matcher for header filtering.

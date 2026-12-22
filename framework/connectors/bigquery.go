@@ -8,15 +8,25 @@ import (
 	"time"
 
 	"github.com/gateway/gateway/core/schemas"
+	"github.com/google/uuid"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/bigquery/v2"
 	"google.golang.org/api/option"
 )
 
 func bigqueryService(ctx context.Context, cfg Settings) (*bigquery.Service, string, string, string, error) {
-	projectID := configValue(cfg.Config, "project_id")
-	dataset := configValue(cfg.Config, "dataset")
-	table := configValue(cfg.Config, "table")
+	projectID, err := configValueChecked(cfg.Config, "project_id")
+	if err != nil {
+		return nil, "", "", "", err
+	}
+	dataset, err := configValueChecked(cfg.Config, "dataset")
+	if err != nil {
+		return nil, "", "", "", err
+	}
+	table, err := configValueChecked(cfg.Config, "table")
+	if err != nil {
+		return nil, "", "", "", err
+	}
 	if projectID == "" {
 		return nil, "", "", "", fmt.Errorf("project_id is required")
 	}
@@ -26,7 +36,10 @@ func bigqueryService(ctx context.Context, cfg Settings) (*bigquery.Service, stri
 	if table == "" {
 		table = "llm_logs"
 	}
-	credsJSON := configValue(cfg.Config, "credentials_json")
+	credsJSON, err := configValueChecked(cfg.Config, "credentials_json")
+	if err != nil {
+		return nil, "", "", "", err
+	}
 	if credsJSON == "" {
 		return nil, "", "", "", fmt.Errorf("credentials_json is required")
 	}
@@ -65,13 +78,20 @@ func insertBigQueryRow(ctx context.Context, svc *bigquery.Service, projectID, da
 	if err != nil {
 		return err
 	}
+	insertID := trace.RequestID
+	if insertID == "" {
+		insertID = trace.TraceID
+	}
+	if insertID == "" || insertID == "gateway-connector-test" {
+		insertID = uuid.NewString()
+	}
 	req := &bigquery.TableDataInsertAllRequest{
 		// Reject rows with missing columns so an incomplete table schema cannot
 		// silently discard trace fields.
 		IgnoreUnknownValues: false,
 		Rows: []*bigquery.TableDataInsertAllRequestRows{
 			{
-				InsertId: trace.TraceID,
+				InsertId: insertID,
 				Json:     row,
 			},
 		},

@@ -14,15 +14,24 @@ import (
 )
 
 func pubsubService(ctx context.Context, cfg Settings) (*pubsubapi.Service, string, string, error) {
-	projectID := configValue(cfg.Config, "project_id")
-	topic := configValue(cfg.Config, "topic")
+	projectID, err := configValueChecked(cfg.Config, "project_id")
+	if err != nil {
+		return nil, "", "", err
+	}
+	topic, err := configValueChecked(cfg.Config, "topic")
+	if err != nil {
+		return nil, "", "", err
+	}
 	if projectID == "" {
 		return nil, "", "", fmt.Errorf("project_id is required")
 	}
 	if topic == "" {
 		return nil, "", "", fmt.Errorf("topic is required")
 	}
-	credsJSON := configValue(cfg.Config, "credentials_json")
+	credsJSON, err := configValueChecked(cfg.Config, "credentials_json")
+	if err != nil {
+		return nil, "", "", err
+	}
 	if credsJSON == "" {
 		return nil, "", "", fmt.Errorf("credentials_json is required")
 	}

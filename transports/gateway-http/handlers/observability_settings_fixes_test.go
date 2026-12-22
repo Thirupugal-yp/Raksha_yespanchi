@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -238,6 +239,18 @@ func (s *configTestStore) UpdateFrameworkConfig(_ context.Context, cfg *configst
 	return nil
 }
 
+func (s *configTestStore) GetRestartRequiredConfig(_ context.Context) (*configstoreTables.RestartRequiredConfig, error) {
+	return nil, nil
+}
+
+func (s *configTestStore) SetRestartRequiredConfig(_ context.Context, _ *configstoreTables.RestartRequiredConfig) error {
+	return nil
+}
+
+func (s *configTestStore) ClearRestartRequiredConfig(_ context.Context) error {
+	return nil
+}
+
 type noopHandlersLogger struct{}
 
 func (noopHandlersLogger) Debug(string, ...any)                   {}
@@ -300,6 +313,153 @@ func TestUpdateConfigValidationIsTransactional(t *testing.T) {
 		}
 		if persisted.DropExcessRequests || persisted.LogRetentionDays != 30 {
 			t.Fatalf("DB ClientConfig was mutated despite validation error: %+v", persisted)
+		}
+	}
+}
+
+type noopConfigManager struct {
+	authUpdates int
+	reloads     int
+}
+
+func (m *noopConfigManager) UpdateAuthConfig(_ context.Context, _ *configstore.AuthConfig) error {
+	m.authUpdates++
+	return nil
+}
+func (m *noopConfigManager) ReloadClientConfigFromConfigStore(_ context.Context) error {
+	m.reloads++
+	return nil
+}
+func (m *noopConfigManager) UpdateSyncConfig(_ context.Context) error              { return nil }
+func (m *noopConfigManager) ForceReloadPricing(_ context.Context) error            { return nil }
+func (m *noopConfigManager) UpdateDropExcessRequests(_ context.Context, _ bool)    {}
+func (m *noopConfigManager) UpdateMCPToolManagerConfig(_ context.Context, _ int, _ int, _ string, _ bool) error {
+	return nil
+}
+func (m *noopConfigManager) ReloadPlugin(_ context.Context, _ string, _ *string, _ any, _ *schemas.PluginPlacement, _ *int) error {
+	return nil
+}
+func (m *noopConfigManager) RemovePlugin(_ context.Context, _ string) error { return nil }
+func (m *noopConfigManager) ReloadProxyConfig(_ context.Context, _ *configstoreTables.GlobalProxyConfig) error {
+	return nil
+}
+func (m *noopConfigManager) ReloadHeaderFilterConfig(_ context.Context, _ *configstoreTables.GlobalHeaderFilterConfig) error {
+	return nil
+}
+
+func TestShouldHideDeletedVirtualKeysInFiltersNilSafe(t *testing.T) {
+	if (&LoggingHandler{config: &lib.Config{}}).shouldHideDeletedVirtualKeysInFilters() {
+		t.Fatal("expected false when ClientConfig is nil")
+	}
+	cfg := &lib.Config{
+		ClientConfig: &configstore.ClientConfig{HideDeletedVirtualKeysInFilters: true},
+	}
+	cfg.SyncClientConfigSnapshot()
+	if !(&LoggingHandler{config: cfg}).shouldHideDeletedVirtualKeysInFilters() {
+		t.Fatal("expected true when HideDeletedVirtualKeysInFilters is enabled")
+	}
+}
+
+func TestUpdateConfigLogsSettingsScopedRBAC(t *testing.T) {
+	if logger == nil {
+		SetLogger(noopHandlersLogger{})
+	}
+	memStore := &configTestStore{
+		scimTestWorkspaceStore: newSCIMTestStore(t),
+		clientConfig: &configstore.ClientConfig{
+			EnableLogging:           schemas.Ptr(true),
+			LogRetentionDays:        30,
+			LoggingHeaders:          []string{"x-initial"},
+			DropExcessRequests:      false,
+			MCPCodeModeBindingLevel: "server",
+			Compat: configstore.CompatConfig{
+				ConvertTextToChat:      true,
+				ConvertChatToResponses: true,
+				ShouldDropParams:       true,
+				ShouldConvertParams:    true,
+			},
+		},
+	}
+	now := time.Now()
+	if err := memStore.CreateUser(t.Context(), &configstoreTables.TableUser{
+		ID:              "u-logs-only",
+		Username:        "logs_admin",
+		Role:            "sub_admin",
+		AllowedSections: "observability/logs-settings",
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if err := memStore.CreateSession(t.Context(), &configstoreTables.SessionsTable{
+		Token:     "tok-logs-only",
+		Username:  "logs_admin",
+		Role:      "sub_admin",
+		ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	mgr := &noopConfigManager{}
+	cfg := &lib.Config{
+		ConfigStore: memStore,
+		ClientConfig: &configstore.ClientConfig{
+			EnableLogging:           schemas.Ptr(true),
+			LogRetentionDays:        30,
+			LoggingHeaders:          []string{"x-initial"},
+			DropExcessRequests:      false,
+			MCPCodeModeBindingLevel: "server",
+			Compat: configstore.CompatConfig{
+				ConvertTextToChat:      true,
+				ConvertChatToResponses: true,
+				ShouldDropParams:       true,
+				ShouldConvertParams:    true,
+			},
+		},
+	}
+	h := NewConfigHandler(mgr, cfg)
+
+	// Allowed: saving only logging fields (both partial and full-echo UI payload) succeeds.
+	for _, body := range []string{
+		`{"client_config":{"enable_logging":true,"disable_content_logging":true,"log_retention_days":90,"logging_headers":["x-tenant"],"mcp_code_mode_binding_level":"server"}}`,
+		`{"client_config":{"enable_logging":false,"disable_content_logging":false,"allow_per_request_content_storage_override":true,"allow_per_request_raw_override":true,"hide_deleted_virtual_keys_in_filters":true,"log_retention_days":60,"logging_headers":["x-tenant","x-env"],"mcp_code_mode_binding_level":"server","compat":{"convert_text_to_chat":true,"convert_chat_to_responses":true,"should_drop_params":true,"should_convert_params":true}}}`,
+	} {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("PUT")
+		ctx.Request.SetRequestURI("/api/config")
+		ctx.Request.Header.Set("Authorization", "Bearer tok-logs-only")
+		ctx.Request.SetBodyString(body)
+		h.updateConfig(ctx)
+		if ctx.Response.StatusCode() != http.StatusOK {
+			t.Fatalf("expected 200 saving LogsSettings (%s), got %d (%s)", body, ctx.Response.StatusCode(), ctx.Response.Body())
+		}
+	}
+	if mgr.authUpdates != 0 {
+		t.Fatalf("expected unchanged auth_config not to trigger UpdateAuthConfig, got %d", mgr.authUpdates)
+	}
+	if cfg.ClientConfig.EnableLogging == nil || *cfg.ClientConfig.EnableLogging || !cfg.ClientConfig.AllowPerRequestContentStorageOverride || !cfg.ClientConfig.AllowPerRequestRawOverride || !cfg.ClientConfig.HideDeletedVirtualKeysInFilters || cfg.ClientConfig.LogRetentionDays != 60 || !slices.Equal(cfg.ClientConfig.LoggingHeaders, []string{"x-tenant", "x-env"}) {
+		t.Fatalf("logging settings not updated cleanly: %+v", cfg.ClientConfig)
+	}
+
+	// Forbidden: caller with only LogsSettings cannot modify unrelated sections.
+	for _, body := range []string{
+		`{"client_config":{"enable_logging":true,"log_retention_days":90,"logging_headers":["x-tenant"],"drop_excess_requests":true,"mcp_code_mode_binding_level":"server"}}`,
+		`{"client_config":{"enable_logging":true,"log_retention_days":90,"logging_headers":["x-tenant"],"enforce_auth_on_inference":true,"mcp_code_mode_binding_level":"server"}}`,
+		`{"client_config":{"enable_logging":true,"log_retention_days":90,"logging_headers":["x-tenant"],"compat":{"convert_text_to_chat":false},"mcp_code_mode_binding_level":"server"}}`,
+		`{"client_config":{"enable_logging":true,"log_retention_days":90,"logging_headers":["x-tenant"],"mcp_code_mode_binding_level":"server"},"framework_config":{"pricing_sync_interval":7200}}`,
+	} {
+		beforeUpdates := memStore.updateCalls
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("PUT")
+		ctx.Request.SetRequestURI("/api/config")
+		ctx.Request.Header.Set("Authorization", "Bearer tok-logs-only")
+		ctx.Request.SetBodyString(body)
+		h.updateConfig(ctx)
+		if ctx.Response.StatusCode() != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s, got %d (%s)", body, ctx.Response.StatusCode(), ctx.Response.Body())
+		}
+		if memStore.updateCalls != beforeUpdates {
+			t.Fatalf("expected 0 DB writes on 403, updateCalls went from %d to %d", beforeUpdates, memStore.updateCalls)
 		}
 	}
 }

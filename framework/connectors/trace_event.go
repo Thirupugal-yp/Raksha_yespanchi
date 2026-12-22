@@ -46,24 +46,10 @@ func traceEvent(trace *schemas.Trace) map[string]any {
 				primarySpan = span
 			}
 		case schemas.SpanKindMCPTool:
-			mcpEntry := map[string]any{
-				"span_id":     span.SpanID,
-				"name":        span.Name,
-				"status":      string(span.Status),
-				"duration_ms": span.EndTime.Sub(span.StartTime).Milliseconds(),
-			}
-			mergeMCPSpanAttrs(mcpEntry, span)
-			mcpSpans = append(mcpSpans, mcpEntry)
+			mcpSpans = append(mcpSpans, buildMCPSpanEntry(span))
 		case schemas.SpanKindMCPClient:
 			if span.Attributes != nil && span.Attributes[schemas.AttrToolName] != nil {
-				mcpEntry := map[string]any{
-					"span_id":     span.SpanID,
-					"name":        span.Name,
-					"status":      string(span.Status),
-					"duration_ms": span.EndTime.Sub(span.StartTime).Milliseconds(),
-				}
-				mergeMCPSpanAttrs(mcpEntry, span)
-				mcpSpans = append(mcpSpans, mcpEntry)
+				mcpSpans = append(mcpSpans, buildMCPSpanEntry(span))
 			}
 		default:
 			// Back-compat fallback for synthetic traces built in tests without SpanKind set.
@@ -85,6 +71,20 @@ func traceEvent(trace *schemas.Trace) map[string]any {
 		event["mcp_tools"] = mcpSpans
 	}
 	return event
+}
+
+func buildMCPSpanEntry(span *schemas.Span) map[string]any {
+	entry := map[string]any{
+		"span_id":     span.SpanID,
+		"name":        span.Name,
+		"status":      string(span.Status),
+		"duration_ms": span.EndTime.Sub(span.StartTime).Milliseconds(),
+	}
+	if span.StatusMsg != "" {
+		entry["status_message"] = span.StatusMsg
+	}
+	mergeMCPSpanAttrs(entry, span)
+	return entry
 }
 
 func mergeMCPSpanAttrs(event map[string]any, span *schemas.Span) {
@@ -114,10 +114,20 @@ func mergeMCPSpanAttrs(event map[string]any, span *schemas.Span) {
 		schemas.AttrGatewayBusinessUnitName,
 		schemas.AttrGatewayUserID,
 		schemas.AttrGatewayUserName,
+		schemas.AttrError,
+		schemas.AttrErrorType,
+		schemas.AttrErrorTypeSpec,
+		schemas.AttrErrorCode,
 		"error.message",
+		"error",
 	} {
 		if v, ok := span.Attributes[key]; ok && v != nil {
 			event[key] = v
+		}
+	}
+	if _, hasErr := event["error"]; !hasErr {
+		if v, ok := event[schemas.AttrError]; ok && v != nil {
+			event["error"] = v
 		}
 	}
 }
@@ -133,6 +143,8 @@ func mergeSpanAttrs(event map[string]any, span *schemas.Span) {
 		schemas.AttrResponseModel,
 		schemas.AttrOperationName,
 		schemas.AttrLegacyRequestType,
+		schemas.AttrFinishReason,
+		schemas.AttrFinishReasons,
 		schemas.AttrVirtualKeyID,
 		schemas.AttrVirtualKeyName,
 		schemas.AttrGatewayVirtualKeyID,
@@ -180,7 +192,13 @@ func mergeSpanAttrs(event map[string]any, span *schemas.Span) {
 		schemas.AttrUsageCost,
 		schemas.AttrUsageCacheReadInputTokens,
 		schemas.AttrUsageCacheCreationInputTokens,
+		schemas.AttrUsageReasoningOutputTokens,
 		schemas.AttrTimeToFirstToken,
+		schemas.AttrTimeToFirstChunk,
+		schemas.AttrError,
+		schemas.AttrErrorType,
+		schemas.AttrErrorTypeSpec,
+		schemas.AttrErrorCode,
 		"http.status_code",
 		"status_code",
 		"error.message",
@@ -188,6 +206,11 @@ func mergeSpanAttrs(event map[string]any, span *schemas.Span) {
 	} {
 		if v, ok := span.Attributes[key]; ok && v != nil {
 			event[key] = v
+		}
+	}
+	if _, hasErr := event["error"]; !hasErr {
+		if v, ok := event[schemas.AttrError]; ok && v != nil {
+			event["error"] = v
 		}
 	}
 }

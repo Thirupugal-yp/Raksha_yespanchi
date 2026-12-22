@@ -1,27 +1,33 @@
 package connectors
 
 import (
+	"fmt"
 	"os"
 	"strings"
 )
 
-func resolveValue(raw string) string {
+func resolveValueChecked(key, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return ""
+		return "", nil
 	}
 	if strings.HasPrefix(raw, "env.") {
-		if v, ok := os.LookupEnv(strings.TrimPrefix(raw, "env.")); ok {
-			return v
+		envName := strings.TrimSpace(strings.TrimPrefix(raw, "env."))
+		if envName == "" {
+			return "", fmt.Errorf("%s has empty env var name", key)
 		}
-		return ""
+		v, ok := os.LookupEnv(envName)
+		if !ok {
+			return "", fmt.Errorf("environment variable %s (for %s) is not set", envName, key)
+		}
+		return strings.TrimSpace(v), nil
 	}
-	return raw
+	return raw, nil
 }
 
-func configValue(cfg map[string]string, key string) string {
+func configValueChecked(cfg map[string]string, key string) (string, error) {
 	if cfg == nil {
-		return ""
+		return "", nil
 	}
-	return resolveValue(cfg[key])
+	return resolveValueChecked(key, cfg[key])
 }
