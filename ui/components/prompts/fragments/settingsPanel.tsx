@@ -788,13 +788,19 @@ export function SettingsPanel() {
 	const selectedModelValues = useMemo(() => {
 		if (allowedModels !== null && !isMemberOnly) {
 			if (allowedModels.length === 0) return [];
-			const explicitScopes = allowedModels.filter((s) => s && s !== "*" && !s.endsWith("/*"));
+			const optionValueLowerSet = new Set(modelOptions.map((option) => option.value.toLowerCase()));
+			const explicitScopes = allowedModels.filter(
+				(s) => s && s !== "*" && (optionValueLowerSet.has(s.toLowerCase()) || !s.endsWith("/*")),
+			);
 			if (explicitScopes.length > 0) {
+				const explicitLowerSet = new Set(explicitScopes.map((s) => s.toLowerCase()));
+				const nonWildcardScopes = explicitScopes.filter((s) => !s.endsWith("/*"));
 				return modelOptions
 					.filter((option) => {
-						if (explicitScopes.includes(option.value)) return true;
+						if (explicitLowerSet.has(option.value.toLowerCase())) return true;
+						if (nonWildcardScopes.length === 0) return false;
 						const pair = splitModelScope(option.value, provider);
-						return modelScopeAllows(explicitScopes, pair.provider, pair.model);
+						return modelScopeAllows(nonWildcardScopes, pair.provider, pair.model);
 					})
 					.map((option) => option.value);
 			}
