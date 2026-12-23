@@ -372,28 +372,33 @@ export function SettingsPanel() {
 		return opts;
 	}, [skillsData, skillId, isMemberOnly, allowedSkills]);
 
-	const isInitialLoading = isLoadingProviders || !hasLoadedAllKeys;
+	const isInitialLoading = isLoadingProviders || (!isMemberOnly && !hasLoadedAllKeys && !keysFailed);
 
 	const configuredProviders = useMemo(() => {
-		if (!hasLoadedAllKeys) {
+		if (!isMemberOnly && !hasLoadedAllKeys) {
 			return [];
 		}
 		// Only live Model Providers (never resurrect deleted/orphan key leftovers).
 		const liveProviders = (providers ?? []).filter((p) => p.provider_status !== "deleted");
 		const liveNames = new Set(liveProviders.map((p) => (p.name || "").trim().toLowerCase()).filter(Boolean));
 
-		// Connected = has a key under a live provider, or an active VK that references a live provider.
+		// Connected = has a key under a live provider (admins), or an active VK that references a live provider.
 		const keyedProviders = new Set(
-			(allKeys ?? [])
-				.map((k) => (k.provider || "").trim().toLowerCase())
-				.filter((name) => name && liveNames.has(name)),
+			isMemberOnly
+				? []
+				: (allKeys ?? [])
+						.map((k) => (k.provider || "").trim().toLowerCase())
+						.filter((name) => name && liveNames.has(name)),
 		);
 		const activeVirtualKeys = virtualKeysData?.virtual_keys?.filter((vk) => vk.is_active) ?? [];
 		const vkConfiguredProviders = new Set<string>();
+		let hasWildcardVkProvider = false;
 		for (const vk of activeVirtualKeys) {
 			for (const pc of vk.provider_configs ?? []) {
 				const prov = (pc.provider || "").trim().toLowerCase();
-				if (prov && prov !== "*" && liveNames.has(prov)) {
+				if (prov === "*") {
+					hasWildcardVkProvider = true;
+				} else if (prov && liveNames.has(prov)) {
 					vkConfiguredProviders.add(prov);
 				}
 			}
@@ -401,15 +406,16 @@ export function SettingsPanel() {
 
 		const isConnected = (name: string) => {
 			const lower = (name || "").toLowerCase();
-			return keyedProviders.has(lower) || vkConfiguredProviders.has(lower);
+			return keyedProviders.has(lower) || vkConfiguredProviders.has(lower) || (isMemberOnly && hasWildcardVkProvider);
 		};
 
 		return liveProviders.filter((p) => isConnected(p.name)).sort((a, b) => a.name.localeCompare(b.name));
-	}, [providers, virtualKeysData, allKeys, hasLoadedAllKeys]);
+	}, [providers, virtualKeysData, allKeys, hasLoadedAllKeys, isMemberOnly]);
 
 	// Clean up stale/deleted providers from selection (saved prompts, orphan keys, old VK refs).
 	useEffect(() => {
-		if (isMemberOnly || !hasLoadedAllKeys) return;
+		const vksStillLoading = !vkFailed && !fullVkData;
+		if (isMemberOnly || !hasLoadedAllKeys || isLoadingProviders || !providers || vksStillLoading) return;
 		const validNames = new Set(configuredProviders.map((p) => p.name.toLowerCase()));
 
 		if (allowedProviders && allowedProviders.length > 0) {
@@ -426,7 +432,7 @@ export function SettingsPanel() {
 		if (provider && !validNames.has(provider.toLowerCase())) {
 			onProviderChange("");
 		}
-	}, [isMemberOnly, hasLoadedAllKeys, configuredProviders, allowedProviders, setAllowedProviders, provider, onProviderChange]);
+	}, [isMemberOnly, hasLoadedAllKeys, isLoadingProviders, providers, vkFailed, fullVkData, configuredProviders, allowedProviders, setAllowedProviders, provider, onProviderChange]);
 
 	// Collect all VKs that are currently selected (from allowedVirtualKeys or virtualKeyId)
 	const selectedVirtualKeys = useMemo(() => {
@@ -520,16 +526,16 @@ export function SettingsPanel() {
 		// The assignable list is already scoped to this login (inherited keys + admin grants on the prompt).
 		const assignedIds = new Set((virtualKeysData?.virtual_keys ?? []).map((k) => k.id));
 		if (assignedIds.size === 0) return [];
-		if (allowedVirtualKeys === null) {
+		if (committedVkIds.size === 0) {
 			const legacyVK = selectedPrompt?.latest_version?.model_params?.virtual_key_id;
 			if (typeof legacyVK === "string" && legacyVK !== "__auto__" && legacyVK !== "__none__" && legacyVK.trim()) {
 				committedVkIds.add(legacyVK.trim());
 			}
-			if (committedVkIds.size === 0) {
-				// A legacy prompt without a saved VK scope inherits only the keys
-				// actually assigned to this signed-in user.
-				return allActive.filter((vk) => assignedIds.has(vk.id));
-			}
+		}
+		if (committedVkIds.size === 0 || committedVkIds.has("*")) {
+			// No specific VK restriction saved on the prompt (null, [], or ["*"]):
+			// show all active Virtual Keys authorized for this signed-in user.
+			return allActive.filter((vk) => assignedIds.has(vk.id));
 		}
 		const committedKeys = allActive.filter((vk) => committedVkIds.has(vk.id) && assignedIds.has(vk.id));
 		return committedKeys;
@@ -575,6 +581,8 @@ export function SettingsPanel() {
 
 	// Drop a provider that is no longer offered (never picks one for the user) (deleted providers never stay selected).
 	useEffect(() => {
+		const vksStillLoading = !vkFailed && (isMemberOnly ? !assignableVks : !fullVkData);
+		if (isLoadingProviders || !providers || vksStillLoading || (!isMemberOnly && !hasLoadedAllKeys)) return;
 		if (providerOptions.length === 0) {
 			if (provider) onProviderChange("");
 			return;
@@ -583,7 +591,7 @@ export function SettingsPanel() {
 		if (provider && !stillValid) {
 			onProviderChange("");
 		}
-	}, [providerOptions, provider, onProviderChange]);
+	}, [isLoadingProviders, providers, vkFailed, assignableVks, fullVkData, isMemberOnly, hasLoadedAllKeys, providerOptions, provider, onProviderChange]);
 
 	// When an admin opens an unconfigured prompt for a scoped audience, seed it
 	// from every active VK inherited by that user/team/customer. Saved empty arrays
@@ -780,18 +788,33 @@ export function SettingsPanel() {
 	const selectedModelValues = useMemo(() => {
 		if (allowedModels !== null && !isMemberOnly) {
 			if (allowedModels.length === 0) return [];
-			if (allowedModels.includes("*")) return modelOptions.map((option) => option.value);
-			return modelOptions.filter((option) => {
-				if (allowedModels.includes(option.value)) return true;
-				const pair = splitModelScope(option.value, provider);
-				return modelScopeAllows(allowedModels, pair.provider, pair.model);
-			}).map((option) => option.value);
+			const explicitScopes = allowedModels.filter((s) => s && s !== "*" && !s.endsWith("/*"));
+			if (explicitScopes.length > 0) {
+				return modelOptions
+					.filter((option) => {
+						if (explicitScopes.includes(option.value)) return true;
+						const pair = splitModelScope(option.value, provider);
+						return modelScopeAllows(explicitScopes, pair.provider, pair.model);
+					})
+					.map((option) => option.value);
+			}
+			// Wildcard ("*" or "provider/*") should never auto-select all models in the dropdown;
+			// only reflect the active model if one is explicitly set.
+			if (!model) return [];
+			return modelOptions
+				.filter((option) => {
+					const pair = splitModelScope(option.value, provider);
+					return pair.model.toLowerCase() === model.toLowerCase() && (!provider || pair.provider.toLowerCase() === provider.toLowerCase());
+				})
+				.map((option) => option.value);
 		}
 		if (!model) return [];
-		return modelOptions.filter((option) => {
-			const pair = splitModelScope(option.value, provider);
-			return pair.model.toLowerCase() === model.toLowerCase() && pair.provider.toLowerCase() === provider.toLowerCase();
-		}).map((option) => option.value);
+		return modelOptions
+			.filter((option) => {
+				const pair = splitModelScope(option.value, provider);
+				return pair.model.toLowerCase() === model.toLowerCase() && pair.provider.toLowerCase() === provider.toLowerCase();
+			})
+			.map((option) => option.value);
 	}, [allowedModels, modelOptions, provider, model, isMemberOnly]);
 
 	// Clear a model that is no longer offered for the current provider/VK (never picks one for the user)
@@ -1013,6 +1036,13 @@ export function SettingsPanel() {
 							className="min-h-0 flex-1 overflow-y-auto pt-0 pb-8 pr-1.5 custom-scrollbar"
 						>
 							<div className="space-y-3.5">
+								{keySelector}
+								{isMemberOnly && providerVirtualKeys.length === 0 && (
+									<p className="text-amber-600 text-xs" data-testid="settings-no-member-key">
+										No virtual key or API key is available for this prompt.
+									</p>
+								)}
+
 								<div className="flex flex-col gap-1.5" data-testid="settings-provider">
 									<Label className="text-muted-foreground text-xs font-medium uppercase">Provider</Label>
 									<ComboboxSelect
@@ -1083,13 +1113,15 @@ export function SettingsPanel() {
 												onModelChange("");
 												if (!isMemberOnly) setAllowedModels([]);
 											} else {
+												const explicitNext = next.filter((value) => value !== "*");
 												const currentScope = provider && model ? `${provider.toLowerCase()}/${model}` : model;
-												const activeScope = next.includes(currentScope) ? currentScope : next[next.length - 1] || next[0] || "";
+												const activeScope = explicitNext.includes(currentScope)
+													? currentScope
+													: explicitNext[explicitNext.length - 1] || explicitNext[0] || "";
 												if (!isMemberOnly) {
-													const isAllSelected = modelOptions.length > 0 && modelOptions.every((opt) => next.includes(opt.value));
-													setAllowedModels(next.includes("*") || isAllSelected ? ["*"] : next);
+													setAllowedModels(explicitNext);
 												}
-												if (activeScope && activeScope !== "*") {
+												if (activeScope) {
 													const target = splitModelScope(activeScope, provider);
 													if (target.provider && target.provider !== "*") setProvider(target.provider);
 													onModelChange(target.model);
@@ -1104,13 +1136,6 @@ export function SettingsPanel() {
 										data-testid="settings-model-select"
 									/>
 								</div>
-
-								{keySelector}
-								{isMemberOnly && providerVirtualKeys.length === 0 && (
-									<p className="text-amber-600 text-xs" data-testid="settings-no-member-key">
-										No virtual key or API key is available for this prompt.
-									</p>
-								)}
 								{isVkSelected && (!isMemberOnly || mcpIncludeTools === null || mcpIncludeTools.length > 0) && (
 									<div className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/20 p-2" data-testid="settings-mcp-status">
 										<div className="flex items-center justify-between">

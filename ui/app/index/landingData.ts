@@ -30,35 +30,35 @@ export const PAGE_META: Record<LandingNavId, { title: string; description: strin
 	},
 	products: {
 		title: "Products — Browser Guard & Universal Gateway | YP-RAKSHA",
-		description: "Endpoint DLP for consumer AI tools and an OpenAI-compatible production LLM gateway.",
+		description: "Endpoint data loss prevention for AI apps and an OpenAI-compatible gateway for production models.",
 	},
 	capabilities: {
 		title: "Capabilities | YP-RAKSHA",
-		description: "Redaction, semantic caching, virtual keys, audit, agents, and model failover.",
+		description: "Real-time redaction, semantic caching, virtual keys, audit logs, and automatic model failover.",
 	},
 	developers: {
 		title: "Developers — OpenAI-compatible quickstart | YP-RAKSHA",
-		description: "Point your base URL at the gateway. Caching, quotas, and failover without SDK rewrites.",
+		description: "Point your base URL at the gateway to enable caching, quotas, and failover with no SDK rewrites.",
 	},
 	models: {
 		title: "Models | YP-RAKSHA",
-		description: "One virtual key across OpenAI, Anthropic, Gemini, DeepSeek, Llama, and Mistral.",
+		description: "Use one virtual key across OpenAI, Anthropic, Google Gemini, DeepSeek, Meta Llama, and Mistral.",
 	},
 	pricing: {
 		title: "Pricing | YP-RAKSHA",
-		description: "Cloud sandbox, enterprise, and on-prem deployment options for security and platform teams.",
+		description: "Flexible cloud sandbox, enterprise, and on-prem deployment plans for security and platform teams.",
 	},
 	security: {
 		title: "Security & Compliance | YP-RAKSHA",
-		description: "SOC 2 ready controls, HIPAA/GDPR patterns, and on-prem or private VPC deployment.",
+		description: "SOC 2 ready controls, HIPAA and GDPR support, and private VPC or on-prem deployment.",
 	},
 	faq: {
 		title: "FAQ | YP-RAKSHA",
-		description: "Answers on Browser Guard, gateway spend, and fleet rollout.",
+		description: "Clear answers about Browser Guard, gateway cost savings, and company-wide rollout.",
 	},
 	"book-demo": {
 		title: "Book a Demo | YP-RAKSHA",
-		description: "Schedule a 20-minute architecture walkthrough of Browser Guard and the Universal AI Gateway.",
+		description: "Schedule a 20-minute walkthrough of Browser Guard and the Universal AI Gateway.",
 	},
 };
 
@@ -106,31 +106,46 @@ export const PRICING_PLANS = [
 		id: "sandbox",
 		name: "Cloud sandbox",
 		price: "Free trial",
-		blurb: "Evaluate gateway routing, caching, and virtual keys in a hosted sandbox.",
+		blurb: "Test gateway routing, semantic caching, and virtual keys in a hosted sandbox.",
 		cta: "Start Free Trial",
 		href: "/signup" as const,
 		featured: false,
-		items: ["OpenAI-compatible API", "Semantic cache preview", "Shared tenant limits", "Community support"],
+		items: [
+			"OpenAI-compatible API endpoint",
+			"Semantic cache preview",
+			"Shared sandbox rate limits",
+			"Community support",
+		],
 	},
 	{
 		id: "enterprise",
 		name: "Enterprise",
 		price: "Custom",
-		blurb: "Browser Guard + Gateway with SSO, policies, and dedicated success.",
+		blurb: "Full Browser Guard and Gateway protection with SSO, policy controls, and dedicated support.",
 		cta: "Contact Sales",
 		href: "/book-demo" as const,
 		featured: true,
-		items: ["Browser Guard fleet agents", "Hard spend & policy controls", "SSO / RBAC", "Priority SLA & onboarding"],
+		items: [
+			"Browser Guard endpoint agents",
+			"Team spend caps and policy rules",
+			"SSO and role-based access control",
+			"Priority SLA and guided onboarding",
+		],
 	},
 	{
 		id: "onprem",
 		name: "On-prem / VPC",
 		price: "Custom",
-		blurb: "Air-gapped or private cloud deployment for regulated environments.",
+		blurb: "Run inside your own private cloud or air-gapped network for strict compliance.",
 		cta: "Book Architecture Call",
 		href: "/book-demo" as const,
 		featured: false,
-		items: ["Self-hosted control plane", "Private model routes", "Custom retention", "Security review pack"],
+		items: [
+			"Self-hosted control plane",
+			"Private internal model routes",
+			"Custom log retention rules",
+			"Full security review package",
+		],
 	},
 ];
 
@@ -171,34 +186,64 @@ console.log(response.choices[0].message.content);`,
 };
 
 export const SUPPORTED_MODELS = [
-	{ name: "OpenAI GPT-4o", provider: "OpenAI", modality: "Chat, Tools, Vision", note: "Chat, tools, and vision on one route." },
-	{ name: "Anthropic Claude 3.7", provider: "Anthropic", modality: "Chat, Long context", note: "Long context and careful reasoning." },
-	{ name: "Google Gemini 2.0", provider: "Google", modality: "Multimodal", note: "Multimodal requests on the same API." },
-	{ name: "DeepSeek R1", provider: "DeepSeek", modality: "Reasoning", note: "Reasoning models without a second client." },
-	{ name: "Meta Llama 3.3", provider: "Meta", modality: "Open weights", note: "Open models behind the same virtual key." },
-	{ name: "Mistral Large", provider: "Mistral", modality: "Chat", note: "Additional providers on the same gateway." },
+	{
+		name: "OpenAI GPT-4o",
+		provider: "OpenAI",
+		modality: "Chat, Tools, Vision",
+		note: "Fast chat, tool calling, and vision through a single gateway route.",
+	},
+	{
+		name: "Anthropic Claude 3.7",
+		provider: "Anthropic",
+		modality: "Chat, Long context",
+		note: "Ideal for long documents, coding, and careful step-by-step reasoning.",
+	},
+	{
+		name: "Google Gemini 2.0",
+		provider: "Google",
+		modality: "Multimodal",
+		note: "Handle text, images, and multimodal prompts on the same API.",
+	},
+	{
+		name: "DeepSeek R1",
+		provider: "DeepSeek",
+		modality: "Reasoning",
+		note: "Run advanced reasoning models without maintaining a separate client.",
+	},
+	{
+		name: "Meta Llama 3.3",
+		provider: "Meta",
+		modality: "Open weights",
+		note: "Route open-weight models behind the same virtual key and budget rules.",
+	},
+	{
+		name: "Mistral Large",
+		provider: "Mistral",
+		modality: "Chat",
+		note: "Connect Mistral and regional providers through one unified gateway.",
+	},
 ];
 
 export const FAQS = [
 	{
-		q: "How does Browser Guard protect corporate data in employee AI web tools?",
-		a: "Browser Guard runs as a lightweight endpoint daemon on macOS and Windows. When staff use ChatGPT, Claude, or Grok, it inspects prompts and attachments in-flight and sanitizes API keys, passwords, customer PII, and proprietary code before data leaves the machine.",
+		q: "How does Browser Guard protect company data in AI web tools?",
+		a: "Browser Guard runs quietly on macOS and Windows devices. When employees use ChatGPT, Claude, or Grok, it checks prompts and file uploads in real time and masks API keys, passwords, customer details, and source code before anything leaves the device.",
 	},
 	{
-		q: "Does Browser Guard slow down employee browsing?",
-		a: "No. Inspection is dedicated to configured AI destinations. Overhead benchmarks under 0.8 ms, and normal web browsing stays native.",
+		q: "Does Browser Guard slow down everyday web browsing?",
+		a: "No. Inspection only runs on approved AI destinations, adding less than 0.8 ms of delay while regular websites load normally.",
 	},
 	{
-		q: "How does the Universal AI Gateway reduce API spend?",
-		a: "Semantic caching serves equivalent prompts from memory in under 10 ms with zero provider tokens — typically cutting LLM spend by 70% to 85%.",
+		q: "How does the Universal Gateway lower AI API costs?",
+		a: "Semantic caching recognizes similar prompts and returns stored answers in under 10 ms without calling the model provider—often cutting monthly token spend by 70% to 85%.",
 	},
 	{
-		q: "Can GATEWAY run on-premise or in a private VPC?",
-		a: "Yes. It ships as a Go binary with PostgreSQL and deploys on Kubernetes, Docker, AWS, Azure, or air-gapped bare metal.",
+		q: "Can we run YP-RAKSHA on-premise or in our private VPC?",
+		a: "Yes. It runs as a single Go service backed by PostgreSQL and deploys cleanly on Kubernetes, Docker, AWS, Azure, or air-gapped servers.",
 	},
 	{
-		q: "How do we deploy the desktop agent across the fleet?",
-		a: "Silent installers for Windows and macOS roll out through Intune, Jamf, Kandji, or Group Policy.",
+		q: "How do we roll out the desktop agent across employee laptops?",
+		a: "You can deploy silent macOS and Windows installers across your entire fleet using Intune, Jamf, Kandji, or Windows Group Policy.",
 	},
 ];
 
@@ -336,8 +381,26 @@ export const LANDING_STYLE = `
 .yp-float { animation: yp-float 5s ease-in-out infinite; }
 .yp-float-delay { animation: yp-float 5.8s ease-in-out 0.6s infinite; }
 .yp-bar-in { animation: yp-bar-in 600ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.yp-card-lift { transition: transform 200ms ease, box-shadow 200ms ease; }
-.yp-card-lift:hover { transform: translateY(-3px); box-shadow: 0 20px 48px rgba(15, 23, 42, 0.1); }
+.yp-card-lift {
+	transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+}
+.yp-card-lift:hover {
+	transform: translateY(-2px);
+	background-color: #ffffff;
+	border-color: rgba(47, 107, 255, 0.38);
+	box-shadow: 0 14px 32px rgba(11, 27, 58, 0.08);
+}
+.yp-card-featured {
+	background-color: #f5f8ff;
+	border-color: #2f6bff;
+	box-shadow: 0 10px 28px rgba(47, 107, 255, 0.1);
+}
+.yp-card-featured:hover {
+	transform: translateY(-2px);
+	background-color: #ffffff;
+	border-color: #1d56e6;
+	box-shadow: 0 16px 36px rgba(47, 107, 255, 0.16);
+}
 @media (prefers-reduced-motion: reduce) {
 	.yp-rise, .yp-rise-2, .yp-rise-3, .yp-soft, .yp-bar-in, .yp-float, .yp-float-delay, .yp-film-track, .yp-film-track-rev, .yp-hero-scan, .yp-hero-grid, .yp-orbit, .yp-orbit-delay, .yp-node, .yp-hero-stage, .yp-wave-beam, .yp-wave-beam-2, .yp-wave-beam-3, .yp-wave-beam-4, .yp-wave-beam-fast, .yp-wave-beam-slow {
 		animation: none !important;
@@ -346,7 +409,7 @@ export const LANDING_STYLE = `
 		stroke-dasharray: none !important;
 		filter: none !important;
 	}
-	.yp-card-lift:hover { transform: none; }
+	.yp-card-lift:hover, .yp-card-featured:hover { transform: none; }
 }
 .yp-live-dot { animation: yp-pulse 1.8s ease-in-out infinite; }
 /* Shared landing buttons — one size/radius/weight everywhere */
@@ -363,7 +426,7 @@ export const LANDING_STYLE = `
 	font-weight: 600;
 	line-height: 1;
 	white-space: nowrap;
-	transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+	transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
 	cursor: pointer;
 	text-decoration: none;
 }
@@ -375,25 +438,48 @@ export const LANDING_STYLE = `
 	border-color: #2f6bff;
 	color: #ffffff;
 }
-.yp-btn-primary:hover { background: #2457d6; border-color: #2457d6; color: #ffffff; }
+.yp-btn-primary:hover:not(:disabled) {
+	background: #2457d6;
+	border-color: #2457d6;
+	color: #ffffff;
+	box-shadow: 0 8px 20px rgba(47, 107, 255, 0.24);
+	transform: translateY(-1px);
+}
 .yp-btn-secondary {
 	background: #ffffff;
 	border-color: #d5deed;
 	color: #0b1b3a;
 }
-.yp-btn-secondary:hover { border-color: rgba(47, 107, 255, 0.45); color: #0b1b3a; }
+.yp-btn-secondary:hover:not(:disabled) {
+	background: #f5f8ff;
+	border-color: rgba(47, 107, 255, 0.45);
+	color: #0b1b3a;
+	transform: translateY(-1px);
+}
 .yp-btn-ghost {
-	background: rgba(255, 255, 255, 0.06);
-	border-color: rgba(255, 255, 255, 0.22);
+	background: rgba(255, 255, 255, 0.08);
+	backdrop-filter: blur(12px);
+	-webkit-backdrop-filter: blur(12px);
+	border-color: rgba(255, 255, 255, 0.24);
 	color: #ffffff;
 }
-.yp-btn-ghost:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.yp-btn-ghost:hover:not(:disabled) {
+	background: rgba(255, 255, 255, 0.16);
+	border-color: rgba(255, 255, 255, 0.42);
+	color: #ffffff;
+	transform: translateY(-1px);
+}
 .yp-btn-inverse {
 	background: #ffffff;
 	border-color: #ffffff;
 	color: #071225;
 }
-.yp-btn-inverse:hover { background: #eef3ff; border-color: #eef3ff; color: #071225; }
+.yp-btn-inverse:hover:not(:disabled) {
+	background: #eef3ff;
+	border-color: #eef3ff;
+	color: #071225;
+	transform: translateY(-1px);
+}
 .yp-btn-shine { position: relative; overflow: hidden; }
 .yp-btn-shine::after {
 	content: "";
@@ -405,10 +491,53 @@ export const LANDING_STYLE = `
 }
 .yp-btn-shine:hover::after { animation: yp-shine 700ms ease; }
 .yp-glass {
+	background: rgba(255, 255, 255, 0.38);
+	backdrop-filter: blur(14px) saturate(160%);
+	-webkit-backdrop-filter: blur(14px) saturate(160%);
+	border: 1px solid rgba(11, 27, 58, 0.15);
+	box-shadow: 0 4px 16px rgba(11, 27, 58, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+	color: #0b1b3a;
+}
+.yp-glass:hover:not(:disabled) {
 	background: rgba(255, 255, 255, 0.72);
-	backdrop-filter: blur(16px);
-	border: 1px solid rgba(213, 222, 237, 0.9);
-	box-shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
+	border-color: rgba(47, 107, 255, 0.42);
+	box-shadow: 0 10px 24px rgba(47, 107, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+	transform: translateY(-1px);
+}
+.yp-landing :is(button, a):focus-visible {
+	outline: 3px solid rgba(47, 107, 255, 0.55);
+	outline-offset: 3px;
+}
+.yp-model-filter {
+	border: 1px solid #d5deed;
+	background: #f4f7fc;
+	color: #475569;
+	transition: color 200ms ease, background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+	cursor: pointer;
+}
+.yp-model-filter[aria-pressed="false"]:hover {
+	border-color: rgba(47, 107, 255, 0.42);
+	background: #eaf0ff;
+	color: #0b1b3a;
+	transform: translateY(-1px);
+}
+.yp-model-filter[aria-pressed="true"] {
+	border-color: #2f6bff;
+	background: #2f6bff;
+	color: #ffffff;
+	box-shadow: 0 6px 16px rgba(47, 107, 255, 0.24);
+}
+.yp-model-filter[aria-pressed="true"]:hover {
+	border-color: #2457d6;
+	background: #2457d6;
+	color: #ffffff;
+}
+.yp-code-block {
+	background: linear-gradient(160deg, #0f172a 0%, #0b1220 100%);
+	box-shadow: 0 20px 48px rgba(7, 13, 24, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+@media (prefers-reduced-motion: reduce) {
+	.yp-card-lift, .yp-card-featured, .yp-btn, .yp-model-filter { transition: none !important; }
 }
 .yp-nav-link {
 	position: relative;

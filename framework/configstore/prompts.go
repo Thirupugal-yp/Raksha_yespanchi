@@ -444,7 +444,7 @@ func (s *RDBConfigStore) GetPromptSessions(ctx context.Context, promptID string,
 			q = q.Where("user_id = ? OR user_id = ''", userID)
 		}
 	}
-	if err := q.Order("created_at DESC").Find(&sessions).Error; err != nil {
+	if err := q.Order("updated_at DESC, created_at DESC").Find(&sessions).Error; err != nil {
 		return nil, err
 	}
 	return sessions, nil

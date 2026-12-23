@@ -2,6 +2,7 @@ import ModelProviderConfig from "@/app/workspace/providers/views/modelProviderCo
 import FullPageLoader from "@/components/fullPageLoader";
 import { QueryErrorBanner } from "@/components/queryErrorBanner";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { TruncatedLabel } from "@/components/ui/truncatedLabel";
 import { DefaultNetworkConfig, DefaultPerformanceConfig } from "@/lib/constants/config";
@@ -20,7 +21,7 @@ import { KnownProvider, ModelProviderName, ProviderStatus } from "@/lib/types/co
 import { cn } from "@/lib/utils";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Search, X } from "lucide-react";
 import { useQueryState } from "nuqs";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -51,6 +52,7 @@ export default function Providers() {
 	const [showDeleteProviderDialog, setShowDeleteProviderDialog] = useState(false);
 	const [pendingRedirection, setPendingRedirection] = useState<string | undefined>(undefined);
 	const [showCustomProviderSheet, setShowCustomProviderSheet] = useState(false);
+	const [configuredSearch, setConfiguredSearch] = useState("");
 	const [provider, setProvider] = useQueryState("provider");
 
 	const {
@@ -64,6 +66,13 @@ export default function Providers() {
 	const [createProvider] = useCreateProviderMutation();
 
 	const configuredProviders = (savedProviders ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+	const normalizedConfiguredSearch = configuredSearch.trim().toLowerCase();
+	const filteredConfiguredProviders = configuredProviders.filter((p) => {
+		if (!normalizedConfiguredSearch) return true;
+		const isCustom = !ProviderNames.includes(p.name as KnownProvider);
+		const label = isCustom ? p.name : (ProviderLabels[p.name as keyof typeof ProviderLabels] ?? p.name);
+		return label.toLowerCase().includes(normalizedConfiguredSearch) || p.name.toLowerCase().includes(normalizedConfiguredSearch);
+	});
 	const configuredProviderNamesArr = configuredProviders.map((p) => p.name);
 	const configuredProviderNamesKey = JSON.stringify(configuredProviderNamesArr);
 	const existingInSidebarNames = new Set(configuredProviders.map((p) => p.name));
@@ -225,46 +234,72 @@ export default function Providers() {
 							{configuredProviders.length > 0 && (
 								<div className="mb-4">
 									<div className="text-muted-foreground mb-2 text-xs font-medium">Configured Providers</div>
-									{configuredProviders.map((p) => {
-										const isCustom = !ProviderNames.includes(p.name as KnownProvider);
-										const label = isCustom ? p.name : ProviderLabels[p.name as keyof typeof ProviderLabels];
-										return (
-											<div
-												key={p.name}
-												data-testid={`provider-item-${p.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
-												className={cn(
-													"mb-1 flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm border px-3 text-sm",
-													selectedProvider?.name === p.name
-														? "bg-secondary opacity-100 hover:opacity-100"
-														: "hover:bg-secondary cursor-pointer border-transparent opacity-100 hover:border",
-												)}
-												onClick={(e) => {
-													e.preventDefault();
-													e.stopPropagation();
-													if (providerFormIsDirty) {
-														setPendingRedirection(p.name);
-														setShowRedirectionDialog(true);
-														return;
-													}
-													setProvider(p.name);
-												}}
+									<div className="relative mb-2">
+										<Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" />
+										<Input
+											type="text"
+											value={configuredSearch}
+											onChange={(e) => setConfiguredSearch(e.target.value)}
+											placeholder="Search providers..."
+											aria-label="Search configured providers"
+											data-testid="configured-providers-search"
+											className="h-8 pr-7 pl-8 text-xs"
+										/>
+										{configuredSearch && (
+											<button
+												type="button"
+												onClick={() => setConfiguredSearch("")}
+												aria-label="Clear search"
+												className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2"
 											>
-												<RenderProviderIcon
-													provider={(isCustom ? p.custom_provider_config?.base_provider_type : p.name) as ProviderIconType}
-													size="sm"
-													className="h-4 w-4 shrink-0"
-												/>
-												<TruncatedLabel className="flex-1 text-sm">{label}</TruncatedLabel>
-												<KeyDiscoveryFailedBadge provider={p} />
-												<ProviderStatusBadge status={p.provider_status} />
-												{isCustom && (
-													<Badge variant="secondary" className="text-muted-foreground ml-auto shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
-														CUSTOM
-													</Badge>
-												)}
-											</div>
-										);
-									})}
+												<X className="h-3.5 w-3.5" />
+											</button>
+										)}
+									</div>
+									{filteredConfiguredProviders.length === 0 ? (
+										<div className="text-muted-foreground py-3 text-center text-xs">No matching providers</div>
+									) : (
+										filteredConfiguredProviders.map((p) => {
+											const isCustom = !ProviderNames.includes(p.name as KnownProvider);
+											const label = isCustom ? p.name : ProviderLabels[p.name as keyof typeof ProviderLabels];
+											return (
+												<div
+													key={p.name}
+													data-testid={`provider-item-${p.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
+													className={cn(
+														"mb-1 flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm border px-3 text-sm",
+														selectedProvider?.name === p.name
+															? "bg-secondary opacity-100 hover:opacity-100"
+															: "hover:bg-secondary cursor-pointer border-transparent opacity-100 hover:border",
+													)}
+													onClick={(e) => {
+														e.preventDefault();
+														e.stopPropagation();
+														if (providerFormIsDirty) {
+															setPendingRedirection(p.name);
+															setShowRedirectionDialog(true);
+															return;
+														}
+														setProvider(p.name);
+													}}
+												>
+													<RenderProviderIcon
+														provider={(isCustom ? p.custom_provider_config?.base_provider_type : p.name) as ProviderIconType}
+														size="sm"
+														className="h-4 w-4 shrink-0"
+													/>
+													<TruncatedLabel className="flex-1 text-sm">{label}</TruncatedLabel>
+													<KeyDiscoveryFailedBadge provider={p} />
+													<ProviderStatusBadge status={p.provider_status} />
+													{isCustom && (
+														<Badge variant="secondary" className="text-muted-foreground ml-auto shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
+															CUSTOM
+														</Badge>
+													)}
+												</div>
+											);
+										})
+									)}
 								</div>
 							)}
 							{hasProviderCreateAccess ? (

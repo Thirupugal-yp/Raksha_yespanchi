@@ -189,7 +189,7 @@ export function PromptAccessDialog() {
 
 	useEffect(() => {
 		if (!isOpen) {
-			setTeamMembersMap({});
+			setTeamMembersMap((prev) => (Object.keys(prev).length === 0 ? prev : {}));
 			return;
 		}
 		const missingTeamIds = relevantTeamIds.filter((tid) => !(tid in teamMembersMap));
@@ -338,7 +338,6 @@ export function PromptAccessDialog() {
 			}).unwrap();
 
 			toast.success("Prompt access permissions updated successfully");
-			refetchAccess();
 			handleClose();
 		} catch (error) {
 			toast.error(getErrorMessage(error) || "Failed to update prompt access");

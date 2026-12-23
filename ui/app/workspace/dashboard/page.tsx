@@ -3,6 +3,12 @@ import { QueryErrorBanner } from "@/components/queryErrorBanner";
 import { DateTimePickerWithRange } from "@/components/ui/datePickerWithRange";
 import { ScrollArea } from "@/components/ui/scrollArea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+	type DashboardChartKey,
+	resolveChartType,
+	useDashboardChartPreferences,
+} from "@/lib/hooks/useDashboardChartPreferences";
+import { resolveDashboardPollingState, useDashboardPollingPreference } from "@/lib/hooks/useDashboardPollingPreference";
 import { useTimezonePreference } from "@/lib/hooks/useTimezonePreference";
 import { parseAsSafeArrayOf } from "@/lib/queryParamsParser";
 import { baseApi, getErrorMessage, useAppDispatch, useGetMCPAvailableFilterDataQuery, useIsAuthEnabledQuery } from "@/lib/store";
@@ -27,8 +33,6 @@ import { type OverviewTabViewHandle, OverviewTabView } from "./components/tabVie
 import { type ProviderUsageTabViewHandle, ProviderUsageTabView } from "./components/tabViews/providerUsageTabView";
 import type { DashboardData } from "./utils/exportUtils";
 
-const toChartType = (value: string): ChartType => (value === "line" ? "line" : "bar");
-
 export default function DashboardPage() {
 	const { data: authStatus } = useIsAuthEnabledQuery();
 	const isAdmin = authStatus?.role === "admin" || authStatus?.role === "sub_admin";
@@ -50,7 +54,7 @@ export default function DashboardPage() {
 			start_time: parseAsInteger.withDefault(defaultTimeRange.startTime),
 			end_time: parseAsInteger.withDefault(defaultTimeRange.endTime),
 			tab: parseAsString.withDefault("overview"),
-			polling: parseAsBoolean.withDefault(true).withOptions({ clearOnDefault: false }),
+			polling: parseAsBoolean.withOptions({ clearOnDefault: false }),
 			virtual_key_ids: parseAsSafeArrayOf.withDefault([]),
 			providers: parseAsSafeArrayOf.withDefault([]),
 			models: parseAsSafeArrayOf.withDefault([]),
@@ -62,21 +66,21 @@ export default function DashboardPage() {
 			stop_reasons: parseAsSafeArrayOf.withDefault([]),
 			missing_cost_only: parseAsBoolean.withDefault(false),
 			metadata_filters: parseAsString.withDefault(""),
-			volume_chart: parseAsString.withDefault("bar"),
-			token_chart: parseAsString.withDefault("bar"),
-			cost_chart: parseAsString.withDefault("bar"),
-			model_chart: parseAsString.withDefault("bar"),
-			latency_chart: parseAsString.withDefault("bar"),
+			volume_chart: parseAsString,
+			token_chart: parseAsString,
+			cost_chart: parseAsString,
+			model_chart: parseAsString,
+			latency_chart: parseAsString,
 			cost_model: parseAsString.withDefault("all"),
 			usage_model: parseAsString.withDefault("all"),
-			provider_cost_chart: parseAsString.withDefault("bar"),
-			provider_token_chart: parseAsString.withDefault("bar"),
-			provider_latency_chart: parseAsString.withDefault("bar"),
+			provider_cost_chart: parseAsString,
+			provider_token_chart: parseAsString,
+			provider_latency_chart: parseAsString,
 			provider_cost_provider: parseAsString.withDefault("all"),
 			provider_token_provider: parseAsString.withDefault("all"),
 			provider_latency_provider: parseAsString.withDefault("all"),
-			mcp_volume_chart: parseAsString.withDefault("bar"),
-			mcp_cost_chart: parseAsString.withDefault("bar"),
+			mcp_volume_chart: parseAsString,
+			mcp_cost_chart: parseAsString,
 			mcp_tool_names: parseAsString.withDefault(""),
 			mcp_server_labels: parseAsString.withDefault(""),
 			parent_request_id: parseAsString.withDefault(""),
@@ -235,32 +239,70 @@ export default function DashboardPage() {
 		virtualKeyRankingsRef,
 	];
 
+	const pdfOverviewRef = useRef<OverviewTabViewHandle>(null);
+	const pdfProviderRef = useRef<ProviderUsageTabViewHandle>(null);
+	const pdfMcpRef = useRef<MCPTabViewHandle>(null);
+	const pdfModelRankingsRef = useRef<ModelRankingsTabViewHandle>(null);
+	const pdfTeamRankingsRef = useRef<DimensionRankingsTabViewHandle>(null);
+	const pdfCustomerRankingsRef = useRef<DimensionRankingsTabViewHandle>(null);
+	const pdfBuRankingsRef = useRef<DimensionRankingsTabViewHandle>(null);
+	const pdfUserRankingsRef = useRef<DimensionRankingsTabViewHandle>(null);
+	const pdfVirtualKeyRankingsRef = useRef<DimensionRankingsTabViewHandle>(null);
+
+	const pdfRefs = [
+		pdfOverviewRef,
+		pdfProviderRef,
+		pdfMcpRef,
+		pdfModelRankingsRef,
+		pdfTeamRankingsRef,
+		pdfCustomerRankingsRef,
+		pdfBuRankingsRef,
+		pdfUserRankingsRef,
+		pdfVirtualKeyRankingsRef,
+	];
+
 	const handlePreloadData = useCallback(async (): Promise<DashboardData> => {
-		const loaded = await Promise.all(allRefs.map((r) => r.current?.loadData()));
-		const merged: Partial<DashboardData> = {};
-		for (const part of loaded) {
-			if (part) Object.assign(merged, part);
+		const needOffscreen = allRefs.some((r) => !r.current);
+		if (needOffscreen) {
+			setPdfMode(true);
+			await new Promise<void>((resolve) => {
+				requestAnimationFrame(() => {
+					requestAnimationFrame(() => resolve());
+				});
+			});
 		}
-		return {
-			histogramData: null,
-			tokenData: null,
-			costData: null,
-			modelData: null,
-			latencyData: null,
-			providerCostData: null,
-			providerTokenData: null,
-			providerLatencyData: null,
-			rankingsData: null,
-			teamRankingsData: null,
-			customerRankingsData: null,
-			buRankingsData: null,
-			userRankingsData: null,
-			virtualKeyRankingsData: null,
-			mcpHistogramData: null,
-			mcpCostData: null,
-			mcpTopToolsData: null,
-			...merged,
-		};
+		try {
+			const refsToLoad = needOffscreen ? pdfRefs : allRefs;
+			const loaded = await Promise.all(refsToLoad.map((r) => r.current?.loadData()));
+			const merged: Partial<DashboardData> = {};
+			for (const part of loaded) {
+				if (part) Object.assign(merged, part);
+			}
+			return {
+				histogramData: null,
+				tokenData: null,
+				costData: null,
+				modelData: null,
+				latencyData: null,
+				providerCostData: null,
+				providerTokenData: null,
+				providerLatencyData: null,
+				rankingsData: null,
+				teamRankingsData: null,
+				customerRankingsData: null,
+				buRankingsData: null,
+				userRankingsData: null,
+				virtualKeyRankingsData: null,
+				mcpHistogramData: null,
+				mcpCostData: null,
+				mcpTopToolsData: null,
+				...merged,
+			};
+		} finally {
+			if (needOffscreen) {
+				setPdfMode(false);
+			}
+		}
 	}, []);
 
 	// Tab change handler
@@ -271,17 +313,51 @@ export default function DashboardPage() {
 		[setUrlState],
 	);
 
-	// Chart type toggles
-	const handleVolumeChartToggle = useCallback((type: ChartType) => setUrlState({ volume_chart: type }), [setUrlState]);
-	const handleTokenChartToggle = useCallback((type: ChartType) => setUrlState({ token_chart: type }), [setUrlState]);
-	const handleCostChartToggle = useCallback((type: ChartType) => setUrlState({ cost_chart: type }), [setUrlState]);
-	const handleModelChartToggle = useCallback((type: ChartType) => setUrlState({ model_chart: type }), [setUrlState]);
-	const handleLatencyChartToggle = useCallback((type: ChartType) => setUrlState({ latency_chart: type }), [setUrlState]);
-	const handleProviderCostChartToggle = useCallback((type: ChartType) => setUrlState({ provider_cost_chart: type }), [setUrlState]);
-	const handleProviderTokenChartToggle = useCallback((type: ChartType) => setUrlState({ provider_token_chart: type }), [setUrlState]);
-	const handleProviderLatencyChartToggle = useCallback((type: ChartType) => setUrlState({ provider_latency_chart: type }), [setUrlState]);
-	const handleMcpVolumeChartToggle = useCallback((type: ChartType) => setUrlState({ mcp_volume_chart: type }), [setUrlState]);
-	const handleMcpCostChartToggle = useCallback((type: ChartType) => setUrlState({ mcp_cost_chart: type }), [setUrlState]);
+	// Chart type toggles (persisted in localStorage + URL query params)
+	const [chartPrefs, setChartPreference] = useDashboardChartPreferences();
+	const volumeChartType = resolveChartType(urlState.volume_chart, chartPrefs.volume_chart);
+	const tokenChartType = resolveChartType(urlState.token_chart, chartPrefs.token_chart);
+	const costChartType = resolveChartType(urlState.cost_chart, chartPrefs.cost_chart);
+	const modelChartType = resolveChartType(urlState.model_chart, chartPrefs.model_chart);
+	const latencyChartType = resolveChartType(urlState.latency_chart, chartPrefs.latency_chart);
+	const providerCostChartType = resolveChartType(urlState.provider_cost_chart, chartPrefs.provider_cost_chart);
+	const providerTokenChartType = resolveChartType(urlState.provider_token_chart, chartPrefs.provider_token_chart);
+	const providerLatencyChartType = resolveChartType(urlState.provider_latency_chart, chartPrefs.provider_latency_chart);
+	const mcpVolumeChartType = resolveChartType(urlState.mcp_volume_chart, chartPrefs.mcp_volume_chart);
+	const mcpCostChartType = resolveChartType(urlState.mcp_cost_chart, chartPrefs.mcp_cost_chart);
+
+	const handleChartTypeToggle = useCallback(
+		(key: DashboardChartKey, type: ChartType) => {
+			setChartPreference(key, type);
+			setUrlState({ [key]: type });
+		},
+		[setChartPreference, setUrlState],
+	);
+	const handleVolumeChartToggle = useCallback((type: ChartType) => handleChartTypeToggle("volume_chart", type), [handleChartTypeToggle]);
+	const handleTokenChartToggle = useCallback((type: ChartType) => handleChartTypeToggle("token_chart", type), [handleChartTypeToggle]);
+	const handleCostChartToggle = useCallback((type: ChartType) => handleChartTypeToggle("cost_chart", type), [handleChartTypeToggle]);
+	const handleModelChartToggle = useCallback((type: ChartType) => handleChartTypeToggle("model_chart", type), [handleChartTypeToggle]);
+	const handleLatencyChartToggle = useCallback((type: ChartType) => handleChartTypeToggle("latency_chart", type), [handleChartTypeToggle]);
+	const handleProviderCostChartToggle = useCallback(
+		(type: ChartType) => handleChartTypeToggle("provider_cost_chart", type),
+		[handleChartTypeToggle],
+	);
+	const handleProviderTokenChartToggle = useCallback(
+		(type: ChartType) => handleChartTypeToggle("provider_token_chart", type),
+		[handleChartTypeToggle],
+	);
+	const handleProviderLatencyChartToggle = useCallback(
+		(type: ChartType) => handleChartTypeToggle("provider_latency_chart", type),
+		[handleChartTypeToggle],
+	);
+	const handleMcpVolumeChartToggle = useCallback(
+		(type: ChartType) => handleChartTypeToggle("mcp_volume_chart", type),
+		[handleChartTypeToggle],
+	);
+	const handleMcpCostChartToggle = useCallback(
+		(type: ChartType) => handleChartTypeToggle("mcp_cost_chart", type),
+		[handleChartTypeToggle],
+	);
 
 	// Model / provider filter changes
 	const handleCostModelChange = useCallback((model: string) => setUrlState({ cost_model: model }), [setUrlState]);
@@ -372,83 +448,50 @@ export default function DashboardPage() {
 		[setUrlState],
 	);
 
-	// PDF export mode
+	// PDF export mode — renders sections in an off-screen container so visible tabs are never mutated
 	const [pdfMode, setPdfMode] = useState(false);
-	const dashboardMinHeightRef = useRef<string>("");
-	const hiddenTabsRef = useRef<HTMLElement[]>([]);
+	const [pdfCaptureWidth, setPdfCaptureWidth] = useState(1280);
+	const tabsContainerRef = useRef<HTMLDivElement>(null);
+	const pdfCaptureRef = useRef<HTMLDivElement>(null);
 
 	const handlePdfExport = useCallback(async (): Promise<HTMLElement[]> => {
-		await handlePreloadData();
+		const measuredWidth = tabsContainerRef.current?.clientWidth ?? 0;
+		setPdfCaptureWidth(Math.max(measuredWidth, 1280));
 		setPdfMode(true);
 
+		// Wait for off-screen tab views to mount and bind their refs
 		await new Promise<void>((resolve) => {
 			requestAnimationFrame(() => {
 				requestAnimationFrame(() => resolve());
 			});
 		});
 
-		const hiddenTabs = document.querySelectorAll<HTMLElement>('[data-slot="tabs-content"][hidden]');
-		hiddenTabsRef.current = Array.from(hiddenTabs);
-		for (const tab of hiddenTabs) {
-			tab.removeAttribute("hidden");
-			tab.style.display = "block";
-		}
+		// Preload all 9 off-screen sections so unvisited tabs are not captured as loading skeletons
+		await Promise.all(pdfRefs.map((r) => r.current?.loadData()));
 
-		const dashboardEl = document.getElementById("dashboard-root");
-		if (dashboardEl) {
-			dashboardMinHeightRef.current = dashboardEl.style.minHeight;
-			dashboardEl.style.minHeight = "0";
-		}
-
-		window.dispatchEvent(new Event("resize"));
+		// Allow React + Recharts SVG animations/layouts to settle before html2canvas capture
+		await new Promise<void>((resolve) => setTimeout(resolve, 500));
 		await new Promise<void>((resolve) => {
 			requestAnimationFrame(() => {
 				requestAnimationFrame(() => resolve());
 			});
 		});
 
-		const ids = [
-			"dashboard-section-overview",
-			"dashboard-section-provider-usage",
-			"dashboard-section-rankings",
-			"dashboard-section-mcp",
-			"dashboard-section-team-rankings",
-			"dashboard-section-customer-rankings",
-			"dashboard-section-bu-rankings",
-			"dashboard-section-user-rankings",
-			"dashboard-section-virtual-key-rankings",
-		];
-		return ids.flatMap((id, index) => {
-			const el = document.getElementById(id);
-			if (!el) return [];
-			el.dataset.pdfIndex = String(index);
-			return [el];
-		});
-	}, [handlePreloadData]);
+		const sections = pdfCaptureRef.current?.querySelectorAll<HTMLElement>("[data-pdf-index]");
+		return sections ? Array.from(sections) : [];
+	}, []);
 
 	const handlePdfExportDone = useCallback(() => {
-		const dashboardEl = document.getElementById("dashboard-root");
-		if (dashboardEl) {
-			dashboardEl.style.minHeight = dashboardMinHeightRef.current;
-		}
-
-		for (const tab of hiddenTabsRef.current) {
-			tab.setAttribute("hidden", "");
-			tab.style.display = "";
-		}
-		hiddenTabsRef.current = [];
-
 		setPdfMode(false);
 	}, []);
 
 	const dispatch = useAppDispatch();
 	const [isRefreshing, setIsRefreshing] = useState(false);
 
+	const [pollingPreference, setPollingPreference, isPollingHydrated] = useDashboardPollingPreference();
+
 	const activeTab = urlState.tab || "overview";
-	const polling = urlState.polling;
-	// 5s polling interval when live mode is on
-	const DASHBOARD_POLLING_INTERVAL = 5000;
-	const pollingInterval = polling ? DASHBOARD_POLLING_INTERVAL : 0;
+	const { polling, pollingInterval } = resolveDashboardPollingState(urlState.polling, pollingPreference, isPollingHydrated);
 
 	// Live sliding time range when a relative period is active
 	const liveUnixRange = useMemo(() => {
@@ -492,6 +535,7 @@ export default function DashboardPage() {
 
 	const handlePollToggle = useCallback(
 		(enabled: boolean) => {
+			setPollingPreference(enabled);
 			if (enabled) {
 				if (!urlState.period) {
 					const { from, to } = getRangeForPeriod("1h");
@@ -508,7 +552,7 @@ export default function DashboardPage() {
 			}
 			setUrlState({ polling: false });
 		},
-		[setUrlState, urlState.period],
+		[setPollingPreference, setUrlState, urlState.period],
 	);
 
 	return (
@@ -622,7 +666,7 @@ export default function DashboardPage() {
 					</div>
 				</div>
 
-				<div className="p-4">
+				<div ref={tabsContainerRef} className="p-4">
 					{/* Tabs */}
 					<Tabs value={activeTab} onValueChange={handleTabChange}>
 						<div className="mb-2 max-w-full overflow-x-auto">
@@ -658,19 +702,19 @@ export default function DashboardPage() {
 						</div>
 
 						{/* Overview Tab */}
-						<TabsContent value="overview" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="overview">
 							<div id="dashboard-section-overview">
 								<OverviewTabView
 									ref={overviewRef}
 									filters={filters}
-									active={activeTab === "overview" || pdfMode}
+									active={activeTab === "overview"}
 									startTime={effectiveStartTime}
 									endTime={effectiveEndTime}
-									volumeChartType={toChartType(urlState.volume_chart)}
-									tokenChartType={toChartType(urlState.token_chart)}
-									costChartType={toChartType(urlState.cost_chart)}
-									modelChartType={toChartType(urlState.model_chart)}
-									latencyChartType={toChartType(urlState.latency_chart)}
+									volumeChartType={volumeChartType}
+									tokenChartType={tokenChartType}
+									costChartType={costChartType}
+									modelChartType={modelChartType}
+									latencyChartType={latencyChartType}
 									costModel={urlState.cost_model}
 									usageModel={urlState.usage_model}
 									pollingInterval={pollingInterval}
@@ -686,17 +730,17 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* Provider Usage Tab */}
-						<TabsContent value="provider-usage" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="provider-usage">
 							<div id="dashboard-section-provider-usage">
 								<ProviderUsageTabView
 									ref={providerRef}
 									filters={filters}
-									active={activeTab === "provider-usage" || pdfMode}
+									active={activeTab === "provider-usage"}
 									startTime={effectiveStartTime}
 									endTime={effectiveEndTime}
-									providerCostChartType={toChartType(urlState.provider_cost_chart)}
-									providerTokenChartType={toChartType(urlState.provider_token_chart)}
-									providerLatencyChartType={toChartType(urlState.provider_latency_chart)}
+									providerCostChartType={providerCostChartType}
+									providerTokenChartType={providerTokenChartType}
+									providerLatencyChartType={providerLatencyChartType}
 									providerCostProvider={urlState.provider_cost_provider}
 									providerTokenProvider={urlState.provider_token_provider}
 									providerLatencyProvider={urlState.provider_latency_provider}
@@ -712,12 +756,12 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* Model Rankings Tab */}
-						<TabsContent value="rankings" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="rankings">
 							<div id="dashboard-section-rankings">
 								<ModelRankingsTabView
 									ref={modelRankingsRef}
 									filters={filters}
-									active={activeTab === "rankings" || pdfMode}
+									active={activeTab === "rankings"}
 									startTime={effectiveStartTime}
 									endTime={effectiveEndTime}
 									pollingInterval={pollingInterval}
@@ -726,16 +770,16 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* MCP Tab */}
-						<TabsContent value="mcp" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="mcp">
 							<div id="dashboard-section-mcp">
 								<MCPTabView
 									ref={mcpRef}
 									filters={mcpFilters}
-									active={activeTab === "mcp" || pdfMode}
+									active={activeTab === "mcp"}
 									startTime={effectiveStartTime}
 									endTime={effectiveEndTime}
-									mcpVolumeChartType={toChartType(urlState.mcp_volume_chart)}
-									mcpCostChartType={toChartType(urlState.mcp_cost_chart)}
+									mcpVolumeChartType={mcpVolumeChartType}
+									mcpCostChartType={mcpCostChartType}
 									pollingInterval={pollingInterval}
 									onMcpVolumeChartToggle={handleMcpVolumeChartToggle}
 									onMcpCostChartToggle={handleMcpCostChartToggle}
@@ -744,12 +788,12 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* Team Rankings Tab */}
-						<TabsContent value="team-rankings" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="team-rankings">
 							<div id="dashboard-section-team-rankings">
 								<DimensionRankingsTabView
 									ref={teamRankingsRef}
 									filters={filters}
-									active={activeTab === "team-rankings" || pdfMode}
+									active={activeTab === "team-rankings"}
 									dimension="team"
 									dimensionLabel="Team"
 									testIdPrefix="dashboard-team-rankings"
@@ -760,12 +804,12 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* Customer Rankings Tab */}
-						<TabsContent value="customer-rankings" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="customer-rankings">
 							<div id="dashboard-section-customer-rankings">
 								<DimensionRankingsTabView
 									ref={customerRankingsRef}
 									filters={filters}
-									active={activeTab === "customer-rankings" || pdfMode}
+									active={activeTab === "customer-rankings"}
 									dimension="customer"
 									dimensionLabel="Customer"
 									testIdPrefix="dashboard-customer-rankings"
@@ -776,12 +820,12 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* Business Unit Rankings Tab */}
-						<TabsContent value="bu-rankings" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="bu-rankings">
 							<div id="dashboard-section-bu-rankings">
 								<DimensionRankingsTabView
 									ref={buRankingsRef}
 									filters={filters}
-									active={activeTab === "bu-rankings" || pdfMode}
+									active={activeTab === "bu-rankings"}
 									dimension="business_unit"
 									dimensionLabel="Business Unit"
 									testIdPrefix="dashboard-bu-rankings"
@@ -792,12 +836,12 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* User Rankings Tab */}
-						<TabsContent value="user-rankings" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="user-rankings">
 							<div id="dashboard-section-user-rankings">
 								<DimensionRankingsTabView
 									ref={userRankingsRef}
 									filters={filters}
-									active={activeTab === "user-rankings" || pdfMode}
+									active={activeTab === "user-rankings"}
 									dimension="user"
 									dimensionLabel="User"
 									testIdPrefix="dashboard-user-rankings"
@@ -808,12 +852,12 @@ export default function DashboardPage() {
 						</TabsContent>
 
 						{/* Virtual Key Rankings Tab */}
-						<TabsContent value="virtual-key-rankings" {...(pdfMode && { forceMount: true })}>
+						<TabsContent value="virtual-key-rankings">
 							<div id="dashboard-section-virtual-key-rankings">
 								<DimensionRankingsTabView
 									ref={virtualKeyRankingsRef}
 									filters={filters}
-									active={activeTab === "virtual-key-rankings" || pdfMode}
+									active={activeTab === "virtual-key-rankings"}
 									dimension="virtual_key"
 									dimensionLabel="Virtual Key"
 									testIdPrefix="dashboard-virtual-key-rankings"
@@ -825,6 +869,147 @@ export default function DashboardPage() {
 					</Tabs>
 				</div>
 			</ScrollArea>
+
+			{pdfMode && (
+				<div
+					ref={pdfCaptureRef}
+					aria-hidden="true"
+					data-testid="dashboard-pdf-capture-container"
+					className="bg-card pointer-events-none fixed top-0 -left-[100000px] -z-10 flex flex-col gap-6 p-4 [&_.overflow-x-auto]:overflow-visible [&_[data-slot=table-container]]:overflow-visible [&_table]:w-full [&_td]:whitespace-normal [&_td]:break-words [&_th]:whitespace-normal"
+					style={{ width: `${pdfCaptureWidth}px` }}
+				>
+					<div data-pdf-index="0">
+						<OverviewTabView
+							ref={pdfOverviewRef}
+							filters={filters}
+							active
+							startTime={effectiveStartTime}
+							endTime={effectiveEndTime}
+							volumeChartType={volumeChartType}
+							tokenChartType={tokenChartType}
+							costChartType={costChartType}
+							modelChartType={modelChartType}
+							latencyChartType={latencyChartType}
+							costModel={urlState.cost_model}
+							usageModel={urlState.usage_model}
+							pollingInterval={0}
+							onVolumeChartToggle={handleVolumeChartToggle}
+							onTokenChartToggle={handleTokenChartToggle}
+							onCostChartToggle={handleCostChartToggle}
+							onModelChartToggle={handleModelChartToggle}
+							onLatencyChartToggle={handleLatencyChartToggle}
+							onCostModelChange={handleCostModelChange}
+							onUsageModelChange={handleUsageModelChange}
+						/>
+					</div>
+					<div data-pdf-index="1">
+						<ProviderUsageTabView
+							ref={pdfProviderRef}
+							filters={filters}
+							active
+							startTime={effectiveStartTime}
+							endTime={effectiveEndTime}
+							providerCostChartType={providerCostChartType}
+							providerTokenChartType={providerTokenChartType}
+							providerLatencyChartType={providerLatencyChartType}
+							providerCostProvider={urlState.provider_cost_provider}
+							providerTokenProvider={urlState.provider_token_provider}
+							providerLatencyProvider={urlState.provider_latency_provider}
+							pollingInterval={0}
+							onProviderCostChartToggle={handleProviderCostChartToggle}
+							onProviderTokenChartToggle={handleProviderTokenChartToggle}
+							onProviderLatencyChartToggle={handleProviderLatencyChartToggle}
+							onProviderCostProviderChange={handleProviderCostProviderChange}
+							onProviderTokenProviderChange={handleProviderTokenProviderChange}
+							onProviderLatencyProviderChange={handleProviderLatencyProviderChange}
+						/>
+					</div>
+					<div data-pdf-index="2">
+						<ModelRankingsTabView
+							ref={pdfModelRankingsRef}
+							filters={filters}
+							active
+							startTime={effectiveStartTime}
+							endTime={effectiveEndTime}
+							pollingInterval={0}
+						/>
+					</div>
+					<div data-pdf-index="3">
+						<MCPTabView
+							ref={pdfMcpRef}
+							filters={mcpFilters}
+							active
+							startTime={effectiveStartTime}
+							endTime={effectiveEndTime}
+							mcpVolumeChartType={mcpVolumeChartType}
+							mcpCostChartType={mcpCostChartType}
+							pollingInterval={0}
+							onMcpVolumeChartToggle={handleMcpVolumeChartToggle}
+							onMcpCostChartToggle={handleMcpCostChartToggle}
+						/>
+					</div>
+					<div data-pdf-index="4">
+						<DimensionRankingsTabView
+							ref={pdfTeamRankingsRef}
+							filters={filters}
+							active
+							dimension="team"
+							dimensionLabel="Team"
+							testIdPrefix="dashboard-pdf-team-rankings"
+							dataKey="teamRankingsData"
+							pollingInterval={0}
+						/>
+					</div>
+					<div data-pdf-index="5">
+						<DimensionRankingsTabView
+							ref={pdfCustomerRankingsRef}
+							filters={filters}
+							active
+							dimension="customer"
+							dimensionLabel="Customer"
+							testIdPrefix="dashboard-pdf-customer-rankings"
+							dataKey="customerRankingsData"
+							pollingInterval={0}
+						/>
+					</div>
+					<div data-pdf-index="6">
+						<DimensionRankingsTabView
+							ref={pdfBuRankingsRef}
+							filters={filters}
+							active
+							dimension="business_unit"
+							dimensionLabel="Business Unit"
+							testIdPrefix="dashboard-pdf-bu-rankings"
+							dataKey="buRankingsData"
+							pollingInterval={0}
+						/>
+					</div>
+					<div data-pdf-index="7">
+						<DimensionRankingsTabView
+							ref={pdfUserRankingsRef}
+							filters={filters}
+							active
+							dimension="user"
+							dimensionLabel="User"
+							testIdPrefix="dashboard-pdf-user-rankings"
+							dataKey="userRankingsData"
+							pollingInterval={0}
+						/>
+					</div>
+					<div data-pdf-index="8">
+						<DimensionRankingsTabView
+							ref={pdfVirtualKeyRankingsRef}
+							filters={filters}
+							active
+							dimension="virtual_key"
+							dimensionLabel="Virtual Key"
+							testIdPrefix="dashboard-pdf-virtual-key-rankings"
+							dataKey="virtualKeyRankingsData"
+							pollingInterval={0}
+						/>
+					</div>
+				</div>
+			)}
 		</div>
 	);
 }

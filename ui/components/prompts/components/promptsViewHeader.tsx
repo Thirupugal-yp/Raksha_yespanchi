@@ -26,6 +26,7 @@ import {
 import { ModelParams, PromptSession } from "@/lib/types/prompts";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ReviewLatestVersionDialog } from "./reviewLatestVersionDialog";
 import {
 	Check,
 	Eye,
@@ -170,6 +171,7 @@ export default function PromptsViewHeader() {
 
 	const [sessionsOpen, setSessionsOpen] = useState(false);
 	const [retrieveOpen, setRetrieveOpen] = useState(false);
+	const [reviewLatestOpen, setReviewLatestOpen] = useState(false);
 
 	const onSessionSaved = useCallback(
 		(session: PromptSession) => {
@@ -264,8 +266,8 @@ export default function PromptsViewHeader() {
 		mcpIncludeTools,
 	]);
 
-	const handleSaveSession = useCallback(async () => {
-		if (!selectedPrompt || !hasChanges || isStreaming) return;
+	const handleSaveSession = useCallback(async (): Promise<boolean> => {
+		if (!selectedPrompt || !hasChanges || isStreaming) return false;
 		const data = {
 			messages: Message.serializeForStorage(messages),
 			model_params: buildSaveParams(),
@@ -292,19 +294,22 @@ export default function PromptsViewHeader() {
 				setUrlState({ sessionId: result.session.id, versionId: null });
 				toast.success("Session saved");
 			}
+			return true;
 		} catch (err: any) {
 			const status = err?.status ?? err?.data?.status_code;
 			if (status === 409) {
 				toast.warning("Concurrent edit conflict", {
 					description: "This session was modified by another user. Reload the latest session before saving.",
 				});
-				return;
+				return false;
 			}
 			toast.error("Failed to save session", { description: getErrorMessage(err) });
+			return false;
 		}
 	}, [
 		selectedPrompt?.id,
 		selectedSessionId,
+		fullSelectedSession?.updated_at,
 		messages,
 		buildSaveParams,
 		provider,
@@ -316,6 +321,16 @@ export default function PromptsViewHeader() {
 		hasChanges,
 		isStreaming,
 	]);
+
+	const handleSaveAndLoadLatest = useCallback(async () => {
+		if (!selectedPrompt) return;
+		if (hasChanges && !isStreaming) {
+			const saved = await handleSaveSession();
+			if (!saved) return;
+		}
+		loadLatestVersion();
+		setReviewLatestOpen(false);
+	}, [selectedPrompt, hasChanges, isStreaming, handleSaveSession, loadLatestVersion]);
 
 	// Cmd+S / Ctrl+S to save session
 	useHotkeys(
@@ -410,7 +425,7 @@ export default function PromptsViewHeader() {
 							variant="outline"
 							size="sm"
 							className="h-6 border-amber-500/30 px-2 text-[11px] text-amber-900 hover:bg-amber-500/20 dark:text-amber-200"
-							onClick={loadLatestVersion}
+							onClick={() => setReviewLatestOpen(true)}
 						>
 							Review & Load Latest
 						</Button>
@@ -699,6 +714,22 @@ export default function PromptsViewHeader() {
 					</Tooltip>
 				</div>
 			</div>
+			<ReviewLatestVersionDialog
+				open={reviewLatestOpen}
+				onOpenChange={setReviewLatestOpen}
+				promptName={selectedPrompt?.name}
+				latestVersionId={teammateConflict?.latest_version_id}
+				latestVersionNumber={teammateConflict?.latest_version_number}
+				latestCommitMessage={teammateConflict?.latest_commit_message}
+				latestCreatedAt={teammateConflict?.latest_created_at}
+				currentMessages={messages}
+				currentProvider={provider}
+				currentModel={model}
+				hasUnsavedChanges={hasChanges}
+				onLoadLatest={loadLatestVersion}
+				onSaveAndLoadLatest={handleSaveAndLoadLatest}
+				isSubmitting={isCreatingSession || isUpdatingSession}
+			/>
 		</div>
 	);
 }

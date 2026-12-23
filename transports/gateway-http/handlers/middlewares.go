@@ -946,7 +946,7 @@ func promptVirtualKeyScopeForVersion(version *tables.TablePromptVersion) ([]stri
 	if version == nil {
 		return nil, false
 	}
-	if values, configured := promptScopeStringList(version.ModelParams, "prompt_allowed_virtual_keys"); configured {
+	if values, configured := promptScopeStringList(version.ModelParams, "prompt_allowed_virtual_keys"); configured && len(values) > 0 {
 		return values, true
 	}
 	if raw, ok := version.ModelParams["virtual_key_id"].(string); ok {

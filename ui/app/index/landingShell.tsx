@@ -200,7 +200,7 @@ export function LandingShell({
 					}`}
 					data-dark-nav={darkNav ? "true" : undefined}
 				>
-					<div className="mx-auto grid h-16 w-full max-w-[1440px] grid-cols-[1fr_auto] items-center gap-3 px-5 sm:px-6 md:grid-cols-[auto_1fr_auto] lg:gap-4 lg:px-10">
+					<div className="mx-auto grid h-16 w-full max-w-[1440px] grid-cols-[1fr_auto] items-center gap-3 px-5 sm:px-6 lg:grid-cols-[auto_1fr_auto] lg:gap-4 lg:px-10">
 						<Link to="/" className="flex shrink-0 items-center justify-self-start" aria-label={productName}>
 							<img
 								src={companyLogoSrc}
@@ -213,18 +213,18 @@ export function LandingShell({
 							/>
 						</Link>
 
-						<nav className="hidden items-center justify-center gap-0.5 md:flex">
+						<nav className="hidden items-center justify-center gap-1 lg:flex" aria-label="Main navigation">
 							{NAV_ITEMS.map((item) => (
 								<Link
 									key={item.id}
 									to={item.to}
 									data-active={activeNav === item.id}
-									className={`yp-nav-link px-2.5 py-2 text-[12px] font-medium lg:px-3.5 lg:text-[13px] ${
-										darkNav ? "" : "text-slate-500 hover:text-[#0b1b3a]"
+									className={`yp-nav-link rounded-lg px-3 py-2 text-[13px] font-medium transition-colors ${
+										darkNav ? "" : "text-slate-600 hover:bg-[#f4f7fc] hover:text-[#0b1b3a]"
 									}`}
 									style={
 										darkNav
-											? { color: activeNav === item.id ? "#ffffff" : "rgba(255,255,255,0.75)" }
+											? { color: activeNav === item.id ? "#ffffff" : "rgba(255,255,255,0.78)" }
 											: undefined
 									}
 								>
@@ -233,11 +233,11 @@ export function LandingShell({
 							))}
 						</nav>
 
-						<div className="hidden items-center justify-self-end gap-2 md:flex">
+						<div className="hidden items-center justify-self-end gap-2 lg:flex">
 							<button
 								type="button"
 								onClick={openDemo}
-								className={`yp-btn yp-btn-sm ${darkNav ? "yp-btn-ghost" : "yp-btn-secondary"}`}
+								className={`yp-btn yp-btn-sm ${darkNav ? "yp-btn-ghost" : "yp-glass"}`}
 							>
 								Book Demo
 							</button>
@@ -255,8 +255,8 @@ export function LandingShell({
 										to="/login"
 										className={`yp-btn yp-btn-sm ${
 											darkNav
-												? "border-transparent bg-transparent text-white/70 hover:bg-white/10 hover:text-white"
-												: "border-transparent bg-transparent text-slate-600 hover:bg-white hover:text-[#0b1b3a]"
+												? "border-transparent bg-transparent text-white/80 hover:bg-white/10 hover:text-white"
+												: "border-transparent bg-transparent text-slate-600 hover:bg-[#f4f7fc] hover:text-[#0b1b3a]"
 										}`}
 									>
 										Sign In
@@ -275,10 +275,10 @@ export function LandingShell({
 						<button
 							type="button"
 							onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-							className={`inline-flex size-10 items-center justify-center justify-self-end rounded-xl shadow-sm md:hidden ${
+							className={`inline-flex size-10 items-center justify-center justify-self-end rounded-xl shadow-sm transition-colors lg:hidden ${
 								darkNav
-									? "border border-white/20 bg-white/10 text-white"
-									: "border border-[#dbe4f5] bg-white text-[#0b1b3a]"
+									? "border border-white/20 bg-white/10 text-white hover:bg-white/15"
+									: "border border-[#dbe4f5] bg-white text-[#0b1b3a] hover:bg-[#f4f7fc]"
 							}`}
 							aria-label="Toggle menu"
 							aria-expanded={mobileMenuOpen}
@@ -288,7 +288,7 @@ export function LandingShell({
 					</div>
 
 					{mobileMenuOpen ? (
-						<div className="border-t border-[#e3ebf8] bg-white px-5 py-3 md:hidden sm:px-6">
+						<div className="border-t border-[#e3ebf8] bg-white px-5 py-3 shadow-lg lg:hidden sm:px-6">
 							<div className="mx-auto flex max-w-[1440px] flex-col gap-0.5">
 								{NAV_ITEMS.map((item) => (
 									<Link
@@ -312,7 +312,7 @@ export function LandingShell({
 										setMobileMenuOpen(false);
 										openDemo();
 									}}
-									className="yp-btn yp-btn-secondary yp-btn-block"
+								className="yp-btn yp-glass yp-btn-block"
 								>
 									Book Demo
 								</button>
@@ -361,7 +361,7 @@ export function LandingShell({
 							<div className="max-w-sm">
 								<img src={companyLogoSrc} alt={companyFullName} className="h-8 w-auto object-contain" />
 								<p className="mt-3 text-sm leading-relaxed text-slate-500">
-									AI security for endpoints and production model traffic — built for security and platform teams.
+									AI security for employee devices and production model traffic — built for security and platform teams.
 								</p>
 							</div>
 							<div className="grid grid-cols-2 gap-8 sm:grid-cols-4 sm:gap-10">
@@ -445,7 +445,7 @@ export function LandingShell({
 				{showStickyDemo ? (
 					<Link
 						to="/book-demo"
-						className="yp-sticky-demo yp-btn yp-btn-primary yp-btn-shine"
+						className="yp-sticky-demo yp-btn yp-glass"
 					>
 						<Calendar className="h-4 w-4" />
 						Book Demo

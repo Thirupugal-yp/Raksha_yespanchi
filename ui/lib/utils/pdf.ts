@@ -61,6 +61,59 @@ async function loadImage(src: string): Promise<{ dataUrl: string; width: number;
 	});
 }
 
+/**
+ * Collect non-overlapping vertical bands (in mm relative to `element`) for cards and table rows
+ * so page breaks snap to gaps between cards/rows instead of slicing charts or text in half.
+ */
+function getVisualBandsMm(element: HTMLElement, imgHeightMm: number, usablePageHeightMm: number): Array<{ top: number; bottom: number }> {
+	const elRect = element.getBoundingClientRect();
+	if (elRect.height <= 0 || imgHeightMm <= 0) return [];
+	const pxToMm = imgHeightMm / elRect.height;
+
+	const rawCards = Array.from(element.querySelectorAll<HTMLElement>('[data-slot="card"]'));
+	// Use top-level cards (not nested inside another card)
+	const cards = rawCards.filter((card) => !rawCards.some((other) => other !== card && other.contains(card)));
+
+	const rawIntervals: Array<{ top: number; bottom: number }> = [];
+	for (const card of cards) {
+		const rect = card.getBoundingClientRect();
+		if (rect.height <= 0) continue;
+		const top = Math.max(0, (rect.top - elRect.top) * pxToMm);
+		const bottom = Math.min(imgHeightMm, (rect.bottom - elRect.top) * pxToMm);
+		if (bottom - top > usablePageHeightMm) {
+			// Oversized card (e.g. long table): break at table row boundaries instead
+			const rows = Array.from(card.querySelectorAll<HTMLElement>("tr"));
+			if (rows.length > 0) {
+				for (const row of rows) {
+					const rRect = row.getBoundingClientRect();
+					if (rRect.height <= 0) continue;
+					rawIntervals.push({
+						top: Math.max(0, (rRect.top - elRect.top) * pxToMm),
+						bottom: Math.min(imgHeightMm, (rRect.bottom - elRect.top) * pxToMm),
+					});
+				}
+				continue;
+			}
+		}
+		rawIntervals.push({ top, bottom });
+	}
+
+	if (rawIntervals.length === 0) return [];
+	rawIntervals.sort((a, b) => a.top - b.top || a.bottom - b.bottom);
+
+	// Merge overlapping intervals (e.g. side-by-side cards in a grid row)
+	const merged: Array<{ top: number; bottom: number }> = [];
+	for (const interval of rawIntervals) {
+		const last = merged[merged.length - 1];
+		if (last && interval.top < last.bottom - 0.5) {
+			last.bottom = Math.max(last.bottom, interval.bottom);
+		} else {
+			merged.push({ ...interval });
+		}
+	}
+	return merged;
+}
+
 export async function generatePdf(sections: PdfSection[], filename: string, options: PdfOptions = {}): Promise<void> {
 	const { scale = 1.5, quality = 0.92, margin = 10, orientation = "portrait", branding } = options;
 
@@ -80,6 +133,8 @@ export async function generatePdf(sections: PdfSection[], filename: string, opti
 	const pageWidth = pdf.internal.pageSize.getWidth();
 	const pageHeight = pdf.internal.pageSize.getHeight();
 	const contentWidth = pageWidth - margin * 2;
+	const bottomMargin = branding && (logoData || branding.text) ? Math.max(margin, 13) : margin;
+	const usablePageHeight = pageHeight - margin - bottomMargin;
 	let cursorY = margin;
 
 	for (let i = 0; i < sections.length; i++) {
@@ -88,18 +143,23 @@ export async function generatePdf(sections: PdfSection[], filename: string, opti
 		// Yield between sections so the UI stays responsive
 		await new Promise((r) => setTimeout(r, 0));
 
+		const captureWidth = Math.max(element.scrollWidth, element.offsetWidth);
 		const canvas = await html2canvas(element, {
 			scale,
 			useCORS: true,
 			logging: false,
 			backgroundColor: "#ffffff",
+			width: captureWidth,
+			windowWidth: Math.max(document.documentElement.clientWidth, captureWidth),
 		});
 
 		const imgHeight = (canvas.height * contentWidth) / canvas.width;
+		const bands = getVisualBandsMm(element, imgHeight, usablePageHeight);
 		const headingHeight = label ? 10 : 0;
+		const firstBandHeight = bands.length > 0 ? Math.min(bands[0].bottom, usablePageHeight - headingHeight) : Math.min(20, imgHeight);
 
-		// Start a new page if the heading + a meaningful chunk won't fit
-		if (cursorY + headingHeight + 20 > pageHeight - margin) {
+		// Start a new page if the heading + first card/row won't fit together
+		if (cursorY > margin + 0.5 && cursorY + headingHeight + firstBandHeight > pageHeight - bottomMargin) {
 			pdf.addPage();
 			cursorY = margin;
 		}
@@ -111,11 +171,35 @@ export async function generatePdf(sections: PdfSection[], filename: string, opti
 			cursorY += headingHeight;
 		}
 
-		// Slice the captured image into page-sized chunks
+		// Slice the captured image at clean card/row boundaries
 		let yOffset = 0;
-		while (yOffset < imgHeight) {
-			const remainingOnPage = pageHeight - cursorY - margin;
-			const sliceHeight = Math.min(remainingOnPage, imgHeight - yOffset);
+		while (yOffset < imgHeight - 0.1) {
+			const remainingOnPage = pageHeight - bottomMargin - cursorY;
+			let sliceHeight: number;
+
+			if (imgHeight - yOffset <= remainingOnPage + 0.2) {
+				sliceHeight = imgHeight - yOffset;
+			} else {
+				// Find the last card/row boundary that fits completely in remainingOnPage
+				let snapBottom: number | null = null;
+				for (const band of bands) {
+					if (band.bottom > yOffset + 1 && band.bottom - yOffset <= remainingOnPage) {
+						snapBottom = band.bottom;
+					}
+				}
+
+				if (snapBottom !== null) {
+					// Add small padding past the card border so borders aren't clipped
+					sliceHeight = Math.min(imgHeight - yOffset, snapBottom - yOffset + 0.8);
+				} else if (cursorY > margin + 0.5) {
+					// Next card doesn't fit on this page — move to a fresh page instead of slicing it
+					pdf.addPage();
+					cursorY = margin;
+					continue;
+				} else {
+					sliceHeight = remainingOnPage;
+				}
+			}
 
 			const sourceY = (yOffset / imgHeight) * canvas.height;
 			const sourceH = (sliceHeight / imgHeight) * canvas.height;
@@ -136,7 +220,7 @@ export async function generatePdf(sections: PdfSection[], filename: string, opti
 			cursorY += sliceHeight;
 			yOffset += sliceHeight;
 
-			if (yOffset < imgHeight) {
+			if (yOffset < imgHeight - 0.1) {
 				pdf.addPage();
 				cursorY = margin;
 			}

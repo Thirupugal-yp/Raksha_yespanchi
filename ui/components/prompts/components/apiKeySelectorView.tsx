@@ -423,9 +423,198 @@ export function ApiKeySelectorView({
 				/>
 			) : null}
 
-			{/* 1. PROVIDER / MODEL BUDGETS (Prompt Repository is Virtual-Key-only: no direct API key mode) */}
+			{/* 1. VIRTUAL KEY SECTION */}
+			{hasVirtualKeysToShow && (
+				<div className={`flex flex-col gap-1.5 transition-opacity ${isMember && activeMode !== "vk" ? "opacity-60" : ""}`}>
+					<div className="flex items-center justify-between gap-1.5">
+						<div className="flex items-center gap-1.5">
+							<Shield className={`h-3.5 w-3.5 ${(!isMember || activeMode === "vk") ? "text-teal-500" : "text-muted-foreground"}`} />
+							<Label className="text-muted-foreground text-xs font-semibold uppercase tracking-wider">Virtual Key</Label>
+						</div>
+						{isMember && hasVirtualKeysToShow && showProviderKeySection && (
+							<span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${activeMode === "vk" ? "bg-teal-500/15 text-teal-600 dark:text-teal-400" : "bg-muted text-muted-foreground border border-border/40"}`}>
+								{activeMode === "vk" ? "ON" : "OFF"}
+							</span>
+						)}
+					</div>
+					<p className="text-muted-foreground text-[11px] leading-snug">
+						{isMember && activeMode !== "vk"
+							? "Virtual Key is turned OFF because Direct API Key is selected."
+							: isMember
+								? isRegularUser
+									? "Governance virtual key assigned to you (user or team). Routing, models, and budgets apply."
+									: "Governance virtual key assigned to you (user, team, or customer). Routing, models, and budgets apply."
+								: "Governance virtual keys. Routing, allowed models, budgets, and rate limits apply."}
+					</p>
+					<ComboboxSelect
+						multiple
+						compactTrigger
+						options={vkOptions}
+						value={effectiveVkValues}
+						onValueChange={(next) => {
+							if (next.length === 0) {
+								handleVkChange("__none__");
+							} else if (!next.includes(selectVkValue)) {
+								handleVkChange(isMember ? next[next.length - 1] : next[0]);
+							}
+							if (onVirtualKeyValuesChange) {
+								onVirtualKeyValuesChange(next);
+							}
+						}}
+						disabled={disabled || (isMember && activeMode !== "vk") || vkOptions.length === 0}
+						placeholder={isMember && activeMode !== "vk" ? "OFF" : (placeholder ?? (vkOptions.length === 0 ? (isMember ? "No assigned keys" : "No active virtual keys") : "Select Virtual Key"))}
+						searchPlaceholder="Search virtual keys..."
+						selectAllValue="*"
+						selectAllLabel="Select all"
+						data-testid={isMember ? "member-vk-select" : "admin-vk-select"}
+					/>
+
+					{/* VK BUDGET CARD — Directly below Virtual Key selector */}
+					{showVKBudget && selectedVK && (() => {
+						const vkBudgets = selectedVK.budgets || [];
+						const isKeyInactive = isMember && activeMode !== "vk";
+
+						return (
+							<div className="bg-muted/20 border-border/50 mt-1 space-y-1.5 rounded-md border p-2 text-xs" data-testid="member-vk-budget">
+								<div className="flex items-center justify-between">
+									<span className="text-muted-foreground flex items-center gap-1.5 font-medium">
+										<span className={`inline-block h-1.5 w-1.5 rounded-full ${isKeyInactive ? "bg-muted-foreground" : "bg-teal-500"}`} />
+										Key Budget ({selectedVK.name}){isKeyInactive ? " (OFF)" : ""}:
+									</span>
+									{onRefreshBudgets && (
+										<button
+											type="button"
+											onClick={onRefreshBudgets}
+											disabled={isRefreshingBudgets}
+											className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
+											title="Refresh live budget"
+										>
+											<RotateCw className={`h-3 w-3 ${isRefreshingBudgets ? "animate-spin text-primary" : ""}`} />
+										</button>
+									)}
+								</div>
+
+								{vkBudgets.length > 0 ? (
+									vkBudgets.map((b) => (
+										<div key={`vk-${b.id || b.reset_duration}`} className="space-y-0.5">
+											<div className="flex items-center justify-between text-[11px]">
+												<span className="text-muted-foreground font-medium">Limit:</span>
+												<span className="font-mono">
+													{fmt(b.current_usage)} / {fmtLimit(b.max_limit)}
+												</span>
+											</div>
+											{b.max_limit > 0 && (
+												<div className="space-y-0.5">
+													<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+														<div
+															className={`h-full transition-all ${
+																(b.current_usage ?? 0) >= b.max_limit
+																	? "bg-rose-500"
+																	: (b.current_usage ?? 0) / b.max_limit > 0.8
+																		? "bg-amber-500"
+																		: "bg-teal-500"
+															}`}
+															style={{
+																width: `${Math.min(100, Math.max(0, ((b.current_usage ?? 0) / b.max_limit) * 100))}%`,
+															}}
+														/>
+													</div>
+													<div className="text-muted-foreground flex justify-between text-[10px]">
+														<span>Reset: {fmtReset(b.reset_duration)}</span>
+														<span>{Math.round(((b.current_usage ?? 0) / b.max_limit) * 100)}% used</span>
+													</div>
+												</div>
+											)}
+										</div>
+									))
+								) : (
+									<div className="flex items-center justify-between text-[11px]">
+										<span className="text-muted-foreground font-medium">Limit:</span>
+										<span className="text-muted-foreground">Unlimited</span>
+									</div>
+								)}
+								{renderRateLimitMeters(selectedVK.rate_limit, "bg-teal-500")}
+							</div>
+						);
+					})()}
+
+					{/* USER BUDGET CARD — Directly below VK Budget */}
+					{showUserBudget && (
+						<div className="bg-muted/10 border-border/40 mt-1 space-y-1 rounded-md border p-2 text-xs" data-testid="member-user-budget">
+							<div className="flex items-center justify-between text-[11px]">
+								<span className="text-muted-foreground font-medium flex items-center gap-1.5">
+									<span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
+									User Budget{cleanUserDisplayName ? ` (${cleanUserDisplayName})` : ""}:
+								</span>
+								<div className="flex items-center gap-1.5">
+									<span className="font-mono">
+										{fmt(effectiveUserUsage)} / {effectiveUserBudget && effectiveUserBudget > 0 ? fmt(effectiveUserBudget) : "Unlimited"}
+									</span>
+									{onRefreshBudgets && (
+										<button
+											type="button"
+											onClick={onRefreshBudgets}
+											disabled={isRefreshingBudgets}
+											className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
+											title="Refresh live budget"
+										>
+											<RotateCw className={`h-3 w-3 ${isRefreshingBudgets ? "animate-spin text-primary" : ""}`} />
+										</button>
+									)}
+								</div>
+							</div>
+							{effectiveUserBudget && effectiveUserBudget > 0 ? (
+								<div className="space-y-0.5">
+									<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+										<div
+											className={`h-full transition-all ${
+												effectiveUserUsage >= effectiveUserBudget ? "bg-rose-500" : effectiveUserUsage / effectiveUserBudget > 0.8 ? "bg-amber-500" : "bg-emerald-500"
+											}`}
+											style={{
+												width: `${Math.min(100, Math.max(0, (effectiveUserUsage / effectiveUserBudget) * 100))}%`,
+											}}
+										/>
+									</div>
+									<div className="text-muted-foreground flex justify-between text-[10px]">
+										<span>Reset: monthly</span>
+										<span>{Math.round((effectiveUserUsage / effectiveUserBudget) * 100)}% used</span>
+									</div>
+								</div>
+							) : null}
+							{effectiveUserRateLimit && effectiveUserRateLimit > 0 ? (
+								<div className="space-y-0.5 pt-1 border-t border-border/40">
+									<div className="flex items-center justify-between text-[11px]">
+										<span className="text-muted-foreground font-medium">Requests:</span>
+										<span className="font-mono">
+											{fmtCount(effectiveUserRequestUsage)} / {fmtCount(effectiveUserRateLimit)}
+										</span>
+									</div>
+									<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
+										<div
+											className={`h-full transition-all ${
+												effectiveUserRequestUsage >= effectiveUserRateLimit ? "bg-rose-500" : effectiveUserRequestUsage / effectiveUserRateLimit > 0.8 ? "bg-amber-500" : "bg-emerald-500"
+											}`}
+											style={{
+												width: `${Math.min(100, Math.max(0, (effectiveUserRequestUsage / effectiveUserRateLimit) * 100))}%`,
+											}}
+										/>
+									</div>
+									{effectiveUserTokenUsage > 0 && (
+										<div className="text-muted-foreground flex justify-between text-[10px]">
+											<span>Tokens used</span>
+											<span className="font-mono">{fmtCount(effectiveUserTokenUsage)}</span>
+										</div>
+									)}
+								</div>
+							) : null}
+						</div>
+					)}
+				</div>
+			)}
+
+			{/* 2. PROVIDER / MODEL BUDGETS (Under Virtual Key) */}
 			{showProviderKeySection && (
-				<div className="flex flex-col gap-1.5">
+				<div className={`flex flex-col gap-1.5 ${hasVirtualKeysToShow ? "pt-2 border-t border-border/50" : ""}`}>
 					{/* PROVIDER BUDGET CARD */}
 					{showProviderBudget && (
 						<div className="bg-muted/20 border-border/50 mt-1 space-y-1.5 rounded-md border p-2 text-xs" data-testid="provider-budget-card">
@@ -595,195 +784,6 @@ export function ApiKeySelectorView({
 
 					{/* If VK section is not shown (e.g. member with API key only), show User Budget here */}
 					{!hasVirtualKeysToShow && showUserBudget && (
-						<div className="bg-muted/10 border-border/40 mt-1 space-y-1 rounded-md border p-2 text-xs" data-testid="member-user-budget">
-							<div className="flex items-center justify-between text-[11px]">
-								<span className="text-muted-foreground font-medium flex items-center gap-1.5">
-									<span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
-									User Budget{cleanUserDisplayName ? ` (${cleanUserDisplayName})` : ""}:
-								</span>
-								<div className="flex items-center gap-1.5">
-									<span className="font-mono">
-										{fmt(effectiveUserUsage)} / {effectiveUserBudget && effectiveUserBudget > 0 ? fmt(effectiveUserBudget) : "Unlimited"}
-									</span>
-									{onRefreshBudgets && (
-										<button
-											type="button"
-											onClick={onRefreshBudgets}
-											disabled={isRefreshingBudgets}
-											className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
-											title="Refresh live budget"
-										>
-											<RotateCw className={`h-3 w-3 ${isRefreshingBudgets ? "animate-spin text-primary" : ""}`} />
-										</button>
-									)}
-								</div>
-							</div>
-							{effectiveUserBudget && effectiveUserBudget > 0 ? (
-								<div className="space-y-0.5">
-									<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
-										<div
-											className={`h-full transition-all ${
-												effectiveUserUsage >= effectiveUserBudget ? "bg-rose-500" : effectiveUserUsage / effectiveUserBudget > 0.8 ? "bg-amber-500" : "bg-emerald-500"
-											}`}
-											style={{
-												width: `${Math.min(100, Math.max(0, (effectiveUserUsage / effectiveUserBudget) * 100))}%`,
-											}}
-										/>
-									</div>
-									<div className="text-muted-foreground flex justify-between text-[10px]">
-										<span>Reset: monthly</span>
-										<span>{Math.round((effectiveUserUsage / effectiveUserBudget) * 100)}% used</span>
-									</div>
-								</div>
-							) : null}
-							{effectiveUserRateLimit && effectiveUserRateLimit > 0 ? (
-								<div className="space-y-0.5 pt-1 border-t border-border/40">
-									<div className="flex items-center justify-between text-[11px]">
-										<span className="text-muted-foreground font-medium">Requests:</span>
-										<span className="font-mono">
-											{fmtCount(effectiveUserRequestUsage)} / {fmtCount(effectiveUserRateLimit)}
-										</span>
-									</div>
-									<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
-										<div
-											className={`h-full transition-all ${
-												effectiveUserRequestUsage >= effectiveUserRateLimit ? "bg-rose-500" : effectiveUserRequestUsage / effectiveUserRateLimit > 0.8 ? "bg-amber-500" : "bg-emerald-500"
-											}`}
-											style={{
-												width: `${Math.min(100, Math.max(0, (effectiveUserRequestUsage / effectiveUserRateLimit) * 100))}%`,
-											}}
-										/>
-									</div>
-									{effectiveUserTokenUsage > 0 && (
-										<div className="text-muted-foreground flex justify-between text-[10px]">
-											<span>Tokens used</span>
-											<span className="font-mono">{fmtCount(effectiveUserTokenUsage)}</span>
-										</div>
-									)}
-								</div>
-							) : null}
-						</div>
-					)}
-				</div>
-			)}
-
-			{/* 2. VIRTUAL KEY SECTION (Item 4 in Sidebar Order: Provider -> Model -> API Key -> VK) */}
-			{hasVirtualKeysToShow && (
-				<div className={`flex flex-col gap-1.5 ${showProviderKeySection ? "pt-2 border-t border-border/50" : ""} transition-opacity ${isMember && activeMode !== "vk" ? "opacity-60" : ""}`}>
-					<div className="flex items-center justify-between gap-1.5">
-						<div className="flex items-center gap-1.5">
-							<Shield className={`h-3.5 w-3.5 ${(!isMember || activeMode === "vk") ? "text-teal-500" : "text-muted-foreground"}`} />
-							<Label className="text-muted-foreground text-xs font-semibold uppercase tracking-wider">Virtual Key</Label>
-						</div>
-						{isMember && hasVirtualKeysToShow && showProviderKeySection && (
-							<span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${activeMode === "vk" ? "bg-teal-500/15 text-teal-600 dark:text-teal-400" : "bg-muted text-muted-foreground border border-border/40"}`}>
-								{activeMode === "vk" ? "ON" : "OFF"}
-							</span>
-						)}
-					</div>
-					<p className="text-muted-foreground text-[11px] leading-snug">
-						{isMember && activeMode !== "vk"
-							? "Virtual Key is turned OFF because Direct API Key is selected."
-							: isMember
-								? isRegularUser
-									? "Governance virtual key assigned to you (user or team). Routing, models, and budgets apply."
-									: "Governance virtual key assigned to you (user, team, or customer). Routing, models, and budgets apply."
-								: "Governance virtual keys. Routing, allowed models, budgets, and rate limits apply."}
-					</p>
-					<ComboboxSelect
-						multiple
-						compactTrigger
-						options={vkOptions}
-						value={effectiveVkValues}
-						onValueChange={(next) => {
-							if (next.length === 0) {
-								handleVkChange("__none__");
-							} else if (!next.includes(selectVkValue)) {
-								handleVkChange(isMember ? next[next.length - 1] : next[0]);
-							}
-							if (onVirtualKeyValuesChange) {
-								onVirtualKeyValuesChange(next);
-							}
-						}}
-						disabled={disabled || (isMember && activeMode !== "vk") || vkOptions.length === 0}
-						placeholder={isMember && activeMode !== "vk" ? "OFF" : (placeholder ?? (vkOptions.length === 0 ? (isMember ? "No assigned keys" : "No active virtual keys") : "Select Virtual Key"))}
-						searchPlaceholder="Search virtual keys..."
-						selectAllValue="*"
-						selectAllLabel="Select all"
-						data-testid={isMember ? "member-vk-select" : "admin-vk-select"}
-					/>
-
-					{/* VK BUDGET CARD — Directly below Virtual Key selector */}
-					{showVKBudget && selectedVK && (() => {
-						const vkBudgets = selectedVK.budgets || [];
-						const isKeyInactive = isMember && activeMode !== "vk";
-
-						return (
-							<div className="bg-muted/20 border-border/50 mt-1 space-y-1.5 rounded-md border p-2 text-xs" data-testid="member-vk-budget">
-								<div className="flex items-center justify-between">
-									<span className="text-muted-foreground flex items-center gap-1.5 font-medium">
-										<span className={`inline-block h-1.5 w-1.5 rounded-full ${isKeyInactive ? "bg-muted-foreground" : "bg-teal-500"}`} />
-										Key Budget ({selectedVK.name}){isKeyInactive ? " (OFF)" : ""}:
-									</span>
-									{onRefreshBudgets && (
-										<button
-											type="button"
-											onClick={onRefreshBudgets}
-											disabled={isRefreshingBudgets}
-											className="text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
-											title="Refresh live budget"
-										>
-											<RotateCw className={`h-3 w-3 ${isRefreshingBudgets ? "animate-spin text-primary" : ""}`} />
-										</button>
-									)}
-								</div>
-
-								{vkBudgets.length > 0 ? (
-									vkBudgets.map((b) => (
-										<div key={`vk-${b.id || b.reset_duration}`} className="space-y-0.5">
-											<div className="flex items-center justify-between text-[11px]">
-												<span className="text-muted-foreground font-medium">Limit:</span>
-												<span className="font-mono">
-													{fmt(b.current_usage)} / {fmtLimit(b.max_limit)}
-												</span>
-											</div>
-											{b.max_limit > 0 && (
-												<div className="space-y-0.5">
-													<div className="bg-muted/60 h-1 w-full overflow-hidden rounded-full">
-														<div
-															className={`h-full transition-all ${
-																(b.current_usage ?? 0) >= b.max_limit
-																	? "bg-rose-500"
-																	: (b.current_usage ?? 0) / b.max_limit > 0.8
-																		? "bg-amber-500"
-																		: "bg-teal-500"
-															}`}
-															style={{
-																width: `${Math.min(100, Math.max(0, ((b.current_usage ?? 0) / b.max_limit) * 100))}%`,
-															}}
-														/>
-													</div>
-													<div className="text-muted-foreground flex justify-between text-[10px]">
-														<span>Reset: {fmtReset(b.reset_duration)}</span>
-														<span>{Math.round(((b.current_usage ?? 0) / b.max_limit) * 100)}% used</span>
-													</div>
-												</div>
-											)}
-										</div>
-									))
-								) : (
-									<div className="flex items-center justify-between text-[11px]">
-										<span className="text-muted-foreground font-medium">Limit:</span>
-										<span className="text-muted-foreground">Unlimited</span>
-									</div>
-								)}
-								{renderRateLimitMeters(selectedVK.rate_limit, "bg-teal-500")}
-							</div>
-						);
-					})()}
-
-					{/* USER BUDGET CARD — Directly below VK Budget */}
-					{showUserBudget && (
 						<div className="bg-muted/10 border-border/40 mt-1 space-y-1 rounded-md border p-2 text-xs" data-testid="member-user-budget">
 							<div className="flex items-center justify-between text-[11px]">
 								<span className="text-muted-foreground font-medium flex items-center gap-1.5">

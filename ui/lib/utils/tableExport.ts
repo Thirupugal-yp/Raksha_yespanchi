@@ -154,9 +154,12 @@ export async function downloadExcelTable(opts: {
 	}
 	aoa.push(headers, ...data);
 	const ws = XLSX.utils.aoa_to_sheet(aoa);
-	ws["!cols"] = opts.columns.map((c) => ({
-		wch: Math.min(48, Math.max(12, String(c.header || "").length + 6)),
-	}));
+	ws["!cols"] = opts.columns.map((c) => {
+		const maxCellLen = opts.rows.reduce((max, row) => Math.max(max, cellValue(row, c.key).length), 0);
+		return {
+			wch: Math.min(52, Math.max(12, String(c.header || "").length + 4, maxCellLen + 3)),
+		};
+	});
 	const wb = XLSX.utils.book_new();
 	XLSX.utils.book_append_sheet(wb, ws, (opts.sheetName || "Export").slice(0, 31));
 	const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
@@ -250,6 +253,8 @@ th {
     font-weight: bold;
     color: #1f2937;
     text-align: left;
+    word-wrap: break-word;
+    overflow-wrap: anywhere;
 }
 td {
     border: 1px solid #e5e7eb;
@@ -258,6 +263,8 @@ td {
     font-size: 8.5pt;
     color: #111827;
     vertical-align: top;
+    word-wrap: break-word;
+    overflow-wrap: anywhere;
 }
 tr:nth-child(even) td {
     background-color: #f9fafb;

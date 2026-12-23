@@ -34,7 +34,7 @@ export function AuthTopBar({ activeAuth }: AuthTopBarProps) {
 		<>
 			<style>{LANDING_STYLE}</style>
 			<header className="relative z-20 shrink-0 border-b border-[#e8eef6] bg-white/95 shadow-[0_8px_30px_rgba(15,23,42,0.04)] backdrop-blur-xl">
-				<div className="mx-auto grid h-16 w-full max-w-[1440px] grid-cols-[1fr_auto] items-center gap-3 px-5 sm:px-6 md:grid-cols-[auto_1fr_auto] lg:gap-4 lg:px-10">
+				<div className="mx-auto grid h-16 w-full max-w-[1440px] grid-cols-[1fr_auto] items-center gap-3 px-5 sm:px-6 lg:grid-cols-[auto_1fr_auto] lg:gap-4 lg:px-10">
 					<Link to="/" className="flex shrink-0 items-center justify-self-start" aria-label={productName}>
 						<img
 							src={companyLogoSrc}
@@ -47,20 +47,20 @@ export function AuthTopBar({ activeAuth }: AuthTopBarProps) {
 						/>
 					</Link>
 
-					<nav className="hidden items-center justify-center gap-0.5 md:flex" aria-label="Product">
+					<nav className="hidden items-center justify-center gap-1 lg:flex" aria-label="Product">
 						{NAV_ITEMS.map((item) => (
 							<Link
 								key={item.id}
 								to={item.to}
-								className="yp-nav-link px-2.5 py-2 text-[12px] font-medium text-slate-500 hover:text-[#0b1b3a] lg:px-3.5 lg:text-[13px]"
+								className="yp-nav-link rounded-lg px-3 py-2 text-[13px] font-medium text-slate-600 transition-colors hover:bg-[#f4f7fc] hover:text-[#0b1b3a]"
 							>
 								{item.label}
 							</Link>
 						))}
 					</nav>
 
-					<div className="hidden items-center justify-self-end gap-2 md:flex">
-						<Link to="/book-demo" className="yp-btn yp-btn-sm yp-btn-secondary">
+					<div className="hidden items-center justify-self-end gap-2 lg:flex">
+						<Link to="/book-demo" className="yp-btn yp-btn-sm yp-glass">
 							Book Demo
 						</Link>
 						{activeAuth === "login" ? (
@@ -74,7 +74,7 @@ export function AuthTopBar({ activeAuth }: AuthTopBarProps) {
 							<>
 								<Link
 									to="/login"
-									className="yp-btn yp-btn-sm border-transparent bg-transparent text-slate-600 hover:bg-white hover:text-[#0b1b3a]"
+									className="yp-btn yp-btn-sm border-transparent bg-transparent text-slate-600 hover:bg-[#f4f7fc] hover:text-[#0b1b3a]"
 								>
 									Sign In
 								</Link>
@@ -86,7 +86,7 @@ export function AuthTopBar({ activeAuth }: AuthTopBarProps) {
 					<button
 						type="button"
 						onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-						className="inline-flex size-10 items-center justify-center justify-self-end rounded-xl border border-[#dbe4f5] bg-white text-[#0b1b3a] shadow-sm md:hidden"
+						className="inline-flex size-10 items-center justify-center justify-self-end rounded-xl border border-[#dbe4f5] bg-white text-[#0b1b3a] shadow-sm transition-colors hover:bg-[#f4f7fc] lg:hidden"
 						aria-label="Toggle menu"
 						aria-expanded={mobileMenuOpen}
 					>
@@ -95,7 +95,7 @@ export function AuthTopBar({ activeAuth }: AuthTopBarProps) {
 				</div>
 
 				{mobileMenuOpen ? (
-					<div className="border-t border-[#e3ebf8] bg-white px-5 py-3 md:hidden sm:px-6">
+					<div className="border-t border-[#e3ebf8] bg-white px-5 py-3 shadow-lg lg:hidden sm:px-6">
 						<div className="mx-auto flex max-w-[1440px] flex-col gap-0.5">
 							{NAV_ITEMS.map((item) => (
 								<Link
@@ -112,7 +112,7 @@ export function AuthTopBar({ activeAuth }: AuthTopBarProps) {
 							<Link
 								to="/book-demo"
 								onClick={() => setMobileMenuOpen(false)}
-								className="yp-btn yp-btn-secondary yp-btn-block"
+								className="yp-btn yp-glass yp-btn-block"
 							>
 								Book Demo
 							</Link>

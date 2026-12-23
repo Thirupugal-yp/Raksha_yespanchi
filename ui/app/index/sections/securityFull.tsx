@@ -18,7 +18,7 @@ export function SecurityFull() {
 			<section className="bg-white px-5 py-12 sm:px-6 lg:px-10 lg:py-14">
 				<div className="mx-auto grid max-w-[1440px] gap-4 sm:grid-cols-2">
 					{COMPLIANCE_ITEMS.map((item) => (
-						<div key={item.title} className="rounded-2xl border border-[#d5deed] bg-[#f8fafc] p-6">
+						<div key={item.title} className="yp-card-lift rounded-2xl border border-[#d5deed] bg-[#f8fafc] p-6">
 							<h2 className="text-base font-semibold text-[#0b1b3a]">{item.title}</h2>
 							<p className="mt-2 text-sm leading-relaxed text-slate-600">{item.text}</p>
 						</div>
@@ -92,7 +92,6 @@ export function SecurityFull() {
 				</div>
 			</section>
 
-			<div className="h-8 bg-white sm:h-10" aria-hidden />
 			<FinalCta />
 		</>
 	);

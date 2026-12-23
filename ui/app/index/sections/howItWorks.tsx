@@ -2,37 +2,42 @@ const STEPS = [
 	{
 		n: "01",
 		title: "Install Browser Guard",
-		text: "Silent agents on macOS and Windows. Secrets stay inside the perimeter.",
+		text: "Deploy lightweight agents on macOS and Windows so sensitive data never leaves company devices.",
 	},
 	{
 		n: "02",
-		title: "Route via Gateway",
-		text: "Point SDKs at one OpenAI-compatible base URL. Cache and quotas turn on.",
+		title: "Route through Gateway",
+		text: "Point your AI apps to one OpenAI-compatible URL to enable caching, quotas, and failover.",
 	},
 	{
 		n: "03",
 		title: "Govern centrally",
-		text: "Virtual keys, policies, and audit trails in a single control plane.",
+		text: "Manage virtual keys, safety rules, and audit logs from a single control plane.",
 	},
 ];
 
 export function HowItWorks() {
 	return (
-		<section className="border-y border-[#e8eef6] bg-[#f8fafc] px-5 py-20 sm:px-6 lg:px-10 lg:py-24">
-			<div className="mx-auto max-w-[1200px]">
+		<section className="border-y border-[#e8eef6] bg-[#f8fafc] px-5 py-14 sm:px-6 lg:px-10 lg:py-16">
+			<div className="mx-auto max-w-[1440px]">
 				<div className="mx-auto max-w-2xl text-center">
-					<p className="text-[13px] font-semibold tracking-[0.16em] text-[#2f6bff] uppercase">How it works</p>
-					<h2 className="mt-4 text-[2rem] font-semibold tracking-[-0.035em] text-[#0a1628] sm:text-[2.45rem]">
-						Three clear steps
+					<p className="text-[12px] font-semibold tracking-[0.18em] text-[#2f6bff] uppercase">How it works</p>
+					<h2 className="mt-3 text-[1.85rem] font-semibold tracking-[-0.03em] text-[#0b1b3a] sm:text-[2.3rem]">
+						Three simple steps
 					</h2>
 				</div>
 
-				<div className="mt-14 grid gap-12 lg:grid-cols-3">
+				<div className="mt-10 grid gap-5 lg:grid-cols-3">
 					{STEPS.map((step) => (
-						<div key={step.n} className="text-center lg:text-left">
-							<span className="font-mono text-base font-semibold text-[#2f6bff]">{step.n}</span>
-							<h3 className="mt-4 text-lg font-semibold text-[#0a1628]">{step.title}</h3>
-							<p className="mt-2.5 text-[15px] leading-relaxed text-slate-500">{step.text}</p>
+						<div
+							key={step.n}
+							className="yp-card-lift flex h-full flex-col rounded-2xl border border-[#d5deed] bg-white p-6 text-left"
+						>
+							<span className="inline-flex w-fit rounded-md bg-[#eaf0ff] px-2.5 py-1 font-mono text-xs font-semibold text-[#2f6bff]">
+								{step.n}
+							</span>
+							<h3 className="mt-4 text-lg font-semibold text-[#0b1b3a]">{step.title}</h3>
+							<p className="mt-2 text-sm leading-relaxed text-slate-600">{step.text}</p>
 						</div>
 					))}
 				</div>

@@ -132,7 +132,7 @@ export function ChartCard({
 }: ChartCardProps) {
 	if (loading) {
 		return (
-			<Card className={cn("min-w-0 rounded-sm p-2 shadow-none h-[clamp(200px,28vh,330px)]", className)} data-testid={testId}>
+			<Card className={cn("min-w-0 gap-2 rounded-sm p-2 shadow-none h-[clamp(200px,28vh,330px)]", className)} data-testid={testId}>
 				<Header
 					title={title}
 					controls={controls}
@@ -145,7 +145,7 @@ export function ChartCard({
 					secondaryTotalTooltip={secondaryTotalTooltip}
 					testId={testId}
 				/>
-				<div className="grow" data-testid={testId ? `${testId}-chart-skeleton` : undefined}>
+				<div className="min-h-0 grow" data-testid={testId ? `${testId}-chart-skeleton` : undefined}>
 					<Skeleton className="h-full w-full" />
 				</div>
 			</Card>
@@ -153,7 +153,7 @@ export function ChartCard({
 	}
 
 	return (
-		<Card className={cn("min-w-0 rounded-sm p-2 shadow-none h-[clamp(200px,28vh,330px)]", className)} data-testid={testId}>
+		<Card className={cn("min-w-0 gap-2 rounded-sm p-2 shadow-none h-[clamp(200px,28vh,330px)]", className)} data-testid={testId}>
 			<Header
 				title={title}
 				controls={controls}
@@ -166,7 +166,7 @@ export function ChartCard({
 				secondaryTotalTooltip={secondaryTotalTooltip}
 				testId={testId}
 			/>
-			<div className="grow">{children}</div>
+			<div className="min-h-0 grow">{children}</div>
 		</Card>
 	);
 }

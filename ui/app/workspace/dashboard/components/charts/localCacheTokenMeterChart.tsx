@@ -45,8 +45,8 @@ function LocalCacheTokenMeterChartImpl({ data }: LocalCacheTokenMeterChartProps)
 
 	return (
 		<ChartErrorBoundary resetKey={`${directHits}-${semanticHits}-${totalRequests}`}>
-			<div className="grid h-full grid-rows-[104px_auto] items-start overflow-hidden pt-8">
-				<div ref={ref} className="relative h-[104px] w-full">
+			<div className="grid h-full min-h-0 grid-rows-[minmax(68px,1fr)_auto] items-center">
+				<div ref={ref} className="relative h-full min-h-0 w-full">
 					{!hasData && <div className="text-muted-foreground flex h-full items-center justify-center text-sm">No data available</div>}
 					{hasData && gaugeGeometry && (
 						<>
