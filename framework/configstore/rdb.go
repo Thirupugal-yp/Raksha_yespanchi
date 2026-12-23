@@ -3099,6 +3099,7 @@ func (s *RDBConfigStore) UpsertModelPricingAttributes(ctx context.Context, model
 		Provider:                 provider,
 		Mode:                     "chat",
 		AdditionalAttributesJSON: value,
+		AdditionalAttributes:     attrs,
 	}
 	if err := db.Create(&stub).Error; err != nil {
 		// Concurrent Force Sync may have inserted the row — retry update.

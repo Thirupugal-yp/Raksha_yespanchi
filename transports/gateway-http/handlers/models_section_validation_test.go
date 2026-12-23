@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -86,5 +87,34 @@ func TestCheckURLAccessibilityMatchesLoaderForFileURLs(t *testing.T) {
 	u, _ := url.Parse("file://" + f)
 	if datasheet.FilePathFromURL(u) != f {
 		t.Fatalf("loader path %q != %q", datasheet.FilePathFromURL(u), f)
+	}
+}
+
+func TestUpsertModelPricingAttributesSeedsStubWithAttributes(t *testing.T) {
+	store := newRegressionSQLiteStore(t)
+	ctx := context.Background()
+
+	attrs := map[string]string{
+		"description": "Sarvam 105B Flagship",
+		"tier":        "flagship",
+	}
+	rows, err := store.UpsertModelPricingAttributes(ctx, "sarvam-105b", "servam", attrs)
+	if err != nil {
+		t.Fatalf("UpsertModelPricingAttributes: %v", err)
+	}
+	if rows == 0 {
+		t.Fatal("expected rows > 0 when seeding stub pricing row")
+	}
+
+	prices, err := store.GetModelPrices(ctx)
+	if err != nil {
+		t.Fatalf("GetModelPrices: %v", err)
+	}
+	if len(prices) != 1 {
+		t.Fatalf("expected 1 pricing row, got %d", len(prices))
+	}
+	got := prices[0].AdditionalAttributes
+	if got["description"] != "Sarvam 105B Flagship" || got["tier"] != "flagship" {
+		t.Fatalf("expected seeded stub attributes to round-trip, got %+v", got)
 	}
 }

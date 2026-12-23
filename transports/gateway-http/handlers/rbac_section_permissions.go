@@ -112,10 +112,12 @@ func isSectionGrantedForPath(granted, path string) bool {
 		// prompt-repository grant does not open it.
 		return hasGrant("models", "models/model-providers", "models/model-catalog", "models/budgets-limits", "models/routing-rules", "models/circuit-breaker", "models/complexity-router", "models/pricing-overrides", "models/model-settings", "governance", "governance/virtual-keys", "observability", "browser-ai")
 
-	case strings.HasPrefix(path, "/api/models"),
-		strings.HasPrefix(path, "/api/providers"),
+	case path == "/api/providers" || strings.HasPrefix(path, "/api/models"),
 		strings.HasPrefix(path, "/api/governance/providers"):
 		return hasGrant("models", "models/model-providers", "models/model-catalog", "models/budgets-limits", "models/routing-rules", "models/circuit-breaker", "models/complexity-router", "models/pricing-overrides", "models/model-settings", "prompt-repository", "governance", "governance/virtual-keys", "observability", "browser-ai")
+
+	case strings.HasPrefix(path, "/api/providers/"):
+		return hasGrant("models", "models/model-providers", "models/model-settings")
 
 	case path == "/api/plugins/semantic_cache":
 		return hasGrant("settings/caching", "plugins", "observability", "observability/connectors")

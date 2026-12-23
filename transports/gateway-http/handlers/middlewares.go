@@ -1432,7 +1432,7 @@ func checkSession(ctx *fasthttp.RequestCtx, store configstore.ConfigStore, token
 			// /api/keys is intentionally NOT listed: Prompt Repository is VK-only, so members
 			// have no use for provider key metadata. Roles granted a models/governance
 			// section still reach it through the section grants below.
-			(strings.HasPrefix(path, "/api/providers") && string(ctx.Method()) == "GET") ||
+			(path == "/api/providers" && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/governance/virtual-keys") && string(ctx.Method()) == "GET") ||
 			(strings.HasPrefix(path, "/api/governance/providers") && string(ctx.Method()) == "GET") ||
 			(path == "/api/governance/model-configs" && string(ctx.Method()) == "GET") ||
